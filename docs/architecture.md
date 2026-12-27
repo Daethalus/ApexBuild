@@ -290,7 +290,17 @@ Same origin as the API, so requests use relative URLs.
   local page lands on `/login`.
 - It stops the server with the shutdown message, and kills its process tree
   after 10 seconds. It gives the server the login shell's `PATH` and no
-  inherited `APEX_*`, `ELECTRON_*` or `NODE_OPTIONS` variables.
+  inherited `APEX_*`, `ELECTRON_*` or `NODE_OPTIONS` variables. Tests add
+  `APEX_ENABLE_SCRIPTED_RUNTIME` with `resources/test-env.json`, the only name
+  it may set.
+- When another server still holds the data directory (an app that was just
+  killed), the start is retried for 30 seconds.
+- Nothing stays behind a killed app or server: the server stops when its IPC
+  channel closes, and the bundled runner ends itself and its agent when the
+  process that started it is gone.
+- The local provider's isolation is `none`, so agents run guarded. A runtime
+  without a guarded mode (Codex, so far) can't run on the local server, and
+  Claude Code has a shell only where its OS sandbox works.
 - The user can instead connect to an online ApexBuild server by URL. The window
   then opens that server's own web app. The choice is remembered and can be
   changed from the application menu.
@@ -315,7 +325,7 @@ Same origin as the API, so requests use relative URLs.
   dependencies and its own bundle). The app sets `APEX_CLAUDE_PATH`,
   `APEX_CODEX_PATH` and `PI_PACKAGE_DIR` to them in the server's environment.
   In a checkout they are unset and the runner finds all three in
-  `node_modules`.
+  `node_modules`. Codex's voice host and the source maps are left out.
 - `ELECTRON_RUN_AS_NODE` must not reach the commands an agent runs: the server
   and runner remove it from those environments, and set it only when they start
   `process.execPath` as Node.
