@@ -46,8 +46,8 @@ import { AgentTracker, ReplyWriter } from "./output.ts";
 import { platformTools } from "./platform-tools.ts";
 import { GitWorkspace } from "./git/workspace.ts";
 import { applyEnvironmentVariables } from "./environment-variables.ts";
-import { applyModelSecrets } from "./model-secrets.ts";
-import { redactEvent, redactText, setRedactionValues } from "./redact.ts";
+import { applyModelSecrets, knownCredentials } from "./model-secrets.ts";
+import { addCredential, redactEvent, redactJsonLine, setRedactionValues } from "./redact.ts";
 // The agent implementations ("runtimes") the runner can run.
 import { loadRuntime, preloadRuntimes } from "./runtimes.ts";
 import { startTitling, TITLE_GRACE_MS } from "./title.ts";
@@ -182,14 +182,15 @@ async function main() {
   }
   // A model check runs no agent: it only reports the runtimes' models.
   if ("discovery" in assigned) {
+    setRedactionValues([], [token, ...(await knownCredentials(assigned.discovery.modelSecrets))]);
     await runModelCheck(backend, assigned.discovery);
     return;
   }
   const job = assigned.assignment;
   // Mask the run's secret values in everything the runner logs or sends.
-  setRedactionValues([
-    ...Object.values(job.environmentVariables ?? {}),
-    ...Object.values(job.modelSecrets ?? {}),
+  setRedactionValues(Object.values(job.environmentVariables ?? {}), [
+    token,
+    ...(await knownCredentials(job.modelSecrets)),
   ]);
   // The workspace's environment variables, before the model credentials and
   // before any runtime reads the environment.
@@ -320,7 +321,7 @@ async function main() {
     backend,
     log,
     worthSaving: () => reply.started,
-    redact: redactText,
+    redact: redactJsonLine,
   });
   const fileTools = [
     sendFileTool({
@@ -343,6 +344,7 @@ async function main() {
   // Only secrets this run was given come back; a credential from the
   // runner's own environment isn't the workspace's to change.
   const saveSecret = async (name: string, value: string) => {
+    addCredential(value);
     if (!(job.modelSecrets && Object.hasOwn(job.modelSecrets, name))) return;
     if (await backend.saveModelSecret(name, value)) {
       log(`Saved the refreshed ${name}.`);
@@ -402,6 +404,7 @@ async function main() {
         signal: stop.signal,
         log,
         saveSecret,
+        maskSecret: addCredential,
       }, workdir);
       return { outcome, started: reply.started };
     },

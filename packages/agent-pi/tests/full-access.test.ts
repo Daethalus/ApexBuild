@@ -10,9 +10,9 @@ import { after, test } from "node:test";
 import type { Confinement } from "@apex/agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { createPowerShellToolDefinition, ModelRuntime } from "@earendil-works/pi-coding-agent";
 
-import { createAgent } from "../src/index.ts";
+import { createAgent, shellToolOptions } from "../src/index.ts";
 
 const dir = await mkdtemp(path.join(tmpdir(), "apex-pi-full-"));
 const home = path.join(dir, "home");
@@ -22,7 +22,16 @@ await mkdir(workdir);
 await writeFile(path.join(home, ".pi", "agent", "AGENTS.md"), "memory-canary");
 await writeFile(path.join(home, ".pi", "agent", "settings.json"), JSON.stringify({ shellPath: "/nowhere/sh" }));
 // Built from nothing; this file has a process of its own, so it isn't restored.
-process.env = { PATH: process.env.PATH, HOME: home, PI_OFFLINE: "1", OPENCODE_API_KEY: "sk-go" };
+process.env = {
+  PATH: process.env.PATH,
+  HOME: home,
+  PI_OFFLINE: "1",
+  OPENCODE_API_KEY: "canary-opencode",
+  OPENAI_API_KEY: "canary-openai",
+  CODEX_AUTH_JSON: '{"tokens":{"access_token":"canary-chatgpt"}}',
+  CLAUDE_CODE_OAUTH_TOKEN: "canary-claude",
+  DEPLOY_TOKEN: "workspace-value",
+};
 
 after(() => rm(dir, { recursive: true, force: true }));
 
@@ -96,6 +105,25 @@ test("with full access it has a shell and writes outside the working directory",
   assert.equal(await readFile(outside, "utf8"), "full\n");
   // The person's own Pi setup (instructions, another shell) isn't used.
   assert.doesNotMatch(seen, /memory-canary/);
+});
+
+test("its commands see no provider's credentials, and the workspace's variables", { skip: process.platform === "win32" && "POSIX shell commands" }, async () => {
+  const { results } = await run("sandbox", "env; (env > background.txt) & wait; cat background.txt");
+  assert.equal(results[0].isError, false);
+  assert.equal(results[0].output.match(/DEPLOY_TOKEN=workspace-value/g)?.length, 2);
+  assert.doesNotMatch(results[0].output, /canary/);
+});
+
+test("nor would PowerShell's, which has the same hook", async () => {
+  const seen: NodeJS.ProcessEnv[] = [];
+  const tool = createPowerShellToolDefinition(workdir, {
+    ...shellToolOptions,
+    // PowerShell itself isn't here: see what it would be started with.
+    operations: { exec: async (_command, _cwd, options) => (seen.push(options.env!), { exitCode: 0 }) },
+  });
+  await tool.execute("call_1", { command: "Get-ChildItem Env:" }, undefined, undefined, undefined as never);
+  assert.equal(seen[0].DEPLOY_TOKEN, "workspace-value");
+  assert.doesNotMatch(JSON.stringify(seen), /canary/);
 });
 
 test("guarded it has no shell", async () => {

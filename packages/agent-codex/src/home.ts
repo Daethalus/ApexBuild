@@ -3,12 +3,13 @@
 // ChatGPT sign-in when the workspace configured one. Codex reads its provider
 // and credential settings only from `$CODEX_HOME/config.toml` and
 // `$CODEX_HOME/auth.json`, so the runner never touches a host's `~/.codex`.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import type { AgentTool } from "@apex/agent";
+import { modelCredentialNames, withoutModelCredentials } from "@apex/agent/credentials";
 import { nodeEnv } from "@apex/agent/node";
 
 import { codexBinary, codexPath, goBaseUrl } from "./catalog.ts";
@@ -66,11 +67,12 @@ export async function createCodexHome(options: CodexHomeOptions): Promise<CodexH
     // ~/.codex/auth.json, the way the Claude and Pi runtimes fall back to a
     // local login). The run's home is private, so Codex never reads that file
     // itself.
+    // Only when it is what this run signs in with: not for OpenCode Go, nor
+    // next to an API key, which Codex prefers.
     const auth =
-      process.env.CODEX_AUTH_JSON?.trim() ??
-      (options.provider === "openai" && !process.env.OPENAI_API_KEY?.trim() && !process.env.CODEX_API_KEY?.trim()
-        ? await localAuthJson()
-        : undefined);
+      options.provider === "openai" && !process.env.OPENAI_API_KEY?.trim() && !process.env.CODEX_API_KEY?.trim()
+        ? process.env.CODEX_AUTH_JSON?.trim() || (await localAuthJson())
+        : undefined;
     if (auth) {
       // Codex refreshes the tokens in place; a malformed file fails every
       // request, so refuse it up front with something a person can act on.
@@ -104,7 +106,7 @@ export async function createCodexHome(options: CodexHomeOptions): Promise<CodexH
         ...guard,
         home: dir,
         codexPackage: await realpath(path.join(path.dirname(codexBinary()), "..")),
-        env: codexEnv(home),
+        env: codexEnv(home, options.provider),
       });
     await writeFile(configFile, configToml(options, instructionsFile, bridge, guarded), "utf8");
     return { ...home, ...(guard && { guard }) };
@@ -187,10 +189,29 @@ function configToml(
           ...Object.entries(nodeEnv()).map(([name, value]) => `${name} = ${toml(value)}`),
         ]
       : []),
-    ...(guarded?.tables ?? []),
+    ...(guarded?.tables ?? commandEnvironment()),
     "",
   ];
   return lines.join("\n");
+}
+
+/**
+ * What commands inherit without guarded mode: everything but the model
+ * credentials. Guarded mode has a stricter table of its own.
+ */
+function commandEnvironment(): string[] {
+  return [
+    "",
+    "[shell_environment_policy]",
+    `inherit = "all"`,
+    "",
+    "[shell_environment_policy.filters]",
+    // Codex matches names without regard to case and refuses one listed twice.
+    // CODEX_HOME holds the sign-in, so they aren't told where it is.
+    ...[...new Set([...modelCredentialNames(), "CODEX_HOME"].map((name) => name.toUpperCase()))].map(
+      (name) => `${toml(name)} = "exclude"`
+    ),
+  ];
 }
 
 /** The worker's own Codex sign-in, when it has one. */
@@ -204,17 +225,25 @@ async function localAuthJson(): Promise<string | undefined> {
   }
 }
 
-/** The environment Codex runs in: the runner's, with this run's home and without the seeded secret. */
-export function codexEnv(home: Pick<CodexHome, "dir">): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [name, value] of Object.entries(process.env)) {
-    if (value !== undefined) env[name] = value;
-  }
+/** The credentials Codex reads from its environment, by the provider that serves the run. */
+const CODEX_CREDENTIALS: Record<CodexHomeOptions["provider"], readonly string[]> = {
+  // `OPENAI_API_KEY` reaches it as `CODEX_API_KEY`, from the SDK, and a
+  // ChatGPT sign-in as auth.json.
+  openai: ["CODEX_API_KEY", "CODEX_ACCESS_TOKEN"],
+  "opencode-go": ["OPENCODE_API_KEY"],
+};
+
+/**
+ * The environment Codex runs in: the runner's, with this run's home and no
+ * model credentials but the provider's. Its commands don't get those either
+ * (`shell_environment_policy` in config.toml).
+ */
+export function codexEnv(
+  home: Pick<CodexHome, "dir">,
+  provider: CodexHomeOptions["provider"]
+): Record<string, string> {
+  const env = withoutModelCredentials(process.env, CODEX_CREDENTIALS[provider]);
   env.CODEX_HOME = home.dir;
-  // The sign-in is in auth.json now; the agent's shell has no business
-  // reading the token bundle from its environment too. An access token stays:
-  // Codex reads it from the environment itself.
-  delete env.CODEX_AUTH_JSON;
   // Codex's package keeps the `rg` it searches with beside its binary. The
   // SDK puts it on the PATH only for a binary it found itself.
   const file = codexPath();
@@ -239,6 +268,29 @@ export async function refreshedAuthJson(home: CodexHome, seeded: string | undefi
   } catch {
     return null;
   }
+}
+
+/**
+ * Tells `mask` the sign-in in the run's auth.json, now and whenever the
+ * returned function finds that Codex wrote a new one: an agent without a
+ * sandbox can read that file.
+ */
+export function watchAuth(home: CodexHome, mask: ((value: string) => void) | undefined): () => void {
+  let seen = "";
+  const check = () => {
+    if (!mask) return;
+    try {
+      const { mtimeMs, size, ino } = statSync(home.authFile);
+      const version = `${mtimeMs}:${size}:${ino}`;
+      if (version === seen) return;
+      mask(readFileSync(home.authFile, "utf8"));
+      seen = version;
+    } catch {
+      // No sign-in: the run uses a key.
+    }
+  };
+  check();
+  return check;
 }
 
 /** Stop the platform tools' listener and remove the run's home. */
