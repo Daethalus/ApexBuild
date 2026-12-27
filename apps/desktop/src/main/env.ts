@@ -93,6 +93,7 @@ export function serverEnv(
     runnerEntry?: string;
     /** Where the agent runtimes' files are (`agentEnv`); only a packaged app says. */
     agentEnv?: Record<string, string>;
+    testEnv?: Record<string, string>;
   },
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -104,6 +105,7 @@ export function serverEnv(
   return {
     ...env,
     ...values.agentEnv,
+    ...values.testEnv,
     PATH: values.path,
     ELECTRON_RUN_AS_NODE: "1",
     APEX_MODE: "local",
@@ -113,4 +115,22 @@ export function serverEnv(
     APEX_WEB_DIR: values.webDir,
     ...(values.runnerEntry ? { APEX_RUNNER_ENTRY: values.runnerEntry } : {}),
   };
+}
+
+/**
+ * Tests only: what `test-env.json` in the app's resources adds to the server's
+ * environment. Inherited `APEX_*` variables are dropped, and a test drives the
+ * packaged app as it ships. Only the names listed here are taken, and whoever
+ * can write that file can replace the app's code anyway.
+ */
+export function testEnv(text: string): Record<string, string> {
+  const allowed = ["APEX_ENABLE_SCRIPTED_RUNTIME"];
+  try {
+    const raw = JSON.parse(text) as Record<string, unknown>;
+    return Object.fromEntries(
+      allowed.filter((name) => typeof raw?.[name] === "string").map((name) => [name, raw[name] as string]),
+    );
+  } catch {
+    return {};
+  }
 }
