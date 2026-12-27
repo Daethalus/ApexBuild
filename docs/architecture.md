@@ -23,6 +23,10 @@ It is read-only: copy from it, never edit it.
 "No internet" is about the app itself. An agent still calls its model
 provider, and git still calls its remote.
 
+Models are outside ApexBuild: it never downloads, starts or manages one. Agent
+settings may later take the address of a model server the user runs. That is
+not planned work now.
+
 ## 2. One process
 
 ```text
