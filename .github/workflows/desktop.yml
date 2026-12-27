@@ -80,7 +80,7 @@ jobs:
             apps/desktop/release/*.AppImage
             apps/desktop/release/*.deb
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
           compression-level: 0
 
       - name: Prepare the tests
@@ -120,7 +120,7 @@ jobs:
             apps/desktop/release/builder-debug.yml
             apps/desktop/release/builder-effective-config.yaml
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3
 
       - name: Summary
         if: always()

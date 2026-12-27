@@ -59,10 +59,15 @@ The workflow `.github/workflows/desktop.yml` does this on GitHub: Actions →
 Desktop → Run workflow, choosing all systems or one (to repeat a failed one).
 GitHub offers it once the file is on the default branch. It builds Windows x64
 (`.exe`), macOS Apple silicon (`.dmg`, `.zip`) and Linux x64 (`.AppImage`,
-`.deb`), and uploads each as `ApexBuild-<system>-<arch>` (kept 14 days) before
+`.deb`), and uploads each as `ApexBuild-<system>-<arch>` (kept 3 days) before
 running the unit, app and packaged tests. A failed test turns the job red but
 leaves the installers; screenshots and logs are then in
 `test-output-<system>-<arch>`.
+
+The installers are large (Linux's two about 820 MB). For a private repository
+they count against GitHub's artifact storage (500 MB on the Free plan), and an
+upload over the quota fails: delete the artifacts of old runs once downloaded,
+or allow paid storage in the billing settings.
 
 - Linux: the `.deb` needs the system's `xz` and `ar`
   (`apt install xz-utils binutils`); without them electron-builder fails in
