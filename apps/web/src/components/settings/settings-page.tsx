@@ -1,9 +1,18 @@
 import type { ReactNode } from "react";
 
+import { useAppMode } from "@/lib/app-mode";
+
 import { type SettingsSlug, settingsSection } from "./settings-sections";
 
 export function SettingsPageHeader({ slug, children }: { slug: SettingsSlug; children?: ReactNode }) {
-  const { label, description } = settingsSection(slug);
+  const mode = useAppMode();
+  const section = settingsSection(slug);
+  const { label } = section;
+  const description =
+    "localDescription" in section && mode === "local"
+      ? section.localDescription
+      : section.description;
+
   return (
     <div className="mb-8 flex items-start justify-between gap-4">
       <div className="space-y-1">

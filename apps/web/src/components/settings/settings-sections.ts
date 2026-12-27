@@ -42,6 +42,8 @@ type SettingsSectionDef = {
   scope: SettingsScope;
   icon: LucideIcon;
   description: string;
+  /** The description in the desktop app, where it differs. */
+  localDescription?: string;
   /** Extra terms the settings search matches besides the label. */
   keywords: readonly string[];
   /**
@@ -179,6 +181,7 @@ export const settingsSections = [
     group: "Personal",
     icon: UserIcon,
     description: "Manage your profile, password, and connected accounts.",
+    localDescription: "Your profile on this computer.",
     keywords: ["profile", "email", "password", "providers", "github", "google", "sign out"],
   },
   {
