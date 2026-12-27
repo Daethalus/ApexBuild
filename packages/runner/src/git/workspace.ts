@@ -702,9 +702,15 @@ export class GitWorkspace {
 /**
  * The environment the agent's shell inherits: git never prompts, and no
  * credential helper answers, so a shell `git fetch` fails at once instead of
- * waiting for the host's Git Credential Manager or keychain.
+ * waiting for the host's Git Credential Manager or keychain. Guarded mode
+ * recognises this setting by its content (`credentialEnvNames`).
  */
 export function prepareAgentGitEnvironment() {
+  // The count below ends the use of any the runner was started with, but their
+  // values, perhaps passwords, would stay for every command to see.
+  for (const name of Object.keys(process.env)) {
+    if (/^GIT_CONFIG_(KEY|VALUE)_\d+$/i.test(name)) delete process.env[name];
+  }
   process.env.GIT_TERMINAL_PROMPT = "0";
   process.env.GCM_INTERACTIVE = "never";
   process.env.GIT_CONFIG_COUNT = "1";

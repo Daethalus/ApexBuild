@@ -49,10 +49,46 @@ const MAX_LINKS = 32;
 /** Variable names that look like credentials. */
 const CREDENTIAL_NAME = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH/i;
 
+/** Git's settings from the environment: `GIT_CONFIG_COUNT` and that many pairs, and what `git -c` passes on. */
+const GIT_CONFIG_NAME = /^GIT_CONFIG_(COUNT|PARAMETERS|(KEY|VALUE)_\d+)$/i;
+
+/**
+ * Hide git's settings from the environment, or show them, as a whole: with
+ * only some of them every git command fails, and a value can be a password
+ * (`http.*.extraHeader`). Shown are the runner's own, which turns credential
+ * helpers off (`prepareAgentGitEnvironment`), and those `shown` names all of.
+ */
+function hideGitConfig(
+  env: Readonly<Record<string, string | undefined>>,
+  hidden: Set<string>,
+  shown: ReadonlySet<string>
+): void {
+  for (const name of Object.keys(env)) {
+    if (GIT_CONFIG_NAME.test(name) && !shown.has(name)) hidden.add(name);
+  }
+  if (env.GIT_CONFIG_COUNT === undefined) return;
+  // One git can't read makes it fail too.
+  const count = /^\d+$/.test(env.GIT_CONFIG_COUNT) ? Number(env.GIT_CONFIG_COUNT) : Infinity;
+  const names = ["GIT_CONFIG_COUNT"];
+  for (let index = 0; index < count; index++) {
+    const pair = [`GIT_CONFIG_KEY_${index}`, `GIT_CONFIG_VALUE_${index}`];
+    const [key, value] = pair.map((name) => env[name]);
+    const own = key === "credential.helper" && value === "";
+    if (!own && !(key !== undefined && value !== undefined && pair.every((name) => shown.has(name)))) {
+      // Without the count, git ignores what is left of the pairs.
+      hidden.add("GIT_CONFIG_COUNT");
+      return;
+    }
+    names.push(...pair);
+  }
+  for (const name of names) hidden.delete(name);
+}
+
 /**
  * The environment variables guarded shell commands must not see: the names
  * the provider listed in `APEX_CREDENTIAL_ENV` (the model credentials), every
  * `APEX_*` and `ANTHROPIC_*` variable, and any other name that looks like a credential.
+ * Git's settings go by what they hold, not by name (`hideGitConfig`).
  */
 export function credentialEnvNames(
   env: Readonly<Record<string, string | undefined>> = process.env
@@ -71,10 +107,9 @@ export function credentialEnvNames(
   // The workspace's own environment variables (Settings → Environment
   // variables) are meant for the agent's scripts: the runner records their
   // names here so guarded-mode shell commands can read them.
-  for (const name of (env.APEX_WORKSPACE_ENV_NAMES ?? "").split(",")) {
-    const clean = name.trim();
-    if (clean) hidden.delete(clean);
-  }
+  const workspace = new Set((env.APEX_WORKSPACE_ENV_NAMES ?? "").split(",").map((name) => name.trim()));
+  for (const name of workspace) hidden.delete(name);
+  hideGitConfig(env, hidden, workspace);
   return [...hidden];
 }
 
