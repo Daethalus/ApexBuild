@@ -1,0 +1,117 @@
+import { expect, ids, pathOf, setCookies, test } from "./app.ts";
+
+test("moving between pages keeps the layout and what was typed", async ({ page }) => {
+  let accessReads = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/workspaces/acme/access") accessReads++;
+  });
+  await page.goto("/acme/sessions");
+  const composer = page.getByPlaceholder("Message ApexBuild...").filter({ visible: true });
+  await composer.fill("A half-written message");
+  await page.evaluate(() => {
+    (document.querySelector("aside") as HTMLElement & { mark?: boolean }).mark = true;
+  });
+
+  await page.getByRole("link", { name: "Tasks", exact: true }).click();
+  await expect(page.getByText("Add dark mode to invoices")).toBeVisible();
+  await expect(composer).toHaveCount(0);
+  await page.getByRole("link", { name: "Knowledge", exact: true }).click();
+  await expect(page.getByText("How we release")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByText("Add dark mode to invoices")).toBeVisible();
+  await page.getByRole("link", { name: "Sessions", exact: true }).click();
+  await expect(composer).toHaveValue("A half-written message");
+
+  expect(
+    await page.evaluate(
+      () => (document.querySelector("aside") as HTMLElement & { mark?: boolean }).mark
+    )
+  ).toBe(true);
+  // The layout read its data once.
+  expect(accessReads).toBe(1);
+});
+
+test("switching sessions resets the conversation", async ({ page }) => {
+  await page.goto(`/acme/sessions/${ids.chat}`);
+  await expect(page.getByText(/The retry logic is in place/)).toBeVisible();
+  await page.getByRole("link", { name: /Audit the invoice exports/ }).click();
+  await expect(page.getByText(/asked two people/).filter({ visible: true })).toBeVisible();
+  await expect(page.getByText(/The retry logic is in place/)).toBeHidden();
+  expect(pathOf(page)).toBe(`/acme/sessions/${ids.subagents}`);
+});
+
+test("a link opened in a new tab stays the browser's", async ({ page, context }) => {
+  await page.goto("/acme/tasks");
+  const opened = context.waitForEvent("page");
+  await page.getByRole("link", { name: "Agents", exact: true }).click({ modifiers: ["ControlOrMeta"] });
+  await opened;
+  expect(pathOf(page)).toBe("/acme/tasks");
+});
+
+test("Markdown renders code, math and diagrams from the app's own files", async ({ page }) => {
+  await page.goto(`/acme/sessions/${ids.chat}`);
+  // Drawn when the browser is idle, which takes seconds with many tests at once.
+  await expect(page.locator('[data-streamdown="mermaid"] svg').first()).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.locator(".katex").first()).toBeAttached();
+  // Highlighted: more than one colour in the code.
+  const code = page.locator('[data-streamdown="code-block"]').filter({ hasText: "backoff" });
+  await expect
+    .poll(() =>
+      code.locator("span").evaluateAll((spans) => new Set(spans.map((s) => getComputedStyle(s).color)).size)
+    )
+    .toBeGreaterThan(2);
+  expect(await page.evaluate(() => document.fonts.check('14px "Geist"'))).toBe(true);
+});
+
+test("the session panel ends with the repositories", async ({ page }) => {
+  await page.goto(`/acme/sessions/${ids.chat}`);
+  const panel = page.getByRole("complementary", { name: "Session details" });
+  await expect(panel.getByText("payments", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("button", { name: /Manager agent|Repositories/i })).toHaveCount(2);
+  await expect(panel).not.toContainText(/deploy|build|public link/i);
+});
+
+test("signing out leaves nothing of the account behind", async ({ page, allowed }) => {
+  allowed.push(/401/);
+  await page.goto("/acme/tasks");
+  await expect(page.getByText("Add dark mode to invoices")).toBeVisible();
+  await page.getByRole("button", { name: /account menu/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+  await expect(page.getByText("Add dark mode to invoices")).toHaveCount(0);
+});
+
+test("a session that ended elsewhere goes to sign in", async ({ page, context, allowed }) => {
+  allowed.push(/401/);
+  await page.goto("/acme/tasks");
+  await expect(page.getByText("Add dark mode to invoices")).toBeVisible();
+  await setCookies(context, { mock: "out" });
+  await page.getByRole("link", { name: "Agents", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+});
+
+test.describe("the desktop app", () => {
+  test.beforeEach(({ context }) => setCookies(context, { "mock-mode": "local" }));
+
+  test("has no signing out, password or registration", async ({ page }) => {
+    await page.goto("/settings/account");
+    await expect(page.getByText("ada@example.com")).toBeVisible();
+    await expect(page.locator("body")).not.toContainText(/password|sign out|connected accounts/i);
+    for (const path of ["/", "/acme/tasks"]) {
+      await page.goto(path);
+      await page.getByRole("button", { name: /account menu/ }).click();
+      await expect(page.getByRole("menuitem", { name: "Account settings" })).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: "Sign out" })).toHaveCount(0);
+    }
+    await page.getByRole("menuitem", { name: "Server settings" }).click();
+    await expect.poll(() => pathOf(page)).toBe("/settings/github-app");
+    await expect(page.getByRole("link", { name: "Registration" })).toHaveCount(0);
+    await page.goto("/settings/registration");
+    await expect.poll(() => pathOf(page)).toBe("/settings/github-app");
+    await page.goto("/onboarding");
+    await expect(page.getByText("Welcome to ApexBuild")).toBeVisible();
+    await expect(page.getByText("Sign out")).toHaveCount(0);
+  });
+});

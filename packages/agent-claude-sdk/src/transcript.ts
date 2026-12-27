@@ -1,0 +1,133 @@
+// The run's transcript (`AgentContext.transcript`) for Claude Code: its
+// session, kept through the SDK's `SessionStore` so the runtime never depends
+// on where Claude Code keeps session files. Claude Code still writes its own
+// copy (in a resumed run, to a temporary config folder the SDK removes); the
+// store gets every entry right after, and appends it to the transcript file
+// the worker saves. On resume, `load()` hands the saved entries back and the
+// SDK rebuilds the session from them.
+//
+// The file: one header line (`TranscriptHeader`), then Claude Code's entries
+// as it wrote them, one per line. Subagent transcripts (`key.subpath`) aren't
+// kept: a resumed session doesn't need them.
+import { randomUUID } from "node:crypto";
+import { appendFile, writeFile } from "node:fs/promises";
+
+import type { SessionKey, SessionStore, SessionStoreEntry } from "@anthropic-ai/claude-agent-sdk";
+
+import { readJsonLines, rebasePaths } from "@apex/agent/transcript";
+
+export const TRANSCRIPT_TYPE = "apex-transcript";
+
+export type TranscriptHeader = {
+  type: typeof TRANSCRIPT_TYPE;
+  runtime: "claude-agent-sdk";
+  version: 1;
+  /** Claude Code's session id, to `resume`. */
+  sessionId: string;
+  /** The working directory the entries' paths are relative to. */
+  cwd: string;
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A saved transcript, ready to resume in `cwd`. Throws when it can't be read as one. */
+export async function readTranscript(
+  file: string,
+  cwd: string
+): Promise<{ sessionId: string; entries: SessionStoreEntry[] }> {
+  const lines = await readJsonLines(file);
+  const header = lines.length ? (JSON.parse(lines[0]) as Partial<TranscriptHeader>) : undefined;
+  if (
+    header?.type !== TRANSCRIPT_TYPE ||
+    typeof header.sessionId !== "string" ||
+    !UUID.test(header.sessionId) ||
+    typeof header.cwd !== "string"
+  ) {
+    throw new Error("it isn't a Claude Code transcript");
+  }
+  const entries = lines
+    .slice(1)
+    .map((line) => JSON.parse(rebasePaths(line, header.cwd!, cwd)) as SessionStoreEntry)
+    .filter((entry) => typeof entry.type === "string" && entry.type !== TRANSCRIPT_TYPE);
+  if (!entries.length) throw new Error("it has no entries");
+  return { sessionId: header.sessionId, entries };
+}
+
+/**
+ * The session store of one attempt. Without a file (the worker saves
+ * nothing) it only serves the resumed entries.
+ */
+export class TranscriptStore implements SessionStore {
+  readonly sessionId: string;
+  /** Whether the session continues a saved one (`resume`) rather than starting. */
+  readonly resumed: boolean;
+  readonly #file: string | undefined;
+  readonly #resumed: SessionStoreEntry[];
+  readonly #seen = new Set<string>();
+  #writing: Promise<void> = Promise.resolve();
+  #error: unknown;
+
+  private constructor(
+    file: string | undefined,
+    session: { sessionId: string; entries: SessionStoreEntry[] } | undefined
+  ) {
+    this.#file = file;
+    this.sessionId = session?.sessionId ?? randomUUID();
+    this.resumed = !!session;
+    this.#resumed = session?.entries ?? [];
+    for (const entry of this.#resumed) if (entry.uuid) this.#seen.add(entry.uuid);
+  }
+
+  /**
+   * Start the transcript file over: the header, then the resumed entries.
+   * `session` absent: a new session.
+   */
+  static async open(
+    file: string | undefined,
+    cwd: string,
+    session?: { sessionId: string; entries: SessionStoreEntry[] }
+  ): Promise<TranscriptStore> {
+    const store = new TranscriptStore(file, session);
+    if (file) {
+      const header: TranscriptHeader = {
+        type: TRANSCRIPT_TYPE,
+        runtime: "claude-agent-sdk",
+        version: 1,
+        sessionId: store.sessionId,
+        cwd,
+      };
+      const lines = [header, ...store.#resumed].map((entry) => `${JSON.stringify(entry)}\n`);
+      await writeFile(file, lines.join(""));
+    }
+    return store;
+  }
+
+  async append(key: SessionKey, entries: SessionStoreEntry[]): Promise<void> {
+    if (!this.#file || key.subpath || key.sessionId !== this.sessionId) return;
+    // `uuid` is an idempotency key: a retried batch must not repeat entries.
+    const fresh = entries.filter((entry) => !entry.uuid || !this.#seen.has(entry.uuid));
+    if (!fresh.length) return;
+    for (const entry of fresh) if (entry.uuid) this.#seen.add(entry.uuid);
+    const text = fresh.map((entry) => `${JSON.stringify(entry)}\n`).join("");
+    const file = this.#file;
+    // In call order: the file is append-only and its order is the session's.
+    this.#writing = this.#writing.then(() =>
+      appendFile(file, text).catch((err: unknown) => {
+        this.#error ??= err;
+      })
+    );
+    await this.#writing;
+  }
+
+  async load(key: SessionKey): Promise<SessionStoreEntry[] | null> {
+    if (key.subpath || key.sessionId !== this.sessionId || !this.#resumed.length) return null;
+    return this.#resumed;
+  }
+
+  /** Wait for the writes so far. Resolves with the first write error, if any. */
+  async flush(): Promise<unknown> {
+    await this.#writing;
+    return this.#error;
+  }
+
+}

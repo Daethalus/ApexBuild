@@ -1,0 +1,323 @@
+import {
+  ArchiveIcon,
+  ChevronRightIcon,
+  MoreHorizontalIcon,
+  PinIcon,
+  PinOffIcon,
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react";
+import Link from "@/lib/link";
+import { useParams, usePathname, useRouter } from "@/lib/navigation";
+import { useEffect, useState } from "react";
+
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Spinner } from "@/components/ui/spinner";
+import { usePreference } from "@/lib/use-preference";
+import { cn } from "@/lib/utils";
+import { workspaceHref } from "@/lib/workspaces/links";
+import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
+import type { SessionSummary } from "@apex/protocol/sessions";
+
+import { sessionState } from "./session-state";
+import { sidebarSessions, useSessions } from "./sessions-provider";
+
+/** How often the recent list re-reads itself while it is visible. */
+const SESSIONS_POLL_MS = 30_000;
+
+/** This browser's choice to fold the "Recent" group; "open" until it is changed. */
+const RECENT_VIEW_KEY = "apex.sidebar.recent";
+
+/** The sidebar's session list, only inside the sessions area. */
+export function SessionListGate() {
+  const workspace = useWorkspaceSlug();
+  return usePathname().startsWith(workspaceHref(workspace, "/sessions")) ? (
+    <SessionList />
+  ) : null;
+}
+
+function SessionList() {
+  const params = useParams<{ id?: string }>();
+  const workspace = useWorkspaceSlug();
+  const router = useRouter();
+  const { sessions, error, archiveSession, pinSession, deleteSession, refresh } = useSessions();
+  /** The session whose pin, archive or delete request is in flight. */
+  const [busy, setBusy] = useState<string | null>(null);
+  /** The session the user asked to delete for good; the dialog confirms it. */
+  const [confirmDelete, setConfirmDelete] = useState<SessionSummary | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  /** What the last archive or delete did, with a pointer to the archived list. */
+  const [notice, setNotice] = useState<"archived" | "deleted" | null>(null);
+  const [recentView, setRecentView] = usePreference(RECENT_VIEW_KEY, "open", [
+    "open",
+    "closed",
+  ] as const);
+  const recentOpen = recentView === "open";
+
+  // The list mounts whenever the sessions area is entered: re-read it so the
+  // run states behind the icons are current, not from the last visit. A slow
+  // poll catches runs that end in other sessions while this one is shown
+  // (their events only refresh the page that follows them).
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => void refresh(), SESSIONS_POLL_MS);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  const { pinned, recent } = sidebarSessions(sessions ?? []);
+  const total = sessions?.length ?? 0;
+
+  /** The session left this list: leave its page too if it is the one shown. */
+  const leaveIfOpen = (id: string) => {
+    if (params.id === id) router.push(workspaceHref(workspace, "/sessions"));
+  };
+
+  const pin = async (id: string, pinnedValue: boolean) => {
+    setBusy(id);
+    setActionError(null);
+    setNotice(null);
+    try {
+      await pinSession(id, pinnedValue);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Couldn't update the pin.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const archive = async (id: string) => {
+    setBusy(id);
+    setActionError(null);
+    setNotice(null);
+    try {
+      await archiveSession(id);
+      setNotice("archived");
+      leaveIfOpen(id);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Couldn't archive the session.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const remove = async () => {
+    if (!confirmDelete) return;
+    const id = confirmDelete.id;
+    setBusy(id);
+    setActionError(null);
+    setNotice(null);
+    try {
+      await deleteSession(id);
+      setConfirmDelete(null);
+      setNotice("deleted");
+      leaveIfOpen(id);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Couldn't delete the session.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const row = (chat: SessionSummary) => (
+    <SessionRow
+      active={params.id === chat.id}
+      busy={busy === chat.id}
+      chat={chat}
+      key={chat.id}
+      onArchive={() => void archive(chat.id)}
+      onDelete={() => setConfirmDelete(chat)}
+      onPin={() => void pin(chat.id, !chat.pinnedAt)}
+      workspace={workspace}
+    />
+  );
+
+  return (
+    <div className="space-y-4 p-3">
+      <Link
+        className={cn(buttonVariants({ variant: "outline" }), "w-full justify-start")}
+        href={workspaceHref(workspace, "/sessions")}
+      >
+        <PlusIcon className="size-4" />
+        New session
+      </Link>
+
+      {error && <p className="px-2 text-destructive text-xs">{error}</p>}
+      {actionError && <p className="px-2 text-destructive text-xs">{actionError}</p>}
+      {notice && (
+        <p className="px-2 text-muted-foreground text-xs">
+          {notice === "archived" ? "Session archived." : "Session deleted permanently."}{" "}
+          {notice === "archived" && (
+            <Link
+              className="underline underline-offset-2 hover:text-foreground"
+              href={workspaceHref(workspace, "/settings/archived-sessions")}
+            >
+              View archived
+            </Link>
+          )}
+        </p>
+      )}
+      {!sessions && !error && (
+        <p className="px-2 text-muted-foreground text-xs">Loading sessions…</p>
+      )}
+      {sessions && total === 0 && (
+        <p className="px-2 text-muted-foreground text-xs">No sessions yet.</p>
+      )}
+
+      {pinned.length > 0 && (
+        <div>
+          <p className="flex items-center gap-1 px-2 pb-1 font-medium text-muted-foreground text-xs">
+            <PinIcon className="size-3 shrink-0" />
+            Pinned
+          </p>
+          <ul className="space-y-0.5">{pinned.map(row)}</ul>
+        </div>
+      )}
+
+      {sessions && total > 0 && (
+        <div className="space-y-1">
+          <Collapsible
+            onOpenChange={(open) => setRecentView(open ? "open" : "closed")}
+            open={recentOpen}
+          >
+            <CollapsibleTrigger className="flex w-full items-center gap-1 rounded-md px-2 pb-1 font-medium text-muted-foreground text-xs transition-colors hover:text-foreground">
+              <ChevronRightIcon
+                className={cn("size-3 shrink-0 transition-transform", recentOpen && "rotate-90")}
+              />
+              Recent
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              {recent.length === 0 ? (
+                <p className="px-2 py-1 text-muted-foreground text-xs">
+                  No recent sessions.
+                </p>
+              ) : (
+                <ul className="space-y-0.5">{recent.map(row)}</ul>
+              )}
+            </CollapsibleContent>
+          </Collapsible>
+          <Link
+            className={cn(
+              buttonVariants({ variant: "ghost", size: "sm" }),
+              "w-full justify-center text-muted-foreground"
+            )}
+            href={workspaceHref(workspace, "/sessions/all")}
+          >
+            View all
+          </Link>
+        </div>
+      )}
+
+      <Dialog
+        onOpenChange={(open) => !open && setConfirmDelete(null)}
+        open={confirmDelete !== null}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete this session permanently?</DialogTitle>
+            <DialogDescription>
+              “{confirmDelete?.title}” and its messages, files and runs are deleted for
+              good. This can&apos;t be undone; archive it instead to keep it.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+            <Button
+              disabled={busy === confirmDelete?.id}
+              onClick={() => void remove()}
+              variant="destructive"
+            >
+              {busy === confirmDelete?.id && <Spinner className="size-3.5" />}
+              Delete permanently
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/** One sidebar row: the session's state and title, and its pin/archive/delete menu. */
+function SessionRow({
+  chat,
+  workspace,
+  active,
+  busy,
+  onPin,
+  onArchive,
+  onDelete,
+}: {
+  chat: SessionSummary;
+  workspace: string;
+  active: boolean;
+  busy: boolean;
+  onPin: () => void;
+  onArchive: () => void;
+  onDelete: () => void;
+}) {
+  const state = sessionState(chat);
+  return (
+    <li className="group/item relative">
+      <Link
+        className={cn(
+          "flex w-full items-center gap-2 rounded-md py-1.5 pr-8 pl-2 text-left text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+          active && "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+        )}
+        href={workspaceHref(workspace, `/sessions/${chat.id}`)}
+      >
+        {state.icon}
+        <span className="truncate">{chat.title}</span>
+        {state.label && <span className="sr-only">{state.label}</span>}
+      </Link>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          aria-label={`Options for session "${chat.title}"`}
+          className={cn(
+            buttonVariants({ variant: "ghost", size: "icon-xs" }),
+            "-translate-y-1/2 absolute top-1/2 right-1 opacity-0 focus-visible:opacity-100 data-popup-open:opacity-100 group-hover/item:opacity-100"
+          )}
+          disabled={busy}
+        >
+          {busy ? (
+            <Spinner className="size-3.5" />
+          ) : (
+            <MoreHorizontalIcon className="size-3.5" />
+          )}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48">
+          <DropdownMenuItem onClick={onPin}>
+            {chat.pinnedAt ? <PinOffIcon /> : <PinIcon />}
+            {chat.pinnedAt ? "Unpin" : "Pin to top"}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={onArchive}>
+            <ArchiveIcon />
+            Archive
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={onDelete} variant="destructive">
+            <Trash2Icon />
+            Delete permanently
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </li>
+  );
+}

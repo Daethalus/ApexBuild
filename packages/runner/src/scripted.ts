@@ -1,0 +1,145 @@
+// A deterministic runtime for integration tests. It reads a JSON script from
+// the prompt and executes each step through the same AgentTool and AgentReply
+// interfaces real runtimes use:
+//
+//   [{"tool": "spawn_subagents", "input": {...}}, {"reply": "Started."}]
+//
+// A `{"title": "..."}` step is what `complete()` answers when the session is
+// titled from that prompt; without one, titling fails and the session keeps
+// its placeholder.
+//
+// Its transcript is the one it resumed, then a line
+// per prompt it was given: `{"resume": true}` replies with what it resumed
+// (`RESUME {...}`), and `{"errorUnlessRetry": "..."}` fails a run unless
+// it continues a stopped attempt.
+//
+// Loaded only when APEX_ENABLE_SCRIPTED_RUNTIME=1, so it never appears in a
+// normal run.
+import { appendFile, readFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import type {
+  Agent,
+  AgentContext,
+  AgentOutcome,
+  AgentRequest,
+  CompletionRequest,
+} from "@apex/agent";
+import type { RuntimeModel } from "@apex/protocol/agents";
+
+type Step =
+  | { reply: string }
+  | { thinking: string }
+  | { tool: string; input?: Record<string, unknown> }
+  | { error: string }
+  | { errorUnlessRetry: string }
+  | { resume: true }
+  | { sleep: number }
+  | { title: string };
+
+export function createAgent(): Agent {
+  return { confinements: ["sandbox", "workdir"], listModels, run: runTurn, complete };
+}
+
+/** The script's `title` step, from a titling prompt that wraps the script in `<message>`. */
+async function complete(request: CompletionRequest): Promise<string> {
+  const message = /<message>\s*([\s\S]*?)\s*<\/message>/.exec(request.prompt)?.[1] ?? request.prompt;
+  const step = scriptOf(message)?.find((s) => "title" in s);
+  if (!step || !("title" in step)) throw new Error("The script has no title step.");
+  return step.title;
+}
+
+async function listModels(): Promise<RuntimeModel[]> {
+  return [{ id: "scripted", name: "Scripted" }];
+}
+
+/** The prompts in a scripted transcript. */
+async function transcriptPrompts(file: string | undefined): Promise<string[]> {
+  if (!file) return [];
+  const text = await readFile(file, "utf8").catch(() => "");
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as { prompt: string }).prompt);
+}
+
+async function runTurn(request: AgentRequest, context: AgentContext): Promise<AgentOutcome> {
+  const resumed = await transcriptPrompts(request.resume?.transcript);
+  if (context.transcript) {
+    const lines = [...resumed, request.prompt].map((prompt) => `${JSON.stringify({ prompt })}\n`);
+    await appendFile(context.transcript, lines.join(""));
+  }
+  const script = scriptOf(request.prompt);
+  if (!script) {
+    context.reply.beginText();
+    context.reply.text("Scripted agent: no script found in the prompt.");
+    return { status: "completed" };
+  }
+
+  for (const step of script) {
+    if (context.signal.aborted) return { status: "aborted" };
+    if ("error" in step) return { status: "failed", error: step.error };
+    if ("errorUnlessRetry" in step) {
+      if (!request.resume?.retry) return { status: "failed", error: step.errorUnlessRetry };
+      continue;
+    }
+    if ("resume" in step) {
+      const resume = request.resume
+        ? { covered: request.resume.covered, retry: request.resume.retry ?? null, prompts: resumed }
+        : null;
+      context.reply.beginText();
+      context.reply.text(`RESUME ${JSON.stringify(resume)}`);
+      continue;
+    }
+    if ("title" in step) continue;
+    if ("sleep" in step) {
+      await sleep(step.sleep, undefined, { signal: context.signal }).catch(() => {});
+      if (context.signal.aborted) return { status: "aborted" };
+      continue;
+    }
+    if ("thinking" in step) {
+      context.reply.beginThinking();
+      context.reply.thinking(step.thinking);
+      continue;
+    }
+    if ("reply" in step) {
+      context.reply.beginText();
+      context.reply.text(step.reply);
+      continue;
+    }
+
+    const tool = request.tools.find((t) => t.name === step.tool);
+    if (!tool) return { status: "failed", error: `The scripted agent has no tool "${step.tool}".` };
+    const id = `scripted-${crypto.randomUUID()}`;
+    const input = step.input ?? {};
+    context.reply.tool({ id, name: tool.name, state: "input-available", input });
+    const result = await tool.execute(input, context.signal);
+    if (context.signal.aborted) return { status: "aborted" };
+    context.reply.toolResult(id, result.text, result.isError);
+  }
+  return { status: "completed" };
+}
+
+/** `null` when the prompt isn't a script (e.g. a wake report). */
+function scriptOf(prompt: string): Step[] | null {
+  const candidates = [prompt.trim()];
+  // Subagent prompts wrap their assignment in tags; the script is the body.
+  const assignment = /<assignment\b[^>]*>([\s\S]*?)<\/assignment>/i.exec(prompt);
+  if (assignment?.[1]) candidates.push(assignment[1].trim());
+  // A task's brief carries the task's description.
+  const task = /<task\b[^>]*>([\s\S]*?)<\/task>/i.exec(prompt);
+  if (task?.[1]) candidates.push(task[1].trim());
+  // A subagent's retry (retry_subagent) carries its manager's note.
+  const note = /<note\b[^>]*>([\s\S]*?)<\/note>/i.exec(prompt);
+  if (note?.[1]) candidates.push(note[1].trim());
+  for (const candidate of candidates) {
+    if (!candidate.startsWith("[")) continue;
+    try {
+      const parsed = JSON.parse(candidate);
+      if (Array.isArray(parsed)) return parsed as Step[];
+    } catch {
+      // Not a script; try the next candidate.
+    }
+  }
+  return null;
+}
