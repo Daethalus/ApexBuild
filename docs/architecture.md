@@ -189,6 +189,9 @@ these instead (new routes marked *new*):
 Gone with their features: `/api/workers` and the routes of builds, deploys,
 sandbox images and executor.
 
+A repository's URL is `https://`. `http://` is accepted too when
+`APEX_GIT_ALLOWED_PROTOCOLS`, which the runners' git follows, lists `http`.
+
 The MCP endpoint's OAuth resource is `<origin>/mcp`, where the origin is
 `APEX_PUBLIC_URL` or else the request's own.
 

@@ -232,6 +232,8 @@ export const composer = (page: Page) => page.getByPlaceholder("Message ApexBuild
 
 /** Write a message and send it, as the Enter key does. */
 export async function say(page: Page, text: string) {
-  await composer(page).fill(text);
+  // Right after a navigation the composer found may be the page's before, just
+  // being hidden: look for it again.
+  await expect(() => composer(page).fill(text, { timeout: 1_000 })).toPass();
   await composer(page).press("Enter");
 }
