@@ -56,6 +56,7 @@ import {
 import { isWorkspaceAdmin, type WorkspaceRole } from "@apex/protocol/workspaces";
 
 import type { OrganizationMembership } from "../../lib/organizations/types.ts";
+import { sessionHref, taskHref } from "../../lib/workspaces/links.ts";
 import type { Workspace, WorkspaceMembership } from "../../lib/workspaces/types.ts";
 
 import {
@@ -385,7 +386,7 @@ async function taskViewIn(
     archived: task.archivedAt !== null,
     workspace: { id: workspace.id, slug: workspace.slug },
     sessionId,
-    url: `/${workspace.slug}/tasks/${task.id}`,
+    url: taskHref(task.id),
   };
 }
 
@@ -836,7 +837,7 @@ export const directorTools = {
       return json({
         session: { id: session.id, title: session.title },
         ...started,
-        url: `/${workspace.slug}/sessions/${session.id}`,
+        url: sessionHref(session.id),
       });
     } catch (err) {
       // Don't leave an empty chat behind when the run could not start.
@@ -861,7 +862,7 @@ export const directorTools = {
       return json({
         session: { id: session.id, title: session.title },
         ...started,
-        url: `/${workspace.slug}/sessions/${session.id}`,
+        url: sessionHref(session.id),
       });
     } catch (err) {
       if (err instanceof RunError) throw new ToolError(err.message);
@@ -880,7 +881,7 @@ export const directorTools = {
       return json({
         session: { id: session.id, title: session.title },
         ...started,
-        url: `/${workspace.slug}/sessions/${session.id}`,
+        url: sessionHref(session.id),
         ...(input.note?.trim() && { note: input.note.trim() }),
       });
     } catch (err) {
@@ -1002,7 +1003,7 @@ export const directorTools = {
           archivedAt: row.archivedAt?.toISOString() ?? null,
           workspace: { id: row.workspaceId, slug },
           sessionId: row.sessionId ?? null,
-          url: `/${slug}/tasks/${row.id}`,
+          url: taskHref(row.id),
         };
       }),
       total,

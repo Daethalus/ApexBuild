@@ -2,6 +2,7 @@
 // own subagents. Only manager runs receive these tools (see `registry.ts`).
 // A manager delegates to its user's workers only: they run with that user's
 // model secrets.
+import { sessionHref } from "../../lib/workspaces/links.ts";
 import { agentLimits } from "../agent-limits.ts";
 import { listAgents } from "../agents-store.ts";
 import type { Tx } from "../db/index.ts";
@@ -98,7 +99,7 @@ export const agentTools = {
       ...(row.status === "failed" && {
         retry: retryBlocker(row) ?? "retry_subagent can run it again.",
       }),
-      transcript: `/${ctx.workspaceSlug}/sessions/${row.sessionId}`,
+      transcript: sessionHref(row.sessionId),
     });
   },
 

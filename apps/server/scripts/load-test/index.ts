@@ -143,7 +143,7 @@ try {
 
   const sessions: { id: string; run: number; watched: string; tools: Set<string>; seq: number }[] = [];
   for (let run = 0; run < runCount; run++) {
-    const { session } = await api(`${base}/sessions`, { title: `Run ${run}` });
+    const { session } = await api("/sessions", { workspace: workspace.slug, title: `Run ${run}` });
     sessions.push({ id: session.id, run, watched: "", tools: new Set(), seq: 0 });
   }
 
@@ -154,7 +154,7 @@ try {
   let gaps = 0;
   const closing = new AbortController();
   const watch = async (session: (typeof sessions)[number]) => {
-    const response = await fetch(`${url}/api${base}/sessions/${session.id}/events?after=0`, {
+    const response = await fetch(`${url}/api/sessions/${session.id}/events?after=0`, {
       headers: { Cookie: cookie },
       signal: closing.signal,
     });
@@ -193,7 +193,7 @@ try {
         steps.push({ reply: `r${run}:${i}@now some words of a reply. ` }, { sleep: every });
         if (tools && (i + 1) % Math.ceil(chunks / tools) === 0) steps.push({ tool: "list_agents", input: {} });
       }
-      return api(`${base}/sessions/${id}/runs`, { message: JSON.stringify(steps) });
+      return api(`/sessions/${id}/runs`, { message: JSON.stringify(steps) });
     }),
   );
   const queuedMs = Date.now() - startedAt;
@@ -205,7 +205,7 @@ try {
     // Only sessions the streams have shown to be busy no longer: polling isn't part of the load.
     for (const { id } of sessions) {
       if (done.has(id)) continue;
-      const { session } = await api(`${base}/sessions/${id}`);
+      const { session } = await api(`/sessions/${id}`);
       if (session.activeRun && ["queued", "running"].includes(session.activeRun.status)) break;
       done.set(id, { status: (session.activeRun ?? session.lastRun)?.status ?? "unknown", messages: session.messages });
     }

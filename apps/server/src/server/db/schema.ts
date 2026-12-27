@@ -827,10 +827,11 @@ export const sessions = sqliteTable(
     index("sessions_updated_at_idx")
       .on(t.workspaceId, t.updatedAt)
       .where(sql`${t.kind} = 'chat'`),
-    // Settings lists one user's archived chats, most recently archived first.
-    index("sessions_archived_idx")
-      .on(t.workspaceId, t.userId, t.archivedAt)
-      .where(sql`${t.kind} = 'chat' and ${t.archivedAt} is not null`),
+    // The account's list of sessions: one user's, in every workspace, archived
+    // or not. The transcripts, which are many more, are left out.
+    index("sessions_user_idx")
+      .on(t.userId, t.updatedAt)
+      .where(sql`${t.kind} in ('chat', 'director')`),
   ]
 );
 

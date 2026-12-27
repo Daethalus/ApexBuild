@@ -8,13 +8,14 @@
 // workspace membership. The runs are normal director runs: `sandbox: false`,
 // no git assignment, no files and the platform tools only (runs.ts and
 // agent-environment.ts).
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import type { RuntimeChoice, RuntimeInfo } from "@apex/protocol/agents";
 import { AGENT_LIMITS } from "@apex/protocol/agents";
 import type { DirectorAgent, DirectorSessionSummary } from "@apex/protocol/director";
 import type { AssignedAgent } from "@apex/protocol/runner";
 import {
+  type AccountSession,
   DEFAULT_SESSION_AUTONOMY,
   type ChatMessage,
   type ChatRequest,
@@ -37,13 +38,14 @@ import {
   directorAutoTitle,
   getSession,
   isPlaceholderTitle,
+  listAccountSessions,
   loadMessages,
   lockSession,
   messageTitleSource,
   newMessageId,
+  toSessionSummary,
 } from "./sessions-store.ts";
 import { openEscalationCount } from "./escalations-store.ts";
-import { cancelRun } from "./runs.ts";
 import { firstWorkspace } from "./workspaces-store.ts";
 
 /** A bad request to the director API, with its HTTP status. */
@@ -76,7 +78,7 @@ How to work:
 - You have no shell, no filesystem and no git. The platform tools are the only way you can act; never claim to have read or run anything yourself.
 - When something needs my decision, give me the options and your recommendation in the reply.
 
-Your replies are rendered as GitHub-flavored Markdown on the account home.`;
+Your replies are rendered as GitHub-flavored Markdown on this session's page.`;
 
 /** The runtime chain a new director starts with: the catalog's first runtime and model. */
 function defaultRuntimes(catalog: RuntimeInfo[]): RuntimeChoice[] {
@@ -199,34 +201,21 @@ export async function updateDirector(userId: string, body: unknown): Promise<Dir
   return toDirector(row!, catalog);
 }
 
-/** A director session row as the API lists it. */
-function toDirectorSummary(
-  row: Pick<
-    typeof sessions.$inferSelect,
-    | "id"
-    | "archivedAt"
-    | "pinnedAt"
-    | "title"
-    | "createdAt"
-    | "updatedAt"
-    | "activeRun"
-    | "lastRun"
-    | "autonomy"
-  >
-): DirectorSessionSummary {
-  const active = row.activeRun ?? null;
-  const failed = !active && row.lastRun?.status === "failed";
+/** A director session as the old `/api/director/sessions` lists it. Goes with those routes. */
+export function toDirectorSummary(session: AccountSession): DirectorSessionSummary {
+  const active = session.activeRun;
+  const failed = !active && session.lastRun?.status === "failed";
   return {
-    id: row.id,
-    archivedAt: row.archivedAt?.toISOString() ?? null,
-    pinnedAt: row.pinnedAt?.toISOString() ?? null,
-    title: row.title,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
+    id: session.id,
+    archivedAt: session.archivedAt ?? null,
+    pinnedAt: session.pinnedAt ?? null,
+    title: session.title,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
     status: active ? (active.status === "queued" ? "queued" : "running") : failed ? "failed" : "idle",
     waiting: active?.waiting ?? null,
-    error: failed ? (row.lastRun?.error ?? "The last run failed.") : null,
-    autonomy: row.autonomy,
+    error: failed ? (session.lastRun?.error ?? "The last run failed.") : null,
+    autonomy: session.autonomy,
   };
 }
 
@@ -239,52 +228,38 @@ function toDirectorSummary(
 export async function createDirectorSession(
   userId: string,
   autonomy: SessionAutonomy = DEFAULT_SESSION_AUTONOMY
-): Promise<DirectorSessionSummary> {
-  const anchor = await firstWorkspace(userId);
+): Promise<AccountSession> {
   // A session always has a director to talk to, even when Settings was never
   // opened.
   await getOrCreateDirector(userId);
-  const [row] = await db()
-    .insert(sessions)
-    .values({
-      title: DIRECTOR_SESSION_TITLE,
-      workspaceId: anchor?.id ?? null,
-      userId,
-      kind: "director",
-      autonomy,
-    })
-    .returning({
-      id: sessions.id,
-      archivedAt: sessions.archivedAt,
-      pinnedAt: sessions.pinnedAt,
-      title: sessions.title,
-      createdAt: sessions.createdAt,
-      updatedAt: sessions.updatedAt,
-      activeRun: sessions.activeRun,
-      lastRun: sessions.lastRun,
-      autonomy: sessions.autonomy,
-    });
-  return toDirectorSummary(row);
+  // In one transaction, so the anchor is a workspace the user still can open.
+  return db().transaction(async (tx) => {
+    const anchor = await firstWorkspace(userId, tx);
+    const [row] = await tx
+      .insert(sessions)
+      .values({
+        title: DIRECTOR_SESSION_TITLE,
+        workspaceId: anchor?.id ?? null,
+        userId,
+        kind: "director",
+        autonomy,
+      })
+      .returning();
+    return { ...toSessionSummary(row), kind: "director", workspace: null, autonomy: row.autonomy };
+  });
 }
 
-/** The user's director sessions, newest first. */
+/** The old list of director sessions, newest first. Goes with `/api/director/sessions`. */
 export async function listDirectorSessions(userId: string, includeArchived = false): Promise<DirectorSessionSummary[]> {
-  const rows = await db()
-    .select({
-      id: sessions.id,
-      archivedAt: sessions.archivedAt,
-      pinnedAt: sessions.pinnedAt,
-      title: sessions.title,
-      createdAt: sessions.createdAt,
-      updatedAt: sessions.updatedAt,
-      activeRun: sessions.activeRun,
-      lastRun: sessions.lastRun,
-      autonomy: sessions.autonomy,
-    })
-    .from(sessions)
-    .where(and(eq(sessions.userId, userId), eq(sessions.kind, "director"), includeArchived ? undefined : isNull(sessions.archivedAt)))
-    .orderBy(desc(sessions.updatedAt));
-  return rows.map(toDirectorSummary);
+  const lists = await Promise.all(
+    (includeArchived ? [false, true] : [false]).map((archived) =>
+      listAccountSessions(userId, { of: "director", archived })
+    )
+  );
+  return lists
+    .flat()
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .map(toDirectorSummary);
 }
 
 /** The anchor workspace of one of the user's director sessions, or null when there is no such session. */
@@ -325,31 +300,6 @@ export async function deleteDirectorSession(sessionId: string, userId: string): 
   const anchor = await directorSessionAnchor(sessionId, userId);
   if (!anchor) return false;
   return (await deleteSession(sessionId, userId, anchor.workspaceId)) === "deleted";
-}
-
-/**
- * Stop the director session's active run (and anything a run started): the
- * same "Stop all" the workspace chat uses, after the owner-and-kind check.
- */
-export async function stopDirectorRun(sessionId: string, userId: string): Promise<boolean> {
-  const anchor = await directorSessionAnchor(sessionId, userId);
-  if (!anchor) return false;
-  const [row] = await db()
-    .select({ activeRun: sessions.activeRun })
-    .from(sessions)
-    .where(
-      and(
-        eq(sessions.id, sessionId),
-        eq(sessions.userId, userId),
-        eq(sessions.kind, "director")
-      )
-    );
-  if (!row) return false;
-  // A director has no subagents to stop: cancel its active run, if any.
-  if (row.activeRun) {
-    await cancelRun(row.activeRun.id, anchor.workspaceId, userId).catch(() => null);
-  }
-  return true;
 }
 
 /** Open escalations the user may see or act on across their workspaces. */
@@ -492,36 +442,4 @@ export async function startDirectorRun(
   }
 
   return queued!;
-}
-
-export type DirectorSessionChange =
-  | { pinned: boolean }
-  | { archived: boolean }
-  | { autonomy: SessionAutonomy };
-
-export async function updateDirectorSession(
-  id: string,
-  userId: string,
-  change: DirectorSessionChange
-): Promise<boolean> {
-  if (!isUuid(id)) return false;
-  if ("autonomy" in change) {
-    return db().transaction(async (tx) => {
-      const session = await lockSession(tx, id);
-      if (!session || session.userId !== userId || session.kind !== "director") return false;
-      if (session.autonomy === change.autonomy) return true;
-      await tx.update(sessions).set({ autonomy: change.autonomy }).where(eq(sessions.id, id));
-      await appendEvents(tx, id, [{ type: "autonomy-updated", autonomy: change.autonomy }]);
-      return true;
-    });
-  }
-  const [row] = await db()
-    .update(sessions)
-    .set("pinned" in change
-      ? { pinnedAt: change.pinned ? new Date() : null }
-      : { archivedAt: change.archived ? new Date() : null }
-    )
-    .where(and(eq(sessions.id, id), eq(sessions.userId, userId), eq(sessions.kind, "director")))
-    .returning({ id: sessions.id });
-  return Boolean(row);
 }

@@ -32,20 +32,32 @@ export class WorkspaceError extends Error {
   }
 }
 
-/** Root path segments a workspace slug may never take: real routes live there. */
-const RESERVED_SLUGS = [
+/**
+ * Root path segments a workspace slug may never take: the server's own paths
+ * and the web app's account pages live there. `tests/reserved-slugs.test.ts`
+ * compares the list with the real routes.
+ */
+export const RESERVED_SLUGS: readonly string[] = [
+  // The server (`http/app.ts`), and the web app's files.
   "api",
+  "mcp",
+  "assets",
+  "index.html",
+  "favicon.ico",
+  // Signing in.
   "login",
   "register",
   "onboarding",
   "invite",
   // The consent page of MCP clients (`/oauth/authorize`).
   "oauth",
-  "settings",
-  "favicon.ico",
-  // Account-level pages in the dashboard chrome (`/director`, `/knowledge`).
-  "director",
+  // The account's pages.
+  "sessions",
+  "tasks",
+  "inbox",
   "knowledge",
+  "director",
+  "settings",
 ];
 
 const isReserved = (slug: string) => RESERVED_SLUGS.includes(slug);
@@ -188,8 +200,11 @@ export async function listWorkspaceMembers(workspaceId: string): Promise<Workspa
  * workspace fall back to, and the anchor of the account's director sessions.
  * Never a stored choice: no workspace is remembered.
  */
-export async function firstWorkspace(userId: string): Promise<WorkspaceMembership | null> {
-  const [row] = await memberships(db())
+export async function firstWorkspace(
+  userId: string,
+  conn: Tx | ReturnType<typeof db> = db()
+): Promise<WorkspaceMembership | null> {
+  const [row] = await memberships(conn)
     .where(eq(workspaceMembers.userId, userId))
     .orderBy(asc(workspaceMembers.createdAt), asc(workspaces.id))
     .limit(1);

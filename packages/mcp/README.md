@@ -102,7 +102,7 @@ Of the stdio command:
 
 ## Tools
 
-All tools act as the API key's user. Workspace tools accept `workspace` (slug or id); see [Several workspaces](#several-workspaces).
+All tools act as the API key's user. Workspace tools accept `workspace` (slug or id); see [Several workspaces](#several-workspaces). Tools that take a `session_id` need none: the id says which session, in any workspace.
 
 | Tool | What it does |
 | --- | --- |

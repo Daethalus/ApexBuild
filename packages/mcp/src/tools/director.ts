@@ -3,7 +3,7 @@
 // open, acts as them through the platform tools, and runs with their account
 // model secrets. These tools read and edit its settings through the same
 // `/api/director` routes the Settings → Director page uses. Director sessions
-// (the `/director` section) stay in the app UI and API.
+// are started in the app.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { AGENT_LIMITS, type RuntimeChoice } from "@apex/protocol/agents";
 import type { DirectorAgent, UpdateDirectorRequest } from "@apex/protocol/director";

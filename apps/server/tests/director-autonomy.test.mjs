@@ -17,9 +17,9 @@ const {
   getDirectorSession,
   listDirectorSessions,
   startDirectorRun,
-  stopDirectorRun,
-  updateDirectorSession,
 } = await import("../src/server/director-store.ts");
+const { updateSession } = await import("../src/server/sessions-store.ts");
+const { stopSession } = await import("../src/server/subagents.ts");
 const { isSessionAutonomy, SESSION_AUTONOMY_LEVELS } = await import("@apex/protocol/sessions");
 
 /** @type {typeof import("../src/server/db/index.ts")} */
@@ -87,7 +87,7 @@ test("the director environment follows the session's autonomy level", () => {
 test("director sessions default to Ask first and can be set to Automatic approval", async (t) => {
 
   const owner = await user("Autonomy owner");
-  await workspaceWith(owner);
+  const anchor = await workspaceWith(owner);
 
   const created = await createDirectorSession(owner);
   assert.equal(created.autonomy, "ask_first");
@@ -100,7 +100,7 @@ test("director sessions default to Ask first and can be set to Automatic approva
   assert.equal(listed.find((s) => s.id === automatic.id)?.autonomy, "automatic");
 
   // Changing an existing session stores it and announces the change.
-  assert.equal(await updateDirectorSession(created.id, owner, { autonomy: "automatic" }), true);
+  assert.equal(await updateSession(created.id, owner, anchor, { autonomy: "automatic" }), "updated");
   assert.equal((await getDirectorSession(created.id, owner)).autonomy, "automatic");
   const events = await sql`
     select event from session_events
@@ -110,7 +110,7 @@ test("director sessions default to Ask first and can be set to Automatic approva
     { type: "autonomy-updated", autonomy: "automatic" },
   ]);
   // Setting the same level again is a no-op, not another event.
-  assert.equal(await updateDirectorSession(created.id, owner, { autonomy: "automatic" }), true);
+  assert.equal(await updateSession(created.id, owner, anchor, { autonomy: "automatic" }), "updated");
   assert.equal(
     (await sql`select 1 from session_events where session_id = ${created.id} and event->>'type' = 'autonomy-updated'`).length,
     1
@@ -118,12 +118,12 @@ test("director sessions default to Ask first and can be set to Automatic approva
 
   // Another account can't change it, and a workspace session isn't found.
   const stranger = await user("Autonomy stranger");
-  assert.equal(await updateDirectorSession(created.id, stranger, { autonomy: "ask_first" }), false);
+  assert.equal(await updateSession(created.id, stranger, anchor, { autonomy: "ask_first" }), "not-found");
   assert.equal((await getDirectorSession(created.id, owner)).autonomy, "automatic");
-  assert.equal(await updateDirectorSession(created.id, stranger, { pinned: true }), false);
+  assert.equal(await updateSession(created.id, stranger, anchor, { pinned: true }), "not-found");
   assert.equal(
-    await updateDirectorSession(randomUUID(), owner, { autonomy: "ask_first" }),
-    false
+    await updateSession(randomUUID(), owner, null, { autonomy: "ask_first" }),
+    "not-found"
   );
 });
 
@@ -143,7 +143,7 @@ test("a director session works before the user belongs to any workspace", async 
   assert.equal(detail?.kind, "director");
   assert.deepEqual(detail?.messages, []);
   assert.ok((await listDirectorSessions(owner)).some((session) => session.id === created.id));
-  assert.equal(await updateDirectorSession(created.id, owner, { pinned: true }), true);
+  assert.equal(await updateSession(created.id, owner, null, { pinned: true }), "updated");
 
   // Its runs queue like any director's, and can be stopped without an anchor.
   const run = await startDirectorRun(created.id, { message: "Hello." }, owner);
@@ -151,7 +151,7 @@ test("a director session works before the user belongs to any workspace", async 
   const [runRow] = await sql`
     select assignment->>'role' as role from runs where id = ${run.id}`;
   assert.equal(runRow.role, "director");
-  assert.equal(await stopDirectorRun(created.id, owner), true);
+  assert.equal(await stopSession(created.id, null, owner), true);
   assert.equal(
     (await sql`select status from runs where id = ${run.id}`)[0].status,
     "cancelled"

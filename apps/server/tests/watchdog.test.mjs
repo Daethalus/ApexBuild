@@ -127,7 +127,7 @@ test("one escalation per source key, with an inbox item for the session's owner"
   assert.match(escalation.title, /runner stopped responding/);
   assert.match(escalation.title, /Fix the CI/);
   assert.ok(
-    escalation.body.includes(`/${ws.slug}/sessions/${sessionId}`),
+    escalation.body.includes(` /sessions/${sessionId}`),
     `body links the session: ${escalation.body}`
   );
 
@@ -141,7 +141,7 @@ test("one escalation per source key, with an inbox item for the session's owner"
   assert.equal(item.preview, "The runner stopped responding.");
   assert.equal(item.session_id, sessionId);
   assert.equal(item.unread, true);
-  assert.ok(item.body.includes(`/${ws.slug}/sessions/${sessionId}`));
+  assert.ok(item.body.includes(` /sessions/${sessionId}`));
   assert.ok(item.body.includes(runId));
 
   // The same key again: no second escalation and no second notification.

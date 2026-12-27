@@ -135,7 +135,7 @@ export type SubagentReport = {
 
 export type CheckStatus = "passed" | "running" | "failed" | "pending";
 
-/** Body of `POST /api/workspaces/:workspace/sessions/:id/pull-requests`.
+/** Body of `POST /api/sessions/:id/pull-requests`.
  * Both pull-request routes take it: the repository's id is optional (the
  * session's primary repository, the first by name, is the default). */
 export type PullRequestTargetInput = { repositoryId?: string };
@@ -267,7 +267,7 @@ export type SessionTestOutcome = {
   command: string;
 };
 
-/** Returned by `GET /api/workspaces/:workspace/sessions/:id/progress`. */
+/** Returned by `GET /api/sessions/:id/progress`. */
 export type SessionProgress = {
   session: SessionSummary & { kind: SessionKind };
   /** Event cursor this snapshot is at. Pass as `since` to get only newer activity. */
@@ -362,9 +362,8 @@ export type SessionKind = "chat" | "task" | "subagent" | "workflow" | "director"
 
 /**
  * Kinds a workspace manager runs in and people write in: they spawn subagents
- * and are woken. A director session is account-level and has its own routes;
- * treating it as a manager session would let the workspace chat send a
- * manager-role run into it.
+ * and are woken. A director session belongs to an account, not a workspace;
+ * treating it as a manager session would start a manager-role run in it.
  */
 export const isManagerSessionKind = (kind: SessionKind): kind is "chat" | "task" =>
   kind === "chat" || kind === "task";

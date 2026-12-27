@@ -1208,21 +1208,17 @@ export async function listSubagentsFor(
  */
 export async function stopSession(
   sessionId: string,
-  workspaceId: string,
+  workspaceId: string | null,
   userId: string
 ): Promise<boolean> {
   if (!isUuid(sessionId)) return false;
   const [session] = await db()
     .select()
     .from(sessions)
-    .where(
-      and(
-        eq(sessions.id, sessionId),
-        eq(sessions.workspaceId, workspaceId),
-        writableBy(userId)
-      )
-    );
-  if (!session || !isManagerSessionKind(session.kind)) return false;
+    .where(and(eq(sessions.id, sessionId), writableBy(userId)));
+  if (!session || session.workspaceId !== workspaceId) return false;
+  // A director session has no queue and no subagents, only its run.
+  if (!isManagerSessionKind(session.kind) && session.kind !== "director") return false;
 
   // Messages the person queued behind the run go too: "Stop all" stops the
   // session, and the cancellation below would otherwise start the next one. Their files follow once the rows are gone.

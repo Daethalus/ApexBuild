@@ -3,16 +3,24 @@
 // `withApi` turns `ApiError` (and the auth stores' errors) into JSON responses.
 // Every route that reads or writes a user's data goes through `requireUser`,
 // and every workspace route names its workspace in the URL and goes through
-// `requireWorkspace` or `requireWorkspaceAdmin`. Nothing is stored: there is no
-// "current workspace" anywhere, frontend or backend.
+// `requireWorkspace` or `requireWorkspaceAdmin`. A session or task is named by
+// its id alone and goes through `requireSession` or `requireTask`. Nothing is
+// stored: there is no "current workspace" anywhere, frontend or backend.
+
+import { and, eq } from "drizzle-orm";
+
+import type { WorkspaceRef } from "@apex/protocol/sessions";
 
 import type { AuthUser } from "../lib/auth/types.ts";
 import type { OrganizationMembership } from "../lib/organizations/types.ts";
 import { isWorkspaceAdmin, type Workspace, type WorkspaceRole } from "../lib/workspaces/types.ts";
 
 import { AuthError, getAuthUser } from "./auth-store.ts";
+import { db, isUuid } from "./db/index.ts";
+import { type SessionRow, runs, sessions, tasks, workspaceMembers, workspaces } from "./db/schema.ts";
 import { OrganizationError, organizationMembership } from "./organizations-store.ts";
 import { getRequestUser } from "./request-auth.ts";
+import { readableBy } from "./session-access.ts";
 import { resolveWorkspace, workspaceRole } from "./workspaces-store.ts";
 
 export class ApiError extends Error {
@@ -95,6 +103,101 @@ export async function requireWorkspaceAdmin(param: string): Promise<WorkspaceAcc
   return access;
 }
 
+/** What the session guard hands back. */
+export type SessionAccess = {
+  user: AuthUser;
+  /** The session's id. */
+  id: string;
+  kind: SessionRow["kind"];
+  /** The workspace it belongs to, to show. Null for a director session. */
+  workspace: WorkspaceRef | null;
+  /** `sessions.workspace_id`, which the stores want. For a director session it is only its anchor: never show it. */
+  workspaceId: string | null;
+};
+
+const workspaceRef = { id: workspaces.id, name: workspaces.name, slug: workspaces.slug };
+
+/**
+ * The session `id` names if the user may read it now, else null: a member of
+ * its workspace whom `readableBy` lets in, or the owner of a director session,
+ * whatever became of its anchor workspace.
+ */
+export async function readableSession(userId: string, id: string): Promise<Omit<SessionAccess, "user"> | null> {
+  if (!isUuid(id)) return null;
+  const [row] = await db()
+    .select({
+      id: sessions.id,
+      kind: sessions.kind,
+      workspaceId: sessions.workspaceId,
+      workspace: workspaceRef,
+      role: workspaceMembers.role,
+    })
+    .from(sessions)
+    .leftJoin(workspaces, eq(workspaces.id, sessions.workspaceId))
+    .leftJoin(
+      workspaceMembers,
+      and(eq(workspaceMembers.workspaceId, sessions.workspaceId), eq(workspaceMembers.userId, userId))
+    )
+    .where(and(eq(sessions.id, id), readableBy(userId)));
+  if (!row || (row.kind !== "director" && !row.role)) return null;
+  return {
+    id: row.id,
+    kind: row.kind,
+    workspace: row.kind === "director" ? null : row.workspace,
+    workspaceId: row.workspaceId,
+  };
+}
+
+/**
+ * The session `id` names, for someone who may read it now, or the 404 of an id
+ * that doesn't exist. Who may write is still up to the stores (`writableBy`).
+ */
+export async function requireSession(id: string): Promise<SessionAccess> {
+  const user = await requireUser();
+  const session = await readableSession(user.id, id);
+  if (!session) throw new ApiError("Session not found", 404);
+  return { user, ...session };
+}
+
+/** The session of the run `id` names, by the rules of `requireSession`. */
+export async function requireRunSession(id: string): Promise<SessionAccess> {
+  const user = await requireUser();
+  const [run] = await db().select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, id));
+  const session = run && (await readableSession(user.id, run.sessionId));
+  if (!session) throw new ApiError("Run not found", 404);
+  return { user, ...session };
+}
+
+/** What the task guard hands back. */
+export type TaskAccess = {
+  user: AuthUser;
+  /** The task's id. */
+  id: string;
+  workspace: WorkspaceRef;
+  workspaceId: string;
+};
+
+/**
+ * The task `id` names, for a member of its workspace, or the 404 of an id
+ * that doesn't exist.
+ */
+export async function requireTask(id: string): Promise<TaskAccess> {
+  const user = await requireUser();
+  const [row] = isUuid(id)
+    ? await db()
+        .select({ id: tasks.id, workspace: workspaceRef })
+        .from(tasks)
+        .innerJoin(workspaces, eq(workspaces.id, tasks.workspaceId))
+        .innerJoin(
+          workspaceMembers,
+          and(eq(workspaceMembers.workspaceId, tasks.workspaceId), eq(workspaceMembers.userId, user.id))
+        )
+        .where(eq(tasks.id, id))
+    : [];
+  if (!row) throw new ApiError("Task not found", 404);
+  return { user, ...row, workspaceId: row.workspace.id };
+}
+
 /** What an organization guard hands back: the user, and the organization with their role in it. */
 export type OrganizationAccess = { user: AuthUser; organization: OrganizationMembership };
 
@@ -127,6 +230,14 @@ export async function jsonBody(request: Request): Promise<unknown> {
   }
 }
 
+/**
+ * Refuse a director session what only a workspace's sessions have. The rest a
+ * kind of session can't do is refused by the stores, with the same 409.
+ */
+export function refuseDirector(session: SessionAccess, message: string): void {
+  if (session.kind === "director") throw new ApiError(message, 409);
+}
+
 const isHttpError = (error: unknown): error is Error & { status: number } =>
   error instanceof ApiError || error instanceof AuthError || error instanceof OrganizationError;
 
@@ -149,3 +260,37 @@ export function withApi<Args extends unknown[]>(
     }
   };
 }
+
+type ByIdContext = { params: Promise<Record<string, string>> };
+
+/**
+ * The workspace a URL of the old API names too, or undefined on `/api/sessions`
+ * and `/api/tasks`. Goes with the routes under `/api/workspaces/:workspace`
+ * that re-export the ones by id.
+ */
+const namedWorkspace = async (params: Record<string, string>) =>
+  params.workspace === undefined ? undefined : (await requireWorkspace(params.workspace)).workspaceId;
+
+/** A route of the session its `id` parameter names. */
+export const withSession = (
+  handler: (session: SessionAccess, request: Request, params: Record<string, string>) => Promise<Response>
+) =>
+  withApi(async (request: Request, ctx: ByIdContext) => {
+    const params = await ctx.params;
+    const within = await namedWorkspace(params);
+    const session = await requireSession(params.id);
+    if (within && session.workspace?.id !== within) throw new ApiError("Session not found", 404);
+    return handler(session, request, params);
+  });
+
+/** A route of the task its `id` parameter names. */
+export const withTask = (
+  handler: (task: TaskAccess, request: Request, params: Record<string, string>) => Promise<Response>
+) =>
+  withApi(async (request: Request, ctx: ByIdContext) => {
+    const params = await ctx.params;
+    const within = await namedWorkspace(params);
+    const task = await requireTask(params.id);
+    if (within && task.workspaceId !== within) throw new ApiError("Task not found", 404);
+    return handler(task, request, params);
+  });

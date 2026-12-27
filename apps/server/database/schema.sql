@@ -671,7 +671,7 @@ CREATE UNIQUE INDEX `sessions_task_idx` ON `sessions` (`task_id`);
 
 CREATE INDEX `sessions_updated_at_idx` ON `sessions` (`workspace_id`,`updated_at`) WHERE "sessions"."kind" = 'chat';
 
-CREATE INDEX `sessions_archived_idx` ON `sessions` (`workspace_id`,`user_id`,`archived_at`) WHERE "sessions"."kind" = 'chat' and "sessions"."archived_at" is not null;
+CREATE INDEX `sessions_user_idx` ON `sessions` (`user_id`,`updated_at`) WHERE "sessions"."kind" in ('chat', 'director');
 
 CREATE TABLE `subagents` (
 	`id` text PRIMARY KEY NOT NULL,
