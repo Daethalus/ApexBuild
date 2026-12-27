@@ -524,8 +524,10 @@ agent (§10.1). Shell commands reach the sites in
 | Docker, with the options below | files, shell ✓ | files, shell ✓ | files |
 
 ✓ tried with the real binary and a fake model, on Ubuntu 24.04 (kernel 6.8) and
-Docker 29. For Claude that was only whether a command runs; for Codex,
-`packages/agent-codex/tests/guarded.test.ts` tries to break each guarantee.
+Docker 29. In the row "Linux that allows user namespaces" (Ubuntu 24.04 with the
+profile below, as an ordinary user), `tests/guarded.test.ts` of each runtime's
+package also tries to break each guarantee; in the other rows it was only whether
+a command runs.
 ◇ from the documentation and source of Claude Code and Codex 0.179; not tried.
 Unmarked: Pi's checks are in our own code and tested without a real host.
 
@@ -579,6 +581,30 @@ reader and subagents all go through.
   read-only, so `git init` fails there. Repositories in folders below it work.
 - On Windows its sandboxes either can't deny reads, can't block loopback, or need
   an administrator to set them up.
+
+How Claude is confined (`confinementOptions` in
+`packages/agent-claude-sdk/src/index.ts`): the settings of Claude Code's own
+sandbox, bubblewrap on Linux. Tried there with Claude Code 2.1.354, the search for
+credentials once with each kind:
+
+- Before a command runs, Claude Code refuses a path outside that it can see in
+  it, and some shell constructs. What a script does only the sandbox stops,
+  so that is what the tests use, also with the request to leave the sandbox.
+- Everything is mounted read-only but the working directory and Claude Code's own
+  temp folder. In place of the home directory and each `APEX_DENY_READ` path a
+  command finds an empty folder. A write into that one reports success and is
+  gone with the command: nothing reaches the disk, but the model may think so.
+- Commands have a process list of their own, so there is no `/proc` entry of
+  Claude Code, the runner or the server, nor any of their descriptors.
+- A Unix socket of a program outside, such as the user's D-Bus, may be visible
+  but can't be connected to. The same holds for Codex.
+- Direct connections fail, and the sandbox's proxy answers 403 for a
+  loopback address.
+
+To repeat these tests: `scripts/guarded-tests.sh --setup`, then
+`scripts/guarded-tests.sh`, on Linux as an ordinary user. It fails when the
+sandbox doesn't work, where `npm test` skips. The GitHub Actions workflow
+"Guarded mode", started by hand, does the same (written, not run yet).
 
 ### 10.1 Full access
 
@@ -638,7 +664,7 @@ isolation `container`.
 
 | | How | Tested |
 | --- | --- | --- |
-| Claude | reads its API key or OAuth token from a pipe, so it isn't in any environment | ✓ Linux, ◇ macOS |
+| Claude | reads its API key or OAuth token from a pipe and closes it, so it is in no environment and no descriptor a command can open | ✓ Linux, ◇ macOS |
 | Claude with `ANTHROPIC_AUTH_TOKEN`, or on Windows | the variable stays in Claude Code's environment; a hook unsets it at the start of each command | ✓ Bash on Linux, ◇ PowerShell |
 | Codex | `shell_environment_policy` in the run's `config.toml` | ✓ Linux, ◇ macOS and Windows |
 | Pi | a hook of its shell tools removes them | ✓ bash, ◇ PowerShell |
