@@ -5,6 +5,8 @@ const url = "http://localhost:4173";
 /** The tests open the built app, so they see the chunks and requests of a release. */
 export default defineConfig({
   testDir: ".",
+  // They have a server and a config of their own.
+  testIgnore: "e2e/**",
   fullyParallel: true,
   timeout: 30_000,
   use: {

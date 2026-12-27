@@ -123,7 +123,7 @@ function TaskAssignmentMessage({ message }: { message: ChatMessage }) {
   // The brief is written for the manager ("assigned to you by Alice"); say it
   // for the people reading along (`taskAssignmentPrompt`).
   const head =
-    /^\[Apex(?:Build|Agent)\] Task #(\d+)(?: of the workspace's board)? was (assigned to you|handed to you again)(?: by (.+?))?\. This message/.exec(
+    /^\[Apex(?:Build|Agent)\] Task #(\d+)(?: of the workspace's board)? was (assigned to you|handed to you again|handed to you)(?: by (.+?))?(?:\. This message|, its assignee: )/.exec(
       text
     );
   const summary = head

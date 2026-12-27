@@ -42,6 +42,7 @@ async function until(what, check, ms = 10_000) {
 }
 
 let admin;
+let member;
 let workspace;
 
 test("the first account is the server's admin and closes registration", async () => {
@@ -68,7 +69,7 @@ test("PATCH /api/registration opens and closes registration, for server admins",
     api("/api/registration", { method: "PATCH", body: { registrationOpen }, ...options });
   await open(true, { status: 401 });
   assert.deepEqual((await open(true, admin)).data, { registrationOpen: true });
-  const member = await register("Member");
+  member = await register("Member");
   assert.equal(member.user.serverAdmin, false);
   await open(false, { cookie: member.cookie, status: 403 });
   await open("yes", { cookie: admin.cookie, status: 400 });
@@ -85,6 +86,8 @@ test("the routes the web app's pages read", async () => {
     role: "admin",
   });
   await api("/api/workspaces/nobody/access", { ...admin, status: 404 });
+  // For the page, a workspace of others is one that doesn't exist.
+  await api(`/api/workspaces/${workspace.slug}/access`, { cookie: member.cookie, status: 404 });
   const { article } = (await api("/api/knowledge/apex-merges", admin)).data;
   assert.equal(article.slug, "apex-merges");
   assert.match(article.body, /list_merges/);
