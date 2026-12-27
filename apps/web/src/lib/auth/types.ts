@@ -55,7 +55,7 @@ export type RegistrationInvitePreview = {
 };
 
 export type RegistrationInvitesResponse = {
-  /** Whether public registration is open (`APEX_ALLOW_REGISTRATION`). */
+  /** Whether public registration is open. */
   registrationOpen: boolean;
   invites: RegistrationInvite[];
 };
