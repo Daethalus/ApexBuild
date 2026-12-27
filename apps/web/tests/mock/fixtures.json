@@ -728,10 +728,74 @@
   }
  },
  "/api/workspaces/research-lab/tasks": {
-  "tasks": []
+  "tasks": [
+   {
+    "id": "7b0c2e11-4d5a-4c7e-8f10-000000000001",
+    "number": 1,
+    "title": "Summarize the scheduling papers",
+    "description": "Start with work stealing.",
+    "status": "in_progress",
+    "priority": "medium",
+    "assigneeId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "labelIds": [
+     "5d3f1c80-7a41-4e0b-9a63-0c2f5b8e1a02"
+    ],
+    "createdAt": "2026-12-27T15:24:51.400Z",
+    "updatedAt": "2026-12-27T15:24:51.400Z",
+    "completedAt": null,
+    "archivedAt": null
+   },
+   {
+    "id": "7b0c2e11-4d5a-4c7e-8f10-000000000002",
+    "number": 2,
+    "title": "Fix the benchmark's timer",
+    "description": "",
+    "status": "todo",
+    "priority": "urgent",
+    "assigneeId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "labelIds": [
+     "5d3f1c80-7a41-4e0b-9a63-0c2f5b8e1a01"
+    ],
+    "createdAt": "2026-12-27T15:24:52.400Z",
+    "updatedAt": "2026-12-27T15:24:52.400Z",
+    "completedAt": null,
+    "archivedAt": null
+   },
+   {
+    "id": "7b0c2e11-4d5a-4c7e-8f10-000000000003",
+    "number": 3,
+    "title": "Order more disks",
+    "description": "",
+    "status": "backlog",
+    "priority": "low",
+    "assigneeId": null,
+    "labelIds": [],
+    "createdAt": "2026-12-27T15:24:53.400Z",
+    "updatedAt": "2026-12-27T15:24:53.400Z",
+    "completedAt": null,
+    "archivedAt": null
+   }
+  ]
  },
  "/api/workspaces/research-lab/tasks/labels": {
-  "labels": []
+  "labels": [
+   {
+    "id": "5d3f1c80-7a41-4e0b-9a63-0c2f5b8e1a01",
+    "name": "bug",
+    "color": "orange",
+    "description": "",
+    "createdAt": "2026-12-27T15:24:51.300Z",
+    "updatedAt": "2026-12-27T15:24:51.300Z"
+   },
+   {
+    "id": "5d3f1c80-7a41-4e0b-9a63-0c2f5b8e1a02",
+    "name": "paper",
+    "color": "teal",
+    "description": "",
+    "createdAt": "2026-12-27T15:24:51.300Z",
+    "updatedAt": "2026-12-27T15:24:51.300Z"
+   }
+  ]
  },
  "/api/workspaces/research-lab/agents": {
   "agents": [

@@ -366,24 +366,31 @@ export function LabelPicker({
 export function LabelsSubmenu({
   value,
   labels,
+  labelsError = false,
+  onOpen,
   onToggle,
   onManage,
 }: {
   value: readonly string[];
-  labels: TaskLabelsApi;
+  /** The ones of the task's workspace; `null` while loading. */
+  labels: TaskLabel[] | null;
+  /** They couldn't be loaded; opening the submenu again tries again. */
+  labelsError?: boolean;
+  /** The submenu opens: the time to load the labels, where they aren't yet. */
+  onOpen?: () => void;
   onToggle: (labelId: string, on: boolean) => void;
   onManage?: () => void;
 }) {
   const full = value.length >= TASK_LIMITS.labelsPerTask;
   return (
-    <DropdownMenuSub>
+    <DropdownMenuSub onOpenChange={(open) => open && onOpen?.()}>
       <DropdownMenuSubTrigger>
         <TagIcon />
         Labels
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="max-h-80 w-52 overflow-y-auto">
-        {labels.labels?.length ? (
-          labels.labels.map((label) => {
+        {labels?.length ? (
+          labels.map((label) => {
             const on = value.includes(label.id);
             return (
               <DropdownMenuCheckboxItem
@@ -403,7 +410,7 @@ export function LabelsSubmenu({
           // A menu label needs a group around it (Base UI).
           <DropdownMenuGroup>
             <DropdownMenuLabel className="font-normal text-muted-foreground">
-              {labels.labels === null ? "Loading…" : "No labels yet"}
+              {labels ? "No labels yet" : labelsError ? "Couldn't load the labels" : "Loading…"}
             </DropdownMenuLabel>
           </DropdownMenuGroup>
         )}

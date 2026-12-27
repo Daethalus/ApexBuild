@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { agentsApi } from "@/lib/agents/client";
 import { tasksApi } from "@/lib/tasks/client";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
-import type { AgentDefinition } from "@apex/protocol/agents";
+import { useWorkspaceList } from "@/lib/workspaces/use-workspace-list";
 import type {
   CreateTaskLabelRequest,
   TaskLabel,
@@ -12,23 +12,7 @@ import type {
 
 /** Your agents in the workspace: the managers you start on tasks. Reloaded each time the page is shown. */
 export function useAgents() {
-  const workspace = useWorkspaceSlug();
-  const [agents, setAgents] = useState<AgentDefinition[] | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    agentsApi.list(workspace).then(
-      (list) => {
-        if (!cancelled) setAgents(list);
-      },
-      () => {
-        // Assignees then show as unknown; the rest of the page still works.
-        if (!cancelled) setAgents((current) => current ?? []);
-      }
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [workspace]);
+  const [agents] = useWorkspaceList(agentsApi.list);
   const byId = useMemo(() => new Map((agents ?? []).map((a) => [a.id, a])), [agents]);
   return { agents, byId };
 }
@@ -44,48 +28,33 @@ const byName = (a: TaskLabel, b: TaskLabel) =>
  */
 export function useTaskLabels() {
   const workspace = useWorkspaceSlug();
-  const [labels, setLabels] = useState<TaskLabel[] | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    tasksApi.labels(workspace).then(
-      (list) => {
-        if (!cancelled) setLabels(list);
-      },
-      () => {
-        // Tasks then show no labels; the rest of the page still works.
-        if (!cancelled) setLabels((current) => current ?? []);
-      }
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [workspace]);
+  const [labels, setLabels] = useWorkspaceList(tasksApi.labels);
   const byId = useMemo(() => new Map((labels ?? []).map((l) => [l.id, l])), [labels]);
 
   const create = useCallback(
     async (body: CreateTaskLabelRequest) => {
       const label = await tasksApi.createLabel(workspace, body);
-      setLabels((current) => [...(current ?? []), label].sort(byName));
+      setLabels((current) => [...current, label].sort(byName));
       return label;
     },
-    [workspace]
+    [workspace, setLabels]
   );
   const update = useCallback(
     async (id: string, body: UpdateTaskLabelRequest) => {
       const label = await tasksApi.updateLabel(workspace, id, body);
-      setLabels((current) => (current ?? []).map((l) => (l.id === id ? label : l)).sort(byName));
+      setLabels((current) => current.map((l) => (l.id === id ? label : l)).sort(byName));
       return label;
     },
-    [workspace]
+    [workspace, setLabels]
   );
   /** Delete a label; resolves to how many tasks had it. */
   const remove = useCallback(
     async (id: string) => {
       const count = await tasksApi.removeLabel(workspace, id);
-      setLabels((current) => (current ?? []).filter((l) => l.id !== id));
+      setLabels((current) => current.filter((l) => l.id !== id));
       return count;
     },
-    [workspace]
+    [workspace, setLabels]
   );
   return { labels, byId, create, update, remove };
 }

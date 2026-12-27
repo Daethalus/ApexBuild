@@ -25,6 +25,9 @@ export const sessionHref = (id: string) => `/sessions/${encodeURIComponent(id)}`
 /** The tasks assigned to the user. */
 export const tasksHref = "/tasks";
 
+/** The form for a new task, in any workspace; `status` is the one it starts with. */
+export const newTaskHref = (status?: string) => `${tasksHref}/new${status ? `?status=${status}` : ""}`;
+
 /** A task's page. */
 export const taskHref = (id: string) => `/tasks/${encodeURIComponent(id)}`;
 

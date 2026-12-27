@@ -3,13 +3,28 @@
 // them), so a half-written message, a filter or a scroll position is still
 // there when you come back. Effects of a hidden page are cleaned up and run
 // again when it is shown: that is where pages load their data.
-import { Activity, type ReactNode, useState } from "react";
+import { Activity, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { type Location, useOutlet } from "react-router";
 
 import { PageLocationContext, usePageLocation } from "@/lib/navigation";
 
 /** Pages kept at each level, the shown one included. The same as Next.js. */
 const MAX_PAGES = 3;
+
+/**
+ * Whether the page is the one being shown. For what ends after the user may
+ * have left: a hidden page must not navigate.
+ */
+export function useShown() {
+  const shown = useRef(false);
+  useLayoutEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
+  return shown;
+}
 
 type Page = { key: string; node: ReactNode; location: Location };
 

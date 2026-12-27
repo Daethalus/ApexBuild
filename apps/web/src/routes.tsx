@@ -163,8 +163,8 @@ export const routes: RouteObject[] = [
                 { path: ":id", ...lazy(sessions, "SessionPage") },
               ]),
               section("tasks", 1, [
-                // The user's own tasks aren't built yet.
-                { index: true, loader: () => notFound() },
+                { index: true, ...lazy(tasks, "MyTasksPage") },
+                { path: "new", ...lazy(tasks, "NewTaskPage") },
                 { path: ":id", ...lazy(tasks, "TaskPage") },
               ]),
               section("knowledge", 1, [
@@ -219,10 +219,7 @@ export const routes: RouteObject[] = [
             children: [
               { index: true, loader: toWorkspace("/tasks") },
               { path: "inbox", ...lazy(inbox, "InboxPage") },
-              section("tasks", 2, [
-                { index: true, ...lazy(tasks, "TasksPage") },
-                { path: "new", ...lazy(tasks, "NewTaskPage") },
-              ]),
+              { path: "tasks", ...lazy(tasks, "TasksPage") },
               section("workflows", 2, [
                 { index: true, ...lazy(workflows, "WorkflowsPage") },
                 { path: ":id", ...lazy(workflowEditor, "WorkflowPage") },

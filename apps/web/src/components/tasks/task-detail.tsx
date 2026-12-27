@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import Link from "@/lib/link";
 import { useRouter } from "@/lib/navigation";
+import { useShown } from "@/router/keep-alive";
 import {
   type FormEvent,
   type MouseEvent,
@@ -47,7 +48,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { tasksApi } from "@/lib/tasks/client";
-import { sessionHref, workspaceHref } from "@/lib/workspaces/links";
+import { openedFromHref, useOpenedFrom } from "@/lib/tasks/opened-from";
+import { sessionHref } from "@/lib/workspaces/links";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 import type { WorkspaceMember } from "@/lib/workspaces/types";
 import type { AgentDefinition } from "@apex/protocol/agents";
@@ -72,7 +74,7 @@ import { type TaskLabelsApi, useAgents, useHotkey, useTaskLabels } from "./hooks
 import { TaskAgent } from "./task-agent";
 import { type TaskFailure, taskFailure, TaskUnavailable } from "./task-unavailable";
 import { LabelChip, LabelDot, LabelPicker, ManageLabelsDialog } from "./task-labels";
-import { AssigneePicker, memberRef, PriorityPicker, StatusPicker } from "./task-pickers";
+import { AssigneePicker, type CurrentUser, memberRef, PriorityPicker, StatusPicker } from "./task-pickers";
 import { TASK_SESSION_META, TaskSessionIcon } from "./task-session-meta";
 import {
   AgentAvatar,
@@ -104,6 +106,9 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
   const workspace = useWorkspaceSlug();
   const { workspace: home } = useWorkspaces();
   const router = useRouter();
+  const shown = useShown();
+  /** The list it was opened from, else its workspace's board. */
+  const backHref = openedFromHref(useOpenedFrom() ?? { board: workspace });
   /** Your agents: the managers you start on tasks assigned to you. */
   const { agents } = useAgents();
   /** The workspace's members: who tasks are assigned to. */
@@ -175,7 +180,10 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
           setActivity(detail.activity);
           setSession(detail.session ?? null);
         },
-        () => {} // The next change or a reload of the page catches up.
+        // Any other failure: the next change or a reload of the page catches up.
+        (err) => {
+          if (taskFailure(err) === "not-found") setFailure("not-found");
+        }
       );
     }, REFRESH_DELAY_MS);
   }, [taskId]);
@@ -199,11 +207,7 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
     setTab("agent");
   }, []);
 
-  useHotkey(
-    "Escape",
-    () => router.push(workspaceHref(workspace, "/tasks")),
-    !confirmDelete
-  );
+  useHotkey("Escape", () => router.push(backHref), !confirmDelete);
 
   /** Save a change, showing it right away. Resolves to whether it was saved. */
   const save = async (patch: UpdateTaskRequest): Promise<boolean> => {
@@ -228,6 +232,8 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
       }
       return true;
     } catch (err) {
+      // Deleted, or in a workspace the user lost while it was open.
+      if (taskFailure(err) === "not-found") setFailure("not-found");
       setTask(previous);
       setError(messageOf(err, "Could not save the change."));
       return false;
@@ -256,7 +262,7 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
     setDeleting(true);
     try {
       await tasksApi.remove(task.id);
-      router.push(workspaceHref(workspace, "/tasks"));
+      if (shown.current) router.push(backHref);
     } catch (err) {
       setError(messageOf(err, "Could not delete the task."));
       setConfirmDelete(false);
@@ -280,7 +286,7 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
       )}
       <Link
         className="text-muted-foreground hover:text-foreground"
-        href={workspaceHref(workspace, "/tasks")}
+        href={backHref}
       >
         Tasks
       </Link>
@@ -378,7 +384,7 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
               <StatusPicker onChange={(status) => void save({ status })} value={task.status} />
               <PriorityPicker onChange={(priority) => void save({ priority })} value={task.priority} />
               <AssigneePicker
-                currentUserId={user.id}
+                currentUser={user}
                 members={members}
                 onChange={(assigneeId) => void save({ assigneeId })}
                 value={task.assigneeId}
@@ -449,7 +455,7 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
 
         <aside className="hidden w-72 shrink-0 overflow-y-auto border-l bg-sidebar/30 lg:block">
           <PropertiesPanel
-            currentUserId={user.id}
+            currentUser={user}
             labels={labels}
             members={members}
             onManageLabels={() => setManagingLabels(true)}
@@ -528,7 +534,7 @@ function TabButton({
 function PropertiesPanel({
   task,
   members,
-  currentUserId,
+  currentUser,
   labels,
   session,
   onSave,
@@ -538,7 +544,7 @@ function PropertiesPanel({
   task: Task;
   /** The workspace's members, the possible assignees; `null` while loading. */
   members: WorkspaceMember[] | null;
-  currentUserId: string;
+  currentUser: CurrentUser;
   labels: TaskLabelsApi;
   session: TaskSession | null;
   onSave: (patch: UpdateTaskRequest) => Promise<boolean>;
@@ -562,7 +568,7 @@ function PropertiesPanel({
           </Property>
           <Property label="Assignee">
             <AssigneePicker
-              currentUserId={currentUserId}
+              currentUser={currentUser}
               members={members}
               onChange={(assigneeId) => void onSave({ assigneeId })}
               value={task.assigneeId}

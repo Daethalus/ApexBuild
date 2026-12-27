@@ -53,15 +53,18 @@ export function selectWorkspace(slug: string) {
 export function useWorkspaceChoice({
   workspaces,
   director = false,
+  preferred = null,
 }: {
   /** `null` while they load. */
   workspaces: WorkspaceMembership[] | null;
   /** Whether the form can be for the director. */
   director?: boolean;
+  /** The workspace the form was opened from: it starts with it, not the last choice. */
+  preferred?: string | null;
 }): [string | null, (choice: string) => void] {
   const selected = useSyncExternalStore(subscribe, () => selection);
   const [turn, setTurn] = useState(selected.turn);
-  const [choice, setChoice] = useState<string | null>(null);
+  const [choice, setChoice] = useState(preferred);
 
   const exists = (value: string | null) =>
     value === DIRECTOR ? director : !!workspaces?.some((workspace) => workspace.slug === value);

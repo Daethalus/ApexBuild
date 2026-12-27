@@ -2,6 +2,7 @@
 // agent avatars, sorting, filtering and date formatting. Labels have their
 // own module (`task-labels.tsx`).
 import type { AgentDefinition } from "@apex/protocol/agents";
+import type { WorkspaceRef } from "@apex/protocol/sessions";
 import {
   TASK_PRIORITIES,
   type Task,
@@ -50,6 +51,9 @@ export const PRIORITY_META: Record<TaskPriority, { label: string; short: string 
 /** Most to least pressing, then unprioritized. */
 export const PRIORITY_ORDER: TaskPriority[] = [...TASK_PRIORITIES];
 
+/** A task in a list: with its workspace where the list is of several. */
+export type ListedTask = Task & { workspace?: WorkspaceRef };
+
 /** The task's key, as shown in the UI. */
 export const taskKey = (task: Pick<Task, "number">) => `#${task.number}`;
 
@@ -58,7 +62,7 @@ export const taskKey = (task: Pick<Task, "number">) => `#${task.number}`;
  * task page show an edit right away. `archived` is sent as a boolean but shown
  * as `archivedAt`; label edits are applied to `labelIds` as the server does.
  */
-export const withTaskPatch = (task: Task, patch: UpdateTaskRequest): Task => {
+export const withTaskPatch = <T extends Task>(task: T, patch: UpdateTaskRequest): T => {
   const { archived, labelIds, addLabelIds, removeLabelIds, ...rest } = patch;
   let labels = labelIds ?? task.labelIds;
   if (addLabelIds) labels = [...labels, ...addLabelIds.filter((id) => !labels.includes(id))];
@@ -71,7 +75,7 @@ export const withTaskPatch = (task: Task, patch: UpdateTaskRequest): Task => {
       archivedAt: archived ? new Date().toISOString() : null,
     }),
     updatedAt: new Date().toISOString(),
-  } as Task;
+  } as T;
 };
 
 /** The change that puts a label on a task (`on`) or takes it off. */
@@ -323,10 +327,11 @@ export const ORDER_LABELS: Record<TaskOrder, string> = {
 
 const priorityRank = (priority: TaskPriority) => PRIORITY_ORDER.indexOf(priority);
 
-export function sortTasks(tasks: Task[], order: TaskOrder): Task[] {
+export function sortTasks<T extends Task>(tasks: T[], order: TaskOrder): T[] {
   const byUpdated = (a: Task, b: Task) => b.updatedAt.localeCompare(a.updatedAt);
   return [...tasks].sort((a, b) => {
-    if (order === "created") return b.number - a.number;
+    // Numbers only tell the order within one workspace.
+    if (order === "created") return b.createdAt.localeCompare(a.createdAt) || b.number - a.number;
     if (order === "priority") {
       return priorityRank(a.priority) - priorityRank(b.priority) || byUpdated(a, b);
     }
@@ -338,18 +343,29 @@ export function sortTasks(tasks: Task[], order: TaskOrder): Task[] {
 export type TaskFilters = {
   query: string;
   priorities: TaskPriority[];
+  /** Workspace ids, where the list is of several. */
+  workspaces: string[];
   /** Member (user) ids; `"none"` matches unassigned tasks. */
   assignees: string[];
   /** Label ids: a task with any of them matches; `"none"` matches tasks without labels. */
   labels: string[];
 };
 
-export const EMPTY_FILTERS: TaskFilters = { query: "", priorities: [], assignees: [], labels: [] };
+export const EMPTY_FILTERS: TaskFilters = {
+  query: "",
+  priorities: [],
+  workspaces: [],
+  assignees: [],
+  labels: [],
+};
 
 export const filterCount = (filters: TaskFilters) =>
-  filters.priorities.length + filters.assignees.length + filters.labels.length;
+  filters.priorities.length +
+  filters.workspaces.length +
+  filters.assignees.length +
+  filters.labels.length;
 
-export function matchesFilters(task: Task, filters: TaskFilters) {
+export function matchesFilters(task: ListedTask, filters: TaskFilters) {
   const query = filters.query.trim().toLowerCase();
   if (query) {
     const key = taskKey(task).toLowerCase();
@@ -362,6 +378,7 @@ export function matchesFilters(task: Task, filters: TaskFilters) {
     }
   }
   if (filters.priorities.length && !filters.priorities.includes(task.priority)) return false;
+  if (filters.workspaces.length && !filters.workspaces.includes(task.workspace?.id ?? "")) return false;
   if (filters.assignees.length && !filters.assignees.includes(task.assigneeId ?? "none")) {
     return false;
   }

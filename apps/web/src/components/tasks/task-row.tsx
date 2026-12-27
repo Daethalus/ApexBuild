@@ -11,14 +11,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { taskHref } from "@/lib/workspaces/links";
-import type { WorkspaceMember } from "@/lib/workspaces/types";
-import type { Task, UpdateTaskRequest } from "@apex/protocol/tasks";
+import type { UpdateTaskRequest } from "@apex/protocol/tasks";
 
-import type { TaskLabelsApi } from "./hooks";
 import { LabelsSubmenu, TaskLabelChips } from "./task-labels";
 import { AssigneePicker, PriorityPicker, StatusPicker } from "./task-pickers";
-import { fullDate, labelPatch, shortDate, taskKey } from "./task-meta";
+import { fullDate, labelPatch, type ListedTask, shortDate, taskKey } from "./task-meta";
+import type { TaskOptions } from "./task-options";
 import { TaskSessionHint } from "./task-session-meta";
+import { openedFromList, TaskWorkspace } from "./task-workspace";
 
 /**
  * A list-view row. The row opens the task; its icons change priority, status
@@ -26,20 +26,15 @@ import { TaskSessionHint } from "./task-session-meta";
  */
 export function TaskRow({
   task,
-  members,
-  currentUserId,
-  labels,
+  options,
   onPatch,
-  onManageLabels,
 }: {
-  task: Task;
-  /** The workspace's members, the possible assignees; `null` while loading. */
-  members: WorkspaceMember[] | null;
-  currentUserId: string;
-  labels: TaskLabelsApi;
-  onPatch: (task: Task, patch: UpdateTaskRequest) => void;
-  onManageLabels: () => void;
+  task: ListedTask;
+  options: TaskOptions;
+  onPatch: (task: ListedTask, patch: UpdateTaskRequest) => void;
 }) {
+  const labels = options.labels(task);
+  const members = options.members(task);
   return (
     <li className="group/row relative flex h-10 items-center gap-1 border-b border-border/60 pr-3 pl-2.5 transition-colors hover:bg-muted/40 has-[a:focus-visible]:bg-muted/40">
       <PriorityPicker
@@ -58,11 +53,12 @@ export function TaskRow({
           task.archivedAt && "text-muted-foreground"
         )}
         href={taskHref(task.id)}
+        state={openedFromList(task)}
       >
         {task.title}
       </Link>
       <TaskLabelChips
-        byId={labels.byId}
+        byId={options.labelsById}
         className="hidden max-w-[40%] shrink-0 justify-end overflow-hidden px-1 md:flex"
         labelIds={task.labelIds}
         max={3}
@@ -83,10 +79,13 @@ export function TaskRow({
       >
         {shortDate(task.createdAt)}
       </time>
+      {task.workspace && <TaskWorkspace className="px-1" workspace={task.workspace} />}
       <AssigneePicker
-        currentUserId={currentUserId}
-        members={members}
+        currentUser={options.currentUser}
+        members={members.list}
+        membersError={members.failed}
         onChange={(assigneeId) => onPatch(task, { assigneeId })}
+        onOpen={members.onOpen}
         value={task.assigneeId}
         variant="icon"
       />
@@ -108,8 +107,10 @@ export function TaskRow({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-40">
           <LabelsSubmenu
-            labels={labels}
-            onManage={onManageLabels}
+            labels={labels.list}
+            labelsError={labels.failed}
+            onManage={options.onManageLabels}
+            onOpen={labels.onOpen}
             onToggle={(labelId, on) => onPatch(task, labelPatch(labelId, on))}
             value={task.labelIds}
           />

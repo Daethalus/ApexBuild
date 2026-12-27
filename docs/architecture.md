@@ -780,6 +780,10 @@ can't do is hidden there (a director has no files, no queue, no repositories,
 no subagent panel). Rows of sessions say which workspace they belong to, or
 that they are the director's. `/sessions/all` filters by it.
 
+The new-task form has the same select, without the Director, among its other
+properties. Changing it keeps the title, description, status, priority and an
+assignee who is a member there too; labels are the workspace's, so they go.
+
 ### 11.3 The workspace of a page
 
 `useWorkspaceSlug()` is still what components ask. It answers with the
@@ -798,9 +802,32 @@ Where this is in `apps/web/src`:
   sidebars.
 - `components/workspaces/workspace-select.tsx` and
   `lib/workspaces/workspace-choice.ts`: the select and its remembered choice.
+- `components/tasks/tasks-view.tsx`: the one board and list. `tasks-screen.tsx`
+  gives it a workspace's tasks, `my-tasks-screen.tsx` the user's own;
+  `use-task-list.ts` loads and changes them. While a manager works on one of
+  the tasks shown, the list is read again every few seconds.
+- `lib/tasks/opened-from.ts`: the list a task or the new-task form was opened
+  from. It is kept with the history entry, so the URL needs no workspace, and
+  says where Escape and the breadcrumb lead and which workspace the form starts
+  with. Without it (an address, a new tab) a task leads to its workspace's
+  board, and the form starts like one opened from `/tasks`.
 - `components/chat/chat-screen.tsx`: the screen of every session.
   `use-chat-session.ts` loads and follows it, `chat-composer.tsx` and
   `chat-header.tsx` are its parts.
+
+`/tasks` differs from a workspace's board in this:
+
+- Cards and rows show the workspace's tile (on a card in place of the assignee,
+  who is always the user), and the filter has the workspaces in place of the
+  assignees.
+- Its filter offers the labels in use, under their workspace's name. A label in
+  `GET /api/tasks` doesn't say whose it is; the tasks that have it do.
+- The members and labels a task's menu offers are its workspace's, loaded once
+  per workspace when a menu first needs them.
+- A task handed over or unassigned leaves the page, with a notice that links to
+  it. "+" opens the form instead of adding in place. Labels aren't managed here.
+- Archiving a column is one request per workspace. When some fail, the message
+  says how many tasks were archived and in which workspaces they weren't.
 
 ### 11.4 API
 
