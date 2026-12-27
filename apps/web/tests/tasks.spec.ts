@@ -11,7 +11,7 @@ const cardBox = (page: Page, title: string) =>
 const column = (page: Page, status: string) =>
   page.getByRole("region", { name: status, exact: true }).filter({ visible: true });
 const row = (page: Page, title: string) =>
-  page.getByRole("listitem").filter({ hasText: title, visible: true });
+  page.getByRole("main").getByRole("listitem").filter({ hasText: title, visible: true });
 
 /** The new-task form shown now, and its workspace select. */
 const form = (page: Page) => page.locator("#new-task").filter({ visible: true });

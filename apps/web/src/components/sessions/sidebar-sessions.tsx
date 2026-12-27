@@ -8,8 +8,8 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import Link from "@/lib/link";
-import { useParams, useRouter } from "@/lib/navigation";
-import { useEffect, useState } from "react";
+import { usePathname, useRouter } from "@/lib/navigation";
+import { useEffect, useRef, useState } from "react";
 
 import { AutonomyIcon } from "@/components/director/autonomy-menu";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -43,15 +43,21 @@ import { SessionOrigin } from "./session-origin";
 import { sessionState } from "./session-state";
 import { sidebarSessions, useSessions } from "./sessions-provider";
 
-/** How often the recent list re-reads itself while it is visible. */
+/** How often the list re-reads itself while the window is visible. */
 const SESSIONS_POLL_MS = 30_000;
 
 /** This browser's choice to fold the "Recent" group; "open" until it is changed. */
 const RECENT_VIEW_KEY = "apex.sidebar.recent";
 
-/** The sidebar's session list: the user's of every workspace, and the director's. */
+/** The link of the page being shown, in the look of `SidebarNav`. */
+const CURRENT = "bg-sidebar-accent font-medium text-sidebar-accent-foreground";
+
+/**
+ * The sidebar's session list: the user's of every workspace, and the director's.
+ * It stays while the user moves between the account's pages.
+ */
 export function SidebarSessions() {
-  const params = useParams<{ id?: string }>();
+  const pathname = usePathname();
   const router = useRouter();
   const { sessions, error, archiveSession, pinSession, deleteSession, refresh } = useSessions();
   /** The session whose pin, archive or delete request is in flight. */
@@ -61,28 +67,48 @@ export function SidebarSessions() {
   const [actionError, setActionError] = useState<string | null>(null);
   /** What the last archive or delete did, with a pointer to the archived list. */
   const [notice, setNotice] = useState<"archived" | "deleted" | null>(null);
+  /** The next change of page is this list's own, away from the session it removed. */
+  const leaving = useRef(false);
   const [recentView, setRecentView] = usePreference(RECENT_VIEW_KEY, "open", [
     "open",
     "closed",
   ] as const);
   const recentOpen = recentView === "open";
 
-  // The list mounts whenever the sessions area is entered: re-read it so the
-  // run states behind the icons are current, not from the last visit. A slow
-  // poll catches runs that end in other sessions while this one is shown
+  // Re-read whenever another page or the window is shown, so the run states
+  // behind the icons are current. A slow poll catches runs that end meanwhile
   // (their events only refresh the page that follows them).
   useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => void refresh(), SESSIONS_POLL_MS);
-    return () => clearInterval(timer);
-  }, [refresh]);
+    const read = () => {
+      if (!document.hidden) void refresh();
+    };
+    read();
+    const timer = setInterval(read, SESSIONS_POLL_MS);
+    document.addEventListener("visibilitychange", read);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", read);
+    };
+  }, [pathname, refresh]);
+
+  // What the last action did is said on the page it was done on, or left for.
+  useEffect(() => {
+    if (!leaving.current) {
+      setNotice(null);
+      setActionError(null);
+    }
+    leaving.current = false;
+  }, [pathname]);
 
   const { pinned, recent } = sidebarSessions(sessions ?? []);
   const total = sessions?.length ?? 0;
 
   /** The session left this list: leave its page too if it is the one shown. */
   const leaveIfOpen = (id: string) => {
-    if (params.id === id) router.push(sessionsHref);
+    // Not `pathname`: the user may have moved on while the request ran.
+    if (window.location.pathname !== sessionHref(id)) return;
+    leaving.current = true;
+    router.push(sessionsHref);
   };
 
   const pin = async (id: string, pinnedValue: boolean) => {
@@ -133,7 +159,7 @@ export function SidebarSessions() {
 
   const row = (chat: AccountSession) => (
     <SessionRow
-      active={params.id === chat.id}
+      active={pathname === sessionHref(chat.id)}
       busy={busy === chat.id}
       chat={chat}
       key={chat.id}
@@ -146,7 +172,12 @@ export function SidebarSessions() {
   return (
     <div className="space-y-4 p-3">
       <Link
-        className={cn(buttonVariants({ variant: "outline" }), "w-full justify-start")}
+        aria-current={pathname === sessionsHref ? "page" : undefined}
+        className={cn(
+          buttonVariants({ variant: "outline" }),
+          "w-full justify-start",
+          pathname === sessionsHref && cn(CURRENT, "dark:bg-sidebar-accent")
+        )}
         href={sessionsHref}
       >
         <PlusIcon className="size-4" />
@@ -208,9 +239,11 @@ export function SidebarSessions() {
             </CollapsibleContent>
           </Collapsible>
           <Link
+            aria-current={pathname === allSessionsHref ? "page" : undefined}
             className={cn(
               buttonVariants({ variant: "ghost", size: "sm" }),
-              "w-full justify-center text-muted-foreground"
+              "w-full justify-center text-muted-foreground",
+              pathname === allSessionsHref && CURRENT
             )}
             href={allSessionsHref}
           >
@@ -268,9 +301,10 @@ function SessionRow({
   return (
     <li className="group/item relative">
       <Link
+        aria-current={active ? "page" : undefined}
         className={cn(
           "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-          active && "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+          active && CURRENT
         )}
         href={sessionHref(chat.id)}
         title={`${chat.title} — ${chat.workspace?.name ?? "Director"}`}

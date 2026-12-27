@@ -26,7 +26,7 @@ test("moving between pages keeps the layout and what was typed", async ({ page }
   await page.goBack();
   await expect(page.getByText("Add dark mode to invoices")).toBeVisible();
   await page.getByRole("link", { name: "Account home" }).click();
-  await page.getByRole("link", { name: "Sessions", exact: true }).click();
+  await page.getByRole("link", { name: "New session", exact: true }).click();
   await expect(composer).toHaveValue("A half-written message");
 
   expect(
