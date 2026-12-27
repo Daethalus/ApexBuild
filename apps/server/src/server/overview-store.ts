@@ -14,6 +14,7 @@ import type { RunInfo, RunStatus } from "@apex/protocol/sessions";
 
 import { db } from "./db/index.ts";
 import {
+  externalWorkers,
   ACTIVE_RUN_STATUSES,
   inboxItems,
   runs,
@@ -167,8 +168,9 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
     db()
       .select({ total: countRows })
       .from(workers)
+      .leftJoin(externalWorkers, eq(externalWorkers.id, workers.id))
       .where(
-        and(gt(workers.lastSeenAt, onlineSince), servesUser(workers.organizationId, userId))
+        and(gt(workers.lastSeenAt, onlineSince), servesUser(externalWorkers.organizationId, userId))
       ),
   ]);
 

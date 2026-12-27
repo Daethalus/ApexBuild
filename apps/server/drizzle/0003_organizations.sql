@@ -19,6 +19,6 @@ CREATE TABLE `organizations` (
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `organizations_personal_user_idx` ON `organizations` (`personal_user_id`);--> statement-breakpoint
-ALTER TABLE `workers` ADD `organization_id` text REFERENCES organizations(id);--> statement-breakpoint
+ALTER TABLE `external_workers` ADD `organization_id` text REFERENCES organizations(id);--> statement-breakpoint
 ALTER TABLE `workspaces` ADD `organization_id` text NOT NULL REFERENCES organizations(id);--> statement-breakpoint
 CREATE INDEX `workspaces_organization_idx` ON `workspaces` (`organization_id`);

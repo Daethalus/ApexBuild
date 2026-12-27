@@ -27,6 +27,7 @@ import { isWorkspaceAdmin, isWorkspaceRole } from "../lib/workspaces/types.ts";
 
 import { db, ilike, isUuid, type Tx } from "./db/index.ts";
 import {
+  externalWorkers,
   organizationMembers,
   organizations,
   users,
@@ -178,7 +179,7 @@ const toOrganization = (row: typeof organizations.$inferSelect): Organization =>
 });
 
 // Spelled out: Drizzle leaves a column inside a subquery unqualified.
-const countOf = (table: "organization_members" | "workspaces" | "workers") =>
+const countOf = (table: "organization_members" | "workspaces" | "external_workers") =>
   sql<number>`(select count(*) from ${sql.identifier(table)} c where c.organization_id = "organizations"."id")`;
 const memberships = (tx: Tx | ReturnType<typeof db>, userId: string) =>
   tx
@@ -187,7 +188,7 @@ const memberships = (tx: Tx | ReturnType<typeof db>, userId: string) =>
       role: organizationMembers.role,
       members: countOf("organization_members"),
       workspaces: countOf("workspaces"),
-      workers: countOf("workers"),
+      workers: countOf("external_workers"),
     })
     .from(organizationMembers)
     .innerJoin(organizations, eq(organizations.id, organizationMembers.organizationId))
@@ -275,10 +276,11 @@ export async function organizationDetail(
       .where(eq(workspaces.organizationId, organization.id))
       .orderBy(asc(sql`lower(${workspaces.name})`), asc(workspaces.id)),
     db()
-      .select({ id: workers.id, provider: workers.provider, lastSeenAt: workers.lastSeenAt })
-      .from(workers)
-      .where(eq(workers.organizationId, organization.id))
-      .orderBy(asc(workers.id)),
+      .select({ id: externalWorkers.id, provider: workers.provider, lastSeenAt: workers.lastSeenAt })
+      .from(externalWorkers)
+      .leftJoin(workers, eq(workers.id, externalWorkers.id))
+      .where(eq(externalWorkers.organizationId, organization.id))
+      .orderBy(asc(externalWorkers.id)),
   ]);
   return {
     organization,
@@ -286,7 +288,7 @@ export async function organizationDetail(
     workspaces: workspaceRows,
     workers: workerRows.map(({ lastSeenAt, ...worker }) => ({
       ...worker,
-      online: Date.now() - lastSeenAt.getTime() < WORKER_LEASE_MS,
+      online: !!lastSeenAt && Date.now() - lastSeenAt.getTime() < WORKER_LEASE_MS,
     })),
   };
 }

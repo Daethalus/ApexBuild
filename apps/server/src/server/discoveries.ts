@@ -21,7 +21,7 @@ import type { ModelDiscovery } from "@apex/protocol/agents";
 import type { DiscoveryAssignment, RuntimeModelsReport } from "@apex/protocol/runner";
 
 import { ago, db, type Tx } from "./db/index.ts";
-import { ACTIVE_RUN_STATUSES, type ModelDiscoveryRow, modelDiscoveries, workers } from "./db/schema.ts";
+import { ACTIVE_RUN_STATUSES, externalWorkers, type ModelDiscoveryRow, modelDiscoveries, workers } from "./db/schema.ts";
 import {
   CLAIM_ACK_MS,
   MAX_DISPATCH_ATTEMPTS,
@@ -33,6 +33,7 @@ import { loadUserModelSecrets } from "./model-secrets-store.ts";
 import { isActive, leaseFor, type RunnerAccess } from "./runs.ts";
 import { catalogNeedsDiscovery, saveRuntimeModels } from "./runtimes.ts";
 import { signal } from "./signals.ts";
+import { servesCheck, servesOwner } from "./worker-organizations.ts";
 
 // No imports are used at module level: `dispatch.ts` imports this module.
 const envMs = (name: string, fallback: number) => {
@@ -125,14 +126,14 @@ export async function requestDiscovery(
     if (active && trigger !== "secrets") return current;
     if (trigger === "auto") {
       // A worker that started since the last check gets one right away.
-      const started = await lastWorkerStart(tx);
+      const started = await lastWorkerStart(tx, owner);
       const restarted = !!started && !!latest && latest.row.createdAt < started;
       if (latest?.recent && !restarted) return current;
       if (!(await catalogNeedsDiscovery(tx, MAX_REPORT_AGE_MS, started))) return current;
     }
     // Only a person asking waits for a worker to come up; the check fails
     // after the queue timeout if none does.
-    if (trigger !== "manual" && !(await workerOnline(tx))) return current;
+    if (trigger !== "manual" && !(await workerOnline(tx, owner))) return current;
 
     await tx
       .delete(modelDiscoveries)
@@ -160,20 +161,29 @@ export async function requestDiscovery(
   });
 }
 
-/** When the newest online worker process started, or null when none is online. */
-async function lastWorkerStart(tx: Tx): Promise<Date | null> {
+/** Online, and there for the owner's checks (worker-organizations.ts). */
+const onlineFor = (owner: DiscoveryOwner) =>
+  and(
+    sql`${workers.lastSeenAt} > ${ago(WORKER_LEASE_MS)}`,
+    servesOwner(externalWorkers.organizationId, owner)
+  );
+
+/** When the newest online worker process that could run the check started, or null when none is online. */
+async function lastWorkerStart(tx: Tx, owner: DiscoveryOwner): Promise<Date | null> {
   const [row] = await tx
     .select({ startedAt: sql<Date | null>`max(${workers.startedAt})`.mapWith(workers.startedAt) })
     .from(workers)
-    .where(sql`${workers.lastSeenAt} > ${ago(WORKER_LEASE_MS)}`);
+    .leftJoin(externalWorkers, eq(externalWorkers.id, workers.id))
+    .where(onlineFor(owner));
   return row?.startedAt ?? null;
 }
 
-async function workerOnline(tx: Tx): Promise<boolean> {
+async function workerOnline(tx: Tx, owner: DiscoveryOwner): Promise<boolean> {
   const rows = await tx
     .select({ id: workers.id })
     .from(workers)
-    .where(sql`${workers.lastSeenAt} > ${ago(WORKER_LEASE_MS)}`)
+    .leftJoin(externalWorkers, eq(externalWorkers.id, workers.id))
+    .where(onlineFor(owner))
     .limit(1);
   return rows.length > 0;
 }
@@ -185,7 +195,9 @@ async function workerOnline(tx: Tx): Promise<boolean> {
 export async function claimDiscoveries(
   tx: Tx,
   workerId: string,
-  slots: number
+  slots: number,
+  /** The worker's, whose checks alone it takes; null for a public one. */
+  organizationId: string | null
 ): Promise<ClaimedRun[]> {
   if (slots <= 0) return [];
   const candidates = await tx
@@ -195,7 +207,8 @@ export async function claimDiscoveries(
       and(
         eq(modelDiscoveries.status, "queued"),
         isNull(modelDiscoveries.workerId),
-        lt(modelDiscoveries.dispatchAttempts, MAX_DISPATCH_ATTEMPTS)
+        lt(modelDiscoveries.dispatchAttempts, MAX_DISPATCH_ATTEMPTS),
+        servesCheck(organizationId)
       )
     )
     .orderBy(asc(modelDiscoveries.createdAt))
@@ -281,7 +294,7 @@ export async function reconcileDiscoveries(
 export async function discoverySandboxExited(
   workerId: string,
   id: string,
-  exit: SandboxExit
+  exit: Omit<SandboxExit, "instanceId">
 ): Promise<void> {
   await db().transaction(async (tx) => {
     const check = await lockDiscovery(tx, id);

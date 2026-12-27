@@ -33,18 +33,26 @@ import {
 import { MAX_RUN_ISSUE_OUTPUT_CHARS } from "@apex/protocol/run-issues";
 
 import { ago, db, type Tx } from "./db/index.ts";
-import { ACTIVE_RUN_STATUSES, type RunRow, runs, workerInstances, workers } from "./db/schema.ts";
+import { ACTIVE_RUN_STATUSES, externalWorkers, runIssues, type RunRow, runs, sessions, workerInstances, workers } from "./db/schema.ts";
 import { claimDiscoveries, discoverySandboxExited, isDiscoveryId, reconcileDiscoveries } from "./discoveries.ts";
 import { isDraining, onDrain } from "./lifecycle.ts";
 import { clearQueueNotice, finishRun, isActive, leaseFor, lockRun, requeueRunInTx } from "./runs.ts";
 import { parseRunIssueReport, recordReportedIssue, recordRunIssue, tail } from "./run-issues.ts";
 import { watch } from "./signals.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
-import { isWorkerToken } from "./worker-token.ts";
+import { servesRun } from "./worker-organizations.ts";
+import {
+  assertCurrentWorker,
+  assertNotRevoked,
+  takenOver,
+  type WorkerCaller,
+  type WorkerCredential,
+  WorkerError,
+} from "./worker-token.ts";
 
-// Re-exported for the stores and the dispatcher's callers; the value lives in
-// its own module so they can read it without importing this one.
-export { WORKER_LEASE_MS };
+// Re-exported for the stores and the dispatcher's callers; the values live in
+// their own modules so they can be read without importing this one.
+export { WORKER_LEASE_MS, WorkerError };
 
 const envMs = (name: string, fallback: number) => {
   const value = Number(process.env[name]);
@@ -79,7 +87,6 @@ export const SANDBOX_TIMEOUT_MS = envMs("APEX_SANDBOX_TIMEOUT_MS", 24 * 60 * 60_
 const MAX_REASON_CHARS = 300;
 const MAX_SLOTS = 32;
 const MAX_SANDBOXES = 128;
-const WORKER_ID = /^[A-Za-z0-9._-]{1,64}$/;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -88,37 +95,9 @@ const isId = (value: unknown, max = 128): value is string =>
 const isSlots = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= MAX_SLOTS;
 
-/** A wrong or missing bearer token, or a worker id held by another process. */
-export class WorkerError extends Error {
-  readonly status: number;
-  
-  constructor(
-    message: string,
-    status: number
-  ) {
-    super(message);
-    this.status = status;
-    this.name = "WorkerError";
-  }
-}
-
-/** The worker token from `Authorization: Bearer <token>`, if present. */
-export function readWorkerToken(request: Request): string | null {
-  const match = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "");
-  return match?.[1] ?? null;
-}
-
-/** A 401 when the request doesn't carry the built-in worker's token. */
-export function rejectWorkerRequest(request: Request): Response | null {
-  if (isWorkerToken(readWorkerToken(request))) return null;
-  return Response.json({ error: "Unauthorized" }, { status: 401 });
-}
-
 export function parseIdentity(raw: unknown): WorkerIdentity | null {
-  if (!isObject(raw)) return null;
-  if (typeof raw.workerId !== "string" || !WORKER_ID.test(raw.workerId)) return null;
-  if (!isId(raw.instanceId, 128)) return null;
-  return { workerId: raw.workerId, instanceId: raw.instanceId };
+  if (!isObject(raw) || !isId(raw.instanceId, 128)) return null;
+  return { instanceId: raw.instanceId };
 }
 
 export function parseClaimRequest(raw: unknown): ClaimRequest | null {
@@ -201,8 +180,10 @@ export function parseSandboxIssueReport(raw: unknown): SandboxIssueReport | null
   return { ...identity, attempt: raw.attempt as number, ...report };
 }
 
+type ExitReport = Omit<SandboxExit, "instanceId">;
+
 /** The exit's diagnostics, as a run issue's details. */
-function exitDetails(exit: SandboxExit): Record<string, unknown> {
+function exitDetails(exit: ExitReport): Record<string, unknown> {
   return {
     stage: exit.stage,
     reason: exit.reason ?? null,
@@ -214,7 +195,7 @@ function exitDetails(exit: SandboxExit): Record<string, unknown> {
 }
 
 /** An exit that says something went wrong (a clean exit after a reply doesn't). */
-const exitedBadly = (exit: SandboxExit) =>
+const exitedBadly = (exit: ExitReport) =>
   !!exit.reason || !!exit.signal || (exit.exitCode !== undefined && exit.exitCode !== 0);
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -227,15 +208,16 @@ function cleanReason(reason: string | undefined): string | undefined {
 }
 
 /**
- * Register the request's process as the current instance of its worker id.
- * The first request from a new `instanceId` takes the id over; requests from
+ * Register the request's process as the current instance of its worker. The
+ * first request from a new `instanceId` takes the worker over; requests from
  * an older instance get 409 and should exit.
  */
 async function registerWorker(
-  identity: WorkerIdentity,
+  identity: WorkerCaller,
   info: Partial<Pick<typeof workers.$inferInsert, "provider" | "isolation" | "slots" | "active">>
 ): Promise<void> {
   await db().transaction(async (tx) => {
+    await assertNotRevoked(tx, identity);
     const inserted = await tx
       .insert(workerInstances)
       .values({ workerId: identity.workerId, instanceId: identity.instanceId })
@@ -244,9 +226,7 @@ async function registerWorker(
     const newInstance = inserted.length > 0;
 
     const [worker] = await tx.select().from(workers).where(eq(workers.id, identity.workerId));
-    if (worker && worker.instanceId !== identity.instanceId && !newInstance) {
-      throw new WorkerError("This worker id is in use by another instance.", 409);
-    }
+    if (worker && worker.instanceId !== identity.instanceId && !newInstance) throw takenOver();
     if (!worker) {
       await tx.insert(workers).values({
         provider: "unknown",
@@ -269,12 +249,17 @@ async function registerWorker(
  * `POST /api/worker/claim`: hand up to `slots` queued runs to the worker,
  * long-polling for `CLAIM_WAIT_MS` when none is queued.
  */
-export async function claimRuns(request: ClaimRequest, abortSignal: AbortSignal): Promise<ClaimResponse> {
-  // A draining server hands out nothing.
-  if (isDraining()) return { runs: [] };
+export async function claimRuns(
+  caller: WorkerCaller,
+  request: Omit<ClaimRequest, "instanceId">,
+  abortSignal: AbortSignal
+): Promise<ClaimResponse> {
+  // A draining server hands out nothing. An empty answer would make an
+  // external worker ask again at once, until the server is gone.
+  if (isDraining()) throw new WorkerError("The server is shutting down.", 503);
   // A claim sends free slots, a heartbeat the worker's capacity: only the
   // heartbeat updates the row's slots.
-  await registerWorker(request, { provider: request.provider, isolation: request.isolation });
+  await registerWorker(caller, { provider: request.provider, isolation: request.isolation });
 
   // Watch before the first attempt, so a run queued in between is not missed.
   // A signal can also land while a claim is running, before there is a wait
@@ -293,7 +278,7 @@ export async function claimRuns(request: ClaimRequest, abortSignal: AbortSignal)
     for (;;) {
       if (abortSignal.aborted || isDraining()) return { runs: [] };
       pending = false;
-      const claimed = await claimBatch(request.workerId, request.slots, request.isolation);
+      const claimed = await claimBatch(caller, request.slots, request.isolation);
       if (claimed.length) return { runs: claimed };
       // A run was queued after this claim looked: try again right away.
       if (pending) continue;
@@ -318,24 +303,36 @@ export async function claimRuns(request: ClaimRequest, abortSignal: AbortSignal)
   }
 }
 
-async function claimBatch(workerId: string, slots: number, isolation: SandboxIsolation): Promise<ClaimedRun[]> {
+async function claimBatch(caller: WorkerCaller, slots: number, isolation: SandboxIsolation): Promise<ClaimedRun[]> {
+  const { workerId } = caller;
   return db().transaction(async (tx) => {
+    // The claim may have waited: the worker can be removed or taken over since.
+    await assertCurrentWorker(tx, caller);
+    // Whose work it takes (§5.7). Read for every batch, so a waiting claim
+    // follows a change. The built-in worker has no row: public.
+    const [external] = await tx
+      .select({ organizationId: externalWorkers.organizationId })
+      .from(externalWorkers)
+      .where(eq(externalWorkers.id, workerId));
+    const organizationId = external?.organizationId ?? null;
     const candidates = await tx
-      .select()
+      .select({ run: runs })
       .from(runs)
+      .innerJoin(sessions, eq(sessions.id, runs.sessionId))
       .where(
         and(
           eq(runs.status, "queued"),
           isNull(runs.workerId),
           eq(runs.cancelRequested, false),
-          lt(runs.dispatchAttempts, MAX_DISPATCH_ATTEMPTS)
+          lt(runs.dispatchAttempts, MAX_DISPATCH_ATTEMPTS),
+          servesRun(organizationId)
         )
       )
       .orderBy(asc(runs.createdAt))
       .limit(slots);
 
     const claimed: ClaimedRun[] = [];
-    for (const run of candidates) {
+    for (const { run } of candidates) {
       const token = randomBytes(32).toString("base64url");
       const attempt = run.dispatchAttempts + 1;
       await tx
@@ -354,7 +351,7 @@ async function claimBatch(workerId: string, slots: number, isolation: SandboxIso
       claimed.push({ runId: run.id, attempt, token, timeoutMs: SANDBOX_TIMEOUT_MS });
     }
     // Model checks take the slots runs left: a reply someone waits for comes first.
-    claimed.push(...(await claimDiscoveries(tx, workerId, slots - claimed.length)));
+    claimed.push(...(await claimDiscoveries(tx, workerId, slots - claimed.length, organizationId)));
     return claimed;
   });
 }
@@ -363,8 +360,12 @@ async function claimBatch(workerId: string, slots: number, isolation: SandboxIso
  * `POST /api/worker/heartbeat`: record what the worker holds, destroy what it
  * no longer should, and requeue claims whose response never reached it.
  */
-export async function heartbeat(report: Heartbeat): Promise<HeartbeatResponse> {
-  await registerWorker(report, {
+export async function heartbeat(
+  caller: WorkerCaller,
+  report: Omit<Heartbeat, "instanceId">
+): Promise<HeartbeatResponse> {
+  const { workerId } = caller;
+  await registerWorker(caller, {
     slots: report.slots,
     provider: report.provider,
     isolation: report.isolation,
@@ -373,7 +374,7 @@ export async function heartbeat(report: Heartbeat): Promise<HeartbeatResponse> {
 
   const checks = report.sandboxes.filter((sandbox) => isDiscoveryId(sandbox.runId));
   const sandboxes = report.sandboxes.filter((sandbox) => !isDiscoveryId(sandbox.runId));
-  const destroy: HeartbeatResponse["destroy"] = await reconcileDiscoveries(report.workerId, checks);
+  const destroy: HeartbeatResponse["destroy"] = await reconcileDiscoveries(workerId, checks);
 
   const ids = sandboxes.map((sandbox) => sandbox.runId);
   const rows = ids.length
@@ -387,7 +388,7 @@ export async function heartbeat(report: Heartbeat): Promise<HeartbeatResponse> {
     if (
       !run ||
       !isActive(run.status) ||
-      run.workerId !== report.workerId ||
+      run.workerId !== workerId ||
       run.dispatchAttempts !== sandbox.attempt
     ) {
       destroy.push({ runId: sandbox.runId, attempt: sandbox.attempt });
@@ -421,7 +422,7 @@ export async function heartbeat(report: Heartbeat): Promise<HeartbeatResponse> {
     .from(runs)
     .where(
       and(
-        eq(runs.workerId, report.workerId),
+        eq(runs.workerId, workerId),
         eq(runs.attached, false),
         inArray(runs.status, ACTIVE_RUN_STATUSES),
         lt(runs.claimedAt, ago(CLAIM_ACK_MS))
@@ -431,7 +432,7 @@ export async function heartbeat(report: Heartbeat): Promise<HeartbeatResponse> {
   for (const { id } of lost) {
     if (reported.has(id)) continue;
     await db().transaction(async (tx) => {
-      const run = await lockLostClaim(tx, id, report.workerId);
+      const run = await lockLostClaim(tx, id, workerId);
       if (!run) return;
       if (run.cancelRequested) await finishRun(tx, run, "cancelled");
       else {
@@ -448,20 +449,35 @@ export async function heartbeat(report: Heartbeat): Promise<HeartbeatResponse> {
 }
 
 /**
+ * Whether the worker held this attempt of the run. A run that went back in the
+ * queue names no worker any more, but its `requeued` issue does.
+ */
+async function heldAttempt(tx: Tx, run: RunRow, workerId: string, attempt: number): Promise<boolean> {
+  if (run.workerId === workerId && run.dispatchAttempts === attempt) return true;
+  const [issue] = await tx
+    .select({ id: runIssues.id })
+    .from(runIssues)
+    .where(and(eq(runIssues.runId, run.id), eq(runIssues.workerId, workerId), eq(runIssues.attempt, attempt)))
+    .limit(1);
+  return !!issue;
+}
+
+/**
  * `POST /api/worker/sandboxes/:runId/exited`: the provider couldn't create a
- * sandbox, or the sandbox has stopped.
+ * sandbox, or the sandbox has stopped. A process that another one took over
+ * may still report its own: the attempt says which claim it is about.
  */
 export async function sandboxExited(
-  identity: WorkerIdentity,
+  identity: WorkerCredential,
   runId: string,
-  exit: SandboxExit
+  exit: ExitReport
 ): Promise<void> {
-  await assertWorkerInstance(identity);
   if (isDiscoveryId(runId)) {
     await discoverySandboxExited(identity.workerId, runId, exit);
     return;
   }
   await db().transaction(async (tx) => {
+    await assertNotRevoked(tx, identity);
     const run = await lockRun(tx, runId);
     if (!run) return;
     if (
@@ -471,7 +487,7 @@ export async function sandboxExited(
     ) {
       // Too late to change the run, but often the explanation of how it
       // ended ("stopped responding", then the VM's exit): keep it.
-      if (exitedBadly(exit)) {
+      if (exitedBadly(exit) && (await heldAttempt(tx, run, identity.workerId, exit.attempt))) {
         await recordRunIssue(tx, {
           runId: run.id,
           sessionId: run.sessionId,
@@ -562,17 +578,6 @@ export async function sweepLostWorkers() {
   }
 }
 
-/** Refuse a request from an instance that no longer holds the worker id. */
-export async function assertWorkerInstance(identity: WorkerIdentity): Promise<void> {
-  const [worker] = await db()
-    .select({ instanceId: workers.instanceId })
-    .from(workers)
-    .where(eq(workers.id, identity.workerId));
-  if (worker && worker.instanceId !== identity.instanceId) {
-    throw new WorkerError("This worker id is in use by another instance.", 409);
-  }
-}
-
 /** Requeue a locked run unless it used up its attempts. `why` is kept as its run issue. */
 async function requeueOrFail(tx: Tx, run: RunRow, why: string) {
   if (run.dispatchAttempts < MAX_DISPATCH_ATTEMPTS) {
@@ -591,14 +596,17 @@ async function requeueOrFail(tx: Tx, run: RunRow, why: string) {
  * Kept as a run issue whatever state the run is in; never changes the run.
  */
 export async function sandboxIssue(
-  identity: WorkerIdentity,
+  identity: WorkerCredential,
   runId: string,
-  report: SandboxIssueReport
+  report: Omit<SandboxIssueReport, "instanceId">
 ): Promise<void> {
-  await assertWorkerInstance(identity);
   // Model checks aren't runs.
   if (isDiscoveryId(runId)) return;
-  const [run] = await db().select().from(runs).where(eq(runs.id, runId));
+  const run = await db().transaction(async (tx) => {
+    await assertNotRevoked(tx, identity);
+    const found = await lockRun(tx, runId);
+    return found && (await heldAttempt(tx, found, identity.workerId, report.attempt)) ? found : null;
+  });
   if (!run) return;
   // A sandbox destroyed after its run ended well (the heartbeat beat the
   // runner's own exit) is housekeeping, not an issue.

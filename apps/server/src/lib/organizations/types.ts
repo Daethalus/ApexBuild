@@ -47,7 +47,12 @@ export type OrganizationUser = {
 export type OrganizationWorkspace = { id: string; name: string; slug: string };
 
 /** A worker that takes only this organization's work. */
-export type OrganizationWorker = { id: string; provider: string; online: boolean };
+export type OrganizationWorker = {
+  id: string;
+  /** How it runs agents. Null for one that never connected. */
+  provider: string | null;
+  online: boolean;
+};
 
 /** `GET /api/organizations` */
 export type OrganizationsResponse = { organizations: OrganizationMembership[] };

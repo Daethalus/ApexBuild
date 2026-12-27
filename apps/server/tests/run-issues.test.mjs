@@ -95,7 +95,7 @@ async function issuesOf(runId) {
   return sql`select * from run_issues where run_id = ${runId} order by created_at`;
 }
 
-const identity = () => ({ workerId, instanceId });
+const identity = (id = workerId) => ({ workerId: id, tokenHash: null });
 
 test("a lease that runs out leaves a lease_expired issue with the run's last known state", async (t) => {
   const sessionId = await session("Silent runner");
@@ -152,7 +152,6 @@ test("a sandbox that exits fails the run with its exit code and console", async 
   const console = "[  812.1] Out of memory: Killed process 913 (node) total-vm:4123456kB\n";
 
   await dispatchModule.sandboxExited(identity(), id, {
-    ...identity(),
     attempt: 1,
     stage: "run",
     reason: "The runner was killed (SIGKILL).",
@@ -179,13 +178,11 @@ test("an exit reported after the run already ended is kept as its explanation", 
 
   // The exit after a good run says nothing; a bad one is the explanation.
   await dispatchModule.sandboxExited(identity(), id, {
-    ...identity(),
     attempt: 1,
     stage: "run",
     exitCode: 0,
   });
   await dispatchModule.sandboxExited(identity(), id, {
-    ...identity(),
     attempt: 1,
     stage: "run",
     reason: "The Firecracker VM stopped before the runner reported an exit: Kernel panic",
@@ -207,7 +204,6 @@ test("a destroyed sandbox's console is kept, except after a run that ended well"
 
   const report = (runId) =>
     dispatchModule.sandboxIssue(identity(), runId, {
-      ...identity(),
       attempt: 1,
       kind: "sandbox_destroyed",
       message: "The worker destroyed the running sandbox: The backend no longer wants it.",
@@ -220,17 +216,11 @@ test("a destroyed sandbox's console is kept, except after a run that ended well"
   assert.deepEqual(kinds, ["lease_expired", "sandbox_destroyed"]);
   assert.equal((await issuesOf(done.id)).length, 0);
 
-  // Another process holding the worker id is refused.
-  await assert.rejects(
-    dispatchModule.sandboxIssue({ workerId, instanceId: randomUUID() }, failed.id, {
-      workerId,
-      instanceId: randomUUID(),
-      attempt: 1,
-      kind: "sandbox_destroyed",
-      message: "x",
-    }),
-    /in use by another instance/
-  );
+  // A worker that never held the run can't write to it.
+  const foreign = { attempt: 1, stage: "run", reason: "x", kind: "sandbox_destroyed", message: "x" };
+  await dispatchModule.sandboxIssue(identity("another-worker"), failed.id, foreign);
+  await dispatchModule.sandboxExited(identity("another-worker"), failed.id, foreign);
+  assert.equal((await issuesOf(failed.id)).length, 2);
 });
 
 test("a runner reports issues with its token, also after the run closed", async (t) => {
@@ -322,7 +312,6 @@ test("parsing and bounds: junk health is dropped, details are capped", async (t)
   assert.deepEqual(boundDetails({ nul: "a\u0000b" }), { nul: "ab" });
 
   const exit = dispatchModule.parseSandboxExit({
-    workerId: "w",
     instanceId: "i",
     attempt: 1,
     stage: "run",
@@ -336,16 +325,14 @@ test("parsing and bounds: junk health is dropped, details are capped", async (t)
   assert.equal(exit.output.length, 8_192);
   assert.equal(exit.ranMs, undefined);
   // A malformed diagnostic never refuses the exit itself.
-  assert.ok(dispatchModule.parseSandboxExit({ workerId: "w", instanceId: "i", attempt: 1, stage: "run", signal: "kill -9; rm" }));
+  assert.ok(dispatchModule.parseSandboxExit({ instanceId: "i", attempt: 1, stage: "run", signal: "kill -9; rm" }));
 });
 
 test("a heartbeat that lists a run's sandbox stamps when it was last seen", async (t) => {
   const sessionId = await session("Seen by the worker");
   const { id } = await run(sessionId, { sandboxSeenAgo: null });
 
-  const response = await dispatchModule.heartbeat({
-    workerId,
-    instanceId,
+  const response = await dispatchModule.heartbeat({ ...identity(), instanceId }, {
     provider: "test",
     isolation: "container",
     sandbox: true,

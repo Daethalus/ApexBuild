@@ -1,0 +1,145 @@
+// The workers of this server, for Server settings → Workers: list them, add an
+// external one, give it to an organization and remove it (docs/architecture.md
+// §5.6, §5.7).
+import { eq, sql } from "drizzle-orm";
+
+import {
+  type CreateWorkerResponse,
+  type RemoveWorkerResponse,
+  WORKER_NAME,
+  type WorkerInfo,
+  type WorkerOrganization,
+  type WorkersResponse,
+} from "@apex/protocol/workers";
+
+import { publicUrl, workerSlots } from "./config.ts";
+import { db, isUniqueViolation, type Tx } from "./db/index.ts";
+import { externalWorkers, organizations, type WorkerRow, workers } from "./db/schema.ts";
+import { listServerOrganizations } from "./organizations-store.ts";
+import { settleWorkerInTx } from "./runs.ts";
+import { signal } from "./signals.ts";
+import { WORKER_LEASE_MS } from "./worker-lease.ts";
+import { BUILT_IN_WORKER, hashWorkerToken, newWorkerToken, WorkerError } from "./worker-token.ts";
+
+const toInfo = (id: string, organization: WorkerOrganization | null, row: WorkerRow | null): WorkerInfo => {
+  const online = !!row && Date.now() - row.lastSeenAt.getTime() < WORKER_LEASE_MS;
+  return {
+    id,
+    organization,
+    builtIn: id === BUILT_IN_WORKER,
+    online,
+    slots: row?.slots ?? null,
+    active: online ? row.active : 0,
+    lastSeenAt: row?.lastSeenAt.toISOString() ?? null,
+  };
+};
+
+const organizationColumns = { id: organizations.id, name: organizations.name };
+
+/** The organization a worker is given to; null for a public worker. */
+async function findOrganization(tx: Tx, id: string | null): Promise<WorkerOrganization | null> {
+  if (id === null) return null;
+  const [organization] = await tx.select(organizationColumns).from(organizations).where(eq(organizations.id, id));
+  if (!organization) throw new WorkerError("Organization not found", 404);
+  return organization;
+}
+
+export async function listWorkers(): Promise<WorkersResponse> {
+  const [[builtIn], external, owners] = await Promise.all([
+    db().select().from(workers).where(eq(workers.id, BUILT_IN_WORKER)),
+    db()
+      .select({ id: externalWorkers.id, organization: organizationColumns, row: workers })
+      .from(externalWorkers)
+      .leftJoin(organizations, eq(organizations.id, externalWorkers.organizationId))
+      .leftJoin(workers, eq(workers.id, externalWorkers.id))
+      .orderBy(sql`lower(${externalWorkers.id})`),
+    listServerOrganizations(),
+  ]);
+  const slots = workerSlots();
+  return {
+    workers: [
+      // `APEX_WORKER_SLOTS=0`: this server has no worker of its own.
+      ...(slots > 0 ? [{ ...toInfo(BUILT_IN_WORKER, null, builtIn ?? null), slots }] : []),
+      ...external.map(({ id, organization, row }) => toInfo(id, organization, row)),
+    ],
+    organizations: owners,
+    serverUrl: publicUrl(),
+  };
+}
+
+/**
+ * Add an external worker, for one organization or (null) for everybody. Its
+ * token is in the result and nowhere else.
+ */
+export async function createWorker(name: unknown, organizationId: string | null = null): Promise<CreateWorkerResponse> {
+  const id = typeof name === "string" ? name.trim() : "";
+  if (!WORKER_NAME.test(id)) {
+    throw new WorkerError(
+      "A worker's name has 1 to 64 letters, digits, dots, dashes or underscores, and starts with a letter or digit.",
+      400
+    );
+  }
+  const taken = () => new WorkerError(`There is already a worker named "${id}".`, 409);
+  if (id.toLowerCase() === BUILT_IN_WORKER) throw taken();
+  const token = newWorkerToken();
+  let organization: WorkerOrganization | null;
+  try {
+    organization = await db().transaction(async (tx) => {
+      const owner = await findOrganization(tx, organizationId);
+      const [same] = await tx
+        .select({ id: externalWorkers.id })
+        .from(externalWorkers)
+        .where(sql`lower(${externalWorkers.id}) = ${id.toLowerCase()}`);
+      if (same) throw taken();
+      await tx.insert(externalWorkers).values({ id, tokenHash: hashWorkerToken(token), organizationId });
+      return owner;
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw taken();
+    throw err;
+  }
+  return { worker: toInfo(id, organization, null), token };
+}
+
+/**
+ * Give an external worker to an organization, or make it public again (null).
+ * What it holds goes on; every waiting claim looks again, by the new rule.
+ */
+export async function setWorkerOrganization(id: string, organizationId: string | null): Promise<WorkerInfo> {
+  if (id === BUILT_IN_WORKER) {
+    throw new WorkerError(
+      "The built-in worker takes every organization's work. APEX_WORKER_SLOTS=0 turns it off.",
+      400
+    );
+  }
+  return db().transaction(async (tx) => {
+    const organization = await findOrganization(tx, organizationId);
+    const changed = await tx.update(externalWorkers).set({ organizationId }).where(eq(externalWorkers.id, id)).returning();
+    if (!changed.length) throw new WorkerError("Worker not found", 404);
+    const [row] = await tx.select().from(workers).where(eq(workers.id, id));
+    await signal(tx, { topic: "dispatch", type: "workers" });
+    return toInfo(id, organization, row ?? null);
+  });
+}
+
+/**
+ * Remove an external worker: from this commit on its token is refused, and its
+ * runs are settled as lost. The process hears so on its next request and ends
+ * what it still runs; the runners hear that their runs are over.
+ */
+export async function removeWorker(id: string): Promise<RemoveWorkerResponse> {
+  if (id === BUILT_IN_WORKER) throw new WorkerError("The built-in worker can't be removed.", 400);
+  return db().transaction(async (tx) => {
+    const removed = await tx.delete(externalWorkers).where(eq(externalWorkers.id, id)).returning();
+    if (!removed.length) throw new WorkerError("Worker not found", 404);
+    const settled = await settleWorkerInTx(tx, id, {
+      failed: `The worker "${id}" was removed while this run was working.`,
+      requeued: "The worker was removed before the run started.",
+      check: "The worker was removed during the check.",
+      kind: "worker_removed",
+    });
+    // Ends the claim it may be waiting in.
+    await signal(tx, { topic: "dispatch", type: "queued" });
+    return settled;
+  });
+}

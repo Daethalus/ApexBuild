@@ -1,14 +1,14 @@
 # @apex/worker
 
-The worker loop, as a library. The server starts it in its own process; it claims queued runs from `/api/worker/*` and starts a [runner](../runner/) process for each with [the local provider](../provider-local/).
+The worker loop, as a library. The server starts one in its own process, and `apexbuild worker` starts one on another machine; it claims queued runs from `/api/worker/*` and starts a [runner](../runner/) process for each with [the local provider](../provider-local/).
 
 ```ts
 import { startWorker } from "@apex/worker";
 
 const worker = await startWorker({
   backendUrl: "http://127.0.0.1:3000",
-  token,                      // the bearer token of /api/worker/*
-  workerId: "local",
+  token,                      // the bearer token of /api/worker/*; it names the worker
+  owner: "local",             // the folder in sandboxRoot for its runs
   slots: 4,                   // 1–32
   sandboxRoot: "/data/sandboxes",
   // The bundled runner's .js in a packaged app.
@@ -18,6 +18,7 @@ const worker = await startWorker({
   onFatal: (err) => {},       // the server refused this worker; it has stopped
 });
 
+await worker.drain(25_000);   // takes no new runs, waits for the current ones, stops
 await worker.stop();          // ends the runs, reports them, resolves
 ```
 

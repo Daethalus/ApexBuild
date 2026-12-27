@@ -188,6 +188,7 @@ export const routes: RouteObject[] = [
                 ...lazy(settings, "RegistrationSettings"),
               },
               { path: "github-app", ...lazy(settings, "GitHubAppSettings") },
+              { path: "workers", loader: serverModeOnly("/settings/github-app"), ...lazy(settings, "WorkersScreen") },
             ],
           },
         ],

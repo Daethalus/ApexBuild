@@ -1,6 +1,7 @@
 import "./helpers/env.ts";
 import { startTestServer } from "./helpers/server.mjs";
 import { sql } from "./helpers/sql.mjs";
+import { workerTokenFor } from "./helpers/workers.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
@@ -11,7 +12,7 @@ import { test } from "node:test";
 process.env.APEX_QUEUE_CHECK_MS = "500";
 process.env.APEX_CLAIM_ACK_MS = "1000";
 process.env.APEX_WORKER_LEASE_MS = "2000";
-const { baseUrl, workerToken } = await startTestServer();
+const { baseUrl } = await startTestServer();
 
 const QUEUE_CHECK_MS = Number(process.env.APEX_QUEUE_CHECK_MS ?? 5_000);
 const CLAIM_ACK_MS = Number(process.env.APEX_CLAIM_ACK_MS ?? 15_000);
@@ -36,7 +37,9 @@ test("dispatch", { timeout: 240_000 }, async (t) => {
     return { data, response };
   }
 
-  async function workerRequest(path, body, token = workerToken, signal) {
+  /** The token names the worker, so each `workerId` of these tests gets one of its own. */
+  async function workerRequest(path, { workerId, ...body }, token, signal) {
+    token ??= await workerTokenFor(workerId);
     const response = await fetch(new URL(`/api/worker${path}`, baseUrl), {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
@@ -155,7 +158,7 @@ test("dispatch", { timeout: 240_000 }, async (t) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), ms);
     try {
-      await workerRequest("/claim", { ...id, slots: 1, provider, isolation, sandbox }, workerToken, controller.signal);
+      await workerRequest("/claim", { ...id, slots: 1, provider, isolation, sandbox }, undefined, controller.signal);
     } catch {
       // The client aborted the long-poll.
     } finally {

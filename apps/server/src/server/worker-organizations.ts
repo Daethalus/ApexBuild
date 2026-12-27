@@ -5,12 +5,13 @@
 //
 // Every place that hands out work or explains why it waits asks these
 // conditions, so they can't disagree.
-// `organization` is the worker's: its value, or the column of a `workers` row
-// in the query.
-import { inArray, sql, type AnyColumn, type SQL } from "drizzle-orm";
+// `organization` is the worker's: its value, or `externalWorkers.organizationId`
+// in a query that left-joins that table to `workers` (the built-in worker has
+// no row there: null, public).
+import { eq, inArray, sql, type AnyColumn, type SQL } from "drizzle-orm";
 
 import type { Tx } from "./db/index.ts";
-import { modelDiscoveries, runs, sessions, workers } from "./db/schema.ts";
+import { externalWorkers, modelDiscoveries, runs, sessions, workspaceMembers, workspaces } from "./db/schema.ts";
 
 export type WorkerOrganization = string | null | AnyColumn;
 
@@ -91,14 +92,28 @@ export const servesCheck = (organization: WorkerOrganization) =>
       else ${workspaceIn(modelDiscoveries.workspaceId, org)} end`
   );
 
+/**
+ * Only a public worker may run the user's director: they can open workspaces
+ * of more than one organization (`servesRun`).
+ */
+export async function directorNeedsPublicWorker(tx: Tx, userId: string): Promise<boolean> {
+  const rows = await tx
+    .selectDistinct({ id: workspaces.organizationId })
+    .from(workspaceMembers)
+    .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+    .where(eq(workspaceMembers.userId, userId))
+    .limit(2);
+  return rows.length > 1;
+}
+
 /** One of the organizations' workers, by name, or null when they have none. They can't be deleted before it is given away: it would turn public. */
 export async function workerOf(tx: Tx, organizationIds: string[]): Promise<string | null> {
   if (!organizationIds.length) return null;
   const [worker] = await tx
-    .select({ id: workers.id })
-    .from(workers)
-    .where(inArray(workers.organizationId, organizationIds))
-    .orderBy(workers.id)
+    .select({ id: externalWorkers.id })
+    .from(externalWorkers)
+    .where(inArray(externalWorkers.organizationId, organizationIds))
+    .orderBy(externalWorkers.id)
     .limit(1);
   return worker?.id ?? null;
 }

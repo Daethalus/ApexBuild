@@ -45,6 +45,7 @@ const pages: [path: string, text: string | RegExp][] = [
   ["/settings/api-keys", "CI script"],
   ["/settings/registration", "Registered users (3)"],
   ["/settings/github-app", "GitHub App"],
+  ["/settings/workers", "build-box"],
 ];
 
 for (const [path, text] of pages) {
@@ -99,7 +100,6 @@ test.describe("not found", () => {
     "/acme/artifacts",
     "/acme/settings/executor",
     "/acme/settings/sandbox-image",
-    "/settings/workers",
     "/settings/sandbox-images",
   ]) {
     test(path, async ({ page }) => {

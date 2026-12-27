@@ -32,7 +32,7 @@ class RetryableError extends Error {}
 /** The worker token is wrong. */
 export class WorkerAuthError extends Error {}
 
-/** Another process took this worker id over. */
+/** Another process with the same token took over. */
 export class WorkerTakenOverError extends Error {}
 
 /** The backend refuses this worker. */
@@ -131,6 +131,8 @@ export class Backend implements WorkerBackend {
           [PROTOCOL_HEADER]: String(PROTOCOL_VERSION),
         },
         body: JSON.stringify(body),
+        // A redirect would turn the POST into a GET without the token.
+        redirect: "manual",
         signal: opts.signal,
       });
     } catch (err) {
@@ -138,6 +140,8 @@ export class Backend implements WorkerBackend {
     }
     if (res.ok) return res;
 
+    const moved = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+    if (moved) throw new RetryableError(`The server's address redirects to ${moved}: use that one`);
     const text = await res.text().catch(() => "");
     // Only an answer marked `X-Apex-Api: 1` is the backend's own. A 401, 403
     // or 409 without it came from a proxy, a CDN or a crash page, so this
@@ -153,7 +157,7 @@ export class Backend implements WorkerBackend {
       throw new WorkerAuthError(detail || "The worker token was rejected.");
     }
     if (res.status === 409) {
-      throw new WorkerTakenOverError(detail || "Another instance took this worker id over.");
+      throw new WorkerTakenOverError(detail || "Another process with the same worker token took over.");
     }
     if (res.status === 403) {
       throw new WorkerForbiddenError(

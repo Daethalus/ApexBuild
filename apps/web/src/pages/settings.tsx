@@ -15,6 +15,7 @@ export { NotificationSettings } from "@/components/settings/notification-setting
 export { OrganizationsSettings } from "@/components/organizations/organizations-settings";
 export { RegistrationSettings } from "@/components/registration/registration-settings";
 export { RepositoriesSettings } from "@/components/repositories/repositories-settings";
+export { WorkersScreen } from "@/components/workers/workers-screen";
 export { WorkspaceGeneralSettings } from "@/components/workspaces/workspace-general-settings";
 export { WorkspaceMembersSettings } from "@/components/workspaces/workspace-members-settings";
 

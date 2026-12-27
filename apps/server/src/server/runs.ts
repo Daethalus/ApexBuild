@@ -20,7 +20,7 @@
 // and no lock order is needed.
 import { createHash, timingSafeEqual } from "node:crypto";
 
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 
 import {
   type ChatMessage,
@@ -52,6 +52,7 @@ import {
   ACTIVE_RUN_STATUSES,
   controlPlane,
   messages,
+  externalWorkers,
   modelDiscoveries,
   queuedMessages,
   type RunRow,
@@ -61,6 +62,7 @@ import {
   subagents,
   type StoredRunAssignment,
   tasks,
+  workerInstances,
   workers,
 } from "./db/schema.ts";
 import { managerForRun } from "./agents-store.ts";
@@ -127,6 +129,8 @@ import {
   runIssueContext,
 } from "./run-issues.ts";
 import { SERVER_STOPPED_ISSUE } from "./watchdog-kinds.ts";
+import { directorNeedsPublicWorker, servesRun } from "./worker-organizations.ts";
+import { BUILT_IN_WORKER } from "./worker-token.ts";
 import type { RunIssueReport, RunIssueSource, RunnerHealth } from "@apex/protocol/run-issues";
 
 const envMs = (name: string, fallback: number) => {
@@ -716,34 +720,52 @@ const queuedInfo = (run: RunRow, waiting?: string): RunInfo => ({
  * Why a run no worker has claimed still waits, in words for its session.
  * Never a reason to fail it.
  */
-async function queueNotice(tx: Tx, run: RunRow): Promise<string> {
-  const [worker] = await tx
-    .select({ slots: workers.slots, active: workers.active })
+async function queueNotice(tx: Tx, run: RunRow, userId: string | null): Promise<string> {
+  const everyone = await tx
+    .select({
+      slots: workers.slots,
+      active: workers.active,
+      organizationId: externalWorkers.organizationId,
+      serves: sql<number>`${servesRun(externalWorkers.organizationId)}`,
+    })
     .from(workers)
-    .where(gt(workers.lastSeenAt, ago(WORKER_LEASE_MS)))
-    .orderBy(desc(workers.lastSeenAt))
-    .limit(1);
-  if (!worker) return "The worker isn't running. It's queued and starts as soon as the worker is up.";
+    .leftJoin(externalWorkers, eq(externalWorkers.id, workers.id))
+    .innerJoin(runs, eq(runs.id, run.id))
+    .innerJoin(sessions, eq(sessions.id, runs.sessionId))
+    .where(gt(workers.lastSeenAt, ago(WORKER_LEASE_MS)));
+  if (!everyone.length) return "No worker is running. It's queued and starts as soon as one is up.";
+  // A worker given to an organization takes only its runs (§5.7).
+  const online = everyone.filter((worker) => worker.serves);
+  if (!online.length) {
+    return run.assignment.role === "director" && userId && (await directorNeedsPublicWorker(tx, userId))
+      ? "Your director works across more than one organization, so only a public worker can run it, and none is online. It's queued and starts as soon as one connects."
+      : "The workers online belong to other organizations. It's queued and starts as soon as one of yours, or a public one, connects.";
+  }
+  const organizations = online.map((worker) => worker.organizationId);
 
   const [{ ahead } = { ahead: 0 }] = await tx
     .select({ ahead: sql<number>`count(*)` })
     .from(runs)
+    .innerJoin(sessions, eq(sessions.id, runs.sessionId))
     .where(
       and(
         eq(runs.status, "queued"),
         isNull(runs.workerId),
         eq(runs.cancelRequested, false),
-        lt(runs.createdAt, run.createdAt)
+        lt(runs.createdAt, run.createdAt),
+        // Only what waits for the same workers is ahead of it.
+        organizations.includes(null) ? undefined : or(...[...new Set(organizations)].map(servesRun))
       )
     );
-  const { slots, active } = worker;
+  const slots = online.reduce((sum, worker) => sum + worker.slots, 0);
+  const active = online.reduce((sum, worker) => sum + worker.active, 0);
   const queue = ahead ? `, ${ahead} ${ahead === 1 ? "run is" : "runs are"} ahead of it` : "";
   if (active >= slots) {
     return `All ${slots} worker ${slots === 1 ? "slot is" : "slots are"} in use${queue}. It's queued and starts as soon as one frees up.`;
   }
   return ahead
     ? `Waiting for a free worker slot: ${ahead} ${ahead === 1 ? "run is" : "runs are"} ahead of it.`
-    : "Waiting for the worker to pick it up.";
+    : "Waiting for a worker to pick it up.";
 }
 
 /**
@@ -753,10 +775,10 @@ async function queueNotice(tx: Tx, run: RunRow): Promise<string> {
  */
 async function announceQueueNotice(tx: Tx, run: RunRow): Promise<void> {
   const [session] = await tx
-    .select({ activeRun: sessions.activeRun })
+    .select({ activeRun: sessions.activeRun, userId: sessions.userId })
     .from(sessions)
     .where(eq(sessions.id, run.sessionId));
-  const waiting = await queueNotice(tx, run);
+  const waiting = await queueNotice(tx, run, session?.userId ?? null);
   if (session?.activeRun?.id === run.id && session.activeRun.waiting !== waiting) {
     await appendEvents(tx, run.sessionId, [{ type: "run-updated", run: queuedInfo(run, waiting) }], run.id);
   }
@@ -1328,12 +1350,12 @@ export async function subscribeCommands(
 /**
  * Record this tick and, if the last one is longer ago than
  * `GAP_THRESHOLD_MS` (the computer was asleep),
- * extend every lease by the gap: the runners and the worker were suspended
- * with us. Without it the first tick after a sleep would close live runs as
+ * extend every lease by the gap: the runners and the workers were suspended
+ * with us, or couldn't reach us. Without it the first tick after a sleep would close live runs as
  * "the runner stopped responding". Returns `null` on the first tick ever.
  *
- * `settleRuns` ends every claimed run when the server stops and before it
- * starts, and starts the clock again.
+ * The server also calls it before it serves, so that the runs external workers
+ * kept going while it was away get that time back, once.
  */
 export async function shiftLeasesForGap(): Promise<{ gapMs: number; runs: number } | null> {
   const shifted = await db().transaction(async (tx) => {
@@ -1378,53 +1400,65 @@ export async function shiftLeasesForGap(): Promise<{ gapMs: number; runs: number
   return shifted;
 }
 
+/** Why a worker's runs are settled: what the runs that fail or go back in the queue say. */
+type SettleReason = { failed: string; requeued: string; check: string; kind: string };
+
+export type SettledRuns = { failed: number; requeued: number };
+
 /**
- * Settle the runs the worker held, when the server stops and again before it
- * serves (after a crash). The worker and its runners go with the server's
- * process, so none of them is alive any more: a run whose runner had started
- * fails with `reason` (its reply is cut off), one that was only claimed goes
- * back in the queue, and a cancelled one is closed.
+ * Settle everything a worker holds, as part of `tx`, because it is gone for
+ * good: a run whose runner had started fails (its reply is cut off), one that
+ * was only claimed goes back in the queue, and a cancelled one is closed.
+ * Model checks fail. The worker's own rows go too.
  */
-export async function settleRuns(reason: string): Promise<{ failed: number; requeued: number }> {
+export async function settleWorkerInTx(tx: Tx, workerId: string, why: SettleReason): Promise<SettledRuns> {
   const result = { failed: 0, requeued: 0 };
-  const held = await db()
-    .select({ id: runs.id })
+  const held = await tx
+    .select()
     .from(runs)
-    .where(and(inArray(runs.status, ACTIVE_RUN_STATUSES), isNotNull(runs.workerId)));
+    .where(and(inArray(runs.status, ACTIVE_RUN_STATUSES), eq(runs.workerId, workerId)));
   for (const { id } of held) {
-    await db().transaction(async (tx) => {
-      const run = await lockRun(tx, id);
-      if (!run || !isActive(run.status) || !run.workerId) return;
-      if (run.cancelRequested) {
-        await finishRun(tx, run, "cancelled");
-      } else if (run.attached) {
-        result.failed++;
-        await finishRun(tx, run, "failed", reason, {
-          kind: SERVER_STOPPED_ISSUE,
-        });
-      } else {
-        result.requeued++;
-        // Not the run's fault, so it costs no attempt.
-        const [reset] = await tx
-          .update(runs)
-          .set({ dispatchAttempts: Math.max(0, run.dispatchAttempts - 1) })
-          .where(eq(runs.id, id))
-          .returning();
-        await requeueRunInTx(tx, reset!, { reason: "The server stopped before its runner started." });
-      }
-    });
+    // Ending one run can change another: read each when its turn comes.
+    const run = await lockRun(tx, id);
+    if (!run || !isActive(run.status) || run.workerId !== workerId) continue;
+    if (run.cancelRequested) {
+      await finishRun(tx, run, "cancelled");
+    } else if (run.attached) {
+      result.failed++;
+      await finishRun(tx, run, "failed", why.failed, { kind: why.kind });
+    } else {
+      result.requeued++;
+      await requeueRunInTx(tx, run, { reason: why.requeued });
+      // Not the run's fault, so it costs no attempt.
+      await tx
+        .update(runs)
+        .set({ dispatchAttempts: Math.max(0, run.dispatchAttempts - 1) })
+        .where(eq(runs.id, id));
+    }
   }
-  await db().transaction(async (tx) => {
-    await tx.delete(workers);
-    await tx
-      .update(modelDiscoveries)
-      .set({ status: "failed", error: "The server was stopped during the check.", finishedAt: new Date() })
-      .where(
-        and(inArray(modelDiscoveries.status, ACTIVE_RUN_STATUSES), isNotNull(modelDiscoveries.workerId))
-      );
-    await tx.delete(controlPlane);
-  });
+  await tx
+    .update(modelDiscoveries)
+    .set({ status: "failed", error: why.check, finishedAt: new Date() })
+    .where(and(inArray(modelDiscoveries.status, ACTIVE_RUN_STATUSES), eq(modelDiscoveries.workerId, workerId)));
+  await tx.delete(workers).where(eq(workers.id, workerId));
+  await tx.delete(workerInstances).where(eq(workerInstances.workerId, workerId));
   return result;
+}
+
+/**
+ * Settle what the built-in worker held, when the server stops and again before
+ * it serves (after a crash): that worker and its runners go with the server's
+ * process. Runs on external workers go on, and their runners reconnect.
+ */
+export async function settleRuns(reason: string): Promise<SettledRuns> {
+  return db().transaction((tx) =>
+    settleWorkerInTx(tx, BUILT_IN_WORKER, {
+      failed: reason,
+      requeued: "The server stopped before its runner started.",
+      check: "The server was stopped during the check.",
+      kind: SERVER_STOPPED_ISSUE,
+    })
+  );
 }
 
 /**
@@ -1528,7 +1562,7 @@ export async function sweepExpiredLeases() {
         }
         await finishRun(tx, run, "cancelled");
       } else if (!run.workerId) {
-        // Nothing has claimed it yet: every slot is busy or the worker isn't
+        // Nothing has claimed it yet: every slot is busy or no worker is
         // up. Never a failure; the session says why it waits.
         await announceQueueNotice(tx, run);
       } else if (!run.attached) {

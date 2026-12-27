@@ -34,15 +34,11 @@ const newWorkerId = () => {
 };
 
 /** A heartbeat body as the worker sends it. */
-const report = (workerId, instanceId, extra = {}) => ({
-  workerId,
-  instanceId,
+const beat = (workerId, instanceId) => dispatch.heartbeat({ workerId, tokenHash: null, instanceId }, {
   provider: "test",
   isolation: "container",
-  sandbox: true,
   slots: 4,
   sandboxes: [],
-  ...extra,
 });
 
 const row = async (id) =>
@@ -50,9 +46,9 @@ const row = async (id) =>
 
 test("a new instance takes the id over", async () => {
   const id = newWorkerId();
-  await dispatch.heartbeat(report(id, "instance-a"));
+  await beat(id, "instance-a");
 
-  await dispatch.heartbeat(report(id, "instance-b"));
+  await beat(id, "instance-b");
 
   const stored = await row(id);
   assert.equal(stored.instance_id, "instance-b");
@@ -60,33 +56,31 @@ test("a new instance takes the id over", async () => {
 
 test("an old instance is refused after a takeover", async () => {
   const id = newWorkerId();
-  await dispatch.heartbeat(report(id, "instance-a"));
-  await dispatch.heartbeat(report(id, "instance-b"));
+  await beat(id, "instance-a");
+  await beat(id, "instance-b");
 
-  await assert.rejects(dispatch.heartbeat(report(id, "instance-a")), {
+  await assert.rejects(beat(id, "instance-a"), {
     name: "WorkerError",
     status: 409,
   });
 });
 
-test("a draining backend hands out no claims and writes nothing", async () => {
+test("a draining backend refuses claims and writes nothing", async () => {
   const id = newWorkerId();
   // The drain is process-wide; this test file is its own process, and this is
   // the last case, so flipping the flag can't disturb the others.
   lifecycle.beginDrain();
 
-  const claimed = await dispatch.claimRuns(
+  const claim = dispatch.claimRuns(
+    { workerId: id, tokenHash: null, instanceId: "instance-a" },
     {
-      workerId: id,
-      instanceId: "instance-a",
       slots: 4,
       provider: "test",
       isolation: "container",
-      sandbox: true,
     },
     new AbortController().signal
   );
 
-  assert.deepEqual(claimed, { runs: [] });
+  await assert.rejects(claim, { name: "WorkerError", status: 503 });
   assert.equal(await row(id), undefined, "the claim short-circuited before registering");
 });

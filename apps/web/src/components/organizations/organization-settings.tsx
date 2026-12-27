@@ -174,7 +174,7 @@ function Detail({
                   />
                   <span className="truncate font-medium">{worker.id}</span>
                   <span className="text-muted-foreground text-xs">
-                    {worker.provider} · {worker.online ? "online" : "offline"}
+                    {worker.provider ? `${worker.provider} · ${worker.online ? "online" : "offline"}` : "never connected"}
                   </span>
                 </div>
               ))}
