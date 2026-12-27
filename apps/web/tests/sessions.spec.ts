@@ -462,3 +462,15 @@ test.describe("on a phone", () => {
     await expect(drawer).not.toBeInViewport();
   });
 });
+
+test("a message written before the workspaces and agents have loaded goes out", async ({ page }) => {
+  const workspaces = await hold(page, "**/api/workspaces");
+  const options = await hold(page, "**/api/workspaces/*/chat/options");
+  const created = sentTo(page, "/api/sessions");
+  await page.goto("/sessions", { waitUntil: "commit" });
+  setTimeout(workspaces, 1_000);
+  await composer(page).fill("Hello");
+  await composer(page).press("Enter");
+  expect(await created).toMatchObject({ workspace: "acme" });
+  options();
+});

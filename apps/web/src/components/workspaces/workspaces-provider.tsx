@@ -52,9 +52,16 @@ export function useWorkspaces() {
   return { ...context, workspace, role, updateWorkspace };
 }
 
-/** Loads the user's workspaces once, for the account's pages and every workspace's. */
-export function WorkspacesProvider({ children }: { children: ReactNode }) {
-  const [workspaces, setWorkspaces] = useState<WorkspaceMembership[] | null>(null);
+/** The user's workspaces, once for the account's pages and every workspace's. */
+export function WorkspacesProvider({
+  initialWorkspaces,
+  children,
+}: {
+  /** `null` when they aren't loaded yet. */
+  initialWorkspaces: WorkspaceMembership[] | null;
+  children: ReactNode;
+}) {
+  const [workspaces, setWorkspaces] = useState(initialWorkspaces);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(
@@ -70,8 +77,8 @@ export function WorkspacesProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (!initialWorkspaces) void refresh();
+  }, [initialWorkspaces, refresh]);
 
   const putWorkspace = useCallback(
     (workspace: WorkspaceMembership) => {
