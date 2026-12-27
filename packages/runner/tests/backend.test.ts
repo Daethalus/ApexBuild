@@ -201,9 +201,9 @@ test("the retry window is APEX_RUNNER_OUTAGE_MS, not an immediate give-up", asyn
     reply(res, 503, "backend away");
   });
   const previous = process.env.APEX_RUNNER_OUTAGE_MS;
-  // ~300 ms: one attempt plus the first 250 ms backoff, then the next delay
+  // 500 ms: one attempt plus the first 250 ms backoff, then the next (500 ms)
   // would overrun the window, so it stops there rather than at once.
-  process.env.APEX_RUNNER_OUTAGE_MS = "300";
+  process.env.APEX_RUNNER_OUTAGE_MS = "500";
   try {
     const started = Date.now();
     assert.equal(await stub.backend().reportGitState({ repositories: [] }), false);
