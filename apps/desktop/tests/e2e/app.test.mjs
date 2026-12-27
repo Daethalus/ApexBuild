@@ -4,7 +4,7 @@
 //   APEX_E2E_SHOTS        directory to write screenshots to
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,11 +12,15 @@ import { after, afterEach, describe, it } from "node:test";
 
 import { _electron } from "playwright";
 
+import { keepFailure } from "../keep-failure.mjs";
+
 const desktop = path.resolve(import.meta.dirname, "../..");
 const fake = path.join(desktop, "tests/fake-server.mjs");
 const packaged = process.env.APEX_E2E_EXECUTABLE;
 const executable = packaged ?? createRequire(import.meta.url)("electron");
-const root = mkdtempSync(path.join(tmpdir(), "apex-desktop-e2e-"));
+// The real path: the temporary directory is a link on macOS and a short (8.3)
+// name on Windows, and the app reports paths in full.
+const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), "apex-desktop-e2e-")));
 // Chromium refuses its sandbox to root.
 const flags = process.getuid?.() === 0 ? ["--no-sandbox"] : [];
 const cleanups = [];
@@ -137,7 +141,8 @@ async function shot(page, name) {
   await page.screenshot({ path: path.join(directory, `${name}.png`) });
 }
 
-afterEach(async () => {
+afterEach(async (test) => {
+  await keepFailure(test, running);
   if (running) {
     running.process().kill("SIGKILL");
     running = null;
@@ -145,7 +150,7 @@ afterEach(async () => {
 });
 after(() => {
   for (const cleanup of cleanups) cleanup();
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 describe("desktop app", { timeout: 180_000 }, () => {
@@ -179,7 +184,10 @@ describe("desktop app", { timeout: 180_000 }, () => {
     await new Promise((r) => setTimeout(r, 300));
     await click(app, "open-logs");
     await click(app, "open-data");
-    assert.deepEqual((await seen(app)).folders, [path.join(user.userData, "logs"), path.join(user.userData, "data")]);
+    // macOS keeps logs in ~/Library/Logs, the others under userData.
+    const logsDir = await app.evaluate(({ app }) => app.getPath("logs"));
+    if (process.platform !== "darwin") assert.equal(logsDir, path.join(user.userData, "logs"));
+    assert.deepEqual((await seen(app)).folders, [logsDir, path.join(user.userData, "data")]);
 
     await quit(app);
     await nothingLeft(user);
@@ -187,7 +195,7 @@ describe("desktop app", { timeout: 180_000 }, () => {
     const logs = ["server.log", "desktop.log"]
       .map((f) => {
         try {
-          return readFileSync(path.join(user.userData, "logs", f), "utf8");
+          return readFileSync(path.join(logsDir, f), "utf8");
         } catch {
           return "";
         }
@@ -211,20 +219,29 @@ describe("desktop app", { timeout: 180_000 }, () => {
     await quit(app);
   });
 
-  it("stops the server when the window is closed, and on SIGTERM", async () => {
-    for (const how of ["close", "signal"]) {
-      const user = profile();
-      const app = await launch(user);
-      await serverPage(app);
-      const child = app.process();
-      const exited = new Promise((r) => child.once("exit", r));
-      if (how === "close") await app.evaluate(({ BrowserWindow }) => void setImmediate(() => BrowserWindow.getAllWindows()[0].close())).catch(() => {});
-      else child.kill("SIGTERM");
-      await exited;
-      running = null;
-      await nothingLeft(user);
-    }
-  });
+  /** `end` makes the app leave; then nothing of it may remain. */
+  async function endsCompletely(end) {
+    const user = profile();
+    const app = await launch(user);
+    await serverPage(app);
+    const child = app.process();
+    const exited = new Promise((r) => child.once("exit", r));
+    await end(app);
+    await exited;
+    running = null;
+    await nothingLeft(user);
+  }
+
+  it(
+    "stops the server when the window is closed",
+    { skip: process.platform === "darwin" && "on macOS the app and its server keep running when the window is closed" },
+    () =>
+      endsCompletely((app) =>
+        app.evaluate(({ BrowserWindow }) => void setImmediate(() => BrowserWindow.getAllWindows()[0].close())).catch(() => {}),
+      ),
+  );
+
+  it("stops the server on SIGTERM", () => endsCompletely((app) => app.process().kill("SIGTERM")));
 
   it("focuses the window on a second start", async () => {
     const user = profile();

@@ -14,7 +14,7 @@ import "../../../../scripts/test-env.ts";
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -23,12 +23,15 @@ import { after, afterEach, before, describe, it } from "node:test";
 import { _electron } from "playwright";
 
 import { startFakeModel } from "../fake-model.mjs";
+import { keepFailure } from "../keep-failure.mjs";
 
 const desktop = path.resolve(import.meta.dirname, "../..");
 const executable = process.env.APEX_E2E_EXECUTABLE ? path.resolve(process.env.APEX_E2E_EXECUTABLE) : builtApp();
 const resources = path.join(path.dirname(executable), process.platform === "darwin" ? "../Resources" : "resources");
 const testEnv = path.join(resources, "test-env.json");
-const root = mkdtempSync(path.join(tmpdir(), "apex-packaged-"));
+// The real path: the temporary directory is a link on macOS and a short (8.3)
+// name on Windows, and the app reports paths in full.
+const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), "apex-packaged-")));
 // Chromium refuses its sandbox to root.
 const flags = process.getuid?.() === 0 ? ["--no-sandbox"] : [];
 
@@ -191,7 +194,8 @@ before(async () => {
   model = await startFakeModel();
   writeFileSync(testEnv, JSON.stringify({ APEX_ENABLE_SCRIPTED_RUNTIME: "1" }));
 });
-afterEach(() => {
+afterEach(async (test) => {
+  await keepFailure(test, running);
   model.release();
   running?.process().kill("SIGKILL");
   running = null;
@@ -442,12 +446,15 @@ describe("packaged app", { timeout: 600_000 }, () => {
     return { runner, all, commandsInherit: descendants(runner.pid) };
   }
 
-  it("runs the bundled Claude Code without the app's secrets in its environment", async () => {
+  it("runs the bundled Claude Code without the app's secrets in its environment", async (test) => {
     const session = await launch(userData);
     const { commandsInherit } = await startClaudeRun(session);
     for (const child of commandsInherit) {
       const names = environmentOf(child.pid);
-      if (!names) break;
+      if (!names) {
+        test.diagnostic("Not checked: Windows does not let a process's environment be read.");
+        break;
+      }
       // macOS may hide the environment of a signed binary; Linux never does.
       if (process.platform === "linux" && /claude-agent-sdk/.test(child.command)) assert.ok(names.includes("APEX_AGENT_WORKDIR"), "the agent's environment");
       assert.deepEqual(names.filter((n) => n === "ELECTRON_RUN_AS_NODE" || n === "APEX_LAUNCH_TOKEN"), [], child.command.slice(0, 200));

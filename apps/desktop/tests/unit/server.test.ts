@@ -12,7 +12,8 @@ const root = mkdtempSync(path.join(tmpdir(), "apex-desktop-server-"));
 const started: ServerProcess[] = [];
 after(() => {
   for (const server of started) server.killNow();
-  rmSync(root, { recursive: true, force: true });
+  // Windows holds a directory for a moment after its processes are gone.
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 const alive = (pid: number) => {
