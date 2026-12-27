@@ -472,7 +472,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "update_workspace_agent",
     description:
-      "Change one of the user's own agents in a workspace: name, description, instructions (empty clears them), runtime chain, default-manager status or sandbox setting.",
+      "Change one of the user's own agents in a workspace: name, description, instructions (empty clears them), runtime chain or default-manager status.",
     roles: ["director"],
     level: "director",
     input: toolSchemas.update_workspace_agent,

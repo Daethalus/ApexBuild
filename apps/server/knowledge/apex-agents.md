@@ -24,7 +24,6 @@ fill them in.
 | Role | **Manager**: talks to the user in sessions and coordinates the work. **Worker**: does the work managers hand it, and doesn't appear in the session picker. |
 | Instructions | The system prompt: who the agent is and how it works. |
 | Runtimes | Runtime, model and thinking (effort) level. The first is the primary. The others are fallbacks, tried in order when one can't start or fails before replying. |
-| Runs in a sandbox | Each run gets its own machine. Leave it on unless the workspace uses a shared worker. |
 | Default manager | The manager the owner's new sessions start with. Exactly one of their managers has it. |
 
 Each member needs at least one manager and one worker of their own. Merge

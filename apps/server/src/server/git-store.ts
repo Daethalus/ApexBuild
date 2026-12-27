@@ -2,7 +2,7 @@
 // credentials that reach them — access tokens and GitHub App connections —
 // belong to people, in every workspace they are in, and `repository_access`
 // records which of a member's credentials reaches which repository. Runs, pull
-// requests, merges, deploys and builds all go through their person's access.
+// requests and merges all go through their person's access.
 // Tokens and app keys are encrypted before they reach the database and are
 // never returned to a browser. GitHub Apps live in `github-app-store.ts`; this
 // file treats them as one more kind of credential.
@@ -57,9 +57,6 @@ import type { BranchMergeContext } from "./agent-environment.ts";
 import {
   canListRepositories,
   HostApiError,
-  type HostAuth,
-  type HostBranch,
-  listBranches,
   listHostRepositories,
   listInstallationRepositories,
   readDefaultBranch,
@@ -606,7 +603,7 @@ async function settingsAuth(row: GitCredentialRow, purpose: GitHubAppPurpose): P
 
 /**
  * The credential a user reaches a repository with (`repository_access`), or
- * null. A session, deploy or build without a person (null) has none.
+ * null. A session without a person (null) has none.
  */
 async function accessCredential(
   q: Tx | ReturnType<typeof db>,
@@ -1149,69 +1146,6 @@ export async function deleteRepository(
   });
 }
 
-/**
- * Whether a person can reach a repository of the workspace: their own
- * access, or a public repository. Throws 404 for an unknown one and 403 when
- * they can't reach it — what a deploy or build of it needs before it is
- * queued.
- */
-export async function assertRepositoryAccess(
-  workspaceId: string,
-  userId: string,
-  repositoryId: string
-): Promise<RepositoryRow> {
-  const row = await repositoryInWorkspace(workspaceId, repositoryId);
-  if (!row) throw new GitStoreError("Repository not found", 404);
-  if (!row.public && !(await accessCredential(db(), userId, row.id))) {
-    throw new GitStoreError(noAccessMessage(row.name), 403);
-  }
-  return row;
-}
-
-/**
- * A repository and the read credential to call its host's API with, on a
- * person's behalf: their access, or none for a public repository. Used to
- * read `.apex/deploy.yaml` and `.apex/build.yaml` at a commit before
- * queueing. Null when the repository isn't in the workspace; a 403
- * `GitStoreError` when the person can't reach it.
- */
-export async function repositoryReadAccess(
-  workspaceId: string,
-  userId: string | null,
-  repositoryId: string
-): Promise<{ repository: RepositoryRow; auth: HostAuth | null } | null> {
-  const row = await repositoryInWorkspace(workspaceId, repositoryId);
-  if (!row) return null;
-  return { repository: row, auth: await readAuthFor(userId, row) };
-}
-
-/**
- * A repository's branches at their tips, for the Deployments page and for
- * deploying a branch: `git ls-remote --heads`
- * over HTTP, with the person's own access, or none for a public repository.
- * `branch` reads just that branch: an empty list when it doesn't exist. Null
- * when the repository isn't in the workspace. Throws `GitStoreError` when the
- * person can't reach it (403) or the host can't be read.
- */
-export async function repositoryBranches(
-  workspaceId: string,
-  userId: string | null,
-  repositoryId: string,
-  options: { branch?: string; signal?: AbortSignal } = {}
-): Promise<{ repository: RepositoryRow; branches: HostBranch[] } | null> {
-  const row = await repositoryInWorkspace(workspaceId, repositoryId);
-  if (!row) return null;
-  const auth = await readAuthFor(userId, row);
-  try {
-    return { repository: row, branches: await listBranches(row.url, auth, options) };
-  } catch (err) {
-    if (err instanceof HostApiError) {
-      throw new GitStoreError(`Couldn't read the branches of ${row.name}: ${err.message}`, err.status);
-    }
-    throw err;
-  }
-}
-
 // ---------------------------------------------------------------------------
 // What runs see and use
 
@@ -1538,9 +1472,8 @@ export async function gitAccessForRun(
 /**
  * The credential for one git operation on a repository of the workspace, by
  * name, on a person's behalf: what `gitAccessForRun` hands a run (its
- * session's person), and what a deploy's or build's clone gets (whoever
- * asked for it). A repository the person can't reach is
- * refused like an unknown one, naming why.
+ * session's person). A repository the person can't reach is refused like an
+ * unknown one, naming why.
  */
 export async function gitAccessInWorkspace(
   workspaceId: string,

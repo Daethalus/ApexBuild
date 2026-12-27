@@ -1,8 +1,7 @@
 // The Client ID Metadata Document (SEP-991) that
 // ApexBuild serves as its OAuth client ID for authorization servers that
 // support URL-based client IDs (e.g. ElevenLabs' hosted MCP, which has no
-// dynamic client registration). Shared by workspace connectors and Executor:
-// one public document names both callbacks, so either sign-in can use it.
+// dynamic client registration), for the workspace connectors' sign-in.
 //
 // The document's own URL is the client_id, so the origin used to build it here
 // must match the origin the connect route builds the callback from
