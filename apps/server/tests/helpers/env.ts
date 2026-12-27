@@ -1,5 +1,7 @@
 // Import first in every test: a fresh data directory, and none of the
-// machine's own configuration.
+// machine's own configuration or model credentials.
+import "../../../../scripts/test-env.ts";
+
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

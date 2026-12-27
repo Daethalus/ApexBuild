@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 
+import "../../../scripts/test-env.ts";
+
 import type { AgentContext, AgentRequest } from "@apex/agent";
 
 import { createAgent } from "../src/index.ts";
@@ -227,13 +229,19 @@ async function runTurn(savedSession?: string) {
     confinement: "sandbox",
   };
   let reply = "";
+  /** What was written, and where a block ended. */
+  const writes: string[] = [];
   const logs: string[] = [];
   const context: AgentContext = {
     reply: {
       beginThinking() {},
       thinking() {},
       beginText() {},
-      text: (delta) => void (reply += delta),
+      text: (delta) => {
+        reply += delta;
+        writes.push(delta);
+      },
+      endBlock: () => void writes.push("[end]"),
       tool() {},
       toolResult() {},
     },
@@ -248,7 +256,7 @@ async function runTurn(savedSession?: string) {
     const outcome = await createAgent().run(request, context);
     const seconds = (Date.now() - started) / 1000;
     const saved = await readFile(transcript, "utf8").catch(() => "");
-    return { outcome, reply, logs, seconds, transcript: saved };
+    return { outcome, reply, writes, logs, seconds, transcript: saved };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -320,6 +328,8 @@ test("a turn without background work ends as before", options, async () => {
 
   assert.deepEqual(run.outcome, { status: "completed" });
   assert.equal(run.reply, "HELLO");
+  // From the stream's `content_block_stop`.
+  assert.deepEqual(run.writes, ["HELLO", "[end]"]);
   assert.equal(api.requests.length, 1);
   assert.ok(!run.logs.some((l) => l.includes("background task(s)")), run.logs.join("\n"));
 });

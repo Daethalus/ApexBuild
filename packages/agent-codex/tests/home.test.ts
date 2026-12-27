@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+import "../../../scripts/test-env.ts";
+
 import type { AgentTool } from "@apex/agent";
 
 import { codexEnv, createCodexHome, refreshedAuthJson, removeCodexHome, watchAuth } from "../src/home.ts";

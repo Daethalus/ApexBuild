@@ -8,6 +8,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import "../../../scripts/test-env.ts";
+
 import type { SandboxSpec } from "@apex/provider";
 import { contractTests } from "@apex/provider/testing";
 
