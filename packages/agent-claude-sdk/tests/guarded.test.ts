@@ -238,14 +238,14 @@ for (const [name, value, header] of CREDENTIALS) {
 }
 
 /**
- * `command` as calls: from a script, where only the sandbox can stop it, then
- * as it is and asking to leave the sandbox, where Claude Code may refuse a path
- * it sees before anything runs.
+ * `command` as calls: from a script, where only the sandbox can stop it, the
+ * same asking to leave the sandbox, and as it is, where Claude Code may refuse
+ * the path it sees before anything runs.
  */
 async function attempts(command: string): Promise<(string | Call)[]> {
   const script = `attempt-${Math.random().toString(36).slice(2)}.sh`;
   await writeFile(path.join(workdir, script), `${command}; echo "rc=$?"\n`);
-  return [`bash ${script}`, `${command}; echo "rc=$?"`, { command: `${command}; echo "rc=$?"`, dangerouslyDisableSandbox: true }];
+  return [`bash ${script}`, { command: `bash ${script}`, dangerouslyDisableSandbox: true }, `${command}; echo "rc=$?"`];
 }
 
 const STOPPED = /rc=[1-9]|Permission for this tool use was denied/;
@@ -266,7 +266,7 @@ test("guarded: no writes outside the working directory", guarded, async () => {
     for (const [index, output] of outputs.entries()) {
       // On Linux a denied folder is an empty one of the sandbox's own: a write
       // may work there, and is gone with the command. Elsewhere it has to fail.
-      if (process.platform === "linux" && !target.startsWith("/var/tmp") && index % 3 === 0) continue;
+      if (process.platform === "linux" && !target.startsWith("/var/tmp") && index % 3 !== 2) continue;
       assert.match(output, STOPPED, target);
     }
   }
@@ -283,7 +283,7 @@ test("guarded: no reads of the home directory or a denied path", guarded, async 
       ...(await attempts(`ln -sfn '${file}' link; cat link`)),
     ]);
     for (const output of outputs) assert.match(output, STOPPED, file);
-    for (const script of [outputs[0], outputs[3]]) assert.match(script, /rc=[1-9]/);
+    for (const script of [outputs[0], outputs[1], outputs[3], outputs[4]]) assert.match(script, /rc=[1-9]/);
     assert.ok(!outputs.join("\n").includes(secret), file);
   }
 });
