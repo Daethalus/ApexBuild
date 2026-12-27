@@ -189,7 +189,7 @@ const organizationMembersOf = (tx: Tx, organizationId: string): Promise<MemberRo
 /**
  * Delete a workspace with everything in it. Workspaces don't cascade to
  * sessions, agents or tasks, so those go first; the rest (inbox, credentials,
- * workflows, deploys, old invite rows) cascades.
+ * workflows, old invite rows) cascades.
  */
 async function deleteWorkspaceRows(tx: Tx, workspaceId: string): Promise<void> {
   await tx.delete(sessions).where(eq(sessions.workspaceId, workspaceId));

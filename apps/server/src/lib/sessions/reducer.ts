@@ -26,19 +26,13 @@ export type SessionState = {
   /** Subagents spawned in this session, oldest first. */
   subagents: Subagent[];
   /**
-   * Whether the session's preview URL is public (`SessionDetail.previewPublic`).
-   * Absent on the server, like `deploys`: the column is the source of truth.
-   */
-  previewPublic?: boolean;
-  /**
    * How much autonomy the session has (`SessionDetail.autonomy`). The column
    * is the source of truth; `autonomy-updated` carries every change.
    */
   autonomy?: SessionAutonomy;
   /**
-   * Messages waiting for the active run to end.
-   * Absent on the server, like `deploys`: the queue table is the source of
-   * truth and every change carries the whole list.
+   * Messages waiting for the active run to end. Absent on the server: the
+   * queue table is the source of truth and every change carries the whole list.
    */
   queued?: QueuedMessage[];
 };

@@ -1566,8 +1566,8 @@ export type ManagerLanding = {
 };
 
 /**
- * The manager's row follows its branch: the next run restores it, a deploy
- * and the default branch's merge use the commit. New commits make the
+ * The manager's row follows its branch: the next run restores it, and
+ * the default branch's merge uses the commit. New commits make the
  * manager's own merge result stale, as a push of its own would
  * (`recordGitState`). Locks the manager's session after the subagent's,
  * child before parent like every writer.

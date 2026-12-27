@@ -341,6 +341,10 @@ Same origin as the API, so requests use relative URLs.
 - Nothing is loaded from another host: fonts, icons, syntax highlighting, math
   and diagrams are bundled.
 - `vite dev` proxies `/api` and `/mcp` to the server on port 3000.
+- `npm run test:e2e -w apps/web` builds everything and tests it as users use it
+  (`apps/web/tests/e2e`): the built server with its worker and real runners on
+  the scripted runtime, in both modes. A test fails on a console error, an
+  unexpected 4xx or 5xx answer, or a request to another host.
 
 ## 7. Desktop contract
 
