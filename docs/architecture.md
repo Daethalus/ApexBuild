@@ -481,15 +481,32 @@ Same origin as the API, so requests use relative URLs.
 ## 8. Online deployment
 
 ```sh
-docker run -p 3000:3000 -v apexbuild:/data ghcr.io/…/apexbuild
+docker run -p 3000:3000 -v apexbuild:/data ghcr.io/daethalus/apexbuild
 ```
 
-The first account to register becomes the server admin, and registration then
-closes unless an admin opens it. Agents run in the same container in guarded
-mode until OCI sandboxes exist, so an online server is for people who trust
-each other. With the command above they have no shell, and Codex doesn't run:
-§10 lists the options a container needs for that. More workers are added as in
-§5.6; that is optional.
+The steps for a person with a server are in [deploy.md](deploy.md). The first
+account to register becomes the server admin, and registration then closes unless
+an admin opens it.
+
+One image (`Dockerfile`) has two roles: without an argument it is the server, with
+`worker` an external worker (§5.6). It runs as the user `node` (1000), keeps
+everything in `/data`, and holds the same three bundles as the desktop app, with
+the runtimes' own files at `/app/agents`. `tini` is process 1: it passes the stop
+signal on and reaps what agents' commands leave behind. A stop with live runs can
+take longer than Docker's 10 seconds, so `compose.yaml` allows 60.
+
+**Agents run in a worker container.** The server's built-in worker works without
+one, but it runs beside the database and keys, so its agents are guarded (§10), and
+default Docker gives a guarded agent no shell. What would allow it takes away most of
+the container's own isolation, exactly where the keys are. So `compose.yaml` has a
+second container from the same image, with `APEX_LOCAL_SANDBOXED=true`, no volume and
+Docker's default confinement: that container is the sandbox. Setting
+`APEX_WORKER_TOKEN` turns the built-in worker off.
+
+Runs in one worker share its container and user: an agent can read other runs'
+files there and the worker's token, and with it receive other people's runs and
+their credentials. So an online server is for people who trust each other. A
+sandbox per run would be needed to change that.
 
 ## 9. Plan
 
