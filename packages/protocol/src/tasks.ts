@@ -394,10 +394,13 @@ export type DeleteTaskLabelResponse = { tasks: number };
 /** A row of `GET /api/tasks`: a task assigned to the caller, in any workspace they can open. */
 export type AccountTask = Task & { workspace: WorkspaceRef };
 
+/** A label in `GET /api/tasks`, which has those of several workspaces. */
+export type AccountTaskLabel = TaskLabel & { workspaceId: string };
+
 export type AccountTasksResponse = {
   tasks: AccountTask[];
   /** The labels of those tasks' workspaces. */
-  labels: TaskLabel[];
+  labels: AccountTaskLabel[];
   /** The sessions of the tasks that have one, by task id. */
   sessions: Record<string, TaskSession>;
 };

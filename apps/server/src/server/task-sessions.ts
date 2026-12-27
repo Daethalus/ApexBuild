@@ -184,7 +184,7 @@ export async function listAccountTasks(
         .where(mine);
       return {
         tasks: rows.map(({ task, workspace }) => ({ ...toTask(task), workspace })),
-        labels: labels.map(toTaskLabel),
+        labels: labels.map((label) => ({ ...toTaskLabel(label), workspaceId: label.workspaceId })),
         sessions: byTask(taskSessions),
       };
     },
