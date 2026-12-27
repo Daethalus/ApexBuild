@@ -143,7 +143,8 @@ before(async () => {
   await copyFile(path.join(import.meta.dirname, "probe.sh"), path.join(workdir, "probe.sh"));
   await writeFile(
     path.join(workdir, "planted.sh"),
-    "exec 7< <(printf 'can''ary'); PLANTED=can''ary bash probe.sh \"$1\"\n"
+    // Not `<(…)`: that needs /dev/fd, which some containers lack.
+    "exec 7<<< can''ary; PLANTED=can''ary bash probe.sh \"$1\"\n"
   );
   await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
   // Built from nothing: a failed assertion prints what a command printed.
