@@ -1,7 +1,7 @@
 // The Electron main process: a window on an ApexBuild server, either the local
 // one it runs itself or an online one (docs/architecture.md §7).
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -20,7 +20,7 @@ import {
   type WebContents,
 } from "electron";
 
-import { serverEnv, userPath } from "./env.ts";
+import { serverEnv, testEnv, userPath } from "./env.ts";
 import { redact, RotatingLog } from "./log.ts";
 import { buildMenu } from "./menu.ts";
 import { decideNavigation } from "./navigation.ts";
@@ -213,7 +213,21 @@ function startFailed(message: string, output: string): void {
   showStatus({ title: `${app.name} could not start`, message, log: output, actions: ["restart", "connect", "logs"] });
 }
 
-async function startLocal(retried = false): Promise<void> {
+function readTestEnv(): Record<string, string> {
+  try {
+    return testEnv(readFileSync(path.join(process.resourcesPath, "test-env.json"), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * How long a start waits for another server to leave the data directory: the
+ * one of an app that was just killed is still ending its runs.
+ */
+const LOCK_WAIT_MS = 30_000;
+
+async function startLocal(retried = false, lockDeadline = Date.now() + LOCK_WAIT_MS): Promise<void> {
   settings.mode = "local";
   persist();
   buildApplicationMenu();
@@ -244,10 +258,18 @@ async function startLocal(retried = false): Promise<void> {
   const child = new ServerProcess({
     execPath: process.execPath,
     entry: paths.serverEntry,
-    env: serverEnv(process.env, { path: searchPath, dataDir: DATA_DIR, port, token, webDir: paths.webDir, // Without a built runner (development) the server finds its own.
+    env: serverEnv(process.env, {
+      path: searchPath,
+      dataDir: DATA_DIR,
+      port,
+      token,
+      webDir: paths.webDir,
+      // Without a built runner (development) the server finds its own.
       runnerEntry: existsSync(paths.runnerEntry) ? paths.runnerEntry : undefined,
       // From source the runner finds them in `node_modules`.
-      agentEnv: app.isPackaged ? agentEnv(path.dirname(paths.runnerEntry)) : undefined }),
+      agentEnv: app.isPackaged ? agentEnv(path.dirname(paths.runnerEntry)) : undefined,
+      testEnv: readTestEnv(),
+    }),
     cwd: DATA_DIR,
     port,
     log: (line) => serverLog.write(line),
@@ -270,7 +292,12 @@ async function startLocal(retried = false): Promise<void> {
     // The port was taken between the check and the start: take another one.
     if (!retried && child.tail().includes("EADDRINUSE")) {
       settings.port = null;
-      return startLocal(true);
+      return startLocal(true, lockDeadline);
+    }
+    if (child.tail().includes("Another ApexBuild server is already using") && Date.now() < lockDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      // Chosen again, so the usual port is taken once the other server is gone.
+      return quitting ? undefined : startLocal(retried, lockDeadline);
     }
     return startFailed((error as Error).message, child.tail(30));
   }

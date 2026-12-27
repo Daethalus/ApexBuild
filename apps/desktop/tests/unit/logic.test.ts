@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 
-import { fallbackPath, mergePaths, parseShellPath, readShellPath, serverEnv, userPath } from "../../src/main/env.ts";
+import { fallbackPath, mergePaths, parseShellPath, readShellPath, serverEnv, testEnv, userPath } from "../../src/main/env.ts";
 import { redact, RotatingLog } from "../../src/main/log.ts";
 import { decideNavigation } from "../../src/main/navigation.ts";
 import { agentEnv, bundledPaths } from "../../src/main/paths.ts";
@@ -219,5 +219,15 @@ describe("bundled paths", () => {
     const paths = bundledPaths({ packaged: false, resourcesPath: "/res", appPath: "/repo/apps/desktop", env: {} });
     assert.equal(paths.serverEntry, path.resolve("/repo/apps/server/dist/index.js"));
     assert.equal(paths.webDir, path.resolve("/repo/apps/web/dist"));
+  });
+});
+
+describe("the test environment file", () => {
+  it("adds only what the tests are allowed to", () => {
+    assert.deepEqual(testEnv('{"APEX_ENABLE_SCRIPTED_RUNTIME":"1","APEX_MODE":"server","PATH":"/x"}'), {
+      APEX_ENABLE_SCRIPTED_RUNTIME: "1",
+    });
+    assert.deepEqual(testEnv("not json"), {});
+    assert.deepEqual(testEnv("null"), {});
   });
 });

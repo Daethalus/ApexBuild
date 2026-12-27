@@ -13,6 +13,7 @@
     "dev": "node scripts/build.mjs && electron .",
     "package": "node scripts/build.mjs && node scripts/stage.mjs && electron-builder --config electron-builder.config.cjs",
     "typecheck": "tsc --noEmit",
+    "test:packaged": "node --test --test-concurrency=1 \"tests/packaged/*.test.mjs\"",
     "test": "node scripts/build.mjs && node --test \"tests/unit/*.test.ts\" && node --test --test-concurrency=1 \"tests/e2e/*.test.mjs\""
   },
   "devDependencies": {
