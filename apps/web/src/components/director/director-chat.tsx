@@ -76,7 +76,10 @@ export function DirectorChat({ sessionId }: { sessionId?: string }) {
   const draftId = useRef<string | null>(null);
 
   useEffect(() => () => {
+    // Hiding the page runs this too (`@/router/keep-alive`) and keeps the ref: a
+    // cancelled frame left in it would keep every later event from being shown.
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    frameRef.current = null;
   }, []);
 
   // The director's configuration, for the "can't run yet" note. A failure is
