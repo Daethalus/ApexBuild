@@ -54,7 +54,19 @@ test("Markdown renders code, math and diagrams from the app's own files", async 
   await expect(page.locator('[data-streamdown="mermaid"] svg').first()).toBeVisible({
     timeout: 20_000,
   });
-  await expect(page.locator(".katex").first()).toBeAttached();
+  // The formula shows once: KaTeX's copy for screen readers is clipped to a pixel.
+  const formula = page.locator(".katex");
+  await expect(formula).toHaveCount(1);
+  await expect(formula.locator(".katex-html")).toBeVisible();
+  await expect(formula.locator(".katex-mathml")).toHaveCSS("width", "1px");
+  await expect(formula.locator(".katex-mathml")).toHaveCSS("overflow", "hidden");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.fonts].some((f) => f.family.includes("KaTeX_Main") && f.status === "loaded")
+      )
+    )
+    .toBe(true);
   // Highlighted: more than one colour in the code.
   const code = page.locator('[data-streamdown="code-block"]').filter({ hasText: "backoff" });
   await expect

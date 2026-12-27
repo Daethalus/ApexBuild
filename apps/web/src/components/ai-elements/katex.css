@@ -1,0 +1,7 @@
+/* A formula wider than its message scrolls in it. The padding, taken back from
+   KaTeX's 1em margin, keeps tall glyphs from being cut off. */
+.katex-display {
+  margin-block: 0.75em;
+  padding-block: 0.25em;
+  overflow: auto hidden;
+}
