@@ -8,12 +8,13 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { promisify } from "node:util";
 
+import { credentialEnvNames } from "@apex/agent/confine";
 import { GitError } from "@apex/git";
 import type { GitAccessRequest, GitAccessResponse, GitStateReport } from "@apex/protocol/git";
 import type { GitAssignment } from "@apex/protocol/runner";
 
 import type { Backend } from "../src/backend.ts";
-import { GitWorkspace, pushFailure } from "../src/git/workspace.ts";
+import { GitWorkspace, prepareAgentGitEnvironment, pushFailure } from "../src/git/workspace.ts";
 
 const exec = promisify(execFile);
 const roots: string[] = [];
@@ -110,6 +111,22 @@ before(() => {
 after(async () => {
   delete process.env.APEX_GIT_ALLOWED_PROTOCOLS;
   await Promise.all(roots.map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+test("the settings for git in the agent's shell reach guarded commands whole, and no others do", () => {
+  // Somebody's own, as a process that starts the runner may pass them on.
+  Object.assign(process.env, {
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "color.ui",
+    GIT_CONFIG_VALUE_0: "never",
+    GIT_CONFIG_KEY_1: "http.https://git.example/.extraHeader",
+    GIT_CONFIG_VALUE_1: "Authorization: secret",
+  });
+  prepareAgentGitEnvironment();
+  const names = Object.keys(process.env).filter((name) => /^GIT_CONFIG_(COUNT|KEY|VALUE)/.test(name));
+  assert.deepEqual(names.sort(), ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]);
+  const hidden = credentialEnvNames();
+  assert.deepEqual(names.filter((name) => hidden.includes(name)), []);
 });
 
 test("clone_repository creates the session branch and push_repository pushes it", async () => {

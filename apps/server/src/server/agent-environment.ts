@@ -48,7 +48,7 @@ You run on the user's own computer, with the user's own account and full shell, 
       : "";
     return `# Sandbox
 
-You run on a shared machine, not in a sandbox, so your tools are restricted. You can read and write files only inside your working directory. Shell commands run in a restricted sandbox with limited network access, or aren't available. Web fetches reach public sites only. Calls outside these limits are denied; don't try to work around them. Web search works as usual. Your working directory may be deleted when you finish, so put everything that matters in your reply.${offer}`;
+You run on a shared machine, not in a sandbox, so your tools are restricted. You can read and write files only inside your working directory. Keep every file there, also temporary ones: a command that writes anywhere else, such as to the home directory or /tmp, may report success and the file is still lost. Shell commands run in a restricted sandbox with limited network access, or aren't available. Web fetches reach public sites only. Calls outside these limits are denied; don't try to work around them. Web search works as usual. Your working directory may be deleted when you finish, so put everything that matters in your reply.${offer}`;
   }
   return `# Sandbox
 

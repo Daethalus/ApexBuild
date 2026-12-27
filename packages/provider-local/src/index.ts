@@ -5,6 +5,7 @@
 // (`sandboxed`: a container or a VM that holds nothing else) it is `container`.
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { isElectron } from "@apex/agent/node";
@@ -44,6 +45,14 @@ export type LocalProviderOptions = {
   /** `process.execPath` is Electron's binary. Detected; tests set it. */
   electron?: boolean;
 };
+
+/**
+ * Where other programs keep temporary files, which are the user's too. The
+ * run's own folder in there stays open to it. Not on macOS: its own tools,
+ * `git` among them, look for a cache in the user's temp folder, and whether
+ * they do without is untried.
+ */
+const SHARED_TEMP = process.platform === "linux" ? [...new Set(["/tmp", tmpdir()])] : [];
 
 class LocalProvider implements SandboxProvider {
   readonly name = "local";
@@ -106,7 +115,7 @@ class LocalProvider implements SandboxProvider {
           workerEnv: this.#options.env,
           tmpDir: dirs.tmp,
           workdir: dirs.work,
-          denyRead: [this.#sandboxRoot, this.#tempRoot, ...(this.#options.denyRead ?? [])],
+          denyRead: [this.#sandboxRoot, this.#tempRoot, ...SHARED_TEMP, ...(this.#options.denyRead ?? [])],
           specEnv: spec.env,
           electron: this.#options.electron ?? isElectron(),
         }),

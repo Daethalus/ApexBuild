@@ -6,6 +6,8 @@
 //   fail   one stderr line, then exit with status 3
 //   sleep  stay alive until killed
 //   child  spawn a sleeping child, report its PID, then sleep
+//   group  the same, with the child in a process group of its own
+//   leave  spawn a sleeping child, report its PID, then exit with status 0
 //
 // The provider contract tests (provider/src/testing.ts) use this shape.
 import { spawn } from "node:child_process";
@@ -17,10 +19,11 @@ const token = Buffer.concat(chunks).toString("utf8").trim();
 
 const mode = process.env.APEX_FAKE_RUNNER_MODE ?? "exit";
 let childPid: number | undefined;
-if (mode === "child") {
+if (["child", "group", "leave"].includes(mode)) {
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
     stdio: "ignore",
     windowsHide: true,
+    detached: mode === "group",
   });
   childPid = child.pid;
   child.unref();
@@ -44,7 +47,7 @@ if (mode === "fail") {
   console.error("fake runner failed");
   process.exit(3);
 }
-if (mode === "sleep" || mode === "child") {
+if (["sleep", "child", "group"].includes(mode)) {
   setInterval(() => {}, 1_000);
 } else {
   process.exit(0);

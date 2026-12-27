@@ -588,6 +588,19 @@ What a host needs:
   --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
   ```
 
+Two things both share:
+
+- **Other programs' temporary files.** On Linux `/tmp` (and the server's temp
+  folder, if that is another) is on the deny list, except the run's own folder in
+  it. On macOS a command of either can still read the rest of the user's temp
+  folder (`$TMPDIR` in `/var/folders`): Apple's own `git` and compilers look for a
+  cache there, and nobody has tried whether they do without.
+  `/var/tmp` can be read everywhere.
+- **Git.** The runner turns credential helpers and prompts off with
+  `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0`. Guarded mode
+  shows commands that setting whole; any other git setting from the environment
+  may hold a password and is hidden, unless the workspace set it.
+
 How Codex is confined (`packages/agent-codex/src/guarded.ts`): a permission
 profile in the run's private `config.toml`, which its shell, patches, image
 reader and subagents all go through.
@@ -617,12 +630,16 @@ credentials once with each kind:
   temp folder. In place of the home directory and each `APEX_DENY_READ` path a
   command finds an empty folder. A write into that one reports success and is
   gone with the command: nothing reaches the disk, but the model may think so.
+  The agent's environment text tells it to keep every file in its working directory.
 - Commands have a process list of their own, so there is no `/proc` entry of
   Claude Code, the runner or the server, nor any of their descriptors.
 - A Unix socket of a program outside, such as the user's D-Bus, may be visible
   but can't be connected to. The same holds for Codex.
 - Direct connections fail, and the sandbox's proxy answers 403 for a
   loopback address.
+
+`packages/runner/tests/guarded-shell.test.ts` runs both through the local
+provider and a runner process, as the app does.
 
 To repeat these tests: `scripts/guarded-tests.sh --setup`, then
 `scripts/guarded-tests.sh`, on Linux as an ordinary user. It fails when the

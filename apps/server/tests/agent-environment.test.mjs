@@ -154,6 +154,10 @@ test("the isolation text differs between sandboxes and a shared machine", () => 
   assert.match(isolationEnvironment({ isolation: "vm" }), /You run in a sandbox/);
   assert.match(isolationEnvironment({ isolation: "none" }), /not in a sandbox/);
   assert.match(isolationEnvironment({ isolation: "none" }), /only inside your working directory/);
+  // In the sandbox such a write goes to an empty folder of its own and reports success.
+  assert.match(isolationEnvironment({ isolation: "none" }), /may report success and the file is still lost/);
+  assert.doesNotMatch(isolationEnvironment({ isolation: "none", fullAccess: true }), /still lost/);
+  assert.doesNotMatch(isolationEnvironment({ isolation: "container" }), /still lost/);
   // A section of its own, not text under the previous heading (e.g. the
   // manager's "# Tasks and subagents").
   for (const isolation of ["none", "container", "vm"]) {

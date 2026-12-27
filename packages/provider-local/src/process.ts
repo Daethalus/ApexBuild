@@ -2,7 +2,8 @@
 // output to the worker's log, enforce the run's time limit, and kill its whole
 // process tree on demand. The agent SDKs start subprocesses of their own, so a
 // plain child.kill() would leave them behind.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 
 import { SANDBOX_OUTPUT_TAIL_CHARS, type SandboxExitInfo } from "@apex/provider";
 
@@ -10,7 +11,47 @@ export const STDERR_TAIL_BYTES = 4_096;
 /** A kill that doesn't land must not hold the worker forever. */
 export const KILL_WAIT_MS = 10_000;
 
-/** Kill the whole tree: the agent SDKs start subprocesses of their own. */
+/** The processes below `pid`, from the system's process list. POSIX only. */
+function descendants(pid: number): number[] {
+  const children = new Map<number, number[]>();
+  const add = (child: number, parent: number) => children.set(parent, [...(children.get(parent) ?? []), child]);
+  try {
+    if (process.platform === "linux") {
+      // Not `ps`: slim container images don't have it.
+      for (const name of readdirSync("/proc")) {
+        if (!/^\d+$/.test(name)) continue;
+        try {
+          // "pid (name) state ppid …", and the name may contain anything.
+          const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+          add(Number(name), Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]));
+        } catch {
+          // Gone meanwhile.
+        }
+      }
+    } else {
+      const list = execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 5_000 });
+      for (const line of list.trim().split("\n")) {
+        const [child, parent] = line.trim().split(/\s+/).map(Number);
+        add(child, parent);
+      }
+    }
+  } catch {
+    // The process group is still killed.
+  }
+  const found: number[] = [];
+  for (const queue = [pid]; queue.length; ) {
+    const next = children.get(queue.pop()!) ?? [];
+    found.push(...next);
+    queue.push(...next);
+  }
+  return found;
+}
+
+/**
+ * Kill the whole tree: the agent SDKs start subprocesses of their own. The
+ * group isn't enough on POSIX, because Claude Code gives each command a group
+ * of its own: one that was running went on without its run.
+ */
 export function killTree(pid: number) {
   if (process.platform === "win32") {
     const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
@@ -21,14 +62,25 @@ export function killTree(pid: number) {
     killer.unref();
     return;
   }
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch {
+  // Listed first: once their parent is gone, nothing connects them to the run.
+  const below = descendants(pid);
+  if (!killGroup(pid)) below.push(pid);
+  for (const child of below) {
     try {
-      process.kill(pid, "SIGKILL");
+      process.kill(child, "SIGKILL");
     } catch {
       // Already gone.
     }
+  }
+}
+
+/** Kill what is in the process group `pid` leads or led. False when nothing is. */
+function killGroup(pid: number): boolean {
+  try {
+    process.kill(-pid, "SIGKILL");
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -137,6 +189,11 @@ export async function startProcess(options: StartProcessOptions): Promise<Runnin
       reason: `Failed to start the runner: ${err.message}`,
       ...(outputTail && { output: outputTail }),
     });
+  });
+  // A runner that ended by itself: whatever its runtimes left in its process
+  // group ends too. A program the agent detached on purpose has its own.
+  child.on("exit", () => {
+    if (pid && process.platform !== "win32") killGroup(pid);
   });
   child.on("close", (code, signal) => {
     if (closed) return;

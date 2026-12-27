@@ -151,6 +151,43 @@ test("workspace environment variables are left visible to the guarded shell", ()
   assert.ok(names.includes("ANTHROPIC_API_KEY"));
 });
 
+test("git's settings from the environment are hidden or shown as a whole", () => {
+  const runner = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "credential.helper", GIT_CONFIG_VALUE_0: "" };
+  const password = { GIT_CONFIG_KEY_1: "http.https://git.example/.extraHeader", GIT_CONFIG_VALUE_1: "Authorization: x" };
+  const hidden = (env: Record<string, string>) =>
+    credentialEnvNames(env).filter((name) => name.startsWith("GIT_")).sort();
+  // The runner's own arrives whole.
+  assert.deepEqual(hidden(runner), []);
+  assert.deepEqual(hidden({ ...runner, GIT_TERMINAL_PROMPT: "0" }), []);
+  // Values of somebody else's that it doesn't count are hidden all the same.
+  assert.deepEqual(hidden({ ...runner, ...password }), ["GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1"]);
+  // Counted: nothing may refer to a setting that isn't there.
+  assert.deepEqual(hidden({ ...runner, ...password, GIT_CONFIG_COUNT: "2" }), [
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_KEY_1",
+    "GIT_CONFIG_VALUE_0",
+    "GIT_CONFIG_VALUE_1",
+  ]);
+  const helper = { ...runner, GIT_CONFIG_VALUE_0: "!echo password=x" };
+  assert.deepEqual(hidden(helper), Object.keys(helper).sort());
+  assert.deepEqual(hidden({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "credential.helper" }), [
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+  ]);
+  assert.deepEqual(hidden({ GIT_CONFIG_COUNT: "x" }), ["GIT_CONFIG_COUNT"]);
+  assert.deepEqual(hidden({ GIT_CONFIG_PARAMETERS: "'http.extraheader=x'" }), ["GIT_CONFIG_PARAMETERS"]);
+  // The workspace's own variables are meant for commands, but only whole.
+  const names = Object.keys(password);
+  assert.deepEqual(
+    hidden({ ...runner, ...password, GIT_CONFIG_COUNT: "2", APEX_WORKSPACE_ENV_NAMES: names.join(",") }),
+    []
+  );
+  assert.ok(
+    hidden({ ...runner, ...password, GIT_CONFIG_COUNT: "2", APEX_WORKSPACE_ENV_NAMES: names[0] }).includes("GIT_CONFIG_COUNT")
+  );
+});
+
 test(
   "insideWorkdir understands Windows drive, UNC and \\\\?\\ forms",
   { skip: process.platform !== "win32" },

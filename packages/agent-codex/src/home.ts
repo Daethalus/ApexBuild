@@ -150,6 +150,9 @@ function configToml(
     `skills.include_instructions = false`,
     `features.apps = false`,
     `features.hooks = false`,
+    // Codex would clone its plugin catalogue from GitHub, and that git process
+    // stays after the run where the network is slow, with the model key in its environment.
+    `features.plugins = false`,
     // A one-shot answer needs no look at the machine it runs on.
     ...(once ? [`features.shell_tool = false`, `features.view_image = false`] : []),
     `agents.enabled = ${once ? "false" : options.builtinSubagents ? "true" : "false"}`,
