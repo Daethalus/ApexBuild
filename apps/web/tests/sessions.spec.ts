@@ -493,3 +493,37 @@ test("a message written before the workspaces and agents have loaded goes out", 
   expect(await created).toMatchObject({ workspace: "acme" });
   options();
 });
+
+test("a list read before a session was archived doesn't bring it back", async ({ page }) => {
+  await page.goto("/sessions/all");
+  const main = page.getByRole("main").filter(visible);
+  await expect(main.getByRole("listitem")).toHaveCount(6);
+
+  // Showing the page reads the list again. That answer is from before the archive.
+  const id = (fixtures["/api/sessions"] as { sessions: { id: string; title: string }[] }).sessions
+    .find(({ title }) => title.startsWith("Compare queue"))!.id;
+  let reads = 0;
+  let archived = false;
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/sessions", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    reads += 1;
+    const { sessions } = fixtures["/api/sessions"] as { sessions: { id: string }[] };
+    const json = { sessions: archived ? sessions.filter((session) => session.id !== id) : sessions };
+    if (reads === 1) await released;
+    await route.fulfill({ json });
+  });
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(page.getByText("Workspace activity")).toBeVisible();
+  await page.goBack();
+  await expect.poll(() => reads).toBeGreaterThan(0);
+
+  await main.getByLabel(/Select "Compare queue/).check();
+  archived = true;
+  await main.getByRole("button", { name: "Archive selected" }).click();
+  await expect(main.getByRole("listitem")).toHaveCount(5);
+  release();
+  await page.waitForTimeout(300);
+  await expect(main.getByRole("listitem")).toHaveCount(5);
+});
