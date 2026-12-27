@@ -335,18 +335,18 @@ function confinementOptions(
   if (!attempt.guarded) {
     return {
       // Every Claude Code tool (shell, files, web, subagents, …): the sandbox
-      // contains it. Managers delegate to worker agents instead of Claude's
+      // contains it, or the user gave the agent full access. Managers delegate to worker agents instead of Claude's
       // in-process subagents.
       tools: { type: "preset" as const, preset: "claude_code" as const },
       disallowedTools: [
         ...HOST_ONLY_TOOLS,
         ...(request.builtinSubagents ? [] : IN_PROCESS_SUBAGENT_TOOLS),
       ],
-      // Unattended, and the sandbox is the boundary: every call runs without
+      // Unattended, and guarding the machine isn't this runtime's job: every call runs without
       // approval, nothing waits for a human.
       permissionMode: "bypassPermissions" as const,
       allowDangerouslySkipPermissions: true,
-      // The worker is the sandbox: commands must not be wrapped in Claude
+      // Commands must not be wrapped in Claude
       // Code's own (on Windows, a separate account with its own file rules).
       sandbox: { enabled: false },
     };
@@ -802,11 +802,13 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
 
     for (;;) {
       const env = cliEnv({ CLAUDE_CODE_TMPDIR: claudeTmp });
-      // Guarded mode doesn't bypass permissions; sandboxes are the boundary and
-      // Claude Code refuses to skip permissions as root (the usual user in a
-      // sandbox container) unless it is told it runs in a sandbox.
+      // Guarded mode doesn't bypass permissions. Without it, Claude Code
+      // refuses to skip them as root (the usual user in a sandbox container)
+      // unless it is told it runs in a sandbox. Only root needs that: with full
+      // access to someone's own computer it wouldn't be true, and commands
+      // inherit it.
       if (attempt.guarded) delete env.IS_SANDBOX;
-      else env.IS_SANDBOX = process.env.IS_SANDBOX ?? "1";
+      else if (process.getuid?.() === 0) env.IS_SANDBOX = process.env.IS_SANDBOX ?? "1";
 
       result = undefined;
       apiError = undefined;

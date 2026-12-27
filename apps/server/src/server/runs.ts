@@ -63,7 +63,8 @@ import {
   tasks,
   workers,
 } from "./db/schema.ts";
-import { managerForRun } from "./agents-store.ts";
+import { hasFullAccess, managerForRun } from "./agents-store.ts";
+import { isLocalMode } from "./config.ts";
 import {
   filesEnvironment,
   isolationEnvironment,
@@ -258,6 +259,8 @@ export async function queueRun(
       ...(opts.session.workspaceId ? await connectorToolSpecsFor(tx, opts.session.workspaceId, opts.role) : []),
     ],
     ...(opts.generateTitle && { generateTitle: true }),
+    ...(opts.role !== "director" &&
+      (await hasFullAccess(tx, opts.agent.id)) && { fullAccess: true }),
     ...(files.length && { files }),
     ...(resume && { resume }),
   };
@@ -850,6 +853,15 @@ export async function getAssignment(
       ? run.isolation
       : "none";
     const director = run.assignment.role === "director";
+    // Full access needs the user's switch on twice: when the run was queued
+    // (its instructions are from then) and now, so turning it off stops every
+    // run that hasn't started. A sandbox doesn't need it.
+    const fullAccess =
+      isolation === "none" &&
+      !director &&
+      run.assignment.fullAccess === true &&
+      (await hasFullAccess(tx, run.assignment.agent.id));
+    const fullAccessOffered = isolation === "none" && !director && !fullAccess && isLocalMode();
     const { git, repositories, merges } = director
       ? { git: null, repositories: [], merges: null }
       : await loadGitAssignment(tx, run);
@@ -908,12 +920,14 @@ export async function getAssignment(
       value: {
         ...run.assignment,
         isolation,
+        fullAccess,
+        fullAccessOffered,
         git,
         modelSecrets,
         environmentVariables,
         environment: withEnvironment(
           run.assignment,
-          isolation,
+          { isolation, fullAccess, fullAccessOffered },
           git,
           repositories,
           merges,
@@ -963,7 +977,7 @@ async function loadKnowledgeEnvironment(
  */
 function withEnvironment(
   assignment: StoredRunAssignment,
-  isolation: SandboxIsolation,
+  confinement: Parameters<typeof isolationEnvironment>[0],
   git: RunAssignment["git"],
   repositories: Parameters<typeof repositoriesEnvironment>[0],
   merges: Parameters<typeof repositoriesEnvironment>[2],
@@ -974,7 +988,7 @@ function withEnvironment(
   const director = assignment.role === "director";
   const parts = [
     assignment.environment.trim(),
-    director ? directorIsolationEnvironment() : isolationEnvironment(isolation),
+    director ? directorIsolationEnvironment() : isolationEnvironment(confinement),
   ];
   if (git) parts.push(repositoriesEnvironment(repositories, git, merges));
   if (mergesText) parts.push(mergesText);

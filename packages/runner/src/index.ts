@@ -25,9 +25,7 @@ import type {
   AgentOutcome,
   AgentRequest,
   AgentResume,
-  Confinement,
 } from "@apex/agent";
-import type { SandboxIsolation } from "@apex/protocol/dispatch";
 import { dropElectronRunAsNode } from "@apex/agent/node";
 import type { RunnerEventBody } from "@apex/protocol/runner";
 
@@ -39,6 +37,7 @@ import {
   onBackendOutageEnded,
 } from "./backend.ts";
 import { runModelCheck, startModelReporter } from "./catalog.ts";
+import { confinementFor, GUARDED_ADVICE } from "./confinement.ts";
 import { runChain, runtimeLabel } from "./chain.ts";
 import { missingFilesNote, restoreFiles, sendFileTool } from "./files.ts";
 import { HealthMonitor, oomKillCount } from "./health.ts";
@@ -152,16 +151,6 @@ async function runToken(): Promise<string> {
   return token;
 }
 
-/**
- * What the agent may touch in this attempt's sandbox. Only `container` and
- * `vm` are a boundary the agent can't cross, so only they give it full
- * permissions. `none`, a missing value (an older backend) and anything this
- * runner doesn't know run the agent guarded, the safe side.
- */
-function confinementFor(isolation: SandboxIsolation | undefined): Confinement {
-  return isolation === "container" || isolation === "vm" ? "sandbox" : "workdir";
-}
-
 async function main() {
   const backendUrl = requireEnv("APEX_BACKEND_URL");
   const runId = requireEnv("APEX_RUN_ID");
@@ -211,7 +200,8 @@ async function main() {
   if (secrets.length) log(`Using the session user's ${secrets.join(", ")}.`);
   // Start model discovery alongside the run: it must not delay the reply.
   const stopModelReporter = startModelReporter(backend);
-  const confinement = confinementFor(job.isolation);
+  const confinement = confinementFor(job);
+  const guardedAdvice = confinement === "workdir" && job.fullAccessOffered === true ? GUARDED_ADVICE : undefined;
   log(
     `Run ${runId}: agent "${job.agent.name}" (${job.agent.runtimes
       .map((r) => `${r.id}/${r.model.id}${r.thinking ? ` (${r.thinking})` : ""}`)
@@ -376,6 +366,7 @@ async function main() {
   const outcome = await runChain(job.agent.runtimes, {
     load: loadRuntime,
     confinement,
+    guardedAdvice,
     run: async (agent, runtime) => {
       reply = new ReplyWriter(emit);
       // Stopped while the runtime was loading: the abort listener closed the old reply.
@@ -401,6 +392,7 @@ async function main() {
         tools: [...platformTools(job.tools ?? [], backend), ...gitTools, ...fileTools],
         builtinSubagents: (job.role ?? "manager") === "worker",
         confinement,
+        ...(guardedAdvice && { guardedAdvice }),
         ...(resume && { resume }),
       };
       const outcome = await runAgent(agent, request, {

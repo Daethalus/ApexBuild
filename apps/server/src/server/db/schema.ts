@@ -93,10 +93,12 @@ const enumColumn = <const T extends readonly [string, ...string[]]>(values: T) =
  * What a run stores when it is queued. The isolation and git assignment are
  * known only when a runner fetches it, so the assignment route adds them. The
  * model secrets are added there too, so they are never stored with a run.
+ * `fullAccess` is what the agent had when the run was queued; the route checks
+ * the agent again.
  */
 export type StoredRunAssignment = Omit<
   RunAssignment,
-  "isolation" | "git" | "modelSecrets" | "environmentVariables"
+  "isolation" | "fullAccessOffered" | "git" | "modelSecrets" | "environmentVariables"
 >;
 
 export const sessionKind = enumColumn(["chat", "subagent", "workflow", "task", "director"]);
@@ -1460,6 +1462,8 @@ export const agents = sqliteTable(
     /** Primary runtime first, then fallbacks. Checked against the catalog on write. */
     runtimes: jsonb("runtimes").$type<RuntimeChoice[]>().notNull(),
     isDefault: boolean("is_default").notNull().default(false),
+    /** The user's switch for unguarded runs. Counts in `local` mode only (`hasFullAccess`). */
+    fullAccess: boolean("full_access").notNull().default(false),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
     updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
   },

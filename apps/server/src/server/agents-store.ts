@@ -19,6 +19,7 @@ import {
 } from "@apex/protocol/agents";
 import type { AssignedAgent } from "@apex/protocol/runner";
 
+import { isLocalMode } from "./config.ts";
 import { db, isUniqueViolation, isUuid, type Tx } from "./db/index.ts";
 import { type AgentRow, agents } from "./db/schema.ts";
 import { getRuntimes, parseChain, resolveChain } from "./runtimes.ts";
@@ -56,6 +57,7 @@ const toDefinition = (row: AgentRow, catalog: RuntimeInfo[]): AgentDefinition =>
   instructions: row.instructions,
   runtimes: row.runtimes,
   isDefault: row.isDefault,
+  fullAccess: row.fullAccess && isLocalMode(),
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
   issues: resolveChain(row.runtimes, catalog).issues,
@@ -88,12 +90,35 @@ export async function getAgent(id: string, owner: AgentOwner): Promise<AgentDefi
 }
 
 /**
+ * Whether the agent's runs are unguarded right now: the user turned it on and
+ * this is their own computer.
+ */
+export async function hasFullAccess(tx: Tx, agentId: string): Promise<boolean> {
+  if (!isLocalMode() || !isUuid(agentId)) return false;
+  const [row] = await tx.select({ fullAccess: agents.fullAccess }).from(agents).where(eq(agents.id, agentId));
+  return row?.fullAccess === true;
+}
+
+/**
+ * Who writes an agent. `browser`: a signed-in browser session, the only one
+ * that may turn on full access or change an agent that has it. Everyone else
+ * (API keys, MCP clients, platform tools) may be an agent.
+ */
+export type AgentWriter = { browser: boolean };
+
+const NOT_BROWSER: AgentWriter = { browser: false };
+
+/**
  * Create an agent for the member from a `CreateAgentRequest` body. Throws
  * `AgentError` on bad input.
  */
-export async function createAgent(body: unknown, owner: AgentOwner): Promise<AgentDefinition> {
+export async function createAgent(
+  body: unknown,
+  owner: AgentOwner,
+  writer: AgentWriter = NOT_BROWSER
+): Promise<AgentDefinition> {
   const catalog = await getRuntimes();
-  const input = parseInput(body, null, catalog);
+  const input = parseInput(body, null, catalog, writer);
   const agent = await writeAgents(async (tx) => {
     if (input.isDefault) await clearDefault(tx, owner);
     const [row] = await tx
@@ -109,13 +134,18 @@ export async function createAgent(body: unknown, owner: AgentOwner): Promise<Age
  * Apply an `UpdateAgentRequest` body to one of the member's agents. `null` if
  * they have no such agent. Throws `AgentError` on bad input.
  */
-export async function updateAgent(id: string, body: unknown, owner: AgentOwner): Promise<AgentDefinition | null> {
+export async function updateAgent(
+  id: string,
+  body: unknown,
+  owner: AgentOwner,
+  writer: AgentWriter = NOT_BROWSER
+): Promise<AgentDefinition | null> {
   if (!isUuid(id)) return null;
   const catalog = await getRuntimes();
   return writeAgents(async (tx) => {
     const [current] = await tx.select().from(agents).where(and(eq(agents.id, id), ownedBy(owner)));
     if (!current) return null;
-    const input = parseInput(body, current, catalog);
+    const input = parseInput(body, current, catalog, writer);
     if (input.isDefault && !current.isDefault) await clearDefault(tx, owner);
     await tx
       .update(agents)
@@ -385,7 +415,7 @@ async function ensureDefaultManager(tx: Tx, owner: AgentOwner) {
 
 type AgentInput = Pick<
   AgentRow,
-  "name" | "description" | "role" | "instructions" | "runtimes" | "isDefault"
+  "name" | "description" | "role" | "instructions" | "runtimes" | "isDefault" | "fullAccess"
 >;
 
 const fail = (message: string): never => {
@@ -396,7 +426,12 @@ const fail = (message: string): never => {
  * Validate a create (`current` is `null`) or update body. Updates may leave
  * fields out to keep their current value.
  */
-function parseInput(body: unknown, current: AgentRow | null, catalog: RuntimeInfo[]): AgentInput {
+function parseInput(
+  body: unknown,
+  current: AgentRow | null,
+  catalog: RuntimeInfo[],
+  writer: AgentWriter
+): AgentInput {
   if (typeof body !== "object" || body === null || Array.isArray(body)) fail("Invalid JSON body.");
   const b = body as Record<string, unknown>;
   const has = (key: string) => b[key] !== undefined;
@@ -406,6 +441,7 @@ function parseInput(body: unknown, current: AgentRow | null, catalog: RuntimeInf
     }
   }
 
+  const fullAccess = parseFullAccess(b.fullAccess, current, writer);
   const name = has("name")
     ? oneLine(b.name, "name", AGENT_LIMITS.name, true)
     : current!.name;
@@ -431,7 +467,31 @@ function parseInput(body: unknown, current: AgentRow | null, catalog: RuntimeInf
   // A default manager that becomes a worker hands the default on (see `ensureDefaultManager`).
   const isDefault = role === "manager" && (wantsDefault ?? current?.isDefault ?? false);
 
-  return { name, description, role, instructions, runtimes, isDefault };
+  return { name, description, role, instructions, runtimes, isDefault, fullAccess };
+}
+
+/**
+ * The full access an agent has after this write. An agent that has it can't be
+ * changed at all without a browser session: whoever writes its instructions
+ * decides what it does.
+ */
+function parseFullAccess(value: unknown, current: AgentRow | null, writer: AgentWriter): boolean {
+  if (value !== undefined && typeof value !== "boolean") fail("`fullAccess` must be a boolean.");
+  if (!isLocalMode()) {
+    if (value) throw new AgentError("Agents can have full access only in the desktop app.", 403);
+    // A value left from `local` mode ends with the first edit.
+    return false;
+  }
+  if (!writer.browser) {
+    if (current?.fullAccess) {
+      throw new AgentError(
+        `"${current.name}" has full access to this computer, so only the user can change it, in Agents.`,
+        403
+      );
+    }
+    if (value) throw new AgentError("Only the user can give an agent full access, in Agents.", 403);
+  }
+  return (value as boolean | undefined) ?? current?.fullAccess ?? false;
 }
 
 /** A single-line text field: whitespace collapsed, trimmed. */

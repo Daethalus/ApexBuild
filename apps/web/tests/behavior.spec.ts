@@ -1,4 +1,7 @@
+import type { Page } from "@playwright/test";
+
 import { expect, ids, pathOf, setCookies, test } from "./app.ts";
+import { fixtures } from "./mock/api.ts";
 
 test("moving between pages keeps the layout and what was typed", async ({ page }) => {
   let accessReads = 0;
@@ -125,5 +128,80 @@ test.describe("the desktop app", () => {
     await page.goto("/onboarding");
     await expect(page.getByText("Welcome to ApexBuild")).toBeVisible();
     await expect(page.getByText("Sign out")).toHaveCount(0);
+  });
+});
+
+test.describe("full access to the computer", () => {
+  const listPath = "/api/workspaces/acme/agents";
+  const agentPath = `${listPath}/${ids.agent}`;
+  const { agents } = fixtures[listPath] as { agents: { id: string; name: string }[] };
+  const name = agents.find((agent) => agent.id === ids.agent)!.name;
+  const label = "Full access to this computer";
+
+  /** Answers as a server whose agent `ids.agent` has it. */
+  const withFullAccess = async (page: Page) => {
+    await page.route(`**${listPath}`, (route) =>
+      route.fulfill({ json: { agents: agents.map((agent) => ({ ...agent, fullAccess: agent.id === ids.agent })) } })
+    );
+    await page.route(`**${agentPath}`, (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ json: { agent: { ...agents.find((agent) => agent.id === ids.agent), fullAccess: true } } })
+        : route.fulfill({ json: {} })
+    );
+  };
+  const savedBody = (page: Page, method: string) =>
+    page
+      .waitForRequest((request) => request.method() === method && request.url().includes(listPath))
+      .then((request) => request.postDataJSON() as { fullAccess?: boolean });
+
+  test("the desktop app's switch says what it means and is saved", async ({ page, context }) => {
+    await setCookies(context, { "mock-mode": "local" });
+    await page.goto(`/acme/agents/${ids.agent}`);
+    await expect(page.getByRole("heading", { name: "Execution" })).toBeVisible();
+    const box = page.getByRole("checkbox", { name: label });
+    await expect(box).not.toBeChecked();
+    await expect(page.getByText(/works only in its own working folder/)).toBeVisible();
+    await box.check();
+    await expect(page.getByText(/can read, change and delete anything you can/)).toBeVisible();
+    await expect(page.getByText(/other agents that may delegate to this one/)).toBeVisible();
+    const saved = savedBody(page, "PATCH");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    expect((await saved).fullAccess).toBe(true);
+  });
+
+  test("a new agent starts without it, and one that has it can lose it", async ({ page, context }) => {
+    await setCookies(context, { "mock-mode": "local" });
+    await withFullAccess(page);
+    await page.goto(`/acme/agents/${ids.agent}`);
+    const box = page.getByRole("checkbox", { name: label });
+    await expect(box).toBeChecked();
+    await box.uncheck();
+    const saved = savedBody(page, "PATCH");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    expect((await saved).fullAccess).toBe(false);
+    await page.goto("/acme/agents/new");
+    await expect(page.getByRole("checkbox", { name: label })).not.toBeChecked();
+  });
+
+  test("only the card of an agent that has it shows the badge", async ({ page, context }) => {
+    await setCookies(context, { "mock-mode": "local" });
+    await withFullAccess(page);
+    await page.goto("/acme/agents");
+    await expect(page.getByRole("link", { name })).toContainText("Full access");
+    await expect(page.getByText("Full access", { exact: true })).toHaveCount(1);
+  });
+
+  test("a server shows and sends none of it", async ({ page }) => {
+    await withFullAccess(page);
+    await page.goto("/acme/agents");
+    await expect(page.getByRole("link", { name })).toBeVisible();
+    await expect(page.getByText("Full access", { exact: true })).toHaveCount(0);
+    await page.goto(`/acme/agents/${ids.agent}`);
+    await expect(page.getByRole("heading", { name: "Runtimes" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Execution" })).toHaveCount(0);
+    await expect(page.getByText(label)).toHaveCount(0);
+    const saved = savedBody(page, "PATCH");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    expect("fullAccess" in (await saved)).toBe(false);
   });
 });
