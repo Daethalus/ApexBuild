@@ -2,6 +2,9 @@ import { cjk } from "@streamdown/cjk";
 import { code } from "@streamdown/code";
 import { math } from "@streamdown/math";
 import type { DiagramPlugin, mermaid as mermaidPlugin } from "@streamdown/mermaid";
+// Without it, KaTeX's copy of a formula for screen readers shows as text too.
+import "katex/dist/katex.min.css";
+import "./katex.css";
 
 type MermaidConfig = Parameters<typeof mermaidPlugin.getMermaid>[0];
 
