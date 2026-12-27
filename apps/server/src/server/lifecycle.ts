@@ -3,6 +3,8 @@
 //
 // While it drains, `/api/health` answers 503 and new claims and event streams
 // are refused with 503, which every client retries.
+import { isLocalMode } from "./config.ts";
+
 type Closer = { name: string; close: () => void };
 
 const closers = new Set<Closer>();
@@ -10,6 +12,16 @@ let draining = false;
 
 /** True from the moment the process starts to stop. */
 export const isDraining = (): boolean => draining;
+
+/** Why a run ended that was working when somebody stopped the server, for people. */
+export const serverStoppedReason = (): string =>
+  isLocalMode()
+    ? "This run stopped because ApexBuild was closed."
+    : "This run stopped because the server was restarted.";
+
+/** The same when it went without stopping: a crash, a kill, a power cut. */
+export const serverCrashedReason = (): string =>
+  `This run stopped because ${isLocalMode() ? "ApexBuild" : "the server"} ended unexpectedly.`;
 
 /** The answer a stream or long-poll route gives while the process drains. */
 export function drainingResponse(): Response {

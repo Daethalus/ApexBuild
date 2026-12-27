@@ -23,7 +23,7 @@ import {
 import { closeDb, db } from "./server/db/index.ts";
 import { lockDataDirectory } from "./server/instance-lock.ts";
 import { builtinArticles } from "./server/knowledge/builtin.ts";
-import { beginDrain, endDrain } from "./server/lifecycle.ts";
+import { beginDrain, endDrain, serverCrashedReason, serverStoppedReason } from "./server/lifecycle.ts";
 import { settleRuns, shiftLeasesForGap, startRunSweeper, stopRunSweeper } from "./server/runs.ts";
 import { ensureSecretsKey } from "./server/secrets.ts";
 import { startWatchdog, stopWatchdog } from "./server/watchdog.ts";
@@ -120,7 +120,7 @@ export async function startServer(): Promise<RunningServer> {
     }
     // Not after a database that couldn't be opened: this would try it again.
     if (opened) {
-      await settleRuns("The server was stopped while this run was working.").catch((err) =>
+      await settleRuns(serverStoppedReason()).catch((err) =>
         console.error("[shutdown] Ending the runs failed:", err)
       );
     }
@@ -140,7 +140,7 @@ export async function startServer(): Promise<RunningServer> {
     if ((await ensureAdminAccount()) === "created") {
       console.log(`Created the admin account ${process.env.APEX_ADMIN_EMAIL?.trim()}.`);
     }
-    const { failed, requeued } = await settleRuns("The server stopped while this run was working.");
+    const { failed, requeued } = await settleRuns(serverCrashedReason());
     if (failed || requeued) {
       console.log(`[runs] The last stop cut off ${failed} run(s); ${requeued} went back in the queue.`);
     }

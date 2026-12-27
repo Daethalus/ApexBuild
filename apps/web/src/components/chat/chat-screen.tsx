@@ -559,6 +559,7 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
           messages,
           agent,
           activeRun,
+          lastRun,
           agentId,
           cursor,
           kind,
@@ -595,6 +596,10 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
           queued: queued ?? [],
         });
         setAgentId((picked) => picked ?? agentId);
+        // It may have failed while nobody was looking, e.g. with the server.
+        if (!activeRun && lastRun?.status === "failed") {
+          setChatError(lastRun.error ?? "The reply failed.");
+        }
         setLoadState("ready");
         // The snapshot carries how the last run ended; re-read the list so a
         // turn that finished while the session was opening shows its icon.

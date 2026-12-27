@@ -14,7 +14,7 @@
 // `reset`) and would cost one row per token.
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 
-import { applySessionEvent, type SessionState } from "../lib/sessions/reducer.ts";
+import { applySessionEvent, endedAgent, type SessionState } from "../lib/sessions/reducer.ts";
 import {
   type ChatMessage,
   isManagerSessionKind,
@@ -273,7 +273,8 @@ export async function getSession(
         queued: isManagerSessionKind(s.kind) ? await loadQueuedMessages(tx, id) : [],
         repositories: workspaceId ? await sessionRepositoriesFor(tx, id, workspaceId) : [],
         autonomy: s.autonomy,
-        agent: s.agent,
+        // Runs cut off before `endedAgent` existed left it at work.
+        agent: s.activeRun ? s.agent : endedAgent(s.agent, s.lastRun?.status ?? "failed"),
         activeRun: s.activeRun,
         agentId: s.agentId,
         cursor: s.lastSeq,

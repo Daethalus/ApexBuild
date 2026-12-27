@@ -83,6 +83,12 @@ export type HeartbeatResponse = {
   destroy: { runId: string; attempt: number }[];
 };
 
+/**
+ * The `reason` of a sandbox its worker ended because the worker itself was
+ * told to stop. The backend words it for people; it isn't a crash.
+ */
+export const WORKER_SHUT_DOWN = "The worker shut down.";
+
 export type SandboxExit = WorkerIdentity & {
   attempt: number;
   /**

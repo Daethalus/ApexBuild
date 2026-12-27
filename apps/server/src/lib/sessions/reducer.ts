@@ -9,6 +9,7 @@ import {
   isTerminalRunStatus,
   type QueuedMessage,
   type RunInfo,
+  type RunStatus,
   type SessionAutonomy,
   type SessionEventEnvelope,
   type Subagent,
@@ -102,6 +103,10 @@ export function applySessionEvent(
         ...state,
         updatedAt: event.at,
         activeRun: state.activeRun?.id === event.run.id ? null : state.activeRun,
+        agent:
+          state.activeRun && state.activeRun.id !== event.run.id
+            ? state.agent
+            : endedAgent(state.agent, event.run.status),
         messages: state.messages.map((m) => (m.streaming ? finishMessage(m) : m)),
       };
     }
@@ -141,6 +146,22 @@ export function applySessionEvent(
       // not in this state: the page keeps them in its own copy.
       return { ...state, updatedAt: event.at };
   }
+}
+
+/**
+ * The agent's panel once its run has ended. The runner says so itself, unless
+ * it was cut off: then the panel would show it at work forever. The words are
+ * the runner's (packages/runner/src/index.ts).
+ */
+export function endedAgent(agent: AgentSession | null, status: RunStatus): AgentSession | null {
+  if (!agent || agent.manager.status === "completed" || agent.manager.status === "failed") return agent;
+  const end =
+    status === "completed"
+      ? { status: "completed" as const, step: "Reply delivered" }
+      : status === "cancelled"
+        ? { status: "completed" as const, step: "Stopped by user" }
+        : { status: "failed" as const, step: "Run failed" };
+  return { ...agent, manager: { ...agent.manager, ...end } };
 }
 
 function finishMessage(m: ChatMessage): ChatMessage {

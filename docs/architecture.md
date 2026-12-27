@@ -165,6 +165,13 @@ database and exits 0. It does the same when the IPC channel closes, so it
 never outlives the process that started it. A failed
 start prints the reason to stderr and exits 1.
 
+A run of the built-in worker that was working then fails. Its chat, the panel
+beside it and the inbox give the same reason: "This run stopped because
+ApexBuild was closed." in `local` mode, "… because the server was restarted."
+in `server` mode, and "… ended unexpectedly." when the server didn't stop
+cleanly. A runner that dies by itself reads as "The runner stopped
+unexpectedly: …".
+
 ### 5.3 Local mode
 
 - The first start creates the owner account (a server admin). No password.

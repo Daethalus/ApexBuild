@@ -4,13 +4,13 @@
 // forgets a column, fails here.
 import { dataDir } from "./helpers/env.ts";
 import { databaseAt, dump, fill, insert, migrations, tablesOf } from "./helpers/old-database.ts";
+import { type Api, apiWith, cookieOf, LOCAL, localOwner, startOn } from "./helpers/process.ts";
 
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID, scryptSync } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 
 import { assetDirectory } from "../src/server/assets.ts";
 import { Connection } from "../src/server/db/connection.ts";
@@ -182,73 +182,6 @@ class OldData {
   }
 }
 
-const entry = path.join(import.meta.dirname, "../src/index.ts");
-const children = new Set<ChildProcess>();
-after(() => {
-  for (const child of children) child.kill("SIGKILL");
-});
-
-/** The server as a process on `directory`: its address, or the code and text it failed with. */
-async function startOn(directory: string, env: Record<string, string> = {}) {
-  const child = spawn(process.execPath, [entry], {
-    env: {
-      ...process.env,
-      APEX_DATA_DIR: directory,
-      APEX_PORT: "0",
-      APEX_WORKER_SLOTS: "1",
-      APEX_ENABLE_SCRIPTED_RUNTIME: "1",
-      ...env,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  children.add(child);
-  let output = "";
-  let errors = "";
-  child.stderr!.on("data", (chunk) => (errors += chunk));
-  const exited = new Promise<number | null>((resolve) =>
-    child.once("close", (code) => {
-      children.delete(child);
-      resolve(code);
-    })
-  );
-  const url = await Promise.race([
-    new Promise<string>((resolve) =>
-      child.stdout!.on("data", (chunk) => {
-        output += chunk;
-        const line = /^APEX_READY (.*)$/m.exec(output);
-        if (line) resolve(JSON.parse(line[1]).url);
-      })
-    ),
-    exited.then(() => null),
-  ]);
-  return {
-    url: url!,
-    errors: () => errors,
-    exited,
-    stop: () => {
-      child.kill("SIGTERM");
-      return exited;
-    },
-  };
-}
-
-type Api = (path: string, options?: { method?: string; body?: unknown; status?: number }) => Promise<any>;
-
-const apiWith =
-  (url: string, cookie: string): Api =>
-  async (route, { method = "GET", body, status = 200 } = {}) => {
-    const response = await fetch(`${url}/api${route}`, {
-      method,
-      headers: { "Content-Type": "application/json", Cookie: cookie },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
-    });
-    const text = await response.text();
-    assert.equal(response.status, status, `${method} ${route}: ${text}`);
-    return text ? JSON.parse(text) : undefined;
-  };
-
-const cookieOf = (response: Response) => response.headers.getSetCookie()[0].split(";")[0];
-
 async function signIn(url: string, email: string): Promise<Api> {
   const response = await fetch(`${url}/api/auth/login`, {
     method: "POST",
@@ -389,10 +322,9 @@ test("0004, local mode: the owner goes on with their workspaces", async () => {
   const second = old.workspace("Second", [[owner, "admin"]]);
   old.connection.close();
 
-  const server = await startOn(directory, { APEX_MODE: "local", APEX_LAUNCH_TOKEN: "launch-token" });
+  const server = await startOn(directory, LOCAL);
   assert.ok(server.url, server.errors());
-  const response = await fetch(`${server.url}/api/auth/local?token=launch-token`, { redirect: "manual" });
-  const api = apiWith(server.url, cookieOf(response));
+  const api = await localOwner(server.url);
   assert.equal((await api("/auth/me")).user.id, owner.id);
   const { workspaces } = await api("/workspaces");
   assert.deepEqual(workspaces.map((w: any) => [w.name, w.role, w.organization.name]).sort(), [
