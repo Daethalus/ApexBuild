@@ -27,6 +27,9 @@ import type {
 const labelUrl = (workspace: string, id: string) =>
   workspaceApi(workspace, `/tasks/labels/${encodeURIComponent(id)}`);
 
+/** Dispatched on `window` when a change made on a task's page is saved after the user left it. */
+export const TASK_CHANGE = "apex-task-change";
+
 const taskUrl = (id: string) => `/api/tasks/${encodeURIComponent(id)}`;
 
 export const tasksApi = {

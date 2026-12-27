@@ -221,7 +221,8 @@ test.describe("the user's tasks", () => {
   test("a list read before a change doesn't undo it", async ({ page }) => {
     await page.goto("/tasks");
     await card(page, webhooks).click();
-    await expect.poll(() => pathOf(page)).toBe(`/tasks/${ids.task}`);
+    // The URL changes before the page does. A list that was never hidden isn't read again.
+    await expect(page.getByLabel("Title").filter({ visible: true })).toHaveValue(webhooks);
     // The list is shown as it was while it is read again.
     let answers = 0;
     let release = () => {};
@@ -243,6 +244,36 @@ test.describe("the user's tasks", () => {
     release();
     await expect.poll(() => answers).toBe(2);
     await expect(column(page, "Todo").getByText(webhooks)).toBeVisible();
+  });
+
+  test("a title that is saved after the list was read shows up in it", async ({ page }) => {
+    await page.goto("/tasks");
+    await card(page, webhooks).click();
+    const title = page.getByLabel("Title").filter({ visible: true });
+    await expect(title).toHaveValue(webhooks);
+    let saved = "";
+    let reads = 0;
+    await page.route("**/api/tasks", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const task of body.tasks) if (task.id === ids.task && saved) task.title = saved;
+      await route.fulfill({ response, json: body });
+      reads++;
+    });
+    const release = await hold(page, `**/api/tasks/${ids.task}`, async (route) => {
+      saved = route.request().postDataJSON().title;
+      await route.fallback();
+    });
+    // It is only sent when the field loses the focus: as the page goes.
+    const change = bodyOf(page, "PATCH", `/api/tasks/${ids.task}`);
+    await title.fill("Retry them twice");
+    await page.goBack();
+    expect(await change).toEqual({ title: "Retry them twice" });
+    await expect(card(page, webhooks)).toBeVisible();
+    await expect.poll(() => reads).toBe(1);
+    release();
+    await expect(card(page, "Retry them twice")).toBeVisible();
+    expect(reads).toBe(2);
   });
 
   test("the cards follow the managers, only while the page is shown", async ({ page }) => {
