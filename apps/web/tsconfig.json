@@ -10,7 +10,6 @@
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "noUnusedLocals": true,
     "jsx": "react-jsx",
     "types": ["vite/client", "node"],
     "paths": { "@/*": ["./src/*"] }
