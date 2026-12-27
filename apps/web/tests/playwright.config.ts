@@ -1,3 +1,5 @@
+import { availableParallelism } from "node:os";
+
 import { defineConfig, devices } from "@playwright/test";
 
 const url = "http://localhost:4173";
@@ -8,6 +10,8 @@ export default defineConfig({
   // They have a server and a config of their own.
   testIgnore: "e2e/**",
   fullyParallel: true,
+  // Playwright's default, but of the CPUs a container may use, not the machine's.
+  workers: Math.max(1, Math.floor(availableParallelism() / 2)),
   timeout: 30_000,
   use: {
     ...devices["Desktop Chrome"],
