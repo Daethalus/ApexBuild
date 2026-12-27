@@ -52,7 +52,7 @@ function idOf(prefix: string, matches: (body: never) => boolean): string {
 
 type Session = { session: { title: string } };
 const session = (title: string) =>
-  idOf("/api/workspaces/acme/sessions/", (body: Session) => body.session.title.startsWith(title));
+  idOf("/api/sessions/", (body: Session) => body.session.title.startsWith(title));
 
 const workflow = idOf("/api/workspaces/acme/workflows/", () => true);
 
@@ -62,8 +62,10 @@ export const ids = {
   subagents: session("Audit"),
   failed: session("Plan"),
   archived: session("Old"),
-  director: idOf("/api/director/sessions/", () => true),
-  task: idOf("/api/workspaces/acme/tasks/", () => true),
+  director: session("What is Acme"),
+  /** In the workspace Research lab; the others are Acme's. */
+  lab: session("Summarize"),
+  task: idOf("/api/tasks/", () => true),
   agent: idOf("/api/workspaces/acme/agents/", () => true),
   workflow,
   run: idOf(`/api/workspaces/acme/workflows/${workflow}/runs/`, () => true),

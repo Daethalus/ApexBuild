@@ -1,6 +1,8 @@
 // A small stand-in for the server, for the route tests and for working on the
 // UI without one (`npm run dev:mock`). Its answers were recorded from
-// ApexAgent and trimmed of removed features.
+// ApexAgent, trimmed of removed features and moved to the routes of
+// docs/architecture.md §11.4. It stores nothing: what is written is answered
+// and forgotten.
 //
 // The `mock` cookie picks who is asking: nothing or `admin` is the server
 // admin, `member` an ordinary member, `out` nobody. `mock-mode=local` makes it
@@ -23,6 +25,71 @@ const admin = {
   providers: [],
   serverAdmin: true,
 };
+
+type Workspace = { id: string; name: string; slug: string };
+const workspaces = (fixtures["/api/workspaces"] as { workspaces: Workspace[] }).workspaces;
+
+/** The sessions `POST /api/sessions` "creates", by workspace slug or `director`. */
+export const newSessions: Record<string, string> = {
+  acme: "aaaaaaaa-0000-4000-8000-000000000001",
+  "research-lab": "aaaaaaaa-0000-4000-8000-000000000002",
+  director: "aaaaaaaa-0000-4000-8000-000000000003",
+};
+
+function newSession(target: string, autonomy = "ask_first") {
+  const workspace = workspaces.find(({ id, slug }) => id === target || slug === target);
+  const at = new Date().toISOString();
+  return {
+    id: newSessions[workspace?.slug ?? "director"],
+    title: "New session",
+    createdAt: at,
+    updatedAt: at,
+    lastActivityAt: at,
+    activity: null,
+    archivedAt: null,
+    pinnedAt: null,
+    activeRun: null,
+    lastRun: null,
+    waitingForSubagents: false,
+    kind: workspace ? "chat" : "director",
+    workspace: workspace ? { id: workspace.id, name: workspace.name, slug: workspace.slug } : null,
+    autonomy,
+  };
+}
+
+async function bodyOf(request: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks);
+}
+
+/** What writing to a session answers, or null when the path is none of its routes. */
+async function sessionWrite(request: IncomingMessage, url: URL) {
+  const [, , , id, action] = url.pathname.split("/");
+  if (!url.pathname.startsWith("/api/sessions")) return null;
+  const body = await bodyOf(request);
+  if (request.method === "PATCH" || request.method === "DELETE") return { status: 204 };
+  if (action === "files") {
+    const file = {
+      id: `file-${url.searchParams.get("name")}`,
+      name: url.searchParams.get("name"),
+      contentType: request.headers["content-type"],
+      size: body.length,
+    };
+    return { status: 201, body: { file } };
+  }
+  const json = body.length ? JSON.parse(body.toString()) : {};
+  if (!id) {
+    const session = newSession(json.kind === "director" ? "director" : json.workspace, json.autonomy);
+    return { status: 201, body: { session } };
+  }
+  if (id === "bulk") return { status: 200, body: { count: json.ids.length } };
+  if (action === "runs") {
+    const run = { id: `run-${json.messageId}`, status: "queued", trigger: "user", agentId: json.agentId ?? null };
+    return { status: 202, body: { run } };
+  }
+  return { status: 204 };
+}
 
 export function mockApi(request: IncomingMessage, response: ServerResponse, next: () => void) {
   const url = new URL(request.url ?? "/", "http://mock");
@@ -76,8 +143,9 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
   }
   const access = /^\/api\/workspaces\/([^/]+)\/access$/.exec(path);
   if (access) {
-    if (access[1] !== "acme") return send(404, { error: "Workspace not found" });
-    return send(200, { workspaceId: "acme-id", role: who === "admin" ? "admin" : "member" });
+    const workspace = workspaces.find(({ slug }) => slug === access[1]);
+    if (!workspace) return send(404, { error: "Workspace not found" });
+    return send(200, { workspaceId: workspace.id, role: who === "admin" ? "admin" : "member" });
   }
   if (path.endsWith("/events")) {
     // The stream stays open and says nothing.
@@ -86,10 +154,21 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
     return;
   }
   if (request.method === "GET") {
+    const created = Object.entries(newSessions).find(([, id]) => path === `/api/sessions/${id}`);
+    if (created) {
+      return send(200, {
+        session: { ...newSession(created[0]), messages: [], subagents: [], repositories: [], queued: [], agent: null, agentId: null, cursor: 0 },
+      });
+    }
     const found = fixtures[path + url.search] ?? fixtures[path];
     return found ? send(200, found) : send(404, { error: "Not found" });
   }
-  return send(200, {});
+  void sessionWrite(request, url).then((answer) => {
+    if (!answer) return send(200, {});
+    if (answer.body) return send(answer.status, answer.body);
+    response.writeHead(answer.status);
+    response.end();
+  });
 }
 
 export const mockApiPlugin = (): Plugin => ({
