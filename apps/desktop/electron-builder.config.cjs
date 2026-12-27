@@ -47,6 +47,9 @@ module.exports = {
     icon: "assets/icon.png",
     // Ad-hoc: Apple silicon refuses to run a binary with no signature at all.
     identity: "-",
+    // The agent runtimes' binaries are signed by their makers, or by their
+    // linker: an ad-hoc signature would replace that and drop their entitlements.
+    signIgnore: ["/Contents/Resources/runner/node_modules/"],
     hardenedRuntime: false,
     gatekeeperAssess: false,
   },
