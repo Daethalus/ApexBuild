@@ -10,15 +10,20 @@
 //
 //   APEX_E2E_EXECUTABLE   the app's binary, instead of the one in release/
 //   APEX_E2E_SHOTS        directory to write screenshots to
+import "../../../../scripts/test-env.ts";
+
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after, afterEach, before, describe, it } from "node:test";
 
 import { _electron } from "playwright";
 
+import { databaseAt, insert } from "../../../server/tests/helpers/old-database.ts";
 import { startFakeModel } from "../fake-model.mjs";
 
 const desktop = path.resolve(import.meta.dirname, "../..");
@@ -314,11 +319,20 @@ describe("packaged app", { timeout: 600_000 }, () => {
     for (const text of ["The first half,", "and the second half.", "Working on it.", "Cut off here."]) {
       await log(page).getByRole("paragraph").filter({ hasText: text }).waitFor();
     }
-    // The run ended with the server: it is a failed run, with the reason in the inbox.
+    // The run ended with the server: it is a failed run, and the chat, its panel and the inbox say why.
     await page.getByRole("link", { name: /Streaming Last run failed/ }).waitFor();
     assert.equal(await stopButton(page).count(), 0, "the run is over");
+    const reason = "This run stopped because ApexBuild was closed.";
+    await page.getByText(reason, { exact: true }).filter({ visible: true }).waitFor();
+    const panel = page.getByRole("complementary", { name: "Session details" });
+    await panel.getByText("Failed", { exact: true }).waitFor();
+    for (const text of ["Live", "Running"]) assert.equal(await panel.getByText(text, { exact: true }).count(), 0, text);
+    await shot(page, "interrupted-run");
     await go("/desk/inbox");
-    await page.getByRole("button", { name: /Run failed: Streaming/ }).first().waitFor();
+    await page.getByRole("button", { name: /Run failed: Streaming/ }).first().click();
+    await page.getByText(reason).filter({ visible: true }).first().waitFor();
+    assert.equal(await page.getByText("stopped unexpectedly").count(), 0);
+    await shot(page, "interrupted-inbox");
     await go(kept.task);
     assert.equal(await page.getByRole("textbox", { name: "Title" }).inputValue(), "Ship the desktop app");
     await go(kept.files);
@@ -326,6 +340,74 @@ describe("packaged app", { timeout: 600_000 }, () => {
     await go("/desk/agents");
     await page.getByRole("link", { name: /Scout/ }).first().waitFor();
     await mcp(`${kept.origin}/mcp`, kept.key, "tools/list", {});
+    await quit(session);
+  });
+
+  it("finds the three runtimes and their models, offers full access, and shows no organizations", async () => {
+    const session = await launch(userData);
+    const { page, api, go } = session;
+    // Made up: Codex lists its models only for someone who has a key. No run uses it.
+    assert.equal((await api("PUT", "/api/account/model-secrets/OPENAI_API_KEY", { value: "sk-test-made-up" })).status, 200);
+
+    // What the runner of the package reports, not the server's built-in lists.
+    const file = path.join(userData, "data", "apex.db");
+    const reported = await until(() => {
+      const database = new DatabaseSync(file, { readOnly: true });
+      try {
+        const rows = database.prepare("select runtime_id, models from runtime_models order by reported_at").all();
+        const models = Object.fromEntries(rows.map((row) => [row.runtime_id, JSON.parse(row.models).length]));
+        return ["claude-agent-sdk", "codex-sdk", "pi-coding-agent"].every((id) => models[id] > 0) && models;
+      } finally {
+        database.close();
+      }
+    }, "the runner to report every runtime's models", 120_000);
+    assert.ok(reported);
+
+    await go("/desk/agents/new");
+    for (const [runtime, model] of [["Claude Agent SDK", /^Claude /], ["Codex SDK", /^GPT-/], ["Pi", /^Claude /]]) {
+      await page.getByRole("combobox", { name: "Primary runtime" }).click();
+      await page.getByRole("option", { name: runtime, exact: true }).click();
+      await page.getByRole("combobox", { name: "Primary model" }).click();
+      const options = page.getByRole("option", { name: model });
+      await options.first().waitFor();
+      assert.ok((await options.count()) > 1, `${runtime} lists its models`);
+      await page.keyboard.press("Escape");
+    }
+
+    await page.getByRole("textbox", { name: "Name" }).fill("Trusted");
+    const access = page.getByRole("checkbox", { name: /Full access to this computer/ });
+    assert.equal(await access.isChecked(), false);
+    await access.check();
+    await access.scrollIntoViewIfNeeded();
+    await shot(page, "agent-page");
+    await page.getByRole("button", { name: "Create agent" }).click();
+    await page.getByRole("link", { name: /Trusted/ }).first().waitFor();
+    const { agents } = (await api("GET", "/api/workspaces/desk/agents")).body;
+    assert.deepEqual(agents.filter((agent) => agent.fullAccess).map((agent) => agent.name), ["Trusted"]);
+
+    for (const url of ["/settings/account", "/desk/settings/general"]) {
+      await go(url);
+      await page.getByRole("heading", { level: 2 }).first().waitFor();
+      assert.equal(await page.getByText(/organization/i).filter({ visible: true }).count(), 0, url);
+    }
+    await quit(session);
+  });
+
+  it("opens the data of a version from before organizations", async () => {
+    const earlier = mkdtempSync(path.join(root, "earlier-"));
+    mkdirSync(path.join(earlier, "data"));
+    const database = databaseAt(path.join(earlier, "data", "apex.db"), "0003_external_workers");
+    const [owner, workspace] = [randomUUID(), randomUUID()];
+    const at = { created_at: Date.now(), updated_at: Date.now() };
+    insert(database, "users", { id: owner, email: "owner@localhost", name: "Olga", server_admin: true, ...at });
+    insert(database, "workspaces", { id: workspace, name: "Before", slug: "before", next_task_number: 2, ...at });
+    insert(database, "workspace_members", { workspace_id: workspace, user_id: owner, role: "admin", created_at: at.created_at });
+    insert(database, "tasks", { id: randomUUID(), workspace_id: workspace, number: 1, title: "Still here", ...at });
+    database.close();
+
+    const session = await launch(earlier);
+    await session.go("/before/tasks");
+    await session.page.getByText("Still here", { exact: true }).filter({ visible: true }).first().waitFor();
     await quit(session);
   });
 

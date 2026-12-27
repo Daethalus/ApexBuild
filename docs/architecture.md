@@ -455,9 +455,13 @@ Same origin as the API, so requests use relative URLs.
 - Nothing stays behind a killed app or server: the server stops when its IPC
   channel closes, and the bundled runner ends itself and its agent when the
   process that started it is gone.
-- The local provider's isolation is `none`, so agents run guarded. A runtime
-  without a guarded mode (Codex, so far) can't run on the local server, and
-  Claude Code has a shell only where its OS sandbox works.
+- The local provider's isolation is `none`, so agents run guarded (§10):
+  Claude Code has a shell only where its OS sandbox works, Codex runs on macOS
+  and on Linux that allows its sandbox and refuses elsewhere, as on Windows, and
+  Pi has files but no shell. The user can give an agent full access to the
+  computer instead (§10.1); then all three run everywhere with every tool.
+- When the server can't start, the window shows its reason and the end of its
+  log, e.g. for a database that couldn't be upgraded (§5.5).
 - The user can instead connect to an online ApexBuild server by URL. The window
   then opens that server's own web app. The choice is remembered and can be
   changed from the application menu.
