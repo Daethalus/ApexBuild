@@ -29,6 +29,7 @@ function agentText(agent: AgentDefinition): string {
   return [
     `${agent.name} (${agent.role}${agent.isDefault ? ", default manager" : ""}) — id ${agent.id}`,
     `Description: ${agent.description || "—"}`,
+    ...(agent.fullAccess ? ["Full access: runs unguarded on the user's computer. Only the user can change it, in the app."] : []),
     "Runtimes, in order:",
     ...agent.runtimes.map(
       (choice, index) =>
@@ -185,7 +186,7 @@ export function registerAgentTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Change an agent",
       description:
-        "Change an agent's name, description, instructions, runtime chain or whether it is the default manager. Only your own agents. Send only what changes. runtimes replaces the whole chain, primary first (list_runtimes has the ids).",
+        "Change an agent's name, description, instructions, runtime chain or whether it is the default manager. Only your own agents, and not one with full access to the user's computer: only the user can change that, in the app. Send only what changes. runtimes replaces the whole chain, primary first (list_runtimes has the ids).",
       inputSchema: {
         workspace: z.string().optional().describe(WORKSPACE_ARG),
         agent: z.string().describe("The agent's id or name."),

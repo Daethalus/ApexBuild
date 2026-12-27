@@ -24,6 +24,8 @@ export type ChainHooks = {
   onFallback?(runtime: AssignedRuntime, error: string, next: AssignedRuntime): void;
   /** What this run's sandbox allows; a runtime must be able to enforce it. */
   confinement: Confinement;
+  /** `AgentRequest.guardedAdvice`. */
+  guardedAdvice?: string;
   signal: AbortSignal;
   log(...args: unknown[]): void;
 };
@@ -46,7 +48,7 @@ export async function runChain(
     } else if (!(loaded.agent.confinements ?? ["sandbox"]).includes(hooks.confinement)) {
       // Secure by default: a runtime that can't enforce guarded mode can't run
       // on a host that isn't a sandbox.
-      error = `${runtime.name} can't run outside a sandbox.`;
+      error = `${runtime.name} can't run outside a sandbox.${hooks.guardedAdvice ? ` ${hooks.guardedAdvice}` : ""}`;
     } else {
       const { outcome, started } = await hooks.run(loaded.agent, runtime);
       if (outcome.status !== "failed" || started || hooks.signal.aborted) return outcome;

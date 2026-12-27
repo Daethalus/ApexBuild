@@ -67,6 +67,12 @@ export type AgentDefinition = {
   runtimes: RuntimeChoice[];
   /** The manager the owner's new sessions use. At most one of their agents has it. */
   isDefault: boolean;
+  /**
+   * Its runs aren't guarded: they can do anything the user can on this
+   * computer. Only in `local` mode, and only a signed-in browser session can
+   * turn it on. Always false in `server` mode.
+   */
+  fullAccess: boolean;
   /** ISO 8601 */
   createdAt: string;
   /** ISO 8601 */
@@ -170,6 +176,8 @@ export type CreateAgentRequest = {
   instructions?: string;
   runtimes: RuntimeChoice[];
   isDefault?: boolean;
+  /** See `AgentDefinition.fullAccess`. Refused from API keys and MCP clients. */
+  fullAccess?: boolean;
 };
 
 /** Body of `PATCH /api/agents/:id`: only the fields to change. */

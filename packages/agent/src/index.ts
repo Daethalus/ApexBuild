@@ -15,8 +15,9 @@ import type { RunAssignment } from "@apex/protocol/runner";
 
 /**
  * What the agent may touch.
- * - "sandbox": everything inside its sandbox, with no approval. The sandbox
- *   is the boundary (isolation `container` or `vm`).
+ * - "sandbox": everything, with no approval. Its sandbox is the boundary
+ *   (isolation `container` or `vm`), or there is none, because the user gave
+ *   the agent full access to their own computer (`RunAssignment.fullAccess`).
  * - "workdir": the agent runs on a machine that isn't a sandbox (isolation
  *   `none`). File tools stay inside `context.workdir`, shell commands run
  *   only inside an OS-level sandbox or not at all, web requests reach public
@@ -100,6 +101,11 @@ export type AgentRequest = Pick<RunAssignment, "prompt" | "history"> & {
   builtinSubagents: boolean;
   /** What this attempt may touch. See `Confinement`. */
   confinement: Confinement;
+  /**
+   * What the user can do about a limit of guarded mode, as a sentence to end
+   * an error message with. Absent when there is nothing (`server` mode).
+   */
+  guardedAdvice?: string;
   /**
    * A transcript this runtime saved in an earlier run of the session
    * (`AgentContext.transcript`), to continue that SDK session instead of
