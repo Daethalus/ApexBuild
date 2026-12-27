@@ -1,0 +1,1 @@
+ALTER TABLE `agents` ADD `full_access` integer DEFAULT false NOT NULL;
