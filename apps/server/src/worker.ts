@@ -1,11 +1,13 @@
 // The built-in worker: `@apex/worker` in this process. It reaches the server
-// only over HTTP, like a worker on another machine. `start.ts` starts it once
+// only over HTTP, like an external worker (`worker-command.ts`). `start.ts` starts it once
 // the server listens and stops it before the runs are settled.
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { type RunningWorker, startWorker as start } from "@apex/worker";
+
+import { BUILT_IN_WORKER } from "./server/worker-token.ts";
 
 export type { RunningWorker };
 
@@ -37,12 +39,12 @@ export function startWorker(options: WorkerOptions): Promise<RunningWorker> {
   return start({
     backendUrl: options.url,
     token: options.token,
-    workerId: "local",
+    owner: BUILT_IN_WORKER,
     slots: options.slots,
     sandboxRoot: path.join(options.dataDirectory, "sandboxes"),
     runnerEntry: options.runnerEntry,
     denyRead: [options.dataDirectory],
     log: (...args) => console.log("[worker]", ...args),
-    onFatal: (err) => console.error("[worker] Stopped; no agent can run until the server restarts:", err),
+    onFatal: (err) => console.error("[worker] The built-in worker stopped and takes no runs until the server restarts:", err),
   });
 }

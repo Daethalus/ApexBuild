@@ -15,6 +15,13 @@
       "when": 1798384705294,
       "tag": "0001_knowledge_search",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798389463812,
+      "tag": "0002_external_workers",
+      "breakpoints": true
     }
   ]
 }

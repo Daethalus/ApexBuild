@@ -1,8 +1,10 @@
-// The `apexbuild` server command. Prints `APEX_READY {"url":"…"}` when it
-// serves, stops on SIGINT, SIGTERM, the IPC message `{ "type": "shutdown" }`
-// or when the process that started it goes away.
-import { startServer, type RunningServer } from "./start.ts";
+// The `apexbuild` command. Without an argument it is the server: it prints
+// `APEX_READY {"url":"…"}` when it serves, and stops on SIGINT, SIGTERM, the
+// IPC message `{ "type": "shutdown" }` or when the process that started it goes
+// away. `apexbuild worker` is an external worker instead (`worker-command.ts`).
+import type { RunningServer } from "./start.ts";
 
+const command = process.argv[2];
 let server: RunningServer | null = null;
 let stopRequested = false;
 
@@ -18,14 +20,16 @@ async function stop(code = 0) {
   process.exit(code);
 }
 
-process.on("SIGINT", () => void stop());
-process.on("SIGTERM", () => void stop());
-process.on("message", (message) => {
-  if (typeof message === "object" && message !== null && (message as { type?: unknown }).type === "shutdown") {
-    void stop();
-  }
-});
-process.on("disconnect", () => void stop());
+if (command === undefined) {
+  process.on("SIGINT", () => void stop());
+  process.on("SIGTERM", () => void stop());
+  process.on("message", (message) => {
+    if (typeof message === "object" && message !== null && (message as { type?: unknown }).type === "shutdown") {
+      void stop();
+    }
+  });
+  process.on("disconnect", () => void stop());
+}
 // The reader of the output may go first; that must not turn a stop into a crash.
 process.stdout.on("error", () => {});
 process.stderr.on("error", () => {});
@@ -35,7 +39,8 @@ process.on("uncaughtException", (err) => {
   void stop(1);
 });
 
-try {
+async function serve() {
+  const { startServer } = await import("./start.ts");
   const started = await startServer();
   // A stop requested meanwhile is waiting for nothing: end this start.
   server = started;
@@ -46,7 +51,14 @@ try {
   console.log(`APEX_READY ${JSON.stringify({ url: started.url })}`);
   // The callback takes the error of a parent that is already gone.
   process.send?.({ type: "ready", url: started.url }, undefined, undefined, () => {});
+}
+
+try {
+  if (command === "worker") await (await import("./worker-command.ts")).runWorker();
+  else if (command === undefined) await serve();
+  else throw new Error(`Unknown command "${command}". Use no command for the server, or "worker".`);
 } catch (err) {
-  console.error(`ApexBuild couldn't start: ${err instanceof Error ? err.message : String(err)}`);
+  const what = command === "worker" ? "The worker" : "ApexBuild";
+  console.error(`${what} couldn't start: ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
 }

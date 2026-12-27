@@ -281,7 +281,7 @@ export async function reconcileDiscoveries(
 export async function discoverySandboxExited(
   workerId: string,
   id: string,
-  exit: SandboxExit
+  exit: Omit<SandboxExit, "instanceId">
 ): Promise<void> {
   await db().transaction(async (tx) => {
     const check = await lockDiscovery(tx, id);

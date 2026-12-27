@@ -1,9 +1,29 @@
-// The JSON error the worker API's routes return for expected failures
-// (`WorkerError`). A route rethrows anything else as a 500.
-import { WorkerError } from "./dispatch.ts";
+// What the routes of the worker API share: who calls, and the JSON body.
+import { authenticateWorker, WorkerError, type WorkerCredential } from "./worker-token.ts";
 
-/** The `{ error }` response for a known worker-API failure, or null to rethrow. */
-export function workerErrorResponse(error: unknown): Response | null {
-  if (!(error instanceof WorkerError)) return null;
-  return Response.json({ error: error.message }, { status: error.status });
+/**
+ * Answer a worker's request: check its token, parse the body, and turn a
+ * `WorkerError` into its JSON answer. Anything else becomes a 500.
+ */
+export async function workerRoute<Body>(
+  request: Request,
+  parse: (raw: unknown) => Body | null,
+  shape: string,
+  handle: (credential: WorkerCredential, body: Body) => Promise<Response>
+): Promise<Response> {
+  try {
+    const credential = await authenticateWorker(request);
+    let raw: unknown;
+    try {
+      raw = await request.json();
+    } catch {
+      return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+    }
+    const body = parse(raw);
+    if (!body) return Response.json({ error: `Body must be ${shape}.` }, { status: 400 });
+    return await handle(credential, body);
+  } catch (err) {
+    if (err instanceof WorkerError) return Response.json({ error: err.message }, { status: err.status });
+    throw err;
+  }
 }

@@ -37,6 +37,34 @@ export const listenPort = (): number => integer("APEX_PORT", 3000, 0, 65_535);
 /** Runs at once; `0` starts no worker. */
 export const workerSlots = (): number => integer("APEX_WORKER_SLOTS", 4, 0, 32);
 
+/** A switch: true/false, 1/0, yes/no or on/off. */
+function flag(name: string): boolean {
+  const raw = value(name)?.toLowerCase();
+  if (raw === undefined || ["false", "0", "no", "off"].includes(raw)) return false;
+  if (["true", "1", "yes", "on"].includes(raw)) return true;
+  throw new Error(`${name} must be true or false, not "${raw}".`);
+}
+
+/** What the `worker` command reads. Throws when it can't work. */
+export function externalWorkerConfig() {
+  const raw = value("APEX_SERVER_URL");
+  if (!raw) throw new Error("Set APEX_SERVER_URL to the address of the ApexBuild server.");
+  if (!/^https?:$/.test(URL.parse(raw)?.protocol ?? "")) {
+    throw new Error(`APEX_SERVER_URL must be an http:// or https:// URL, not "${raw}".`);
+  }
+  const token = value("APEX_WORKER_TOKEN");
+  if (!token) throw new Error("Set APEX_WORKER_TOKEN to the token shown when the worker was added in Server settings, Workers.");
+  return {
+    serverUrl: raw.replace(/\/+$/, ""),
+    token,
+    slots: integer("APEX_WORKER_SLOTS", 4, 1, 32),
+    /** How long the current runs get to end after SIGTERM. */
+    drainMs: integer("APEX_WORKER_DRAIN_MS", 25_000, 0, 24 * 60 * 60_000),
+    /** This machine holds nothing else, so agents need no guard. */
+    sandboxed: flag("APEX_LOCAL_SANDBOXED"),
+  };
+}
+
 /** The URL people open, when it differs from the address the server listens on. Without a trailing slash. */
 export function publicUrl(): string | null {
   const raw = value("APEX_PUBLIC_URL");
@@ -72,6 +100,11 @@ export const runnerEntry = (): string | null => {
 export function checkConfig(): void {
   mode();
   listenPort();
-  workerSlots();
+  if (workerSlots() > 0 && flag("APEX_LOCAL_SANDBOXED")) {
+    throw new Error(
+      "APEX_LOCAL_SANDBOXED is for external workers only. This server's own worker runs next to its database and keys, " +
+        "so its agents stay guarded. Unset it, or set APEX_WORKER_SLOTS=0 and add a worker on another machine."
+    );
+  }
   publicUrl();
 }

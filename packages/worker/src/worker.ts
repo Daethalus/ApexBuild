@@ -17,7 +17,8 @@ import {
 
 export const HEARTBEAT_MS = 5_000;
 const CLAIM_ERROR_MIN_MS = 1_000;
-const CLAIM_ERROR_MAX_MS = 30_000;
+/** Short: a server that is back after a restart has runs waiting. */
+const CLAIM_ERROR_MAX_MS = 5_000;
 /** The first heartbeat is repeated this often at first, then less, until the backend answers. */
 const CONNECT_MIN_MS = 100;
 const CONNECT_MAX_MS = 2_000;
@@ -52,7 +53,8 @@ function exitDiagnostics(info: SandboxExitInfo, runningSince: number | undefined
 }
 
 export type WorkerOptions = {
-  workerId: string;
+  /** Names the folder of its runs' directories. The server knows the worker by its token. */
+  owner: string;
   instanceId: string;
   slots: number;
   /** Where runners reach the backend. */
@@ -61,8 +63,8 @@ export type WorkerOptions = {
   provider: SandboxProvider;
   log(...args: unknown[]): void;
   /**
-   * The backend refused this worker for good: a wrong token, a worker id
-   * another instance took over, or a protocol it no longer serves. The worker
+   * The backend refused this worker for good: a wrong token,
+   * another process that took over, or a protocol it no longer serves. The worker
    * has stopped working by then and ends its runs.
    */
   onFatal?: (err: Error) => void;
@@ -85,6 +87,8 @@ export class SandboxWorker {
   readonly #waiters = new Set<() => void>();
   /** Aborts the claim, the heartbeats and the waits when the worker stops. */
   readonly #stopping = new AbortController();
+  /** Aborts the claim only: a draining worker goes on with its runs. */
+  readonly #draining = new AbortController();
   /** Aborts the exit reports: `stop` leaves nothing running behind it. */
   readonly #reporting = new AbortController();
 
@@ -107,6 +111,22 @@ export class SandboxWorker {
     this.#loop ??= this.#run();
   }
 
+  /**
+   * Take no new runs, wait up to `ms` for the current ones to end, then
+   * `stop`. Heartbeats go on meanwhile. Never rejects.
+   */
+  async drain(ms: number): Promise<void> {
+    this.#draining.abort();
+    this.#wake();
+    // A claim in flight may still have brought runs.
+    await this.#loop;
+    if (this.#tracked.size) this.#options.log(`Waiting up to ${ms / 1000} s for ${this.#tracked.size} run(s) to end.`);
+    const deadline = AbortSignal.any([this.#stopping.signal, AbortSignal.timeout(ms)]);
+    deadline.addEventListener("abort", () => this.#wake(), { once: true });
+    while (this.#tracked.size + this.#destroying.size > 0 && !deadline.aborted) await this.#change();
+    await this.stop();
+  }
+
   /** End every run and resolve once they are gone. Idempotent; never rejects. */
   stop(): Promise<void> {
     this.#stopPromise ??= this.#stop();
@@ -116,11 +136,12 @@ export class SandboxWorker {
   async #run() {
     let delay = CONNECT_MIN_MS;
     while (!(await this.heartbeat())) {
-      if (this.#stopping.signal.aborted) return;
+      if (this.#stopping.signal.aborted || this.#draining.signal.aborted) return;
       await this.#pause(delay);
       delay = Math.min(delay * 2, CONNECT_MAX_MS);
     }
     if (this.#stopping.signal.aborted) return;
+    this.#options.log("Connected.");
     this.#heartbeatTimer = setInterval(
       () => void this.heartbeat(),
       this.#options.heartbeatMs ?? HEARTBEAT_MS
@@ -169,19 +190,18 @@ export class SandboxWorker {
   }
 
   async #claimLoop() {
-    const { workerId, instanceId, slots, provider, backend, log } = this.#options;
-    const { signal } = this.#stopping;
+    const { instanceId, slots, provider, backend, log } = this.#options;
+    const signal = AbortSignal.any([this.#stopping.signal, this.#draining.signal]);
     let delay = CLAIM_ERROR_MIN_MS;
     while (!signal.aborted) {
       const free = slots - this.#tracked.size - this.#destroying.size;
       if (free <= 0) {
-        await new Promise<void>((resolve) => this.#waiters.add(resolve));
+        await this.#change();
         continue;
       }
       try {
         const runs = await backend.claim(
           {
-            workerId,
             instanceId,
             slots: free,
             provider: provider.name,
@@ -221,13 +241,13 @@ export class SandboxWorker {
 
   /** Never rejects: a failure is reported. */
   async #create(tracked: Tracked, run: ClaimedRun) {
-    const { provider, workerId, backendUrl } = this.#options;
+    const { provider, owner, backendUrl } = this.#options;
     try {
       const sandbox = await provider.create(
         {
           runId: run.runId,
           attempt: run.attempt,
-          owner: workerId,
+          owner,
           env: { APEX_BACKEND_URL: backendUrl, APEX_RUN_ID: run.runId },
           runToken: run.token,
           timeoutMs: run.timeoutMs,
@@ -286,12 +306,11 @@ export class SandboxWorker {
     reason: string | undefined,
     diagnostics: Partial<SandboxExit>
   ) {
-    const { backend, workerId, instanceId, log } = this.#options;
+    const { backend, instanceId, log } = this.#options;
     try {
       await backend.sandboxExited(
         tracked.runId,
         {
-          workerId,
           instanceId,
           attempt: tracked.attempt,
           stage,
@@ -315,13 +334,14 @@ export class SandboxWorker {
   }
 
   async #sendHeartbeat(): Promise<HeartbeatResponse | null> {
-    const { workerId, instanceId, provider, slots, backend, log } = this.#options;
+    const { instanceId, provider, backend, log } = this.#options;
+    // A draining worker has no free slot: what it still runs is all it takes.
+    const slots = this.#draining.signal.aborted ? Math.max(1, this.#tracked.size) : this.#options.slots;
     const { signal } = this.#stopping;
     if (signal.aborted) return null;
     try {
       const res = await backend.heartbeat(
         {
-          workerId,
           instanceId,
           provider: provider.name,
           isolation: provider.isolation,
@@ -379,7 +399,7 @@ export class SandboxWorker {
 
   /** Send a destroyed sandbox's last output as a run issue, in the background. */
   #reportDestroyed(tracked: Tracked, sandbox: Sandbox, why: string) {
-    const { backend, provider, workerId, instanceId, log } = this.#options;
+    const { backend, provider, instanceId, log } = this.#options;
     const output = readOutput(sandbox);
     const ranMs =
       tracked.runningSince !== undefined ? Date.now() - tracked.runningSince : undefined;
@@ -391,7 +411,6 @@ export class SandboxWorker {
       .sandboxIssue?.(
         tracked.runId,
         {
-          workerId,
           instanceId,
           attempt: tracked.attempt,
           kind: "sandbox_destroyed",
@@ -418,9 +437,15 @@ export class SandboxWorker {
     this.#wake();
   }
 
-  /** Wait, but not past a stop. */
+  /** Wait, but not past a stop or a drain. */
   #pause(ms: number): Promise<void> {
-    return sleep(ms, undefined, { signal: this.#stopping.signal }).catch(() => {});
+    const signal = AbortSignal.any([this.#stopping.signal, this.#draining.signal]);
+    return sleep(ms, undefined, { signal }).catch(() => {});
+  }
+
+  /** Resolves when a run ended, or the worker was told to stop or drain. */
+  #change(): Promise<void> {
+    return new Promise((resolve) => this.#waiters.add(resolve));
   }
 
   #wake() {
@@ -430,7 +455,7 @@ export class SandboxWorker {
 
   /**
    * True when the backend refuses this worker for good: a wrong token, a
-   * refused worker, a lost worker id, or a protocol version it no longer
+   * refused worker, a takeover, or a protocol version it no longer
    * serves. The worker then stops and ends its runs; `onFatal` hears why.
    */
   #fatal(err: unknown): boolean {
@@ -443,6 +468,12 @@ export class SandboxWorker {
       return false;
     }
     if (this.#stopping.signal.aborted) return true;
+    // The process that replaces this one may connect while it drains, as in a
+    // rolling update. The runs here talk to the server themselves: let them end.
+    if (err instanceof WorkerTakenOverError && this.#draining.signal.aborted) {
+      if (this.#heartbeatTimer) clearInterval(this.#heartbeatTimer);
+      return true;
+    }
     this.#halt();
     this.#options.log(`The worker stops: ${err.message}`);
     this.#options.onFatal?.(err);
