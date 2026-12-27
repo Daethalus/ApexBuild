@@ -109,7 +109,7 @@ describe("server process", () => {
   });
 
   it("gives up on a server that is never ready", async () => {
-    const { server, pids } = await setup({ FAKE_NEVER_READY: "1" }, { readyTimeoutMs: 1500 });
+    const { server, pids } = await setup({ FAKE_NEVER_READY: "1" }, { readyTimeoutMs: 5000 });
     await assert.rejects(server.start(), /not ready/);
     assert.deepEqual(await gone(pids()), []);
   });
