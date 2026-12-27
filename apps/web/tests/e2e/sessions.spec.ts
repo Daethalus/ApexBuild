@@ -205,6 +205,8 @@ test("pin, archive, restore and delete", async ({ ada, team }) => {
   await page.goto(`/${team.slug}/sessions`);
   for (const title of ["Alpha", "Beta", "Gamma"]) {
     await sidebar(page).getByRole("link", { name: "New session" }).click();
+    // Until it is shown, the composer on the page is still the last chat's.
+    await expect(page.getByText("How can I help you today?")).toBeVisible();
     await say(page, script({ title }, { reply: `This is ${title}.` }));
     await expect(reply(page, `This is ${title}.`)).toBeVisible();
     await expect(sidebar(page).getByRole("link", { name: title })).toBeVisible();
