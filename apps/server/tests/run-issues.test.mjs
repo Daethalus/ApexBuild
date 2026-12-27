@@ -46,8 +46,8 @@ before(async () => {
   workerIds.push(workerId);
   // A worker that is up: its last heartbeat was a second ago.
   await sql`
-    insert into workers (id, instance_id, provider, slots, last_seen_at, build)
-    values (${workerId}, ${instanceId}, 'test', 4, now() - (1 * 1000), 'abc123')`;
+    insert into workers (id, instance_id, provider, slots, last_seen_at)
+    values (${workerId}, ${instanceId}, 'test', 4, now() - (1 * 1000))`;
 });
 
 async function session(title) {
@@ -126,7 +126,6 @@ test("a lease that runs out leaves a lease_expired issue with the run's last kno
   const details = issue.details;
   assert.ok(details.silentForS >= 16 && details.silentForS < 30, `silent ${details.silentForS}`);
   assert.equal(details.runnerHealth.memAvailableMiB, 80);
-  assert.equal(details.worker.build, "abc123");
   assert.equal(details.sandboxId, "vm-1");
   assert.match(details.hint, /still had the sandbox/);
   assert.match(details.hint, /nearly out of memory/);
@@ -351,8 +350,6 @@ test("a heartbeat that lists a run's sandbox stamps when it was last seen", asyn
     isolation: "container",
     sandbox: true,
     slots: 4,
-    draining: false,
-    protocol: 2,
     sandboxes: [{ runId: id, attempt: 1, sandboxId: "vm-1", state: "running" }],
   });
 

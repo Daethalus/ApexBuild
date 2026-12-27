@@ -16,7 +16,7 @@ export const POST = withApi(
     const user = await requireUser();
     let body: ChatRequest;
     try {
-      body = await request.json();
+      body = (await request.json()) as ChatRequest;
     } catch {
       return Response.json({ error: "Invalid JSON body" }, { status: 400 });
     }

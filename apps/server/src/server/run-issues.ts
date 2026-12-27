@@ -163,7 +163,6 @@ export async function runIssueContext(tx: Tx, run: RunRow): Promise<Record<strin
           instanceId: worker.instanceId,
           provider: worker.provider,
           isolation: worker.isolation,
-          build: worker.build,
           slots: worker.slots,
           active: worker.active,
           startedAt: worker.startedAt.toISOString(),

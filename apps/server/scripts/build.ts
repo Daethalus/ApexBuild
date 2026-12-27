@@ -1,6 +1,6 @@
-// Bundles the server into `dist/`: one `main.js` with its dependencies, and
+// Bundles the server into `dist/`: one `index.js` with its dependencies, and
 // the files it reads at run time next to it (`drizzle/`, `knowledge/`).
-// Run it with Node 24 or Electron's Node: `node dist/main.js`.
+// Run it with Node 24 or Electron's Node: `node dist/index.js`.
 import { cpSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,8 +13,8 @@ const out = path.join(root, "dist");
 rmSync(out, { recursive: true, force: true });
 await build({
   absWorkingDir: root,
-  entryPoints: ["src/main.ts"],
-  outfile: "dist/main.js",
+  entryPoints: ["src/index.ts"],
+  outfile: "dist/index.js",
   bundle: true,
   platform: "node",
   target: "node24",

@@ -11,10 +11,12 @@
 // `errorUnlessRetry`, `title` (the session's title) and `resume: true`, which
 // replies with what the run resumed. `send_file` works on the session's files.
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 
-import { cleanups } from "./env.ts";
+import { cleanups, dataDir } from "./env.ts";
 
 const MODELS = [{ id: "scripted", name: "Scripted", models: [{ id: "scripted", name: "Scripted" }] }];
 
@@ -238,8 +240,34 @@ class Runner {
   }
 }
 
-/** Starts a worker with `slots` slots; it stops with the test. */
+/** The real worker, whose runner processes play the same scripts. Slower. */
+function startRealWorker({ baseUrl, workerToken, slots }) {
+  const errors = [];
+  const worker = (async () => {
+    const { startWorker } = await import("@apex/worker");
+    return startWorker({
+      backendUrl: baseUrl,
+      token: workerToken,
+      workerId: "local",
+      slots,
+      sandboxRoot: path.join(dataDir, "sandboxes"),
+      runnerEntry: fileURLToPath(import.meta.resolve("@apex/runner")),
+      denyRead: [dataDir],
+      log: (...args) => process.env.TEST_WORKER_LOG && console.log("[worker]", ...args),
+      onFatal: (err) => errors.push(err),
+    });
+  })();
+  const stop = async () => (await worker).stop();
+  cleanups.unshift(stop);
+  return { workerId: "local", errors, stop };
+}
+
+/**
+ * Starts a worker with `slots` slots; it stops with the test. With
+ * TEST_REAL_WORKER=1 it is `@apex/worker` and `@apex/runner`.
+ */
 export function startFakeWorker({ baseUrl, workerToken, slots = 8 }) {
+  if (process.env.TEST_REAL_WORKER) return startRealWorker({ baseUrl, workerToken, slots });
   const id = { workerId: `fake-${randomUUID()}`, instanceId: randomUUID() };
   const about = { ...id, provider: "test", isolation: "container" };
   const running = new Map();

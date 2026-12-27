@@ -1,18 +1,4 @@
 {
-  // Node runs the source directly (type stripping), so only erasable syntax
-  // and `.ts` import extensions.
-  "compilerOptions": {
-    "target": "esnext",
-    "lib": ["esnext", "dom", "dom.iterable"],
-    "module": "nodenext",
-    "moduleResolution": "nodenext",
-    "types": ["node"],
-    "strict": true,
-    "noEmit": true,
-    "skipLibCheck": true,
-    "allowImportingTsExtensions": true,
-    "erasableSyntaxOnly": true,
-    "verbatimModuleSyntax": true
-  },
+  "extends": "../../tsconfig.base.json",
   "include": ["src", "scripts", "tests", "drizzle.config.ts"]
 }

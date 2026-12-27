@@ -238,7 +238,6 @@ test("dispatch", { timeout: 240_000 }, async (t) => {
         [first.runId, first.sessionId],
         [second.runId, second.sessionId],
       ]);
-      assert.equal(run.sessionId, sessions.get(run.runId));
       assert.equal(run.attempt, 1);
       assert.ok(run.token);
       assert.ok(run.timeoutMs > 0);

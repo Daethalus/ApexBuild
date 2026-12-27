@@ -710,8 +710,6 @@ CREATE TABLE `workers` (
 	`isolation` text DEFAULT 'none' NOT NULL,
 	`slots` integer NOT NULL,
 	`active` integer DEFAULT 0 NOT NULL,
-	`protocol` integer,
-	`build` text,
 	`started_at` integer NOT NULL,
 	`last_seen_at` integer NOT NULL
 );

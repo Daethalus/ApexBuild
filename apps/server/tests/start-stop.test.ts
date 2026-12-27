@@ -1,6 +1,6 @@
 // The server as a process (docs/architecture.md §5.1 to §5.3): an empty data
 // directory, the ready line, the ways to stop it, and what a start refuses.
-// Set APEX_TEST_ENTRY to run them on the bundle: `dist/main.js`.
+// Set APEX_TEST_ENTRY to run them on the bundle: `dist/index.js`.
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
-const entry = path.resolve(process.env.APEX_TEST_ENTRY ?? path.join(import.meta.dirname, "../src/main.ts"));
+const entry = path.resolve(process.env.APEX_TEST_ENTRY ?? path.join(import.meta.dirname, "../src/index.ts"));
 const root = mkdtempSync(path.join(tmpdir(), "apexbuild-start-"));
 const children = new Set<ChildProcess>();
 

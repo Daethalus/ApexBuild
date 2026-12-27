@@ -1,17 +1,23 @@
-// Where the MCP endpoint of `@apex/mcp` is mounted. `src/http/app.ts` sends
-// every request for these paths here, after the `Host` check of `local` mode;
-// the endpoint authenticates its callers itself (API keys and OAuth tokens).
-//
-// Not wired yet: the package doesn't exist on this branch. To wire it, replace
-// the body of `handleMcp` with the package's HTTP handler. It needs the
-// server's own address for its API calls: `serverUrl()` from `./start.ts`.
+// The MCP endpoint: `@apex/mcp` in this process. `src/http/app.ts` sends every
+// request for these paths here, after the `Host` check of `local` mode. The
+// endpoint authenticates its callers itself (API keys and OAuth tokens) and
+// calls this server's API over HTTP with the caller's token.
+import { createMcpHandler, MCP_METADATA_PATH } from "@apex/mcp";
+
+import { mcpResource } from "./server/mcp-oauth-core.ts";
+import { serverUrl } from "./start.ts";
 
 /** `/mcp`, and the metadata that tells a client where to sign in (RFC 9728). */
 export const isMcpPath = (pathname: string): boolean =>
-  pathname === "/mcp" ||
-  pathname.startsWith("/mcp/") ||
-  pathname.startsWith("/.well-known/oauth-protected-resource");
+  ["/mcp", MCP_METADATA_PATH].some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 
-export async function handleMcp(_request: Request): Promise<Response> {
-  return Response.json({ error: "The MCP endpoint isn't available in this build." }, { status: 404 });
-}
+export const handleMcp = createMcpHandler({
+  get baseUrl() {
+    return serverUrl();
+  },
+  // By the address the request came to, when there is no public URL.
+  get oauth() {
+    const resource = mcpResource();
+    return resource ? { resource, issuer: new URL(resource).origin } : undefined;
+  },
+});

@@ -87,8 +87,6 @@ const isId = (value: unknown, max = 128): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= max;
 const isSlots = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= MAX_SLOTS;
-const isProtocol = (value: unknown): value is number =>
-  Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 1_000;
 
 /** A wrong or missing bearer token, or a worker id held by another process. */
 export class WorkerError extends Error {
@@ -140,9 +138,6 @@ export function parseHeartbeat(raw: unknown): Heartbeat | null {
   if (!identity || !isObject(raw)) return null;
   if (!isId(raw.provider, 64) || !isSlots(raw.slots)) return null;
   if (!isSandboxIsolation(raw.isolation)) return null;
-  if (raw.draining !== undefined && typeof raw.draining !== "boolean") return null;
-  if (raw.protocol !== undefined && !isProtocol(raw.protocol)) return null;
-  if (raw.build !== undefined && !isId(raw.build, 128)) return null;
   if (!Array.isArray(raw.sandboxes) || raw.sandboxes.length > MAX_SANDBOXES) return null;
   const sandboxes: SandboxReport[] = [];
   for (const item of raw.sandboxes) {
@@ -163,9 +158,6 @@ export function parseHeartbeat(raw: unknown): Heartbeat | null {
     isolation: raw.isolation,
     slots: raw.slots as number,
     sandboxes,
-    ...(raw.draining !== undefined && { draining: raw.draining as boolean }),
-    ...(raw.protocol !== undefined && { protocol: raw.protocol as number }),
-    ...(raw.build !== undefined && { build: raw.build as string }),
   };
 }
 
@@ -241,7 +233,7 @@ function cleanReason(reason: string | undefined): string | undefined {
  */
 async function registerWorker(
   identity: WorkerIdentity,
-  info: Partial<Pick<typeof workers.$inferInsert, "provider" | "isolation" | "slots" | "active" | "protocol" | "build">>
+  info: Partial<Pick<typeof workers.$inferInsert, "provider" | "isolation" | "slots" | "active">>
 ): Promise<void> {
   await db().transaction(async (tx) => {
     const inserted = await tx
@@ -359,7 +351,7 @@ async function claimBatch(workerId: string, slots: number, isolation: SandboxIso
         .where(eq(runs.id, run.id));
       // The session stops saying why it waited ("All 4 worker slots are in use").
       await clearQueueNotice(tx, run);
-      claimed.push({ runId: run.id, sessionId: run.sessionId, attempt, token, timeoutMs: SANDBOX_TIMEOUT_MS });
+      claimed.push({ runId: run.id, attempt, token, timeoutMs: SANDBOX_TIMEOUT_MS });
     }
     // Model checks take the slots runs left: a reply someone waits for comes first.
     claimed.push(...(await claimDiscoveries(tx, workerId, slots - claimed.length)));
@@ -377,8 +369,6 @@ export async function heartbeat(report: Heartbeat): Promise<HeartbeatResponse> {
     provider: report.provider,
     isolation: report.isolation,
     active: report.sandboxes.length,
-    ...(report.protocol !== undefined && { protocol: report.protocol }),
-    ...(report.build !== undefined && { build: report.build }),
   });
 
   const checks = report.sandboxes.filter((sandbox) => isDiscoveryId(sandbox.runId));

@@ -167,7 +167,7 @@ test("the isolation text differs between sandboxes and a shared machine", () => 
 test("the repositories text lists descriptions, session branches and limits", () => {
   const git = {
     workBranch: "apex/1a2b3c4d",
-    author: { name: "Manager (ApexBuild)", email: "agents@apexagent.invalid" },
+    author: { name: "Manager (ApexBuild)", email: "agents@apexbuild.invalid" },
     restore: [{ repository: "web", branch: "apex/1a2b3c4d", baseBranch: "main" }],
   };
   const text = repositoriesEnvironment(
@@ -230,7 +230,7 @@ test("the repositories text lists descriptions, session branches and limits", ()
 test("the repositories text says where branches are merged, per role", () => {
   const git = {
     workBranch: "apex/1a2b3c4d",
-    author: { name: "Manager (ApexBuild)", email: "agents@apexagent.invalid" },
+    author: { name: "Manager (ApexBuild)", email: "agents@apexbuild.invalid" },
     restore: [],
   };
   const repositories = [

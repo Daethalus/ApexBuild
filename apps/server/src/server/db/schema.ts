@@ -1245,7 +1245,7 @@ export type RunTranscriptRow = typeof runTranscripts.$inferSelect;
  * not deleted automatically.
  */
 export const workers = sqliteTable("workers", {
-  /** `APEX_WORKER_ID`. Stable across restarts, so a worker finds its sandboxes again. */
+  /** The worker's name; `local` for the built-in one. */
   id: text("id").primaryKey(),
   /** Random per process. Tells a restart apart from two processes sharing an id. */
   instanceId: text("instance_id").notNull(),
@@ -1256,10 +1256,6 @@ export const workers = sqliteTable("workers", {
   slots: integer("slots").notNull(),
   /** Sandboxes it held at its last heartbeat. */
   active: integer("active").notNull().default(0),
-  /** The `PROTOCOL_VERSION` the worker reported, for the Workers page. */
-  protocol: integer("protocol"),
-  /** The worker's build (a git commit), when it reports one. */
-  build: text("build"),
   startedAt: timestamptz("started_at").notNull().$defaultFn(now),
   lastSeenAt: timestamptz("last_seen_at").notNull().$defaultFn(now),
 });

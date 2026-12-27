@@ -119,7 +119,7 @@ Every variable is optional.
 | `APEX_PUBLIC_URL` | none | The URL in a browser, when behind a proxy |
 | `APEX_WEB_DIR` | the built `apps/web/dist` | Static files to serve |
 | `APEX_LAUNCH_TOKEN` | none | `local` mode: secret for the automatic sign-in |
-| `APEX_RUNNER_ENTRY` | the runner of this checkout or build | The runner's entry script, run with `process.execPath` |
+| `APEX_RUNNER_ENTRY` | `../runner/index.js` next to the bundle, or this checkout's runner | The runner's entry script, run with `process.execPath` |
 | `APEX_WORKER_SLOTS` | `4` | Runs at once; `0` starts no worker |
 | `APEX_SECRETS_KEY` | generated | 32 bytes in base64; overrides `secrets.key` |
 

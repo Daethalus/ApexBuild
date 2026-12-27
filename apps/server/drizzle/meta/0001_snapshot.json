@@ -5094,20 +5094,6 @@
           "autoincrement": false,
           "default": 0
         },
-        "protocol": {
-          "name": "protocol",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "build": {
-          "name": "build",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "started_at": {
           "name": "started_at",
           "type": "integer",

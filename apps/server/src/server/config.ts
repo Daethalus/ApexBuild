@@ -62,6 +62,12 @@ export const webDirectory = (): string | null => {
   return raw ? path.resolve(raw) : null;
 };
 
+/** The runner's entry script, when set. */
+export const runnerEntry = (): string | null => {
+  const raw = value("APEX_RUNNER_ENTRY");
+  return raw ? path.resolve(raw) : null;
+};
+
 /** Check every variable, so a mistake stops the start instead of the first request that needs it. */
 export function checkConfig(): void {
   mode();

@@ -1,5 +1,5 @@
 // Starts and stops the server inside this process (docs/architecture.md §5.2).
-// `main.ts` is the command around it; tests call it directly.
+// `index.ts` is the command around it; tests call it directly.
 import { existsSync } from "node:fs";
 import type { Server } from "node:http";
 import { isIPv6 } from "node:net";
@@ -16,6 +16,7 @@ import {
   isLocalMode,
   listenHost,
   listenPort,
+  runnerEntry,
   webDirectory,
   workerSlots,
 } from "./server/config.ts";
@@ -27,7 +28,7 @@ import { settleRuns, startRunSweeper, stopRunSweeper } from "./server/runs.ts";
 import { ensureSecretsKey } from "./server/secrets.ts";
 import { startWatchdog, stopWatchdog } from "./server/watchdog.ts";
 import { workerToken } from "./server/worker-token.ts";
-import { type RunningWorker, startWorker } from "./worker.ts";
+import { findRunner, type RunningWorker, startWorker } from "./worker.ts";
 
 /** How long the worker gets to end its runs. */
 const WORKER_STOP_MS = 15_000;
@@ -93,6 +94,7 @@ export async function startServer(): Promise<RunningServer> {
   const directory = dataDirectory();
   const unlock = lockDataDirectory(directory);
   let http: Server | undefined;
+  const answering = new Set<Promise<unknown>>();
   let worker: RunningWorker | null = null;
   let stopping: Promise<void> | undefined;
 
@@ -112,6 +114,8 @@ export async function startServer(): Promise<RunningServer> {
       const force = setTimeout(() => http!.closeAllConnections(), REQUESTS_MS);
       await closed;
       clearTimeout(force);
+      // A request whose client is gone may still be writing.
+      await within(Promise.allSettled(answering), REQUESTS_MS, "Finishing the last requests");
     }
     await settleRuns("The server was stopped while this run was working.").catch((err) =>
       console.error("[shutdown] Ending the runs failed:", err)
@@ -139,18 +143,30 @@ export async function startServer(): Promise<RunningServer> {
     let port = listenPort();
     const app = createApp({ port: () => port, webDirectory: findWebApp() });
     // `app` reads bodies the routes leave; the adapter would cut the connection.
-    http = createAdaptorServer({ fetch: app.fetch, autoCleanupIncoming: false }) as Server;
+    const answer = async (request: Request, env: object) => {
+      const response = Promise.resolve(app.fetch(request, env));
+      answering.add(response);
+      try {
+        return await response;
+      } finally {
+        answering.delete(response);
+      }
+    };
+    http = createAdaptorServer({ fetch: answer, autoCleanupIncoming: false }) as Server;
     port = await listen(http, port, listenHost());
     currentUrl = localUrl(listenHost(), port);
     startRunSweeper();
     startWatchdog();
     const slots = workerSlots();
-    if (slots > 0) {
+    const runner = slots > 0 ? (runnerEntry() ?? findRunner()) : null;
+    if (slots > 0 && !runner) console.error("[worker] No runner found, so no agent can run. Set APEX_RUNNER_ENTRY.");
+    if (runner) {
       worker = await startWorker({
         url: currentUrl,
         token: workerToken(),
         slots,
-        sandboxDirectory: path.join(directory, "sandboxes"),
+        dataDirectory: directory,
+        runnerEntry: runner,
       });
     }
     return { url: currentUrl, stop: () => (stopping ??= shutDown()) };

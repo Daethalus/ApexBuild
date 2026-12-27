@@ -48,50 +48,6 @@ const report = (workerId, instanceId, extra = {}) => ({
 const row = async (id) =>
   (await sql`select * from workers where id = ${id}`)[0];
 
-test("a heartbeat records protocol and build", async () => {
-  const id = newWorkerId();
-  const response = await dispatch.heartbeat(
-    report(id, "instance-a", { protocol: 2, build: "abc1234", draining: true })
-  );
-
-  assert.deepEqual(response.destroy, []);
-
-  const stored = await row(id);
-  assert.equal(stored.protocol, 2);
-  assert.equal(stored.build, "abc1234");
-});
-
-test("the HTTP parser keeps the drain, protocol and build fields", async () => {
-  // The route hands `parseHeartbeat`'s result to `heartbeat()`. Dropping a
-  // field there would make the store test above pass while the real endpoint
-  // never recorded it.
-  const parsed = dispatch.parseHeartbeat(
-    report("beat-parser", "instance-a", { protocol: 2, build: "abc1234", draining: true })
-  );
-  assert.deepEqual(parsed, {
-    workerId: "beat-parser",
-    instanceId: "instance-a",
-    provider: "test",
-    isolation: "container",
-    slots: 4,
-    sandboxes: [],
-    draining: true,
-    protocol: 2,
-    build: "abc1234",
-  });
-
-  // Absent fields stay absent, so a worker that predates them looks the same.
-  const old = dispatch.parseHeartbeat(report("beat-parser", "instance-a"));
-  assert.equal("draining" in old, false);
-  assert.equal("protocol" in old, false);
-  assert.equal("build" in old, false);
-
-  // Malformed optional fields are a bad body, not a silently dropped value.
-  assert.equal(dispatch.parseHeartbeat(report("beat-parser", "instance-a", { draining: "yes" })), null);
-  assert.equal(dispatch.parseHeartbeat(report("beat-parser", "instance-a", { protocol: 0 })), null);
-  assert.equal(dispatch.parseHeartbeat(report("beat-parser", "instance-a", { build: "" })), null);
-});
-
 test("a new instance takes the id over", async () => {
   const id = newWorkerId();
   await dispatch.heartbeat(report(id, "instance-a"));

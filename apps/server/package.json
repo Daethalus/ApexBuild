@@ -5,12 +5,12 @@
   "description": "ApexBuild's server: API, database, worker and MCP endpoint in one process.",
   "type": "module",
   "exports": {
-    ".": "./src/main.ts",
+    ".": "./src/index.ts",
     "./start": "./src/start.ts"
   },
   "scripts": {
-    "dev": "node --watch src/main.ts",
-    "start": "node src/main.ts",
+    "dev": "node --watch src/index.ts",
+    "start": "node src/index.ts",
     "build": "node scripts/build.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=4 \"tests/**/*.test.{ts,mjs}\"",
@@ -20,7 +20,10 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.10.0",
     "@apex/git": "*",
+    "@apex/mcp": "*",
     "@apex/protocol": "*",
+    "@apex/runner": "*",
+    "@apex/worker": "*",
     "@hono/node-server": "^2.2.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "drizzle-orm": "^0.45.4",

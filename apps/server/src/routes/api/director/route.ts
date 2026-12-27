@@ -19,7 +19,7 @@ export const PATCH = withApi(async (request: Request) => {
   const user = await requireUser();
   let body: UpdateDirectorRequest;
   try {
-    body = await request.json();
+    body = (await request.json()) as UpdateDirectorRequest;
   } catch {
     return Response.json({ error: "Invalid JSON body" }, { status: 400 });
   }

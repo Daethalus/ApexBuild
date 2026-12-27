@@ -1148,7 +1148,7 @@ test("git settings and runner access", { timeout: 120_000 }, async (t) => {
       assert.deepEqual(assignment.git.restore, [{ repository: "web", branch: "apex/1a2b3c4d", baseBranch: "main" }]);
       assert.deepEqual(assignment.git.author, {
         name: "Manager (ApexBuild)",
-        email: "agents@apexagent.invalid",
+        email: "agents@apexbuild.invalid",
       });
       assert.match(assignment.environment, /# Repositories/);
       assert.match(assignment.environment, /- web \(default branch main\)/);
@@ -1177,7 +1177,7 @@ test("git settings and runner access", { timeout: 120_000 }, async (t) => {
         values (${bobRun.sessionId}, ${web.id}, 'apex/bob', 'main')`;
       const bobAssignment = await bobRun.fetchAssignment();
       assert.deepEqual(bobAssignment.git.restore, []);
-      assert.deepEqual(bobAssignment.git.author, { name: "Manager (ApexBuild)", email: "agents@apexagent.invalid" });
+      assert.deepEqual(bobAssignment.git.author, { name: "Manager (ApexBuild)", email: "agents@apexbuild.invalid" });
       assert.doesNotMatch(bobAssignment.environment, /- web /);
       assert.match(bobAssignment.environment, /- public \(default branch trunk\)/);
 
