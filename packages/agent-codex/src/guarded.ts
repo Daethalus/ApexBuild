@@ -152,16 +152,16 @@ export function guardedConfig(paths: GuardedPaths): { settings: string[]; tables
 /**
  * What the sandbox has to prove before the model gets a shell: it starts, the
  * run's CODEX_HOME can't be read or written, and `/proc` shows the sandbox's own
- * processes. Where a container forbids mounting `/proc`, Codex carries on with the
- * host's, and there every process of this user shows its environment,
- * credentials included.
+ * processes. Where a container forbids mounting `/proc`, Codex carries on
+ * without one. Nothing leaks then, but `ps`, `/dev/stdin` and whatever else
+ * needs it fail in ways the model can't explain.
  */
 const PROBE = `
 cat "$1/config.toml" >/dev/null 2>&1 && { echo "it doesn't hide Codex's own files" >&2; exit 1; }
 ( : > "$1/probe" ) 2>/dev/null && { echo "it doesn't stop writes" >&2; exit 1; }
 if [ "$(uname)" = Linux ]; then
   read -r pid rest < /proc/self/stat
-  [ "$pid" = "$$" ] || { echo "it can't mount its own /proc" >&2; exit 1; }
+  [ "$pid" = "$$" ] || { echo "the container doesn't let it mount /proc" >&2; exit 1; }
 fi
 echo apex-sandbox-ok
 `;
