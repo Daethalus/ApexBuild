@@ -174,6 +174,8 @@ export type AccountSessionFilter = {
   of?: { workspaceId: string } | "director";
   /** Only the archived ones, instead of the ones that aren't. */
   archived?: boolean;
+  /** At most this many; all of them when left out. */
+  limit?: number;
 };
 
 /**
@@ -182,9 +184,9 @@ export type AccountSessionFilter = {
  */
 export async function listAccountSessions(
   userId: string,
-  { of, archived = false }: AccountSessionFilter = {}
+  { of, archived = false, limit }: AccountSessionFilter = {}
 ): Promise<AccountSession[]> {
-  const rows = await db()
+  const query = db()
     .select({
       id: sessions.id,
       kind: sessions.kind,
@@ -215,6 +217,7 @@ export async function listAccountSessions(
       )
     )
     .orderBy(desc(archived ? sessions.archivedAt : sessions.updatedAt), asc(sessions.id));
+  const rows = await (limit === undefined ? query : query.limit(limit));
   return rows.map(({ kind, workspace, autonomy, ...row }) => ({
     // Archived sessions clear the status, like `lastRun`.
     ...toSessionSummary(row, !archived && row.waitingForSubagents),
@@ -508,9 +511,7 @@ export async function deleteSession(
 export async function changeSessions(
   action: BulkSessionsAction,
   ids: string[],
-  userId: string,
-  /** Only the chats of this workspace. */
-  within?: string
+  userId: string
 ): Promise<number> {
   const wanted = [...new Set(ids)].filter(isSessionId);
   if (!wanted.length) return 0;
@@ -518,13 +519,7 @@ export async function changeSessions(
     .select({ id: sessions.id, workspaceId: sessions.workspaceId })
     .from(sessions)
     .leftJoin(workspaceMembers, membershipOf(userId))
-    .where(
-      and(
-        inArray(sessions.id, wanted),
-        listedFor(userId),
-        within ? and(eq(sessions.kind, "chat"), eq(sessions.workspaceId, within)) : undefined
-      )
-    );
+    .where(and(inArray(sessions.id, wanted), listedFor(userId)));
   let count = 0;
   for (const { id, workspaceId } of own) {
     const result =

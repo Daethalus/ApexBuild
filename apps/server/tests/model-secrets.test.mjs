@@ -176,9 +176,8 @@ test("model secrets settings and runner assignment", { timeout: 120_000 }, async
 
     await t.test("a runner gets its session user's secrets, never stored with the run", async () => {
       const { data: sessionRes } = await api("/sessions", {
-        workspace: a,
         method: "POST",
-        body: { title: "Model secrets runner test" },
+        body: { workspace: a, title: "Model secrets runner test" },
         status: 201,
       });
       const { runId, runToken } = await runOf(sessionRes.session.id);
@@ -210,9 +209,8 @@ test("model secrets settings and runner assignment", { timeout: 120_000 }, async
         headers: { Cookie: other.cookie },
       });
       const { data: theirSession } = await api("/sessions", {
-        workspace: a,
         method: "POST",
-        body: { title: "Another member's session" },
+        body: { workspace: a, title: "Another member's session" },
         headers: { Cookie: other.cookie },
         status: 201,
       });
@@ -260,9 +258,8 @@ test("model secrets settings and runner assignment", { timeout: 120_000 }, async
       // A run may rotate it, but only its own user's, and only secrets that
       // rotate at all.
       const { data: sessionRes } = await api("/sessions", {
-        workspace: a,
         method: "POST",
-        body: { title: "ChatGPT sign-in rotation test" },
+        body: { workspace: a, title: "ChatGPT sign-in rotation test" },
         status: 201,
       });
       const { runId, runToken } = await runOf(sessionRes.session.id);

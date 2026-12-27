@@ -59,10 +59,10 @@ test("the built-in worker and the MCP endpoint", { timeout: 180_000 }, async (t)
     status: 201,
   });
   const newSession = async (title) =>
-    (await api(`${base}/sessions`, { method: "POST", body: { title }, status: 201 })).session.id;
+    (await api("/sessions", { method: "POST", body: { workspace: workspace.slug, title }, status: 201 })).session.id;
   const send = (id, steps) =>
-    api(`${base}/sessions/${id}/runs`, { method: "POST", body: { message: JSON.stringify(steps) }, status: 202 });
-  const lastText = async (id) => JSON.stringify((await api(`${base}/sessions/${id}`)).session);
+    api(`/sessions/${id}/runs`, { method: "POST", body: { message: JSON.stringify(steps) }, status: 202 });
+  const lastText = async (id) => JSON.stringify((await api(`/sessions/${id}`)).session);
 
   await t.test("a message runs in a runner process and its reply arrives", async () => {
     const id = await newSession("Built-in worker");

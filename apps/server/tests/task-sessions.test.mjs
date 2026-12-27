@@ -117,7 +117,7 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
         body: { title, ...extra },
         status: 201,
       });
-    const getTask = (id, cookie = alice.cookie) => api(`/tasks/${id}`, { cookie, workspace: ws });
+    const getTask = (id, cookie = alice.cookie) => api(`/tasks/${id}`, { cookie });
     const settled = (id) =>
       waitFor("the task's manager to finish", async () => {
         const detail = await getTask(id);
@@ -133,7 +133,6 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       assert.equal((await getTask(task.id)).session, null);
       await api(`/tasks/${task.id}`, {
         cookie: alice.cookie,
-        workspace: ws,
         method: "PATCH",
         body: {
           description: script([
@@ -146,7 +145,6 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
 
       const assigned = await api(`/tasks/${task.id}`, {
         cookie: alice.cookie,
-        workspace: ws,
         method: "PATCH",
         body: mine,
       });
@@ -173,7 +171,7 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       assert.equal(comment.actor.kind, "agent");
       assert.equal(comment.actor.sessionId, sessionId);
 
-      const { session } = await api(`/sessions/${sessionId}`, { cookie: alice.cookie, workspace: ws });
+      const { session } = await api(`/sessions/${sessionId}`, { cookie: alice.cookie });
       assert.equal(session.kind, "task");
       assert.deepEqual(session.task, { id: task.id, number: task.number, title: task.title });
       assert.equal(session.messages[0].kind, "task-assignment");
@@ -182,7 +180,7 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       assert.equal(session.messages.at(-1).versions[0], "The brief is ready for review.");
 
       // A task's conversation is on nobody's sidebar.
-      const sidebar = await api("/sessions", { cookie: alice.cookie, workspace: ws });
+      const sidebar = await api(`/sessions?workspace=${ws}`, { cookie: alice.cookie });
       assert.ok(!sidebar.sessions.some((s) => s.id === sessionId));
       // The board knows the task's manager is done.
       const board = await api("/tasks", { cookie: alice.cookie, workspace: ws });
@@ -194,7 +192,6 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       // Only one session per task: the conversation belongs to it.
       await api(`/sessions/${sessionId}`, {
         cookie: alice.cookie,
-        workspace: ws,
         method: "DELETE",
         status: 409,
       });
@@ -232,14 +229,12 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       // Alice can't start a manager on Bob's task, and Bob can't use Alice's.
       const refused = await api(`/tasks/${task.id}/session`, {
         cookie: alice.cookie,
-        workspace: ws,
         method: "POST",
         status: 403,
       });
       assert.match(refused.error, /assigned to someone else|assignee/i);
       await api(`/tasks/${task.id}/session`, {
         cookie: bob.cookie,
-        workspace: ws,
         method: "POST",
         body: { agentId: manager.id },
         status: 400,
@@ -248,7 +243,6 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       // Bob starts his own default manager, with his model secrets.
       const started = await api(`/tasks/${task.id}/session`, {
         cookie: bob.cookie,
-        workspace: ws,
         method: "POST",
         status: 202,
       });
@@ -268,11 +262,10 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       const sessionId = first.session.id;
 
       // Bob reads it, but writing in it is the assignee's.
-      const { session } = await api(`/sessions/${sessionId}`, { cookie: bob.cookie, workspace: ws });
+      const { session } = await api(`/sessions/${sessionId}`, { cookie: bob.cookie });
       assert.equal(session.kind, "task");
       await api(`/sessions/${sessionId}/runs`, {
         cookie: bob.cookie,
-        workspace: ws,
         method: "POST",
         body: { message: script([{ reply: "Hello Bob." }]) },
         status: 403,
@@ -281,7 +274,6 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       // Alice writes in it.
       await api(`/sessions/${sessionId}/runs`, {
         cookie: alice.cookie,
-        workspace: ws,
         method: "POST",
         body: { message: script([{ reply: "Hello Alice." }]) },
         status: 202,
@@ -289,7 +281,6 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       await waitFor("Alice's reply", async () => {
         const { session: current } = await api(`/sessions/${sessionId}`, {
           cookie: alice.cookie,
-          workspace: ws,
         });
         return !current.activeRun && current.messages.at(-1)?.versions[0] === "Hello Alice.";
       });
@@ -297,20 +288,17 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       // Reassigned to Bob, the conversation is his to write in, with his manager.
       await api(`/tasks/${task.id}`, {
         cookie: alice.cookie,
-        workspace: ws,
         method: "PATCH",
         body: { assigneeId: bob.id },
       });
       await api(`/sessions/${sessionId}/runs`, {
         cookie: alice.cookie,
-        workspace: ws,
         method: "POST",
         body: { message: script([{ reply: "Still me?" }]) },
         status: 403,
       });
       await api(`/sessions/${sessionId}/runs`, {
         cookie: bob.cookie,
-        workspace: ws,
         method: "POST",
         body: { message: script([{ reply: "Hello Bob." }]) },
         status: 202,
@@ -318,7 +306,6 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       await waitFor("Bob's reply", async () => {
         const { session: current } = await api(`/sessions/${sessionId}`, {
           cookie: bob.cookie,
-          workspace: ws,
         });
         return !current.activeRun && current.messages.at(-1)?.versions[0] === "Hello Bob.";
       });
@@ -326,7 +313,7 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       assert.equal(owner.user_id, bob.id);
       assert.equal(owner.agent_id, bobManager.id);
       // It isn't on Bob's sidebar either.
-      const sidebar = await api("/sessions", { cookie: bob.cookie, workspace: ws });
+      const sidebar = await api(`/sessions?workspace=${ws}`, { cookie: bob.cookie });
       assert.ok(!sidebar.sessions.some((s) => s.id === sessionId));
     });
 
@@ -337,7 +324,6 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       // Start on an unassigned task assigns it to whoever starts it.
       const started = await api(`/tasks/${task.id}/session`, {
         cookie: alice.cookie,
-        workspace: ws,
         method: "POST",
         body: { agentId: manager.id, message: "Take your time." },
         status: 202,
@@ -346,7 +332,6 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       assert.ok(started.activity.some((entry) => entry.kind === "session"));
       const busy = await api(`/tasks/${task.id}/session`, {
         cookie: alice.cookie,
-        workspace: ws,
         method: "POST",
         status: 409,
       });
@@ -355,14 +340,12 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
 
       await api(`/tasks/${task.id}/session`, {
         cookie: alice.cookie,
-        workspace: ws,
         method: "POST",
         status: 202,
       });
       await settled(task.id);
       const { session } = await api(`/sessions/${started.session.id}`, {
         cookie: alice.cookie,
-        workspace: ws,
       });
       const briefs = session.messages.filter((m) => m.kind === "task-assignment");
       assert.equal(briefs.length, 2);
@@ -375,7 +358,6 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       assert.equal(start, undefined);
       const quiet = await api(`/tasks/${task.id}`, {
         cookie: alice.cookie,
-        workspace: ws,
         method: "PATCH",
         body: { assigneeId: bob.id, startSession: false },
       });
@@ -388,7 +370,6 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       const { task } = await createTask("Delegate it");
       await api(`/tasks/${task.id}`, {
         cookie: alice.cookie,
-        workspace: ws,
         method: "PATCH",
         body: {
           description: script([
@@ -411,7 +392,6 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
         async () => {
           const { session } = await api(`/sessions/${sessionId}`, {
             cookie: alice.cookie,
-            workspace: ws,
           });
           return !session.activeRun &&
             session.messages.some((m) => m.kind === "subagent-report") &&
@@ -435,7 +415,6 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       // Another member reads the subagent's transcript too.
       const read = await api(`/sessions/${woken.subagents[0].sessionId}`, {
         cookie: bob.cookie,
-        workspace: ws,
       });
       assert.equal(read.session.kind, "subagent");
       // A subagent moves the task along; it never takes it from its assignee.
@@ -450,11 +429,10 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
       const { session } = await settled(task.id);
       await api(`/tasks/${task.id}`, {
         cookie: alice.cookie,
-        workspace: ws,
         method: "DELETE",
         status: 204,
       });
-      await api(`/sessions/${session.id}`, { cookie: alice.cookie, workspace: ws, status: 404 });
+      await api(`/sessions/${session.id}`, { cookie: alice.cookie, status: 404 });
       const rows = await sql`select id from sessions where id = ${session.id}`;
       assert.equal(rows.length, 0);
     });

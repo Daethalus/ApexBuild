@@ -1,6 +1,6 @@
 // The account landing page's overview: every number is
 // scoped to the caller's workspaces, and the recent-session list is the
-// caller's own chats only. Runs the store against the test database; no server
+// caller's own chats and director sessions. Runs the store against the test database; no server
 // is needed.
 //
 // removed in after().
@@ -146,4 +146,50 @@ test("the overview only counts the caller's workspaces and chats", async (t) => 
   assert.equal(other.workspaces[0].id, theirSpace.id);
   assert.deepEqual(other.recentSessions.map((s) => s.id), [theirChat]);
   assert.equal(other.totals.unreadInbox, 1);
+});
+
+test("the recent sessions are the caller's chats and director sessions, by last change", async () => {
+  const [mine, theirs] = [await user("Recent mine"), await user("Recent theirs")];
+  const [space, left] = [await workspace("Recent space"), await workspace("Recent left")];
+  await member(space.id, mine);
+  await member(space.id, theirs);
+  let minute = 0;
+  /** Each one older than the one before. */
+  const session = async (kind, { userId = mine, workspaceId = space.id, archived = false, lastRun = null } = {}) => {
+    const [row] = await sql`
+      insert into sessions (workspace_id, user_id, title, kind, last_run, updated_at, archived_at)
+      values (${workspaceId}, ${userId}, ${`A ${kind}`}, ${kind}, ${lastRun && sql.json(lastRun)},
+        ${Date.now() - ++minute * 60_000}, ${archived ? Date.now() : null})
+      returning id`;
+    return row.id;
+  };
+  const anchored = await session("director", { lastRun: { id: "run-1", status: "failed" } });
+  const chat = await session("chat");
+  // A director session needs no workspace, nor membership of its anchor's.
+  const anchorless = await session("director", { workspaceId: null });
+  const leftAnchor = await session("director", { workspaceId: left.id });
+  await session("chat", { workspaceId: left.id });
+  await session("chat", { archived: true });
+  await session("director", { archived: true });
+  for (const kind of ["task", "subagent", "workflow"]) await session(kind);
+  await session("chat", { userId: theirs });
+  const own = await session("director", { userId: theirs, workspaceId: null });
+
+  const { recentSessions } = await overview.getPlatformOverview(mine);
+  assert.deepEqual(recentSessions.map((s) => s.id), [anchored, chat, anchorless, leftAnchor]);
+  assert.deepEqual(
+    recentSessions.map((s) => s.workspace),
+    [null, { id: space.id, name: space.name, slug: space.slug }, null, null],
+    "a director session never says where it is anchored"
+  );
+  assert.deepEqual(recentSessions.map((s) => s.status), ["failed", "idle", "idle", "idle"]);
+
+  // Without any workspace they are still there.
+  await sql`delete from workspace_members where user_id = ${theirs}`;
+  const alone = await overview.getPlatformOverview(theirs);
+  assert.equal(alone.totals.workspaces, 0);
+  assert.deepEqual(alone.recentSessions.map((s) => s.id), [own]);
+
+  for (let i = 0; i < 10; i++) await session("director");
+  assert.equal((await overview.getPlatformOverview(mine)).recentSessions.length, 10);
 });

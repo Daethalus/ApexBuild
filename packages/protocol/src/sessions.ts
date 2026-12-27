@@ -409,9 +409,6 @@ export type ChatOptions = {
   files: FileLimits;
 };
 
-/** Body of `POST /api/sessions`. */
-export type CreateSessionRequest = { title?: string };
-
 /**
  * What `POST /api/sessions/bulk` does to the sessions it names: archiving hides
  * them from the sidebar (Settings → Archived sessions restores them), deleting

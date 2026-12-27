@@ -12,7 +12,7 @@ import { and, eq, sql } from "drizzle-orm";
 
 import type { RuntimeChoice, RuntimeInfo } from "@apex/protocol/agents";
 import { AGENT_LIMITS } from "@apex/protocol/agents";
-import type { DirectorAgent, DirectorSessionSummary } from "@apex/protocol/director";
+import type { DirectorAgent } from "@apex/protocol/director";
 import type { AssignedAgent } from "@apex/protocol/runner";
 import {
   type AccountSession,
@@ -38,14 +38,12 @@ import {
   directorAutoTitle,
   getSession,
   isPlaceholderTitle,
-  listAccountSessions,
   loadMessages,
   lockSession,
   messageTitleSource,
   newMessageId,
   toSessionSummary,
 } from "./sessions-store.ts";
-import { openEscalationCount } from "./escalations-store.ts";
 import { firstWorkspace } from "./workspaces-store.ts";
 
 /** A bad request to the director API, with its HTTP status. */
@@ -201,24 +199,6 @@ export async function updateDirector(userId: string, body: unknown): Promise<Dir
   return toDirector(row!, catalog);
 }
 
-/** A director session as the old `/api/director/sessions` lists it. Goes with those routes. */
-export function toDirectorSummary(session: AccountSession): DirectorSessionSummary {
-  const active = session.activeRun;
-  const failed = !active && session.lastRun?.status === "failed";
-  return {
-    id: session.id,
-    archivedAt: session.archivedAt ?? null,
-    pinnedAt: session.pinnedAt ?? null,
-    title: session.title,
-    createdAt: session.createdAt,
-    updatedAt: session.updatedAt,
-    status: active ? (active.status === "queued" ? "queued" : "running") : failed ? "failed" : "idle",
-    waiting: active?.waiting ?? null,
-    error: failed ? (session.lastRun?.error ?? "The last run failed.") : null,
-    autonomy: session.autonomy,
-  };
-}
-
 /**
  * A new director session. Its anchor is the user's first workspace when they
  * have one, and null when they don't: a director is account-level, so it
@@ -247,19 +227,6 @@ export async function createDirectorSession(
       .returning();
     return { ...toSessionSummary(row), kind: "director", workspace: null, autonomy: row.autonomy };
   });
-}
-
-/** The old list of director sessions, newest first. Goes with `/api/director/sessions`. */
-export async function listDirectorSessions(userId: string, includeArchived = false): Promise<DirectorSessionSummary[]> {
-  const lists = await Promise.all(
-    (includeArchived ? [false, true] : [false]).map((archived) =>
-      listAccountSessions(userId, { of: "director", archived })
-    )
-  );
-  return lists
-    .flat()
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .map(toDirectorSummary);
 }
 
 /** The anchor workspace of one of the user's director sessions, or null when there is no such session. */
@@ -300,11 +267,6 @@ export async function deleteDirectorSession(sessionId: string, userId: string): 
   const anchor = await directorSessionAnchor(sessionId, userId);
   if (!anchor) return false;
   return (await deleteSession(sessionId, userId, anchor.workspaceId)) === "deleted";
-}
-
-/** Open escalations the user may see or act on across their workspaces. */
-export async function countOpenEscalations(userId: string): Promise<number> {
-  return openEscalationCount(userId);
 }
 
 /** A run's agent, built from the director row. */

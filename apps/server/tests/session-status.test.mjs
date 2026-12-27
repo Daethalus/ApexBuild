@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 
 // The sidebar's session list reports what each session is doing:
-// `GET /api/workspaces/{slug}/sessions` carries the run that is queued or
+// `GET /api/sessions` carries the run that is queued or
 // running (`activeRun`) and how the last run ended (`lastRun`). The last
 // result stays after the session is opened, and a new run replaces it.
 // Runs against the
@@ -91,9 +91,8 @@ test("the session list shows the active run and how the last run ended", { timeo
 
   async function createSession(workspace) {
     const { data } = await api("/sessions", {
-      workspace,
       method: "POST",
-      body: { title: `Status test ${randomUUID()}` },
+      body: { workspace, title: `Status test ${randomUUID()}` },
       status: 201,
     });
     return data.session;
@@ -101,18 +100,17 @@ test("the session list shows the active run and how the last run ended", { timeo
 
   /** The one workspace's session, as the sidebar's list would see it. */
   async function listEntry(workspace, sessionId) {
-    const { data } = await api("/sessions", { workspace });
+    const { data } = await api(`/sessions?workspace=${workspace}`);
     return data.sessions.find((s) => s.id === sessionId) ?? null;
   }
 
-  async function getSession(workspace, sessionId) {
-    return (await api(`/sessions/${sessionId}`, { workspace })).data.session;
+  async function getSession(sessionId) {
+    return (await api(`/sessions/${sessionId}`)).data.session;
   }
 
   /** Start a manager turn that spawns `subagents` and then ends. */
-  async function spawnBatch(workspace, sessionId, agentId, subagents, steps = []) {
+  async function spawnBatch(sessionId, agentId, subagents, steps = []) {
     return api(`/sessions/${sessionId}/runs`, {
-      workspace,
       method: "POST",
       body: {
         agentId,
@@ -158,7 +156,6 @@ test("the session list shows the active run and how the last run ended", { timeo
       assert.equal(session.lastRun, null);
 
       await api(`/sessions/${session.id}/runs`, {
-        workspace,
         method: "POST",
         body: {
           agentId: manager.id,
@@ -186,7 +183,7 @@ test("the session list shows the active run and how the last run ended", { timeo
 
       // Opening the session leaves the result in place: the sidebar keeps
       // showing how the last run ended.
-      const detail = (await api(`/sessions/${session.id}`, { workspace })).data.session;
+      const detail = (await api(`/sessions/${session.id}`)).data.session;
       assert.equal(detail.lastRun?.status, "completed");
       const afterView = await listEntry(workspace, session.id);
       assert.equal(afterView.activeRun, null);
@@ -196,7 +193,6 @@ test("the session list shows the active run and how the last run ended", { timeo
     await t.test("a new run replaces the last result", async () => {
       const session = await createSession(workspace);
       const first = await api(`/sessions/${session.id}/runs`, {
-        workspace,
         method: "POST",
         body: { agentId: manager.id, message: scriptMessage([{ reply: "First." }]) },
         status: 202,
@@ -207,7 +203,6 @@ test("the session list shows the active run and how the last run ended", { timeo
       });
 
       const second = await api(`/sessions/${session.id}/runs`, {
-        workspace,
         method: "POST",
         body: { agentId: manager.id, message: scriptMessage([{ sleep: 2000 }, { reply: "Second." }]) },
         status: 202,
@@ -232,7 +227,6 @@ test("the session list shows the active run and how the last run ended", { timeo
     await t.test("failed and cancelled runs keep their own status", async () => {
       const failed = await createSession(workspace);
       await api(`/sessions/${failed.id}/runs`, {
-        workspace,
         method: "POST",
         body: { agentId: manager.id, message: scriptMessage([{ error: "boom" }]) },
         status: 202,
@@ -245,7 +239,6 @@ test("the session list shows the active run and how the last run ended", { timeo
 
       const cancelled = await createSession(workspace);
       await api(`/sessions/${cancelled.id}/runs`, {
-        workspace,
         method: "POST",
         body: { agentId: manager.id, message: scriptMessage([{ sleep: 60_000 }, { reply: "never" }]) },
         status: 202,
@@ -254,7 +247,7 @@ test("the session list shows the active run and how the last run ended", { timeo
         const entry = await listEntry(workspace, cancelled.id);
         return entry?.activeRun ? entry : null;
       });
-      await api(`/runs/${running.activeRun.id}/cancel`, { workspace, method: "POST", status: 202 });
+      await api(`/runs/${running.activeRun.id}/cancel`, { method: "POST", status: 202 });
       const cancelledEntry = await waitFor("the cancelled run", async () => {
         const entry = await listEntry(workspace, cancelled.id);
         return entry?.lastRun?.status === "cancelled" ? entry : null;
@@ -264,7 +257,7 @@ test("the session list shows the active run and how the last run ended", { timeo
 
     await t.test("a manager waiting for subagents is not shown as completed", async () => {
       const session = await createSession(workspace);
-      const { data: started } = await spawnBatch(workspace, session.id, manager.id, [
+      const { data: started } = await spawnBatch(session.id, manager.id, [
         {
           agent: worker.name,
           title: "Slow worker",
@@ -277,7 +270,7 @@ test("the session list shows the active run and how the last run ended", { timeo
       const waiting = await waitForWaiting(workspace, session.id);
       assert.equal(waiting.lastRun.status, "completed");
       assert.equal(waiting.lastRun.id, started.run.id);
-      assert.equal((await getSession(workspace, session.id)).waitingForSubagents, true);
+      assert.equal((await getSession(session.id)).waitingForSubagents, true);
 
       // The batch finishes: the manager is woken into a run (the spinner),
       // then that run's result replaces the waiting state.
@@ -300,14 +293,14 @@ test("the session list shows the active run and how the last run ended", { timeo
         "the wake run was shown as the session's active run"
       );
       assert.equal(finished.lastRun.status, "completed");
-      const detail = await getSession(workspace, session.id);
+      const detail = await getSession(session.id);
       assert.equal(detail.waitingForSubagents, false);
       assert.equal(detail.subagents[0].status, "completed");
     });
 
     await t.test("cancelled subagents don't leave the session waiting", async () => {
       const session = await createSession(workspace);
-      await spawnBatch(workspace, session.id, manager.id, [
+      await spawnBatch(session.id, manager.id, [
         {
           agent: worker.name,
           title: "Cancelled one",
@@ -320,7 +313,7 @@ test("the session list shows the active run and how the last run ended", { timeo
         },
       ]);
       const spawned = await waitFor("both subagents to run", async () => {
-        const detail = await getSession(workspace, session.id);
+        const detail = await getSession(session.id);
         return detail.subagents.length === 2 && detail.subagents.every((s) => s.status === "running")
           ? detail
           : null;
@@ -328,7 +321,6 @@ test("the session list shows the active run and how the last run ended", { timeo
       await waitForWaiting(workspace, session.id);
       for (const subagent of spawned.subagents) {
         await api(`/sessions/${session.id}/subagents/${subagent.id}/cancel`, {
-          workspace,
           method: "POST",
           status: 202,
         });
@@ -346,14 +338,14 @@ test("the session list shows the active run and how the last run ended", { timeo
           : null;
       }, 120_000);
       assert.equal(finished.lastRun.status, "completed");
-      const detail = await getSession(workspace, session.id);
+      const detail = await getSession(session.id);
       assert.deepEqual(detail.subagents.map((s) => s.status), ["cancelled", "cancelled"]);
       assert.equal(detail.waitingForSubagents, false);
     });
 
     await t.test("failed subagents don't leave the session waiting", async () => {
       const session = await createSession(workspace);
-      await spawnBatch(workspace, session.id, manager.id, [
+      await spawnBatch(session.id, manager.id, [
         {
           agent: worker.name,
           title: "Fails later",
@@ -373,14 +365,14 @@ test("the session list shows the active run and how the last run ended", { timeo
           : null;
       }, 120_000);
       assert.equal(finished.lastRun.status, "completed");
-      const detail = await getSession(workspace, session.id);
+      const detail = await getSession(session.id);
       assert.equal(detail.subagents[0].status, "failed");
       assert.equal(detail.waitingForSubagents, false);
     });
 
     await t.test("Stop all clears a waiting session without a wake run", async () => {
       const session = await createSession(workspace);
-      await spawnBatch(workspace, session.id, manager.id, [
+      await spawnBatch(session.id, manager.id, [
         {
           agent: worker.name,
           title: "Stopped one",
@@ -395,7 +387,7 @@ test("the session list shows the active run and how the last run ended", { timeo
       const waiting = await waitForWaiting(workspace, session.id);
       assert.equal(waiting.lastRun.status, "completed");
 
-      await api(`/sessions/${session.id}/stop`, { workspace, method: "POST", status: 202 });
+      await api(`/sessions/${session.id}/stop`, { method: "POST", status: 202 });
       const stopped = await waitFor("the session to stop waiting", async () => {
         const entry = await listEntry(workspace, session.id);
         return entry && !entry.activeRun && entry.waitingForSubagents === false ? entry : null;
@@ -410,7 +402,6 @@ test("the session list shows the active run and how the last run ended", { timeo
     await t.test("cancelling the manager keeps it waiting for its subagents", async () => {
       const session = await createSession(workspace);
       const { data: started } = await spawnBatch(
-        workspace,
         session.id,
         manager.id,
         [
@@ -423,13 +414,13 @@ test("the session list shows the active run and how the last run ended", { timeo
         [{ sleep: 60_000 }, { reply: "never" }]
       );
       await waitFor("the manager and its subagent to run", async () => {
-        const detail = await getSession(workspace, session.id);
+        const detail = await getSession(session.id);
         return detail.activeRun && detail.subagents.length === 1 && detail.subagents[0].status === "running"
           ? detail
           : null;
       });
 
-      await api(`/runs/${started.run.id}/cancel`, { workspace, method: "POST", status: 202 });
+      await api(`/runs/${started.run.id}/cancel`, { method: "POST", status: 202 });
       const cancelled = await waitFor("the cancelled manager to wait for its subagent", async () => {
         const entry = await listEntry(workspace, session.id);
         return entry &&
@@ -443,7 +434,7 @@ test("the session list shows the active run and how the last run ended", { timeo
       assert.equal(cancelled.waitingForSubagents, true);
 
       // Clean up: Stop all cancels the subagent and suppresses its report.
-      await api(`/sessions/${session.id}/stop`, { workspace, method: "POST", status: 202 });
+      await api(`/sessions/${session.id}/stop`, { method: "POST", status: 202 });
       await waitFor("the stopped session to stop waiting", async () => {
         const entry = await listEntry(workspace, session.id);
         return entry && !entry.activeRun && entry.waitingForSubagents === false ? entry : null;
@@ -452,7 +443,7 @@ test("the session list shows the active run and how the last run ended", { timeo
 
     await t.test("archiving a waiting session clears its status", async () => {
       const session = await createSession(workspace);
-      await spawnBatch(workspace, session.id, manager.id, [
+      await spawnBatch(session.id, manager.id, [
         {
           agent: worker.name,
           title: "Archived mid-work",
@@ -461,14 +452,14 @@ test("the session list shows the active run and how the last run ended", { timeo
       ]);
       await waitForWaiting(workspace, session.id);
 
-      await api(`/sessions/${session.id}/archive`, { workspace, method: "POST", status: 204 });
-      const archived = (await api("/sessions/archived", { workspace })).data.sessions.find(
+      await api(`/sessions/${session.id}`, { method: "PATCH", body: { archived: true }, status: 204 });
+      const archived = (await api(`/sessions?archived=true&workspace=${workspace}`)).data.sessions.find(
         (s) => s.id === session.id
       );
       assert.ok(archived, "the session is in Settings → Archived sessions");
       // Archived sessions clear the sidebar status, like `lastRun`.
       assert.equal(archived.waitingForSubagents, false);
-      assert.equal((await getSession(workspace, session.id)).waitingForSubagents, false);
+      assert.equal((await getSession(session.id)).waitingForSubagents, false);
     });
   } finally {
     if (workspaceIds.length) {

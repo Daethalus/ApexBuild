@@ -263,24 +263,13 @@ export function withApi<Args extends unknown[]>(
 
 type ByIdContext = { params: Promise<Record<string, string>> };
 
-/**
- * The workspace a URL of the old API names too, or undefined on `/api/sessions`
- * and `/api/tasks`. Goes with the routes under `/api/workspaces/:workspace`
- * that re-export the ones by id.
- */
-const namedWorkspace = async (params: Record<string, string>) =>
-  params.workspace === undefined ? undefined : (await requireWorkspace(params.workspace)).workspaceId;
-
 /** A route of the session its `id` parameter names. */
 export const withSession = (
   handler: (session: SessionAccess, request: Request, params: Record<string, string>) => Promise<Response>
 ) =>
   withApi(async (request: Request, ctx: ByIdContext) => {
     const params = await ctx.params;
-    const within = await namedWorkspace(params);
-    const session = await requireSession(params.id);
-    if (within && session.workspace?.id !== within) throw new ApiError("Session not found", 404);
-    return handler(session, request, params);
+    return handler(await requireSession(params.id), request, params);
   });
 
 /** A route of the task its `id` parameter names. */
@@ -289,8 +278,5 @@ export const withTask = (
 ) =>
   withApi(async (request: Request, ctx: ByIdContext) => {
     const params = await ctx.params;
-    const within = await namedWorkspace(params);
-    const task = await requireTask(params.id);
-    if (within && task.workspaceId !== within) throw new ApiError("Task not found", 404);
-    return handler(task, request, params);
+    return handler(await requireTask(params.id), request, params);
   });

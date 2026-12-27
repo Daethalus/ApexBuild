@@ -6,8 +6,7 @@ import {
 } from "@apex/protocol/sessions";
 
 import { ApiError, jsonBody, withSession } from "../../../../server/auth-guard.ts";
-import { changeSession } from "../../../../server/session-changes.ts";
-import { deleteSession, getSession } from "../../../../server/sessions-store.ts";
+import { deleteSession, getSession, updateSession } from "../../../../server/sessions-store.ts";
 
 /** Fetch one session with its messages, agent details and subagents. */
 export const GET = withSession(async ({ id, user, workspace, workspaceId }) => {
@@ -36,9 +35,19 @@ function parsePatch(body: unknown): AccountSessionPatch {
  * Change one setting of a session: `AccountSessionPatch`. Archiving hides it
  * under Settings → Archived sessions and stops its runs; it can be undone.
  */
-export const PATCH = withSession(async (session, request) =>
-  changeSession(session, parsePatch(await jsonBody(request)))
-);
+export const PATCH = withSession(async ({ id, user, workspaceId }, request) => {
+  const change = parsePatch(await jsonBody(request));
+  const result = await updateSession(id, user.id, workspaceId, change);
+  if (result === "not-found") throw new ApiError("Session not found", 404);
+  if (result === "no-autonomy") throw new ApiError("Only a director session has an autonomy level.", 409);
+  if (result === "not-listed") {
+    throw new ApiError(
+      `Only chats and director sessions can be ${"pinned" in change ? "pinned" : "archived" in change ? "archived" : "changed"}.`,
+      409
+    );
+  }
+  return new Response(null, { status: 204 });
+});
 
 const READ_ONLY = {
   subagent: "Subagent sessions are read-only. Delete the manager session instead.",

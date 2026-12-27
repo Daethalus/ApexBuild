@@ -1,4 +1,4 @@
-import { ApiError, requireRunSession, requireWorkspace, withApi } from "../../../../../server/auth-guard.ts";
+import { ApiError, requireRunSession, withApi } from "../../../../../server/auth-guard.ts";
 import { cancelRun } from "../../../../../server/runs.ts";
 
 /**
@@ -6,12 +6,10 @@ import { cancelRun } from "../../../../../server/runs.ts";
  * final `cancelled` status arrives on the session's event stream once the
  * worker acknowledges, or after a short grace period if it doesn't.
  */
-export const POST = withApi(async (_request: Request, ctx: { params: Promise<{ id: string; workspace?: string }> }) => {
-  const { id, workspace } = await ctx.params;
-  // The old route names the workspace too.
-  const within = workspace === undefined ? undefined : (await requireWorkspace(workspace)).workspaceId;
+export const POST = withApi(async (_request: Request, ctx: { params: Promise<{ id: string }> }) => {
+  const { id } = await ctx.params;
   const { user, workspaceId } = await requireRunSession(id);
-  const run = within && within !== workspaceId ? null : await cancelRun(id, workspaceId, user.id);
+  const run = await cancelRun(id, workspaceId, user.id);
   if (!run) throw new ApiError("Run not found", 404);
   return Response.json({ run }, { status: 202 });
 });

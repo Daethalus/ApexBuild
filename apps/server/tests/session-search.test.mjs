@@ -81,9 +81,8 @@ test("session search and reads are workspace-scoped and read-only", { timeout: 2
   async function createSession(user, workspace, title) {
     const { data } = await api("/sessions", {
       user,
-      workspace,
       method: "POST",
-      body: { title: title ?? `Session test ${randomUUID()}` },
+      body: { workspace, title: title ?? `Session test ${randomUUID()}` },
       status: 201,
     });
     return data.session.id;
@@ -96,9 +95,9 @@ test("session search and reads are workspace-scoped and read-only", { timeout: 2
    * when the next script is queued — a session allows one reply at a time — so
    * the 409 for "already in progress" is retried; it clears on its own.
    */
-  async function runScripted(user, workspace, sessionId, agentId, steps) {
+  async function runScripted(user, sessionId, agentId, steps) {
     for (let attempt = 0; ; attempt++) {
-      const response = await fetch(new URL(`/api/workspaces/${workspace}/sessions/${sessionId}/runs`, baseUrl), {
+      const response = await fetch(new URL(`/api/sessions/${sessionId}/runs`, baseUrl), {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: cookies.get(user) },
         body: JSON.stringify({ agentId, message: script(steps) }),
@@ -113,8 +112,8 @@ test("session search and reads are workspace-scoped and read-only", { timeout: 2
     }
   }
 
-  async function session(user, workspace, sessionId) {
-    return (await api(`/sessions/${sessionId}`, { user, workspace })).data.session;
+  async function session(user, sessionId) {
+    return (await api(`/sessions/${sessionId}`, { user })).data.session;
   }
 
   async function waitFor(label, fn, timeout = 90_000) {
@@ -128,10 +127,10 @@ test("session search and reads are workspace-scoped and read-only", { timeout: 2
   }
 
   /** Runs `steps` (which must end in a `reply`) and returns its tool calls. */
-  async function runAndGet(user, workspace, sessionId, agentId, steps, marker) {
-    await runScripted(user, workspace, sessionId, agentId, steps);
+  async function runAndGet(user, sessionId, agentId, steps, marker) {
+    await runScripted(user, sessionId, agentId, steps);
     const detail = await waitFor(`the reply "${marker}"`, async () => {
-      const current = await session(user, workspace, sessionId);
+      const current = await session(user, sessionId);
       return !current.activeRun && current.messages.some((m) => m.versions[0] === marker)
         ? current
         : null;
@@ -170,23 +169,23 @@ test("session search and reads are workspace-scoped and read-only", { timeout: 2
   // keeps the placeholder title so the scripted `title` step can name it.
   const needle = `zephyr${randomUUID().slice(0, 8)}`;
   const seeded = await createSession("a", shared, "New session");
-  await runScripted("a", shared, seeded, sharedManager.id, [
+  await runScripted("a", seeded, sharedManager.id, [
     { title: "Deployment notes" },
     { reply: `The ${needle} cluster needs three nodes in eu-1.` },
   ]);
   await waitFor("the seeded reply", async () => {
-    const current = await session("a", shared, seeded);
+    const current = await session("a", seeded);
     return !current.activeRun && current.messages.some((m) => m.versions[0]?.includes(needle))
       ? current
       : null;
   });
-  assert.equal((await session("a", shared, seeded)).title, "Deployment notes");
+  assert.equal((await session("a", seeded)).title, "Deployment notes");
 
   try {
     await t.test("another user's session is found by content and title, then read", async () => {
       const titleNeedle = `quasar${randomUUID().slice(0, 8)}`;
       const sessionId = await createSession("b", shared, `Research ${titleNeedle}`);
-      const calls = await runAndGet("b", shared, sessionId, bManager.id, [
+      const calls = await runAndGet("b", sessionId, bManager.id, [
         { tool: "search_sessions", input: { query: needle } },
         { tool: "search_sessions", input: { query: titleNeedle } },
         { tool: "get_session", input: { session: seeded } },
@@ -220,7 +219,7 @@ test("session search and reads are workspace-scoped and read-only", { timeout: 2
 
     await t.test("a subagent (worker role) can search, and pages read back", async () => {
       const sessionId = await createSession("b", shared);
-      await runAndGet("b", shared, sessionId, bManager.id, [
+      await runAndGet("b", sessionId, bManager.id, [
         { tool: "spawn_subagents", input: {
           subagents: [{
             agent: sharedWorker.name,
@@ -232,20 +231,20 @@ test("session search and reads are workspace-scoped and read-only", { timeout: 2
       ], "Started one subagent.");
 
       const subagent = await waitFor("the subagent to finish", async () => {
-        const current = await session("b", shared, sessionId);
+        const current = await session("b", sessionId);
         const done = current.subagents.every((s) => s.status !== "queued" && s.status !== "running");
         return done && current.subagents.length ? current.subagents[0] : null;
       }, 120_000);
       assert.equal(subagent.status, "completed", subagent.error);
 
       const child = await waitFor("the subagent's search result", async () => {
-        const current = await session("b", shared, subagent.sessionId);
+        const current = await session("b", subagent.sessionId);
         const search = current.messages.flatMap((m) => m.tools ?? []).find((t) => t.name === "search_sessions");
         return search?.state === "output-available" ? search : null;
       });
       assert.ok(parse(child).sessions.some((s) => s.id === seeded), "the worker found the session");
 
-      const pages = await runAndGet("b", shared, sessionId, bManager.id, [
+      const pages = await runAndGet("b", sessionId, bManager.id, [
         { tool: "get_session", input: { session: subagent.sessionId, limit: 1 } },
         { tool: "get_session", input: { session: seeded, offset: 1 } },
         { reply: "Paged." },
@@ -263,7 +262,7 @@ test("session search and reads are workspace-scoped and read-only", { timeout: 2
 
     await t.test("other workspaces stay invisible in both tools", async () => {
       const sessionId = await createSession("c", outside);
-      const calls = await runAndGet("c", outside, sessionId, outsideManager.id, [
+      const calls = await runAndGet("c", sessionId, outsideManager.id, [
         { tool: "search_sessions", input: { query: "three nodes" } },
         { tool: "get_session", input: { session: seeded } },
         { reply: "Nothing here." },
@@ -283,7 +282,7 @@ test("session search and reads are workspace-scoped and read-only", { timeout: 2
 
     await t.test("a queryless search lists the workspace, and bad ids fail cleanly", async () => {
       const sessionId = await createSession("b", shared);
-      const calls = await runAndGet("b", shared, sessionId, bManager.id, [
+      const calls = await runAndGet("b", sessionId, bManager.id, [
         { tool: "search_sessions", input: {} },
         { tool: "get_session", input: { session: "not-a-session-id" } },
         { reply: "Listed." },

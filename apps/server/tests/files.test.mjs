@@ -91,16 +91,15 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
 
   async function createSession(workspaceSlug) {
     const { data } = await api("/sessions", {
-      workspace: workspaceSlug,
       method: "POST",
-      body: { title: `Files test ${randomUUID()}` },
+      body: { workspace: workspaceSlug, title: `Files test ${randomUUID()}` },
       status: 201,
     });
     return data.session.id;
   }
 
-  async function session(workspaceSlug, sessionId) {
-    return (await api(`/sessions/${sessionId}`, { workspace: workspaceSlug })).data.session;
+  async function session(sessionId) {
+    return (await api(`/sessions/${sessionId}`)).data.session;
   }
 
   async function waitFor(label, fn, timeout = 90_000) {
@@ -116,10 +115,10 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
   const scriptMessage = (steps) => JSON.stringify(steps);
 
   /** POST the raw body as an upload; asserts the 201 and returns the file. */
-  async function upload(workspaceSlug, sessionId, content, { name = "file.txt", type, cookie } = {}) {
+  async function upload(sessionId, content, { name = "file.txt", type, cookie } = {}) {
     const response = await fetch(
       new URL(
-        `/api/workspaces/${workspaceSlug}/sessions/${encodeURIComponent(sessionId)}/files?name=${encodeURIComponent(name)}`,
+        `/api/sessions/${encodeURIComponent(sessionId)}/files?name=${encodeURIComponent(name)}`,
         baseUrl
       ),
       {
@@ -137,16 +136,15 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
   }
 
   /** GET a file's content as the signed-in user (or a stranger). */
-  async function download(workspaceSlug, fileId, { download: dl, cookie = authCookie } = {}) {
+  async function download(fileId, { download: dl, cookie = authCookie } = {}) {
     return fetch(
-      new URL(`/api/workspaces/${workspaceSlug}/files/${encodeURIComponent(fileId)}${dl ? "?download=1" : ""}`, baseUrl),
+      new URL(`/api/files/${encodeURIComponent(fileId)}${dl ? "?download=1" : ""}`, baseUrl),
       { headers: { ...(cookie ? { Cookie: cookie } : {}) } }
     );
   }
 
-  async function sendRun(workspaceSlug, sessionId, message, options = {}) {
+  async function sendRun(sessionId, message, options = {}) {
     return api(`/sessions/${sessionId}/runs`, {
-      workspace: workspaceSlug,
       method: "POST",
       body: { agentId: options.agentId, message, ...options.body },
       status: 202,
@@ -180,7 +178,7 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
       const sessionId = await createSession(workspaceSlug);
 
       // Text: the type given is served back (with a charset), inline.
-      const text = await upload(workspaceSlug, sessionId, "the handout", {
+      const text = await upload(sessionId, "the handout", {
         name: "handout.txt",
         type: "text/plain",
       });
@@ -189,19 +187,19 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
       assert.equal(text.contentType, "text/plain");
       assert.equal(text.size, 11);
 
-      const inline = await download(workspaceSlug, text.id);
+      const inline = await download(text.id);
       assert.equal(inline.status, 200);
       assert.match(inline.headers.get("content-type") ?? "", /^text\/plain\b/);
       assert.match(inline.headers.get("content-disposition") ?? "", /^inline/);
       assert.equal(await inline.text(), "the handout");
 
       // ?download=1 forces an attachment, whatever the type.
-      const saved = await download(workspaceSlug, text.id, { download: true });
+      const saved = await download(text.id, { download: true });
       assert.match(saved.headers.get("content-disposition") ?? "", /^attachment/);
       assert.equal(await saved.text(), "the handout");
 
       // A path in the name is never kept; the file id is what matters.
-      const mangled = await upload(workspaceSlug, sessionId, "x", {
+      const mangled = await upload(sessionId, "x", {
         name: "../secrets/evil name.txt",
         type: "text/plain",
       });
@@ -209,28 +207,28 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
       assert.match(mangled.name, /evil name\.txt$/);
 
       // The type is guessed from the name when the request has none.
-      const guessed = await upload(workspaceSlug, sessionId, Buffer.from("%PDF-1.4 test"), {
+      const guessed = await upload(sessionId, Buffer.from("%PDF-1.4 test"), {
         name: "report.pdf",
       });
       assert.equal(guessed.contentType, "application/pdf");
-      const pdf = await download(workspaceSlug, guessed.id);
+      const pdf = await download(guessed.id);
       assert.match(pdf.headers.get("content-disposition") ?? "", /^inline/);
 
       // Unknown types download instead of rendering.
-      const archive = await upload(workspaceSlug, sessionId, Buffer.from([0, 1, 2, 3]), {
+      const archive = await upload(sessionId, Buffer.from([0, 1, 2, 3]), {
         name: "archive.bin",
         type: "application/octet-stream",
       });
-      const bin = await download(workspaceSlug, archive.id);
+      const bin = await download(archive.id);
       assert.match(bin.headers.get("content-disposition") ?? "", /^attachment/);
       assert.deepEqual(Buffer.from(await bin.arrayBuffer()), Buffer.from([0, 1, 2, 3]));
 
       // No such file, or not the caller's.
-      assert.equal((await download(workspaceSlug, randomUUID())).status, 404);
-      assert.equal((await download(workspaceSlug, text.id, { cookie: strangerCookie })).status, 404);
+      assert.equal((await download(randomUUID())).status, 404);
+      assert.equal((await download(text.id, { cookie: strangerCookie })).status, 404);
       // A stranger can't upload into the session either.
       const strangerUpload = await fetch(
-        new URL(`/api/workspaces/${workspaceSlug}/sessions/${encodeURIComponent(sessionId)}/files?name=x.txt`, baseUrl),
+        new URL(`/api/sessions/${encodeURIComponent(sessionId)}/files?name=x.txt`, baseUrl),
         {
           method: "POST",
           headers: {
@@ -243,7 +241,7 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
       assert.equal(strangerUpload.status, 404);
 
       // Only POST is routed; other methods answer 405 before auth.
-      const put = await fetch(new URL(`/api/workspaces/${workspaceSlug}/sessions/${sessionId}/files`, baseUrl), {
+      const put = await fetch(new URL(`/api/sessions/${sessionId}/files`, baseUrl), {
         method: "PUT",
         headers: { Cookie: authCookie },
       });
@@ -251,7 +249,7 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
 
       // Over the configured cap (the test server runs with APEX_FILES_MAX_MB=1).
       const oversize = await fetch(
-        new URL(`/api/workspaces/${workspaceSlug}/sessions/${encodeURIComponent(sessionId)}/files?name=big.bin`, baseUrl),
+        new URL(`/api/sessions/${encodeURIComponent(sessionId)}/files?name=big.bin`, baseUrl),
         {
           method: "POST",
           headers: {
@@ -274,36 +272,34 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
       const sessionId = await createSession(workspaceSlug);
       const ids = [];
       for (let i = 0; i < 11; i++) {
-        ids.push((await upload(workspaceSlug, sessionId, `f${i}`, { name: `f${i}.txt`, type: "text/plain" })).id);
+        ids.push((await upload(sessionId, `f${i}`, { name: `f${i}.txt`, type: "text/plain" })).id);
       }
 
       // More than ten on one message is refused.
       await api(`/sessions/${sessionId}/runs`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: { agentId: manager.id, message: "too many", attachments: ids },
         status: 400,
       });
       // A file id from nowhere else is refused.
       await api(`/sessions/${sessionId}/runs`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: { agentId: manager.id, message: "ghost", attachments: [randomUUID()] },
         status: 400,
       });
 
       // Send two of them; they land on the user message.
-      await sendRun(workspaceSlug, sessionId, "Here you go.", {
+      await sendRun(sessionId, "Here you go.", {
         body: { attachments: [ids[0], ids[1]] },
       });
       const detail = await waitFor("the run to start", async () => {
-        const current = await session(workspaceSlug, sessionId);
+        const current = await session(sessionId);
         return current.messages.some((m) => m.attachments?.length === 2) ? current : null;
       });
       // The scripted manager answers right away; wait for its reply before
       // sending again, or the run still in progress answers 409.
       await waitFor("the run to finish", async () => {
-        const current = await session(workspaceSlug, sessionId);
+        const current = await session(sessionId);
         return current.messages.some((m) => m.role === "assistant") ? current : null;
       });
       const user = detail.messages.find((m) => m.role === "user" && m.attachments?.length);
@@ -314,7 +310,6 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
 
       // An attached file can't be attached again.
       await api(`/sessions/${sessionId}/runs`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: { agentId: manager.id, message: "again", attachments: [ids[0]] },
         status: 400,
@@ -323,13 +318,13 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
 
     await t.test("a message can be files-only", async () => {
       const sessionId = await createSession(workspaceSlug);
-      const brief = await upload(workspaceSlug, sessionId, "just the file", {
+      const brief = await upload(sessionId, "just the file", {
         name: "brief.txt",
         type: "text/plain",
       });
-      await sendRun(workspaceSlug, sessionId, "", { body: { attachments: [brief.id] } });
+      await sendRun(sessionId, "", { body: { attachments: [brief.id] } });
       const detail = await waitFor("the files-only run to start", async () => {
-        const current = await session(workspaceSlug, sessionId);
+        const current = await session(sessionId);
         return current.messages.some((m) => m.role === "user" && m.attachments?.length) ? current : null;
       });
       const user = detail.messages.find((m) => m.role === "user" && m.attachments?.length);
@@ -339,7 +334,7 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
 
     await t.test("the runner restores files, and send_file attaches to the reply", async () => {
       const sessionId = await createSession(workspaceSlug);
-      const handout = await upload(workspaceSlug, sessionId, "the handout", {
+      const handout = await upload(sessionId, "the handout", {
         name: "handout.txt",
         type: "text/plain",
       });
@@ -347,13 +342,13 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
       // One message carries the file and the script that sends it back. The
       // send_file only succeeds if the runner restored it into
       // ./attachments/ first.
-      await sendRun(workspaceSlug, sessionId, scriptMessage([
+      await sendRun(sessionId, scriptMessage([
         { tool: "send_file", input: { path: "attachments/handout.txt" } },
         { reply: "Sent the handout back." },
       ]), { body: { attachments: [handout.id] } });
 
       const assistant = await waitFor("the reply with the file", async () => {
-        const current = await session(workspaceSlug, sessionId);
+        const current = await session(sessionId);
         return current.messages.find(
           (m) => m.role === "assistant" && m.versions[0] === "Sent the handout back."
         );
@@ -361,19 +356,19 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
       assert.equal(assistant.attachments?.length, 1, JSON.stringify(assistant.attachments));
       assert.equal(assistant.attachments[0].name, "handout.txt");
       assert.notEqual(assistant.attachments[0].id, handout.id, "send_file stores its own copy");
-      const sent = await download(workspaceSlug, assistant.attachments[0].id);
+      const sent = await download(assistant.attachments[0].id);
       assert.equal(sent.status, 200);
       assert.equal(await sent.text(), "the handout");
     });
 
     await t.test("subagents get files and send theirs back with the report", async () => {
       const sessionId = await createSession(workspaceSlug);
-      const handout = await upload(workspaceSlug, sessionId, "the handout", {
+      const handout = await upload(sessionId, "the handout", {
         name: "handout.txt",
         type: "text/plain",
       });
 
-      await sendRun(workspaceSlug, sessionId, scriptMessage([
+      await sendRun(sessionId, scriptMessage([
         {
           tool: "spawn_subagents",
           input: {
@@ -393,24 +388,24 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
       ]), { body: { attachments: [handout.id] } });
 
       const report = await waitFor("the report with the subagent's file", async () => {
-        const current = await session(workspaceSlug, sessionId);
+        const current = await session(sessionId);
         return current.messages.find(
           (m) => m.kind === "subagent-report" && m.attachments?.length
         );
       });
       assert.match(report.versions[0], /Files sent \(in \.\/attachments\/\): handout\.txt/);
       assert.equal(report.attachments[0].name, "handout.txt");
-      const sent = await download(workspaceSlug, report.attachments[0].id);
+      const sent = await download(report.attachments[0].id);
       assert.equal(sent.status, 200);
       assert.equal(await sent.text(), "the handout");
 
       // The child's own session is read-only for uploads, by either route.
-      const detail = await session(workspaceSlug, sessionId);
+      const detail = await session(sessionId);
       const child = detail.subagents.find((sub) => sub.title === "Hand the file back");
       assert.ok(child?.sessionId, "the subagent must have its own session");
       const childUpload = await fetch(
         new URL(
-          `/api/workspaces/${workspaceSlug}/sessions/${encodeURIComponent(child.sessionId)}/files?name=x.txt`,
+          `/api/sessions/${encodeURIComponent(child.sessionId)}/files?name=x.txt`,
           baseUrl
         ),
         {
@@ -427,7 +422,7 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
 
     await t.test("an unknown file reference is refused with a tool error", async () => {
       const sessionId = await createSession(workspaceSlug);
-      await sendRun(workspaceSlug, sessionId, scriptMessage([
+      await sendRun(sessionId, scriptMessage([
         {
           tool: "spawn_subagents",
           input: {
@@ -447,7 +442,7 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
       // The agent sees the refusal the way it sees any tool error: on the
       // tool call, while the run itself goes on.
       const assistant = await waitFor("the spawn refusal", async () => {
-        const current = await session(workspaceSlug, sessionId);
+        const current = await session(sessionId);
         return current.messages.find(
           (m) => m.role === "assistant" && m.versions[0] === "Couldn't hand the file over."
         );
@@ -463,14 +458,14 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
 
     await t.test("deleting a session removes its files", async () => {
       const sessionId = await createSession(workspaceSlug);
-      const one = await upload(workspaceSlug, sessionId, "one", { name: "one.txt", type: "text/plain" });
-      const two = await upload(workspaceSlug, sessionId, "two", { name: "two.txt", type: "text/plain" });
-      await sendRun(workspaceSlug, sessionId, "keep", { body: { attachments: [one.id] } });
+      const one = await upload(sessionId, "one", { name: "one.txt", type: "text/plain" });
+      const two = await upload(sessionId, "two", { name: "two.txt", type: "text/plain" });
+      await sendRun(sessionId, "keep", { body: { attachments: [one.id] } });
 
-      await api(`/sessions/${sessionId}`, { workspace: workspaceSlug, method: "DELETE", status: 204 });
+      await api(`/sessions/${sessionId}`, { method: "DELETE", status: 204 });
 
-      assert.equal((await download(workspaceSlug, one.id)).status, 404);
-      assert.equal((await download(workspaceSlug, two.id)).status, 404);
+      assert.equal((await download(one.id)).status, 404);
+      assert.equal((await download(two.id)).status, 404);
       if ((process.env.APEX_FILES_STORAGE ?? "local") === "local") {
         const dir = join(storageDir, workspaceId, sessionId);
         assert.ok(!exists(dir), `the session's storage folder must be gone: ${dir}`);

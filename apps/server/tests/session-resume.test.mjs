@@ -91,17 +91,17 @@ test("runs continue the session's saved transcript", { timeout: 300_000 }, async
       return agent;
     }
     const agent = await createAgent("manager");
-    const { session: created } = await api("/sessions", { workspace: slug, method: "POST", body: { title: "Resume test" }, status: 201 });
+    const { session: created } = await api("/sessions", { method: "POST", body: { workspace: slug, title: "Resume test" }, status: 201 });
     const sessionId = created.id;
 
     /** Send (or regenerate) and wait for the run to end; the last assistant message after it. */
     async function turn(body) {
-      const { run } = await api(`/sessions/${sessionId}/runs`, { workspace: slug, method: "POST", body: { agentId: agent.id, ...body }, status: 202 });
+      const { run } = await api(`/sessions/${sessionId}/runs`, { method: "POST", body: { agentId: agent.id, ...body }, status: 202 });
       await waitFor(`run ${run.id}`, async () => {
         const [row] = await sql`select status from runs where id = ${run.id}`;
         return row && !["queued", "running"].includes(row.status);
       });
-      const { session } = await api(`/sessions/${sessionId}`, { workspace: slug });
+      const { session } = await api(`/sessions/${sessionId}`);
       const reply = session.messages.findLast((m) => m.role === "assistant");
       const resume = /RESUME (.*)$/m.exec(reply.versions[0] ?? "")?.[1];
       return { run, session, reply, resume: resume ? JSON.parse(resume) : undefined };
@@ -161,7 +161,7 @@ test("runs continue the session's saved transcript", { timeout: 300_000 }, async
       });
       const [{ id: childId }] = await sql`select id from sessions where parent_session_id = ${sessionId}`;
       await assertDeletesTranscripts([sessionId, childId], () =>
-        api(`/sessions/${sessionId}`, { workspace: slug, method: "DELETE", status: 204 })
+        api(`/sessions/${sessionId}`, { method: "DELETE", status: 204 })
       );
     });
 
@@ -178,12 +178,12 @@ test("runs continue the session's saved transcript", { timeout: 300_000 }, async
           },
         });
         const id = await waitFor("the task manager to finish", async () => {
-          const { session } = await api(`/tasks/${task.id}`, { workspace: slug });
+          const { session } = await api(`/tasks/${task.id}`);
           return session?.state === "completed" && session.id;
         });
         if (target === "task") {
           await assertDeletesTranscripts([id], () =>
-            api(`/tasks/${task.id}`, { workspace: slug, method: "DELETE", status: 204 })
+            api(`/tasks/${task.id}`, { method: "DELETE", status: 204 })
           );
         } else {
           const admin = await signInNewUser();

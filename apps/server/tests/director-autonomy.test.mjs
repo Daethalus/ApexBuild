@@ -15,10 +15,9 @@ const {
   createDirectorSession,
   deleteDirectorSession,
   getDirectorSession,
-  listDirectorSessions,
   startDirectorRun,
 } = await import("../src/server/director-store.ts");
-const { updateSession } = await import("../src/server/sessions-store.ts");
+const { listAccountSessions, updateSession } = await import("../src/server/sessions-store.ts");
 const { stopSession } = await import("../src/server/subagents.ts");
 const { isSessionAutonomy, SESSION_AUTONOMY_LEVELS } = await import("@apex/protocol/sessions");
 
@@ -91,12 +90,12 @@ test("director sessions default to Ask first and can be set to Automatic approva
 
   const created = await createDirectorSession(owner);
   assert.equal(created.autonomy, "ask_first");
-  assert.equal((await listDirectorSessions(owner)).find((s) => s.id === created.id)?.autonomy, "ask_first");
+  assert.equal((await listAccountSessions(owner, { of: "director" })).find((s) => s.id === created.id)?.autonomy, "ask_first");
   assert.equal((await getDirectorSession(created.id, owner)).autonomy, "ask_first");
 
   const automatic = await createDirectorSession(owner, "automatic");
   assert.equal(automatic.autonomy, "automatic");
-  const listed = await listDirectorSessions(owner);
+  const listed = await listAccountSessions(owner, { of: "director" });
   assert.equal(listed.find((s) => s.id === automatic.id)?.autonomy, "automatic");
 
   // Changing an existing session stores it and announces the change.
@@ -142,7 +141,7 @@ test("a director session works before the user belongs to any workspace", async 
   assert.equal(detail?.id, created.id);
   assert.equal(detail?.kind, "director");
   assert.deepEqual(detail?.messages, []);
-  assert.ok((await listDirectorSessions(owner)).some((session) => session.id === created.id));
+  assert.ok((await listAccountSessions(owner, { of: "director" })).some((session) => session.id === created.id));
   assert.equal(await updateSession(created.id, owner, null, { pinned: true }), "updated");
 
   // Its runs queue like any director's, and can be stopped without an anchor.

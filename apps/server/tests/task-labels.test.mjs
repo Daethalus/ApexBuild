@@ -61,9 +61,9 @@ test("tasks carry the workspace's labels", { timeout: 180_000 }, async (t) => {
   const listLabels = async (workspace) => (await api("/tasks/labels", { workspace })).labels;
   const createTask = async (workspace, body, status = 201) =>
     (await api("/tasks", { workspace, method: "POST", body, status }))?.task;
-  const patchTask = async (workspace, id, body, status = 200) =>
-    api(`/tasks/${id}`, { workspace, method: "PATCH", body, status });
-  const getTask = async (workspace, id) => api(`/tasks/${id}`, { workspace });
+  const patchTask = async (id, body, status = 200) =>
+    api(`/tasks/${id}`, { method: "PATCH", body, status });
+  const getTask = async (id) => api(`/tasks/${id}`);
 
   await signUpForTests();
 
@@ -132,7 +132,7 @@ test("tasks carry the workspace's labels", { timeout: 180_000 }, async (t) => {
       assert.deepEqual(task.labelIds, [byName.bug.id, byName.docs.id], "repeats are dropped");
 
       const before = task.updatedAt;
-      const added = await patchTask(workspace, task.id, { addLabelIds: [byName.alpha.id] });
+      const added = await patchTask(task.id, { addLabelIds: [byName.alpha.id] });
       assert.deepEqual(added.task.labelIds, [byName.bug.id, byName.docs.id, byName.alpha.id]);
       assert.notEqual(added.task.updatedAt, before, "a label change is a change to the task");
       assert.equal(added.activity.length, 1);
@@ -141,26 +141,26 @@ test("tasks carry the workspace's labels", { timeout: 180_000 }, async (t) => {
       assert.deepEqual(added.activity[0].removed, []);
 
       // Adding a label the task has, or removing one it hasn't, changes nothing.
-      const same = await patchTask(workspace, task.id, {
+      const same = await patchTask(task.id, {
         addLabelIds: [byName.bug.id],
         removeLabelIds: [randomUUID()],
       });
       assert.deepEqual(same.activity, []);
 
-      const removed = await patchTask(workspace, task.id, { removeLabelIds: [byName.bug.id] });
+      const removed = await patchTask(task.id, { removeLabelIds: [byName.bug.id] });
       assert.deepEqual(removed.task.labelIds, [byName.docs.id, byName.alpha.id]);
       assert.deepEqual(removed.activity[0].removed.map((label) => label.name), ["bug"]);
 
       // Replacing the set records both sides in one entry.
-      const replaced = await patchTask(workspace, task.id, { labelIds: [byName.bug.id, byName.alpha.id] });
+      const replaced = await patchTask(task.id, { labelIds: [byName.bug.id, byName.alpha.id] });
       assert.deepEqual(replaced.task.labelIds, [byName.alpha.id, byName.bug.id], "kept labels keep their place");
       assert.deepEqual(replaced.activity[0].added.map((label) => label.name), ["bug"]);
       assert.deepEqual(replaced.activity[0].removed.map((label) => label.name), ["docs"]);
 
-      const cleared = await patchTask(workspace, task.id, { labelIds: [] });
+      const cleared = await patchTask(task.id, { labelIds: [] });
       assert.deepEqual(cleared.task.labelIds, []);
 
-      const detail = await getTask(workspace, task.id);
+      const detail = await getTask(task.id);
       assert.deepEqual(
         detail.activity.filter((entry) => entry.kind === "labels").length,
         4,
@@ -174,19 +174,19 @@ test("tasks carry the workspace's labels", { timeout: 180_000 }, async (t) => {
       await createTask(workspace, { title: "Nope", labelIds: ["bug"] }, 400);
       await createTask(workspace, { title: "Nope", labelIds: "bug" }, 400);
       const task = await createTask(workspace, { title: "Guarded" });
-      await patchTask(workspace, task.id, { addLabelIds: [foreign.id] }, 400);
-      assert.deepEqual((await getTask(workspace, task.id)).task.labelIds, []);
+      await patchTask(task.id, { addLabelIds: [foreign.id] }, 400);
+      assert.deepEqual((await getTask(task.id)).task.labelIds, []);
 
       const many = [];
       for (let i = 0; i < 21; i++) many.push((await createLabel(workspace, { name: `many-${i}` })).id);
-      await patchTask(workspace, task.id, { labelIds: many }, 400);
-      const twenty = await patchTask(workspace, task.id, { labelIds: many.slice(0, 20) });
+      await patchTask(task.id, { labelIds: many }, 400);
+      const twenty = await patchTask(task.id, { labelIds: many.slice(0, 20) });
       assert.equal(twenty.task.labelIds.length, 20);
-      await patchTask(workspace, task.id, { addLabelIds: [many[20]] }, 400);
+      await patchTask(task.id, { addLabelIds: [many[20]] }, 400);
       for (const id of many) {
         await api(`/tasks/labels/${id}`, { workspace, method: "DELETE" });
       }
-      assert.deepEqual((await getTask(workspace, task.id)).task.labelIds, []);
+      assert.deepEqual((await getTask(task.id)).task.labelIds, []);
     });
 
     await t.test("deleting a label takes it off every task, archived ones too", async () => {
@@ -194,21 +194,21 @@ test("tasks carry the workspace's labels", { timeout: 180_000 }, async (t) => {
       const [bug] = (await listLabels(workspace)).filter((label) => label.name === "bug");
       const shown = await createTask(workspace, { title: "Shown", labelIds: [temp.id, bug.id] });
       const hidden = await createTask(workspace, { title: "Hidden", labelIds: [temp.id] });
-      await patchTask(workspace, hidden.id, { archived: true });
-      const before = (await getTask(workspace, shown.id)).task;
+      await patchTask(hidden.id, { archived: true });
+      const before = (await getTask(shown.id)).task;
 
       const deleted = await api(`/tasks/labels/${temp.id}`, { workspace, method: "DELETE" });
       assert.equal(deleted.tasks, 2);
       await api(`/tasks/labels/${temp.id}`, { workspace, method: "DELETE", status: 404 });
 
-      const after = (await getTask(workspace, shown.id)).task;
+      const after = (await getTask(shown.id)).task;
       assert.deepEqual(after.labelIds, [bug.id]);
       assert.equal(after.updatedAt, before.updatedAt, "the task itself didn't change");
-      assert.deepEqual((await getTask(workspace, hidden.id)).task.labelIds, []);
+      assert.deepEqual((await getTask(hidden.id)).task.labelIds, []);
       assert.ok(!(await listLabels(workspace)).some((label) => label.id === temp.id));
 
       // Its past activity still names it as it was.
-      const history = (await getTask(workspace, shown.id)).activity;
+      const history = (await getTask(shown.id)).activity;
       assert.equal(history.filter((entry) => entry.kind === "labels").length, 0, "created with labels, no entry");
     });
 
@@ -237,11 +237,11 @@ test("tasks carry the workspace's labels", { timeout: 180_000 }, async (t) => {
       const runs = async () => (await api(`/workflows/${workflowId}/runs`, { workspace })).runs;
 
       const task = await createTask(workspace, { title: "Triage me" });
-      await patchTask(workspace, task.id, { addLabelIds: [docs.id] });
+      await patchTask(task.id, { addLabelIds: [docs.id] });
       await new Promise((resolve) => setTimeout(resolve, 1_000));
       assert.deepEqual(await runs(), [], "another label doesn't fire it");
 
-      await patchTask(workspace, task.id, { addLabelIds: [bug.id] });
+      await patchTask(task.id, { addLabelIds: [bug.id] });
       // A task created with the label fires it too.
       await createTask(workspace, { title: "Born a bug", labelIds: [bug.id] });
       let found = [];

@@ -6,6 +6,11 @@ import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 
 const entry = path.resolve(import.meta.dirname, "../../server/dist/index.js");
+/**
+ * How long a worker's state may take to show: it reports every 5 seconds, and
+ * the page asks every 3.
+ */
+const REPORTED = { timeout: 20_000 };
 let root: string;
 let children: ChildProcess[];
 
@@ -67,7 +72,7 @@ test("a server admin adds a worker, starts it with the shown command and removes
   await page.getByRole("link", { name: "Workers" }).click();
   await expect(page).toHaveURL(`${url}/settings/workers`);
   const builtIn = page.getByRole("listitem").filter({ hasText: "Built-in worker" });
-  await expect(builtIn).toContainText("Online");
+  await expect(builtIn).toContainText("Online", REPORTED);
   await expect(builtIn).toContainText("0 / 1 slots");
   await expect(builtIn.getByRole("button")).toHaveCount(0);
 
@@ -98,8 +103,8 @@ test("a server admin adds a worker, starts it with the shown command and removes
   expect(await page.content()).not.toContain(token);
 
   const worker = start(["worker"], { APEX_SERVER_URL: url, APEX_WORKER_TOKEN: token, APEX_WORKER_SLOTS: "2" });
-  await expect(row).toContainText("Online", { timeout: 15_000 });
-  await expect(row).toContainText("0 / 2 slots");
+  await expect(row).toContainText("Online", REPORTED);
+  await expect(row).toContainText("0 / 2 slots", REPORTED);
 
   const sessions: string[] = [];
   for (let i = 0; i < 3; i++) {
@@ -107,8 +112,13 @@ test("a server admin adds a worker, starts it with the shown command and removes
     await post(page, `${url}/api/sessions/${session.id}/runs`, { message: JSON.stringify([{ reply: "Hi." }, { sleep: 60_000 }]) });
     sessions.push(session.id);
   }
-  await expect(row).toContainText("2 / 2 slots", { timeout: 20_000 });
-  await expect(builtIn).toContainText("1 / 1 slots");
+  await expect(row).toContainText("2 / 2 slots", REPORTED);
+  await expect(builtIn).toContainText("1 / 1 slots", REPORTED);
+  // A run that hasn't started goes back in the queue instead of failing.
+  for (const id of sessions) {
+    const started = async () => (await page.request.get(`${url}/api/sessions/${id}`)).text();
+    await expect.poll(started, REPORTED).toContain(`"versions":["Hi."]`);
+  }
   if (process.env.SCREENSHOTS) await page.screenshot({ path: path.join(process.env.SCREENSHOTS, "workers.png") });
 
   await row.getByRole("button", { name: "Remove build-box" }).click();

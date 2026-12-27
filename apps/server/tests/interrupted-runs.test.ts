@@ -17,8 +17,8 @@ async function startRun(api: Api) {
   await api("/workspaces", { method: "POST", body: { name: "Desk" }, status: 201 });
   const body = { name: "Scout", role: "manager", instructions: "", runtimes: [{ runtime: "scripted", model: "scripted" }] };
   await api("/workspaces/desk/agents", { method: "POST", body, status: 201 });
-  const { session } = await api("/workspaces/desk/sessions", { method: "POST", body: { title: "Cut off" }, status: 201 });
-  const route = `/workspaces/desk/sessions/${session.id}`;
+  const { session } = await api("/sessions", { method: "POST", body: { workspace: "desk", title: "Cut off" }, status: 201 });
+  const route = `/sessions/${session.id}`;
   await api(`${route}/runs`, { method: "POST", body: { message: script }, status: 202 });
   for (let i = 0; ; i++) {
     const { session } = await api(route);

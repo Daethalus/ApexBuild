@@ -201,7 +201,7 @@ these instead (new routes marked *new*):
 | --- | --- |
 | `GET /api/auth/me` | as before; 401 when signed out |
 | `GET /api/auth/options?next=<path>` *new* | `{ mode, canRegister, providers }`: what `AuthScreen` takes. Public. |
-| `GET /api/overview` | as before |
+| `GET /api/overview` | as before; `recentSessions` has the director's sessions too, whose `workspace` is null |
 | `GET /api/knowledge` | as before |
 | `GET /api/knowledge/:slug` *new* | `{ article }`: a built-in article, as `knowledge/[slug]/page.tsx` loads it; 404 otherwise |
 | `GET /api/registration/invites/preview?token=` *new* | `{ preview }`, or `{ preview: null }` for a dead link. Public. |
@@ -215,7 +215,9 @@ these instead (new routes marked *new*):
 | `DELETE /api/workers/:id` *new* | `{ failed, requeued }` |
 
 Gone with their features: the routes of builds, deploys, sandbox images and
-executor, and ApexAgent's worker routes that aren't in the table.
+executor, and ApexAgent's worker routes that aren't in the table. ApexAgent's
+addresses of a session, a run, a file or a task under a workspace, and those
+under `/api/director/sessions`, are gone too (§11.4).
 
 Someone who isn't in a workspace gets the same 404 for it as for one that
 doesn't exist, on every route and in every tool.
@@ -225,6 +227,10 @@ A repository's URL is `https://`. `http://` is accepted too when
 
 The MCP endpoint's OAuth resource is `<origin>/mcp`, where the origin is
 `APEX_PUBLIC_URL` or else the request's own.
+
+The server keeps an idle connection open for 3 minutes. A request sent just as
+a server closes its connection is lost, so the client or the reverse proxy has
+to close first: a proxy's idle time towards the server must be shorter.
 
 An unknown `/api/*` path is a JSON 404. Any other GET without a matching file
 returns `index.html`, except under `/assets/`, where it is a 404.
@@ -438,6 +444,9 @@ Same origin as the API, so requests use relative URLs.
   MCP client settings depend on it.
 - The window opens `/api/auth/local?token=…` on that server, again when the
   local page lands on `/login`.
+- The app names no page of the web app: it opens the server's `/`, at the start,
+  after a restart of the server and from the menu. A reload stays on the page,
+  a session's in the middle of a run too.
 - It stops the server with the shutdown message, and kills its process tree
   after 10 seconds. It gives the server the login shell's `PATH` and no
   inherited `APEX_*`, `ELECTRON_*` or `NODE_OPTIONS` variables. Tests add
@@ -885,7 +894,9 @@ is never shown: `workspace` is null.
 - These stay under `/api/workspaces/:workspace`: `chat/options`, `tasks` (list
   and create), `tasks/archive`, `tasks/labels/…`, and everything else.
   `/api/director` keeps the director's settings.
-- Gone when the web app no longer uses them: `/api/director/sessions/…`, and
-  under `/api/workspaces/:workspace` everything the table replaces.
+- These are the only addresses: nothing under `/api/workspaces/:workspace` or
+  `/api/director` answers for a session, a run, a file or one task.
+  `tests/access-by-id.test.mjs` has a rule for every route by id and fails for
+  one without, or for one under the old addresses.
 - Every link the server writes (tool results, escalations, inbox, the watchdog,
   built-in articles and instructions) is `/sessions/:id` or `/tasks/:id`.

@@ -79,16 +79,15 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
 
   async function createSession(workspaceSlug) {
     const { data } = await api("/sessions", {
-      workspace: workspaceSlug,
       method: "POST",
-      body: { title: `Subagent test ${randomUUID()}` },
+      body: { workspace: workspaceSlug, title: `Subagent test ${randomUUID()}` },
       status: 201,
     });
     return data.session.id;
   }
 
   async function session(workspaceSlug, sessionId) {
-    return (await api(`/sessions/${sessionId}`, { workspace: workspaceSlug })).data.session;
+    return (await api(`/sessions/${sessionId}`)).data.session;
   }
 
   async function waitFor(label, fn, timeout = 60_000) {
@@ -131,7 +130,6 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
       });
       const sessionId = await createSession(workspaceSlug);
       await api(`/sessions/${sessionId}/runs`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: {
           agentId: manager.id,
@@ -155,7 +153,7 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
       const names = assistant.tools.map((tool) => tool.name);
       assert.deepEqual(names, ["update_task", "comment_on_task", "list_tasks"]);
 
-      const updated = await api(`/tasks/${taskId}`, { workspace: workspaceSlug });
+      const updated = await api(`/tasks/${taskId}`);
       assert.equal(updated.data.task.status, "in_progress");
       assert.equal(updated.data.task.priority, "high");
       const kinds = updated.data.activity.map((entry) => entry.kind);
@@ -184,7 +182,6 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
       const taskId = created.task.id;
       const sessionId = await createSession(workspaceSlug);
       await api(`/sessions/${sessionId}/runs`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: {
           agentId: manager.id,
@@ -218,16 +215,15 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
       });
       assert.deepEqual(spawned.subagents.map((s) => s.title), ["First", "Second"]);
 
-      const children = (await api("/sessions", { workspace: workspaceSlug })).data.sessions;
+      const children = (await api(`/sessions?workspace=${workspaceSlug}`)).data.sessions;
       for (const subagent of spawned.subagents) {
         assert.ok(!children.some((item) => item.id === subagent.sessionId), "child sessions stay hidden");
         await api(`/sessions/${subagent.sessionId}/runs`, {
-          workspace: workspaceSlug,
           method: "POST",
           body: { message: "not allowed" },
           status: 409,
         });
-        await api(`/sessions/${subagent.sessionId}`, { workspace: workspaceSlug, method: "DELETE", status: 409 });
+        await api(`/sessions/${subagent.sessionId}`, { method: "DELETE", status: 409 });
       }
 
       const finished = await waitFor("both subagents to finish", async () => {
@@ -256,7 +252,7 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
         where session_id = ${sessionId} and trigger = 'wake'`;
       assert.equal(n, 1);
 
-      const task = (await api(`/tasks/${taskId}`, { workspace: workspaceSlug })).data;
+      const task = (await api(`/tasks/${taskId}`)).data;
       // A subagent moves the task along; it never becomes its assignee.
       assert.equal(task.task.assigneeId, null);
       assert.equal(task.task.status, "in_progress");
@@ -268,7 +264,6 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
     await t.test("a worker cannot create tasks", async () => {
       const sessionId = await createSession(workspaceSlug);
       await api(`/sessions/${sessionId}/runs`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: {
           agentId: manager.id,
@@ -303,7 +298,6 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
     await t.test("a manager cannot create tasks either", async () => {
       const sessionId = await createSession(workspaceSlug);
       await api(`/sessions/${sessionId}/runs`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: {
           agentId: manager.id,
@@ -341,7 +335,6 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
         prompt: scriptMessage([{ reply: "never" }]),
       }));
       await api(`/sessions/${sessionId}/runs`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: {
           agentId: manager.id,
@@ -376,7 +369,6 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
     await t.test("Stop all cancels active subagents and suppresses the report", async () => {
       const sessionId = await createSession(workspaceSlug);
       await api(`/sessions/${sessionId}/runs`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: {
           agentId: manager.id,
@@ -403,7 +395,7 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
         return current.subagents[0]?.status === "running" ? current : null;
       }, 30_000);
       const subagentId = active.subagents[0].id;
-      await api(`/sessions/${sessionId}/stop`, { workspace: workspaceSlug, method: "POST", status: 202 });
+      await api(`/sessions/${sessionId}/stop`, { method: "POST", status: 202 });
 
       const stopped = await waitFor("the subagent to stop", async () => {
         const current = await session(workspaceSlug, sessionId);
@@ -425,7 +417,6 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
     await t.test("cancelling one subagent still wakes the manager", async () => {
       const sessionId = await createSession(workspaceSlug);
       await api(`/sessions/${sessionId}/runs`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: {
           agentId: manager.id,
@@ -452,7 +443,6 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
         return current.subagents[0]?.status === "running" ? current : null;
       }, 30_000);
       await api(`/sessions/${sessionId}/subagents/${active.subagents[0].id}/cancel`, {
-        workspace: workspaceSlug,
         method: "POST",
         status: 202,
       });
@@ -466,7 +456,6 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
     await t.test("a failure is escalated at once, and the manager can retry it", async () => {
       const sessionId = await createSession(workspaceSlug);
       await api(`/sessions/${sessionId}/runs`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: {
           agentId: manager.id,
@@ -510,7 +499,6 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
 
       // The manager decides to retry it; the note carries the next script.
       await api(`/sessions/${sessionId}/runs`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: {
           agentId: manager.id,

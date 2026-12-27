@@ -96,7 +96,7 @@ describe("navigation", () => {
   const go = (url: string, extra: Partial<Parameters<typeof decideNavigation>[0]> = {}) =>
     decideNavigation({ url, serverOrigin: server, inFlow: false, ...extra });
   const callback = encodeURIComponent(`${server}/api/connectors/callback`);
-  it("stays on the server", () => assert.equal(go(`${server}/w/sessions`), "app"));
+  it("stays on the server", () => assert.equal(go(`${server}/sessions/1`), "app"));
   it("sends other sites to the browser", () => {
     for (const url of ["https://example.com/", "http://example.com/", "https://github.com/apex/repo", "http://127.0.0.1:47801/", "https://evil.example/?redirect_uri=https://other.example/cb"]) {
       assert.equal(go(url), "external", url);
