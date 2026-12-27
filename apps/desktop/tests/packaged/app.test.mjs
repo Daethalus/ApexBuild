@@ -26,8 +26,8 @@ const executable = process.env.APEX_E2E_EXECUTABLE ? path.resolve(process.env.AP
 const resources = path.join(path.dirname(executable), process.platform === "darwin" ? "../Resources" : "resources");
 const testEnv = path.join(resources, "test-env.json");
 const root = mkdtempSync(path.join(tmpdir(), "apex-packaged-"));
-// Chromium refuses its sandbox to root, and Ubuntu runners don't allow it from an unpacked folder.
-const flags = process.platform === "linux" && (process.getuid?.() === 0 || process.env.CI) ? ["--no-sandbox"] : [];
+// Chromium refuses its sandbox to root.
+const flags = process.getuid?.() === 0 ? ["--no-sandbox"] : [];
 
 function builtApp() {
   const release = path.join(desktop, "release");
@@ -49,7 +49,7 @@ function builtApp() {
 /** Every process with its parent and command line. */
 function processes() {
   if (process.platform === "win32") {
-    const script = "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }";
+    const script = "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }";
     return parse(execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8", maxBuffer: 1 << 26 }));
   }
   return parse(execFileSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,command="], { encoding: "utf8", maxBuffer: 1 << 26 }));
@@ -60,8 +60,11 @@ const parse = (table) =>
     return match ? [{ pid: Number(match[1]), ppid: Number(match[2]), command: match[3] }] : [];
   });
 
-function descendants(pid, table = processes()) {
-  return table.filter((p) => p.ppid === pid).flatMap((p) => [p, ...descendants(p.pid, table)]);
+function descendants(pid, table = processes(), seen = new Set([pid])) {
+  // Windows keeps a dead parent's id, which may be in use again: never go round.
+  const children = table.filter((p) => p.ppid === pid && !seen.has(p.pid));
+  for (const child of children) seen.add(child.pid);
+  return children.flatMap((child) => [child, ...descendants(child.pid, table, seen)]);
 }
 
 const alive = (pid) => {
@@ -359,7 +362,8 @@ describe("packaged app", { timeout: 600_000 }, () => {
     for (const child of commandsInherit) {
       const names = environmentOf(child.pid);
       if (!names) break;
-      assert.ok(names.includes("APEX_AGENT_WORKDIR") || !/claude/.test(child.command), "read the right environment");
+      // macOS may hide the environment of a signed binary; Linux never does.
+      if (process.platform === "linux" && /claude-agent-sdk/.test(child.command)) assert.ok(names.includes("APEX_AGENT_WORKDIR"), "the agent's environment");
       assert.deepEqual(names.filter((n) => n === "ELECTRON_RUN_AS_NODE" || n === "APEX_LAUNCH_TOKEN"), [], child.command.slice(0, 200));
     }
     model.release();

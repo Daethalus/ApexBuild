@@ -98,7 +98,8 @@ describe("server process", () => {
     const [own, grouped, left] = pids();
     // The one that left the group is beyond reach once its parent is dead.
     assert.deepEqual(await gone([own!, grouped!]), []);
-    process.kill(left!, "SIGKILL");
+    // Windows has ended it with its parent already.
+    if (alive(left!)) process.kill(left!, "SIGKILL");
   });
 
   it("rejects a failed start with the reason in the tail", async () => {
