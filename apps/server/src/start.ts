@@ -90,6 +90,15 @@ const within = (work: Promise<unknown>, ms: number, what: string) => {
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 };
 
+/**
+ * How long an idle connection stays open. A request sent just as the server
+ * closes its connection is lost (Node's 5 seconds make that likely on a busy
+ * machine), so the client has to be the one that closes: this is longer than
+ * reverse proxies keep theirs (nginx 60 seconds, Caddy 2 minutes), and `fetch`
+ * goes by the `Keep-Alive` header.
+ */
+const KEEP_ALIVE_MS = 180_000;
+
 export async function startServer(): Promise<RunningServer> {
   checkConfig();
   const directory = dataDirectory();
@@ -168,6 +177,7 @@ export async function startServer(): Promise<RunningServer> {
       }
     };
     http = createAdaptorServer({ fetch: answer, autoCleanupIncoming: false }) as Server;
+    http.keepAliveTimeout = KEEP_ALIVE_MS;
     port = await listen(http, port, listenHost());
     currentUrl = localUrl(listenHost(), port);
     startRunSweeper();

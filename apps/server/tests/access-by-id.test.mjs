@@ -7,14 +7,22 @@ import { sql } from "./helpers/sql.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { inspect } from "node:util";
 
 const { baseUrl } = await startTestServer();
 
 const headersOf = (as) => (as?.key ? { Authorization: `Bearer ${as.key}` } : as ? { Cookie: as.cookie } : {});
 
+/** `fetch`, whose failure says for which request and why: its own message is only "fetch failed". */
+const request = (path, options) =>
+  fetch(new URL(`/api${path}`, baseUrl), options).catch((cause) => {
+    const why = inspect(cause.cause ?? cause);
+    throw new Error(`${options.method ?? "GET"} ${path} got no answer: ${why}`, { cause });
+  });
+
 /** A request; the answer's status and text. An event stream is closed right away. */
 async function call(path, { as, method = "GET", body, raw } = {}) {
-  const response = await fetch(new URL(`/api${path}`, baseUrl), {
+  const response = await request(path, {
     method,
     headers: { "Content-Type": raw ? "text/plain" : "application/json", ...headersOf(as) },
     ...(raw !== undefined ? { body: raw } : body !== undefined ? { body: JSON.stringify(body) } : {}),

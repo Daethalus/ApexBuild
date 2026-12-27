@@ -120,6 +120,12 @@ test("unknown routes, methods, HEAD, OPTIONS and requests from other sites", asy
   assert.equal(old.response.headers.get("x-apex-api"), "1");
 });
 
+test("an idle connection stays open longer than a reverse proxy keeps it", async () => {
+  const response = await fetch(`${baseUrl}/api/health`);
+  const seconds = Number(/timeout=(\d+)/.exec(response.headers.get("keep-alive"))?.[1]);
+  assert.ok(seconds > 120, response.headers.get("keep-alive"));
+});
+
 test("a run is watched over SSE, resumes from a cursor, and the server lets go of a closed stream", async () => {
   startFakeWorker({ baseUrl, workerToken });
   const at = `/api/workspaces/${workspace.slug}`;
