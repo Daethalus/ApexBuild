@@ -4,15 +4,19 @@
 // and credential settings only from `$CODEX_HOME/config.toml` and
 // `$CODEX_HOME/auth.json`, so the runner never touches a host's `~/.codex`.
 import { existsSync } from "node:fs";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import type { AgentTool } from "@apex/agent";
 import { nodeEnv } from "@apex/agent/node";
 
-import { codexPath, goBaseUrl } from "./catalog.ts";
+import { codexBinary, codexPath, goBaseUrl } from "./catalog.ts";
+import { guardedConfig, type Guard } from "./guarded.ts";
 import { platformBridge, type PlatformBridge } from "./mcp.ts";
+
+/** The temp folder of a guarded run's commands. */
+const GUARD_TMP_PREFIX = "apex-codex-tmp-";
 
 /** A TOML basic string. */
 const toml = (value: string) => JSON.stringify(value);
@@ -31,6 +35,8 @@ export type CodexHomeOptions = {
   tools?: AgentTool[];
   /** Aborts a tool call with the run. */
   signal?: AbortSignal;
+  /** Confine the run to this working directory (guarded mode). Present without a value is an error. */
+  guardedWorkdir?: string;
   /** A one-shot answer (a session title): no tools, no web search, read-only. */
   once?: boolean;
 };
@@ -40,6 +46,8 @@ export type CodexHome = {
   configFile: string;
   instructionsFile: string;
   authFile: string;
+  /** What a guarded run is confined to. */
+  guard?: Guard;
   /** The platform tools' MCP listener and server, when the run has tools. */
   bridge?: PlatformBridge;
 };
@@ -51,6 +59,7 @@ export async function createCodexHome(options: CodexHomeOptions): Promise<CodexH
   const instructionsFile = path.join(dir, "instructions.md");
   const authFile = path.join(dir, "auth.json");
   let bridge: PlatformBridge | undefined;
+  let guard: Guard | undefined;
   try {
     await writeFile(instructionsFile, `${options.instructions.trim()}\n`, "utf8");
     // The workspace's sign-in, or the worker's own local login (a developer's
@@ -81,15 +90,28 @@ export async function createCodexHome(options: CodexHomeOptions): Promise<CodexH
       options.signal ?? new AbortController().signal,
       dir
     );
-    await writeFile(
-      configFile,
-      configToml(options, instructionsFile, bridge),
-      "utf8"
-    );
-    return { dir, configFile, instructionsFile, authFile, ...(bridge && { bridge }) };
+    const home = { dir, configFile, instructionsFile, authFile, ...(bridge && { bridge }) };
+    if ("guardedWorkdir" in options) {
+      // The sandbox compares real paths (macOS's temp folder is behind a link).
+      guard = {
+        workdir: await realpath(path.resolve(options.guardedWorkdir as string)),
+        tmp: await realpath(await mkdtemp(path.join(tmpdir(), GUARD_TMP_PREFIX))),
+      };
+    }
+    const guarded =
+      guard &&
+      guardedConfig({
+        ...guard,
+        home: dir,
+        codexPackage: await realpath(path.join(path.dirname(codexBinary()), "..")),
+        env: codexEnv(home),
+      });
+    await writeFile(configFile, configToml(options, instructionsFile, bridge, guarded), "utf8");
+    return { ...home, ...(guard && { guard }) };
   } catch (err) {
     await bridge?.close().catch(() => {});
     await rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (guard) await rm(guard.tmp, { recursive: true, force: true }).catch(() => {});
     throw err;
   }
 }
@@ -97,7 +119,8 @@ export async function createCodexHome(options: CodexHomeOptions): Promise<CodexH
 function configToml(
   options: CodexHomeOptions,
   instructionsFile: string,
-  bridge: PlatformBridge | undefined
+  bridge: PlatformBridge | undefined,
+  guarded: ReturnType<typeof guardedConfig> | undefined
 ): string {
   const once = options.once === true;
   const sandbox = once ? "read-only" : "danger-full-access";
@@ -110,7 +133,7 @@ function configToml(
     ...(!once && options.provider === "openai" ? [`model_reasoning_summary = "auto"`] : []),
     `model_instructions_file = ${toml(instructionsFile)}`,
     `approval_policy = "never"`,
-    `sandbox_mode = ${toml(sandbox)}`,
+    ...(guarded ? guarded.settings : [`sandbox_mode = ${toml(sandbox)}`]),
     `web_search = ${toml(webSearch)}`,
     // The ChatGPT login refreshes auth.json; a file store is what the runner
     // can seed and read back, and the keyring doesn't exist in a sandbox.
@@ -125,6 +148,8 @@ function configToml(
     `skills.include_instructions = false`,
     `features.apps = false`,
     `features.hooks = false`,
+    // A one-shot answer needs no look at the machine it runs on.
+    ...(once ? [`features.shell_tool = false`, `features.view_image = false`] : []),
     `agents.enabled = ${once ? "false" : options.builtinSubagents ? "true" : "false"}`,
     ...(options.contextWindow !== undefined
       ? [
@@ -151,7 +176,9 @@ function configToml(
           `startup_timeout_sec = 60`,
           `tool_timeout_sec = 900`,
           `required = true`,
-          `default_tools_approval_mode = "auto"`,
+          // The backend checks every call. Next to a sandbox, "auto" would ask
+          // somebody first, and nobody is there.
+          `default_tools_approval_mode = ${toml(guarded ? "approve" : "auto")}`,
           "",
           "[mcp_servers.apex.env]",
           `APEX_MCP_TOOLS = ${toml(bridge.toolsFile)}`,
@@ -160,6 +187,7 @@ function configToml(
           ...Object.entries(nodeEnv()).map(([name, value]) => `${name} = ${toml(value)}`),
         ]
       : []),
+    ...(guarded?.tables ?? []),
     "",
   ];
   return lines.join("\n");
@@ -177,7 +205,7 @@ async function localAuthJson(): Promise<string | undefined> {
 }
 
 /** The environment Codex runs in: the runner's, with this run's home and without the seeded secret. */
-export function codexEnv(home: CodexHome): Record<string, string> {
+export function codexEnv(home: Pick<CodexHome, "dir">): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env)) {
     if (value !== undefined) env[name] = value;
@@ -216,5 +244,7 @@ export async function refreshedAuthJson(home: CodexHome, seeded: string | undefi
 /** Stop the platform tools' listener and remove the run's home. */
 export async function removeCodexHome(home: CodexHome): Promise<void> {
   await home.bridge?.close().catch(() => {});
-  await rm(home.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  for (const dir of [home.dir, home.guard?.tmp]) {
+    if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  }
 }

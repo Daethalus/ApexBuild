@@ -329,7 +329,9 @@ docker run -p 3000:3000 -v apexbuild:/data ghcr.io/…/apexbuild
 The first account to register becomes the server admin, and registration then
 closes unless an admin opens it. Agents run in the same container in guarded
 mode until OCI sandboxes exist, so an online server is for people who trust
-each other. More workers are added as in §5.6; that is optional.
+each other. With the command above they have no shell, and Codex doesn't run:
+§10 lists the options a container needs for that. More workers are added as in
+§5.6; that is optional.
 
 ## 9. Plan
 
@@ -342,3 +344,74 @@ each other. More workers are added as in §5.6; that is optional.
 In wave 1 each agent commits only inside its own directories. The packages
 agent alone owns the root files (`package.json`, `package-lock.json`,
 `tsconfig` base, `.gitignore`) and `packages/`.
+
+## 10. Guarded mode
+
+The local provider isn't a sandbox (isolation `none`), so the runner asks the
+runtimes for the confinement `workdir`: no writes outside the working directory
+and the run's temp folder, no reads of the home directory or `APEX_DENY_READ`,
+no credentials in shell commands, no private network addresses. A runtime that
+can't keep that on a host works without a shell or refuses the run; it never
+runs commands unconfined. Shell commands reach the sites in
+`APEX_SHELL_ALLOWED_DOMAINS` (default: npm, PyPI and GitHub) and no others.
+
+| Host | Claude | Codex | Pi |
+| --- | --- | --- | --- |
+| macOS | files, shell ◇ | files, shell ◇ | files ◇ |
+| Linux that allows user namespaces | files, shell ✓ | files, shell ✓ | files |
+| Ubuntu 24.04 as installed | files ✓ | refuses ✓ | files |
+| Windows | files; shell only if Claude Code's sandbox is set up ◇ | refuses ◇ | files ◇ |
+| Docker, default options | files; shell is offered but each command fails ✓ | refuses ✓ | files |
+| Docker, with the options below | files, shell ✓ | files, shell ✓ | files |
+
+✓ tried with the real binary and a fake model, on Ubuntu 24.04 (kernel 6.8) and
+Docker 29. For Claude that was only whether a command runs; for Codex,
+`packages/agent-codex/tests/guarded.test.ts` tries to break each guarantee.
+◇ from the documentation and source of Claude Code and Codex 0.179; not tried.
+Unmarked: Pi's checks are in our own code and tested without a real host.
+
+What a host needs:
+
+- **macOS**: nothing. Both use Seatbelt, which is part of the system.
+- **Linux**: `bubblewrap`, and for Claude also `socat`. Codex ships a
+  `bubblewrap` of its own as a fallback.
+- **Ubuntu 24.04 and later** forbid user namespaces to programs without an
+  AppArmor profile. Install `bubblewrap`, write this to
+  `/etc/apparmor.d/bwrap` and run
+  `sudo apparmor_parser -r /etc/apparmor.d/bwrap`:
+
+  ```text
+  abi <abi/4.0>,
+  include <tunables/global>
+
+  profile bwrap /usr/bin/bwrap flags=(unconfined) {
+    userns,
+  }
+  ```
+
+  Ubuntu's own `bwrap-userns-restrict` profile is enough for Codex, but every
+  command of Claude's fails with it.
+- **Docker**: `bubblewrap` and `socat` in the image, the profile above on an
+  Ubuntu host, and all three of these options (or `--privileged`, which is
+  worse). They weaken the container's own isolation from its host.
+
+  ```sh
+  --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
+  ```
+
+How Codex is confined (`packages/agent-codex/src/guarded.ts`): a permission
+profile in the run's private `config.toml`, which its shell, patches, image
+reader and subagents all go through.
+
+- On Linux it lists what may be read: the system folders and every top-level
+  folder that holds nothing private. On macOS it allows reading and denies the
+  private paths.
+- It is also named on the command line. A resumed thread otherwise keeps the
+  permissions it was saved with.
+- Before the model is asked, a probe in the same sandbox has to show that it
+  starts and hides `CODEX_HOME`. If it doesn't, the run fails with the reason and
+  the chain falls back to the agent's next runtime.
+- `.git`, `.codex`, `.agents` and `.aws` directly in the working directory are
+  read-only, so `git init` fails there. Repositories in folders below it work.
+- On Windows its sandboxes either can't deny reads, can't block loopback, or need
+  an administrator to set them up.

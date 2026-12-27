@@ -28,6 +28,7 @@ import type {
 import { buildPrompt, buildResumePrompt } from "@apex/agent/history";
 
 import {
+  codexBinary,
   codexInstalled,
   codexPath,
   DEFAULT_EFFORT,
@@ -44,6 +45,7 @@ import {
   removeCodexHome,
   type CodexHome,
 } from "./home.ts";
+import { PROFILE, sandboxProblem, unsupportedPlatform } from "./guarded.ts";
 import {
   readTranscript,
   restoreSession,
@@ -57,7 +59,7 @@ const KNOWN_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max
 const ONCE_WORKDIR_PREFIX = "apex-codex-once-";
 
 export function createAgent(): Agent {
-  return { confinements: ["sandbox"], listModels, run: runTurn, complete };
+  return { confinements: ["sandbox", "workdir"], listModels, run: runTurn, complete };
 }
 
 /** What a run needs from the model catalog and the auth mode. */
@@ -100,7 +102,9 @@ async function planFor(request: AgentRequest, context: Pick<AgentContext, "log">
 function threadOptions(request: AgentRequest, plan: Plan, workdir: string): ThreadOptions {
   return {
     model: request.model.id,
-    sandboxMode: "danger-full-access",
+    // A guarded run's sandbox is the permission profile in its config.toml,
+    // which Codex ignores when it is given a mode.
+    ...(request.confinement === "sandbox" && { sandboxMode: "danger-full-access" as const }),
     workingDirectory: workdir,
     skipGitRepoCheck: true,
     approvalPolicy: "never",
@@ -116,6 +120,9 @@ function codexFor(home: CodexHome, plan: Plan): Codex {
   return new Codex({
     ...(file && { codexPathOverride: file }),
     env: codexEnv(home),
+    // On the command line too: a resumed thread keeps the permissions it was
+    // saved with (another run's paths, or none at all) unless they are given there.
+    ...(home.guard && { config: { default_permissions: PROFILE } }),
     // `CODEX_API_KEY` wins over auth.json when both are configured, as
     // Claude Code uses an API key over an OAuth token.
     ...(plan.provider.id === "openai" && apiKey ? { apiKey } : {}),
@@ -128,6 +135,11 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
   if (!codexInstalled()) {
     return { status: "failed", error: "Codex isn't installed in this runner." };
   }
+
+  // Anything but a sandbox around the run is confined, or refused.
+  const guarded = request.confinement !== "sandbox";
+  const unsupported = guarded && unsupportedPlatform();
+  if (unsupported) return { status: "failed", error: unsupported };
 
   const plan = await planFor(request, context);
   if (typeof plan === "string") return { status: "failed", error: plan };
@@ -292,9 +304,20 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       builtinSubagents: request.builtinSubagents,
       tools: request.tools,
       signal,
+      ...(guarded && { guardedWorkdir: context.workdir }),
       ...(plan.provider.context !== undefined && { contextWindow: plan.provider.context }),
     });
     if (signal.aborted) return { status: "aborted" };
+
+    if (guarded) {
+      if (!home.guard) throw new Error("Codex has no confinement for this run.");
+      // Codex would start without a working sandbox and only fail each command.
+      const problem = await sandboxProblem(codexBinary(), home.guard, codexEnv(home), signal);
+      if (signal.aborted) return { status: "aborted" };
+      if (problem) return { status: "failed", error: problem };
+    }
+    // The working directory as the sandbox knows it.
+    const workdir = home.guard?.workdir ?? context.workdir;
 
     const prompt = request.resume
       ? buildResumePrompt(request, request.resume)
@@ -306,7 +329,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     let savedFile: string | undefined;
     if (request.resume) {
       try {
-        const saved = await readTranscript(request.resume.transcript, context.workdir);
+        const saved = await readTranscript(request.resume.transcript, workdir);
         await restoreSession(saved, home.dir);
         threadId = saved.threadId;
         savedFile = saved.sessionFile;
@@ -320,12 +343,12 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     }
 
     const codex = codexFor(home, plan);
-    const options = threadOptions(request, plan, context.workdir);
+    const options = threadOptions(request, plan, workdir);
     const thread = threadId ? codex.resumeThread(threadId, options) : codex.startThread(options);
     writer = new TranscriptWriter({
       file: context.transcript,
       home: home.dir,
-      cwd: context.workdir,
+      cwd: workdir,
     });
     if (threadId) writer.start(threadId, savedFile);
 

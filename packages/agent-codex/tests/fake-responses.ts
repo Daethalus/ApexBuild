@@ -47,8 +47,13 @@ const MODELS = {
   ],
 };
 
+/** One tool call the fake model makes. */
+export type ToolCall = { name: string; namespace?: string; arguments: Record<string, unknown> };
+
 /** What the fake model does on a turn. */
 export type Scenario =
+  /** One call per request, in order, then the answer. */
+  | { kind: "calls"; calls: ToolCall[]; answer: string }
   | { kind: "text"; text?: string; reasoning?: string }
   | { kind: "tool"; command: string; answer: string }
   | { kind: "mcp"; namespace: string; tool: string; arguments: Record<string, unknown>; answer: string };
@@ -90,9 +95,22 @@ function send(res: ServerResponse, events: unknown[]) {
   res.end();
 }
 
+function callsOf(scenario: Scenario): ToolCall[] {
+  switch (scenario.kind) {
+    case "text":
+      return [];
+    case "tool":
+      return [{ name: "exec_command", arguments: { cmd: scenario.command } }];
+    case "mcp":
+      return [{ name: scenario.tool, namespace: scenario.namespace, arguments: scenario.arguments }];
+    case "calls":
+      return scenario.calls;
+  }
+}
+
 /**
- * Start the fake API. `scenario` answers the first request; every later
- * request gets a plain answer (a tool call needs a follow-up turn).
+ * Start the fake API. The first requests get `scenario`'s tool calls, one
+ * each (a call needs a follow-up turn); every later one a plain answer.
  */
 export async function fakeResponses(scenario: Scenario): Promise<FakeResponses> {
   const requests: RecordedRequest[] = [];
@@ -113,26 +131,20 @@ export async function fakeResponses(scenario: Scenario): Promise<FakeResponses> 
       const body = JSON.parse(raw) as Record<string, unknown>;
       const input = Array.isArray(body.input) ? (body.input as Record<string, unknown>[]) : [];
       requests.push({ body, input });
-      const first = requests.length === 1;
+      const next = callsOf(scenario)[requests.length - 1];
       const id = `resp_${requests.length}`;
       const base = responseOf(id, String(body.model), "in_progress", []);
 
-      if (first && scenario.kind !== "text") {
-        const callId = "call_1";
-        const name = scenario.kind === "mcp" ? scenario.tool : "exec_command";
-        const args =
-          scenario.kind === "mcp"
-            ? JSON.stringify(scenario.arguments)
-            : JSON.stringify({ cmd: scenario.command });
-        const namespace = scenario.kind === "mcp" ? { namespace: scenario.namespace } : {};
+      if (next) {
+        const callId = `call_${requests.length}`;
         const call = {
           id: callId,
           type: "function_call",
-          name,
-          arguments: args,
+          name: next.name,
+          arguments: JSON.stringify(next.arguments),
           status: "completed",
           call_id: callId,
-          ...namespace,
+          ...(next.namespace && { namespace: next.namespace }),
         };
         send(res, [
           { type: "response.created", response: base },

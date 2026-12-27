@@ -21,6 +21,28 @@ export function deniedReadPaths(): string[] {
   return [...new Set([os.homedir(), ...extra])];
 }
 
+/**
+ * Sites guarded shell commands may reach when `APEX_SHELL_ALLOWED_DOMAINS`
+ * doesn't say: the package registries and GitHub.
+ */
+const DEFAULT_SHELL_ALLOWED_DOMAINS = [
+  "registry.npmjs.org",
+  "pypi.org",
+  "files.pythonhosted.org",
+  "github.com",
+  "codeload.github.com",
+  "objects.githubusercontent.com",
+];
+
+/** The sites guarded shell commands may reach, from the runner's settings. */
+export function shellAllowedDomains(): string[] {
+  const configured = (process.env.APEX_SHELL_ALLOWED_DOMAINS ?? "")
+    .split(",")
+    .map((domain) => domain.trim())
+    .filter(Boolean);
+  return configured.length ? configured : DEFAULT_SHELL_ALLOWED_DOMAINS;
+}
+
 /** Links followed while resolving one path before giving up (a loop, say). */
 const MAX_LINKS = 32;
 
