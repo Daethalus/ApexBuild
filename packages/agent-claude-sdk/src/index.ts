@@ -45,6 +45,7 @@ import {
 import { buildPrompt, buildResumePrompt } from "@apex/agent/history";
 import type { RuntimeModel, RuntimeThinking } from "@apex/protocol/agents";
 
+import { claudeEnv, credentialStaysInEnv, spawnClaude, unsetCredentialsHooks } from "./credentials.ts";
 import { readTranscript, TranscriptStore } from "./transcript.ts";
 
 /** Stderr kept per attempt to recognise a start that failed for want of a sandbox. */
@@ -79,11 +80,12 @@ const IN_PROCESS_SUBAGENT_TOOLS = ["Agent", "Task", "Workflow"];
  * requests no Apex run needs: besides telemetry and update checks, Claude
  * Code names every session with an extra request on the run's model (a
  * title Apex never reads; the runner makes its own). The runner's
- * environment can turn it back on.
+ * environment can turn it back on. Of the model credentials it has only
+ * Claude Code's own (`./credentials.ts`).
  */
 function cliEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return {
-    ...process.env,
+    ...claudeEnv(),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? "1",
     CLAUDE_AGENT_SDK_CLIENT_APP: "apex-runner/0.1.0",
     ...extra,
@@ -94,12 +96,19 @@ function cliEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
  * Which Claude Code to start, for every `query()`. The SDK finds its own
  * binary in `node_modules`; a packaged app can't start one from inside its
  * asar archive and says where the unpacked copy is with `APEX_CLAUDE_PATH`.
+ * It gets its credential from a pipe (`./credentials.ts`).
  */
-export function cliOptions(): Pick<Options, "pathToClaudeCodeExecutable" | "settingsDelivery"> {
+export function cliOptions(
+  stderr?: (data: string) => void
+): Pick<Options, "pathToClaudeCodeExecutable" | "settingsDelivery" | "spawnClaudeCodeProcess"> {
   const file = process.env.APEX_CLAUDE_PATH?.trim();
-  // The delivery is the SDK's default, spelled out: it warns on stderr about
-  // a path without one.
-  return file ? { pathToClaudeCodeExecutable: file, settingsDelivery: "argv" } : {};
+  return {
+    ...(file && { pathToClaudeCodeExecutable: file }),
+    // The SDK's default, spelled out: it warns on stderr about a process it
+    // doesn't start itself without one.
+    settingsDelivery: "argv",
+    spawnClaudeCodeProcess: spawnClaude(stderr),
+  };
 }
 
 /**
@@ -349,6 +358,7 @@ function confinementOptions(
       // Commands must not be wrapped in Claude
       // Code's own (on Windows, a separate account with its own file rules).
       sandbox: { enabled: false },
+      ...(credentialStaysInEnv(process.env) && { hooks: unsetCredentialsHooks }),
     };
   }
   const subagents = request.builtinSubagents ? ["Agent"] : [];
@@ -824,7 +834,11 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         run = query({
           prompt: session.prompt,
           options: {
-            ...cliOptions(),
+            ...cliOptions((data) => {
+              stderrTail = (stderrTail + data).slice(-STDERR_TAIL_CHARS);
+              for (const line of data.split(/\r?\n/))
+                if (line.trim()) context.log("[claude]", line);
+            }),
             model: request.model.id,
             systemPrompt: systemPrompt(request),
             thinking: { type: "adaptive", display: "summarized" },
@@ -842,11 +856,6 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
             verbatimPrompts: true,
             cwd: dirs.workdir,
             env,
-            stderr: (data) => {
-              stderrTail = (stderrTail + data).slice(-STDERR_TAIL_CHARS);
-              for (const line of data.split(/\r?\n/))
-                if (line.trim()) context.log("[claude]", line);
-            },
           },
         });
         if (signal.aborted) onAbort();

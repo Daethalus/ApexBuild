@@ -56,7 +56,7 @@ async function hostProblem(): Promise<string | false> {
   if (!codexInstalled()) return "The Codex binary isn't installed for this platform.";
   const home = await guardedHome();
   try {
-    return (await sandboxProblem(codexBinary(), home.guard!, codexEnv(home))) ?? false;
+    return (await sandboxProblem(codexBinary(), home.guard!, codexEnv(home, "opencode-go"))) ?? false;
   } finally {
     await removeCodexHome(home);
   }

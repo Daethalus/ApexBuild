@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./confine": "./src/confine.ts",
+    "./credentials": "./src/credentials.ts",
     "./history": "./src/history.ts",
     "./node": "./src/node.ts",
     "./transcript": "./src/transcript.ts"

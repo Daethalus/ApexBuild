@@ -45,7 +45,7 @@ test("writes a private home with the provider, instructions and the ChatGPT sign
     assert.equal(auth.tokens.refresh_token, "refresh");
     assert.equal((await stat(home.authFile)).mode & 0o777, 0o600);
 
-    const env = codexEnv(home);
+    const env = codexEnv(home, "openai");
     assert.equal(env.CODEX_HOME, home.dir);
     assert.equal(env.CODEX_AUTH_JSON, undefined, "the token bundle isn't in the shell's environment");
     assert.equal(env.OPENAI_API_KEY, process.env.OPENAI_API_KEY);
@@ -153,9 +153,9 @@ test("a Codex binary at APEX_CODEX_PATH finds its own search tool", async (t) =>
   await mkdir(path.join(vendor, "codex-path"));
   const home = await homeWithTool();
   try {
-    assert.equal(codexEnv(home).PATH, process.env.PATH);
+    assert.equal(codexEnv(home, "openai").PATH, process.env.PATH);
     process.env.APEX_CODEX_PATH = path.join(vendor, "bin", "codex");
-    assert.equal(codexEnv(home).PATH, [path.join(vendor, "codex-path"), process.env.PATH].join(path.delimiter));
+    assert.equal(codexEnv(home, "openai").PATH, [path.join(vendor, "codex-path"), process.env.PATH].join(path.delimiter));
   } finally {
     await cleanup(home);
   }

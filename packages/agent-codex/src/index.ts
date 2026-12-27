@@ -119,7 +119,7 @@ function codexFor(home: CodexHome, plan: Plan): Codex {
   const file = codexPath();
   return new Codex({
     ...(file && { codexPathOverride: file }),
-    env: codexEnv(home),
+    env: codexEnv(home, plan.provider.id),
     // On the command line too: a resumed thread keeps the permissions it was
     // saved with (another run's paths, or none at all) unless they are given there.
     ...(home.guard && { config: { default_permissions: PROFILE } }),
@@ -316,7 +316,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     if (guarded) {
       if (!home.guard) throw new Error("Codex has no confinement for this run.");
       // Codex would start without a working sandbox and only fail each command.
-      const problem = await sandboxProblem(codexBinary(), home.guard, codexEnv(home), signal);
+      const problem = await sandboxProblem(codexBinary(), home.guard, codexEnv(home, plan.provider.id), signal);
       if (signal.aborted) return { status: "aborted" };
       if (problem) return refused(problem);
     }
