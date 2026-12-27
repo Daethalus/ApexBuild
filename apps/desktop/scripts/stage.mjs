@@ -43,8 +43,11 @@ for (const { name, file } of agentFiles(process.platform, process.arch)) {
     recursive: true,
     dereference: true,
     // Dependencies and Pi's own builds are in the runner's bundle already.
+    // Codex's voice host (50 MB) only serves its terminal app's voice mode.
     filter: (source) =>
-      !/(^|\/)(node_modules|dist\/bundle)(\/|$)|\.(map|d\.ts)$/.test(path.relative(directory, source).split(path.sep).join("/")),
+      !/(^|\/)(node_modules|dist\/bundle|codex-resources\/voice)(\/|$)|\.(map|d\.ts)$/.test(
+        path.relative(directory, source).split(path.sep).join("/"),
+      ),
   });
 }
 console.log("Staged the agent runtimes' files.");
