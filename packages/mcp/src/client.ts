@@ -211,33 +211,34 @@ export class ApexClient {
 
   // Sessions ---------------------------------------------------------------
 
-  async sessions(workspace: string): Promise<SessionsResponse["sessions"]> {
-    return (await this.request<SessionsResponse>(workspacePath(workspace, "/sessions"))).sessions;
-  }
-
-  async archivedSessions(workspace: string): Promise<SessionsResponse["sessions"]> {
+  /** Your chats in a workspace, by last change; the archived ones instead with `archived`. */
+  async sessions(
+    workspace: string,
+    options: { archived?: boolean } = {}
+  ): Promise<SessionsResponse["sessions"]> {
     return (
-      await this.request<SessionsResponse>(workspacePath(workspace, "/sessions/archived"))
+      await this.request<SessionsResponse>("/sessions", {
+        query: { workspace, ...(options.archived && { archived: "true" }) },
+      })
     ).sessions;
   }
 
-  async session(workspace: string, sessionId: string): Promise<SessionResponse["session"]> {
+  async session(sessionId: string): Promise<SessionResponse["session"]> {
     return (
       await this.request<SessionResponse>(
-        workspacePath(workspace, `/sessions/${segment(sessionId)}`)
+        `/sessions/${segment(sessionId)}`
       )
     ).session;
   }
 
   /** A session's lightweight progress view (last tool calls, counts, since cursor). */
   async sessionProgress(
-    workspace: string,
     sessionId: string,
     options: { limit?: number; since?: string } = {}
   ): Promise<SessionProgressResponse["progress"]> {
     return (
       await this.request<SessionProgressResponse>(
-        workspacePath(workspace, `/sessions/${segment(sessionId)}/progress`),
+        `/sessions/${segment(sessionId)}/progress`,
         { query: { limit: options.limit, since: options.since } }
       )
     ).progress;
@@ -248,56 +249,44 @@ export class ApexClient {
     input: { title?: string } = {}
   ): Promise<CreateSessionResponse["session"]> {
     return (
-      await this.request<CreateSessionResponse>(workspacePath(workspace, "/sessions"), {
-        method: "POST",
-        body: input,
-      })
+      await this.request<CreateSessionResponse>("/sessions", { method: "POST", body: { workspace, ...input } })
     ).session;
   }
 
   async startRun(
-    workspace: string,
     sessionId: string,
     input: ChatRequest
   ): Promise<StartRunResponse> {
     return this.request<StartRunResponse>(
-      workspacePath(workspace, `/sessions/${segment(sessionId)}/runs`),
+      `/sessions/${segment(sessionId)}/runs`,
       { method: "POST", body: input, timeoutMs: 60_000 }
     );
   }
 
-  async stopSession(workspace: string, sessionId: string): Promise<void> {
-    await this.request(workspacePath(workspace, `/sessions/${segment(sessionId)}/stop`), {
+  async stopSession(sessionId: string): Promise<void> {
+    await this.request(`/sessions/${segment(sessionId)}/stop`, {
       method: "POST",
     });
   }
 
-  async archiveSession(workspace: string, sessionId: string): Promise<void> {
-    await this.request(workspacePath(workspace, `/sessions/${segment(sessionId)}/archive`), {
-      method: "POST",
-    });
+  /** Archive a session, or restore it. */
+  async archiveSession(sessionId: string, archived: boolean): Promise<void> {
+    await this.request(`/sessions/${segment(sessionId)}`, { method: "PATCH", body: { archived } });
   }
 
-  async unarchiveSession(workspace: string, sessionId: string): Promise<void> {
-    await this.request(workspacePath(workspace, `/sessions/${segment(sessionId)}/archive`), {
-      method: "DELETE",
-    });
-  }
-
-  async deleteSession(workspace: string, sessionId: string): Promise<void> {
-    await this.request(workspacePath(workspace, `/sessions/${segment(sessionId)}`), {
+  async deleteSession(sessionId: string): Promise<void> {
+    await this.request(`/sessions/${segment(sessionId)}`, {
       method: "DELETE",
     });
   }
 
   async uploadSessionFile(
-    workspace: string,
     sessionId: string,
     file: { name: string; bytes: Uint8Array; contentType?: string }
   ): Promise<UploadFileResponse["file"]> {
     return (
       await this.request<UploadFileResponse>(
-        workspacePath(workspace, `/sessions/${segment(sessionId)}/files`),
+        `/sessions/${segment(sessionId)}/files`,
         {
           method: "POST",
           query: { name: file.name },
@@ -372,8 +361,8 @@ export class ApexClient {
     return (await this.request<TasksResponse>(workspacePath(workspace, `/tasks${query}`))).tasks;
   }
 
-  async task(workspace: string, taskId: string): Promise<TaskDetailResponse> {
-    return this.request(workspacePath(workspace, `/tasks/${segment(taskId)}`));
+  async task(taskId: string): Promise<TaskDetailResponse> {
+    return this.request(`/tasks/${segment(taskId)}`);
   }
 
   async createTask(
@@ -395,7 +384,6 @@ export class ApexClient {
   }
 
   async updateTask(
-    workspace: string,
     taskId: string,
     input: {
       title?: string;
@@ -410,14 +398,14 @@ export class ApexClient {
       startSession?: boolean;
     }
   ): Promise<UpdateTaskResponse> {
-    return this.request(workspacePath(workspace, `/tasks/${segment(taskId)}`), {
+    return this.request(`/tasks/${segment(taskId)}`, {
       method: "PATCH",
       body: input,
     });
   }
 
-  async deleteTask(workspace: string, taskId: string): Promise<void> {
-    await this.request(workspacePath(workspace, `/tasks/${segment(taskId)}`), {
+  async deleteTask(taskId: string): Promise<void> {
+    await this.request(`/tasks/${segment(taskId)}`, {
       method: "DELETE",
     });
   }
@@ -439,10 +427,10 @@ export class ApexClient {
     ).label;
   }
 
-  async commentOnTask(workspace: string, taskId: string, body: string): Promise<TaskCommentResponse["comment"]> {
+  async commentOnTask(taskId: string, body: string): Promise<TaskCommentResponse["comment"]> {
     return (
       await this.request<TaskCommentResponse>(
-        workspacePath(workspace, `/tasks/${segment(taskId)}/comments`),
+        `/tasks/${segment(taskId)}/comments`,
         { method: "POST", body: { body } }
       )
     ).comment;

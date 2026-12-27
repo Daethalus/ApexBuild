@@ -66,11 +66,9 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       assert.deepEqual(data.workspaces, []);
       // No "current" workspace is reported or stored.
       assert.equal("activeWorkspaceId" in data, false);
-      // The old unscoped routes are gone; an unknown workspace is a 404.
-      const rooted = await fetch(new URL("/api/sessions", baseUrl), {
-        headers: { Cookie: alice.cookie },
-      });
-      assert.equal(rooted.status, 404);
+      // The account's lists work without one; an unknown workspace is a 404.
+      assert.deepEqual((await api("/sessions", { cookie: alice.cookie })).data, { sessions: [] });
+      assert.deepEqual((await api("/tasks", { cookie: alice.cookie })).data, { tasks: [], labels: [], sessions: {} });
       const unknown = await api("/sessions", { cookie: alice.cookie, workspace: "no-such-workspace", status: 404 });
       assert.equal(unknown.data.error, "Workspace not found");
     });

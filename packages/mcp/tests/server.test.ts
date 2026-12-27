@@ -129,7 +129,7 @@ test("chat creates a session, sends the message with the API key, and waits for 
   // The session was created in the only workspace, and the run used the
   // bearer key — every call did.
   const created = fake.requests.find(
-    (request) => request.method === "POST" && request.path === "/api/workspaces/acme/sessions"
+    (request) => request.method === "POST" && request.path === "/api/sessions"
   );
   assert.ok(created, "the session was created in the default workspace");
   const run = fake.requests.find((request) => request.path.endsWith("/runs"));

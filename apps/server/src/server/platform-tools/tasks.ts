@@ -8,6 +8,7 @@ import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import type { Task, TaskLabel, TaskPriority, TaskStatus } from "@apex/protocol/tasks";
 
+import { taskHref } from "../../lib/workspaces/links.ts";
 import { tasks, users, workspaceMembers } from "../db/schema.ts";
 import {
   addCommentInTx,
@@ -69,7 +70,6 @@ async function labelNames(tx: Tx, workspaceId: string): Promise<Names> {
 
 /** A task as the tool output shows it: a link, a key, an assignee and label names. */
 function platformTask(
-  ctx: ToolContext,
   task: Task,
   names: Names,
   labels: Names,
@@ -83,7 +83,7 @@ function platformTask(
     priority: task.priority,
     assignee: task.assigneeId ? (names.get(task.assigneeId) ?? null) : null,
     labels: task.labelIds.flatMap((id) => labels.get(id) ?? []),
-    url: `/${ctx.workspaceSlug}/tasks/${task.id}`,
+    url: taskHref(task.id),
     ...(withDescription && { description: task.description }),
   };
 }
@@ -149,7 +149,7 @@ export const taskTools = {
     const names = await memberNames(tx, ctx.workspaceId);
     const labels: Names = new Map(workspaceLabels.map((label) => [label.id, label.name]));
     return json({
-      tasks: rows.map((row) => platformTask(ctx, toTask(row), names, labels)),
+      tasks: rows.map((row) => platformTask(toTask(row), names, labels)),
       total: count?.total ?? rows.length,
       // The labels tasks can be given (update_task) or filtered by.
       labels: workspaceLabels.map(platformLabel),
@@ -162,7 +162,7 @@ export const taskTools = {
     if (!detail) throw new ToolError("Task not found.");
     const names = await memberNames(tx, ctx.workspaceId);
     return json({
-      task: platformTask(ctx, detail.task, names, await labelNames(tx, ctx.workspaceId), true),
+      task: platformTask(detail.task, names, await labelNames(tx, ctx.workspaceId), true),
       activity: detail.activity,
     });
   },
@@ -217,7 +217,7 @@ export const taskTools = {
       changes.push("description updated");
     }
     return json({
-      task: platformTask(ctx, result.task, names, await labelNames(tx, ctx.workspaceId)),
+      task: platformTask(result.task, names, await labelNames(tx, ctx.workspaceId)),
       changes,
     });
   },

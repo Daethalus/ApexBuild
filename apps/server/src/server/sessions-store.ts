@@ -16,6 +16,9 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "dr
 
 import { applySessionEvent, endedAgent, type SessionState } from "../lib/sessions/reducer.ts";
 import {
+  type AccountSession,
+  type AccountSessionPatch,
+  type BulkSessionsAction,
   type ChatMessage,
   isManagerSessionKind,
   isTerminalRunStatus,
@@ -42,6 +45,8 @@ import {
   type SubagentRow,
   subagents,
   tasks,
+  workspaceMembers,
+  workspaces,
 } from "./db/schema.ts";
 import { readableBy } from "./session-access.ts";
 import { signal } from "./signals.ts";
@@ -125,11 +130,12 @@ export const toSessionSummary = (
  * `pending` while subagents are queued or running, while their branches merge
  * into the session's, and until the wake run is queued; it becomes `delivered`
  * in that run's transaction (or a user turn) and `suppressed` on "Stop all".
- * `subagents_pending_idx` covers the lookup.
+ * `subagents_pending_idx` covers the lookup. The columns are spelled out:
+ * Drizzle qualifies them in a join only.
  */
-export const waitingForSubagents = sql<boolean>`(${sessions}.${sessions.activeRun} is null and exists (
+export const waitingForSubagents = sql<boolean>`("sessions"."active_run" is null and exists (
   select 1 from ${subagents} sub
-  where sub.parent_session_id = ${sessions}.${sessions.id}
+  where sub.parent_session_id = "sessions"."id"
     and sub.delivery = 'pending'
 ))`.mapWith(Boolean);
 
@@ -146,53 +152,42 @@ export async function hasPendingSubagents(tx: Tx, parentSessionId: string): Prom
 }
 
 /**
- * The sidebar's order: pinned sessions first (most recently pinned first),
- * then everything else by the last change, newest first. It matches
- * `sortSessions` in the browser so an optimistic pin doesn't move again on the
- * next refresh.
+ * The user's own sessions, of the kinds they see in their lists: their chats
+ * of every workspace they can open now, and their director sessions, which
+ * need none. For a query that joins `workspaceMembers` with `membershipOf`.
  */
-const sidebarOrder = [
-  sql`${sessions.pinnedAt} desc nulls last`,
-  desc(sessions.updatedAt),
-] as const;
+const listedFor = (userId: string) =>
+  and(
+    eq(sessions.userId, userId),
+    // Spelled out like the condition of `sessions_user_idx`, so it is used.
+    sql`${sessions.kind} in ('chat', 'director')`,
+    or(eq(sessions.kind, "director"), isNotNull(workspaceMembers.userId))
+  );
 
-/** The sessions in the sidebar: this user's chats in the workspace that aren't archived. */
-export async function listSessions(userId: string, workspaceId: string): Promise<SessionSummary[]> {
-  const rows = await db()
-    .select({
-      id: sessions.id,
-      title: sessions.title,
-      createdAt: sessions.createdAt,
-      updatedAt: sessions.updatedAt,
-      lastActivityAt: sessions.lastActivityAt,
-      agent: sessions.agent,
-      archivedAt: sessions.archivedAt,
-      pinnedAt: sessions.pinnedAt,
-      activeRun: sessions.activeRun,
-      lastRun: sessions.lastRun,
-      waitingForSubagents,
-    })
-    .from(sessions)
-    .where(
-      and(
-        eq(sessions.workspaceId, workspaceId),
-        eq(sessions.userId, userId),
-        eq(sessions.kind, "chat"),
-        isNull(sessions.archivedAt)
-      )
-    )
-    .orderBy(...sidebarOrder);
-  return rows.map((row) => toSessionSummary(row, row.waitingForSubagents));
-}
+/** The user's membership of the session's workspace. */
+const membershipOf = (userId: string) =>
+  and(eq(workspaceMembers.workspaceId, sessions.workspaceId), eq(workspaceMembers.userId, userId));
 
-/** Settings → Archived sessions: this user's archived chats, most recently archived first. */
-export async function listArchivedSessions(
+/** Which of the account's sessions a list shows. */
+export type AccountSessionFilter = {
+  /** A workspace's id, or the director's; every session when left out. */
+  of?: { workspaceId: string } | "director";
+  /** Only the archived ones, instead of the ones that aren't. */
+  archived?: boolean;
+};
+
+/**
+ * The user's chats and director sessions, by last change; archived ones by
+ * when they were archived. One query, however many workspaces there are.
+ */
+export async function listAccountSessions(
   userId: string,
-  workspaceId: string
-): Promise<SessionSummary[]> {
+  { of, archived = false }: AccountSessionFilter = {}
+): Promise<AccountSession[]> {
   const rows = await db()
     .select({
       id: sessions.id,
+      kind: sessions.kind,
       title: sessions.title,
       createdAt: sessions.createdAt,
       updatedAt: sessions.updatedAt,
@@ -202,19 +197,32 @@ export async function listArchivedSessions(
       pinnedAt: sessions.pinnedAt,
       activeRun: sessions.activeRun,
       lastRun: sessions.lastRun,
+      autonomy: sessions.autonomy,
+      waitingForSubagents,
+      workspace: { id: workspaces.id, name: workspaces.name, slug: workspaces.slug },
     })
     .from(sessions)
+    .leftJoin(workspaces, eq(workspaces.id, sessions.workspaceId))
+    .leftJoin(workspaceMembers, membershipOf(userId))
     .where(
       and(
-        eq(sessions.workspaceId, workspaceId),
-        eq(sessions.userId, userId),
-        eq(sessions.kind, "chat"),
-        isNotNull(sessions.archivedAt)
+        listedFor(userId),
+        of === "director" ? eq(sessions.kind, "director") : undefined,
+        typeof of === "object"
+          ? and(eq(sessions.kind, "chat"), eq(sessions.workspaceId, of.workspaceId))
+          : undefined,
+        archived ? isNotNull(sessions.archivedAt) : isNull(sessions.archivedAt)
       )
     )
-    .orderBy(desc(sessions.archivedAt));
-  // Archived sessions clear the status, like `lastRun`.
-  return rows.map((row) => toSessionSummary(row));
+    .orderBy(desc(archived ? sessions.archivedAt : sessions.updatedAt), asc(sessions.id));
+  return rows.map(({ kind, workspace, autonomy, ...row }) => ({
+    // Archived sessions clear the status, like `lastRun`.
+    ...toSessionSummary(row, !archived && row.waitingForSubagents),
+    kind: kind as AccountSession["kind"],
+    // A director session's workspace is only an anchor, and nobody's business.
+    workspace: kind === "director" ? null : workspace,
+    autonomy,
+  }));
 }
 
 /** The session with its messages and subagents, as of one point in its log (`cursor`). */
@@ -348,190 +356,112 @@ export async function createSession(
   });
 }
 
+/** Whether a session of this kind is in its owner's lists, and so can leave them or be pinned there. */
+const isListedKind = (kind: SessionRow["kind"]): kind is AccountSession["kind"] =>
+  kind === "chat" || kind === "director";
+
+/** Lock a session its owner wants to change, or say why they can't. */
+async function lockListed(
+  tx: Tx,
+  id: string,
+  userId: string,
+  workspaceId: string | null
+): Promise<SessionRow | "not-found" | "not-listed"> {
+  const session = await lockSession(tx, id);
+  if (!session || session.workspaceId !== workspaceId || session.userId !== userId) return "not-found";
+  return isListedKind(session.kind) ? session : "not-listed";
+}
+
 /**
- * Archive a session: it leaves the sidebar (and every other regular list) and
- * waits under Settings → Archived sessions until the user restores it or
- * deletes it for good with `deleteSession`.
+ * Archive a session: it leaves its owner's lists and waits under Settings →
+ * Archived sessions until they restore it or delete it for good with
+ * `deleteSession`; or put an archived one back.
  *
  * Archiving is reversible, so nothing is removed. Active runs are cancelled
  * afterwards (inside the transaction the session is only marked archived): an
- * archived session must not keep working invisibly. The sidebar status is
+ * archived session must not keep working invisibly. The status in the list is
  * cleared too, so a restored session doesn't come back with a stale icon.
- * Only chats can be archived: subagent and workflow transcripts aren't on the
- * sidebar, so archiving them would hide nothing.
+ * Only chats and director sessions can be archived: the others are in no list.
+ * A change that changes nothing succeeds, and fires no session event.
  */
-export async function archiveSession(
+async function setArchived(
   id: string,
   userId: string,
-  workspaceId: string
-): Promise<"archived" | "not-found" | "not-chat"> {
-  if (!isSessionId(id)) return "not-found";
-
+  workspaceId: string | null,
+  archived: boolean
+): Promise<SessionUpdate> {
   const result = await db().transaction(async (tx) => {
     // A concurrent `startRun` either queued its run before this transaction
     // (and the run is cancelled below) or sees the session archived.
-    const session = await lockSession(tx, id);
-    if (!session || session.workspaceId !== workspaceId || session.userId !== userId) {
-      return "not-found" as const;
+    const session = await lockListed(tx, id, userId, workspaceId);
+    if (typeof session === "string") return session;
+
+    const change = archived
+      ? // Re-archiving keeps the first time, so the list's order is stable.
+        { archivedAt: session.archivedAt ?? new Date(), lastRun: null, autoWakes: 0 }
+      : { archivedAt: null };
+    await tx.update(sessions).set(change).where(eq(sessions.id, id));
+    if (workspaceId && !!session.archivedAt !== archived) {
+      const { dispatchSessionEvents } = await import("./workflow-triggers.ts");
+      await dispatchSessionEvents(tx, {
+        workspaceId,
+        session: { ...session, ...change },
+        event: { on: archived ? "archived" : "unarchived" },
+      });
     }
-    // Subagent and workflow transcripts aren't chats; they have no sidebar
-    // row to leave and aren't listed under Settings → Archived sessions.
-    if (session.kind !== "chat") return "not-chat" as const;
+    if (!archived) return [];
 
     const children = await tx
       .select({ runId: subagents.runId })
       .from(subagents)
       .innerJoin(runs, eq(runs.id, subagents.runId))
-      .where(
-        and(
-          eq(subagents.parentSessionId, id),
-          inArray(runs.status, ACTIVE_RUN_STATUSES)
-        )
-      );
-
-    const archivedAt = session.archivedAt ?? new Date();
-    await tx
-      .update(sessions)
-      .set({
-        // Re-archiving keeps the first time, so the list's order is stable.
-        archivedAt,
-        lastRun: null,
-        autoWakes: 0,
-      })
-      .where(eq(sessions.id, id));
-
-    // The session-event fires once, when the session actually leaves the
-    // sidebar: re-archiving an already-archived session changes nothing.
-    if (!session.archivedAt) {
-      const { dispatchSessionEvents } = await import("./workflow-triggers.ts");
-      await dispatchSessionEvents(tx, {
-        workspaceId,
-        session: { ...session, archivedAt, lastRun: null },
-        event: { on: "archived" },
-      });
-    }
-
-    return {
-      activeRunId: session.activeRun?.id ?? null,
-      runIds: children.map((row) => row.runId),
-    };
+      .where(and(eq(subagents.parentSessionId, id), inArray(runs.status, ACTIVE_RUN_STATUSES)));
+    return [...children.map((row) => row.runId), ...(session.activeRun ? [session.activeRun.id] : [])];
   });
   if (typeof result === "string") return result;
 
   const { cancelRun } = await import("./runs.ts");
-  const runIds = [...result.runIds, ...(result.activeRunId ? [result.activeRunId] : [])];
-  for (const runId of runIds) {
+  for (const runId of result) {
     await cancelRun(runId, workspaceId, userId).catch(() => {});
   }
-  return "archived";
+  return "updated";
 }
 
-/**
- * Archive many sessions at once, for the all-sessions screen's selection.
- * Every id goes through `archiveSession`, so runs are cancelled and archived
- * sessions stay restorable; ids that aren't this user's chats in the workspace
- * change nothing. Returns how many sessions the call archived.
- */
-export async function archiveSessions(
-  ids: string[],
-  userId: string,
-  workspaceId: string
-): Promise<number> {
-  let count = 0;
-  for (const id of new Set(ids)) {
-    if ((await archiveSession(id, userId, workspaceId)) === "archived") count++;
-  }
-  return count;
-}
+/** What became of a change to a session: `not-listed` for a kind that is in no list. */
+export type SessionUpdate = "updated" | "not-found" | "not-listed" | "no-autonomy";
 
 /**
- * Put an archived session back in the sidebar. Returns `false` if the session
- * isn't the caller's (or doesn't exist). Restoring a session that isn't
- * archived is a no-op that still succeeds — and fires no session event, since
- * nothing changed.
+ * Change one setting of the user's own session:
+ *
+ * - `pinned`: at the top of the lists, above the "Recent" group. It doesn't
+ *   touch runs. Pinning a pinned session keeps the first time, so the order
+ *   between pinned ones is stable.
+ * - `archived`: see `setArchived`.
+ * - `autonomy`: of a director session, announced to whoever has it open.
  */
-export async function unarchiveSession(
+export async function updateSession(
   id: string,
   userId: string,
-  workspaceId: string
-): Promise<boolean> {
-  if (!isSessionId(id)) return false;
+  workspaceId: string | null,
+  change: AccountSessionPatch
+): Promise<SessionUpdate> {
+  if ("archived" in change) return setArchived(id, userId, workspaceId, change.archived);
   return db().transaction(async (tx) => {
-    const session = await lockSession(tx, id);
-    if (!session || session.workspaceId !== workspaceId || session.userId !== userId) {
-      return false;
+    const session = await lockListed(tx, id, userId, workspaceId);
+    if (typeof session === "string") return session;
+    if ("pinned" in change) {
+      if (!!session.pinnedAt !== change.pinned) {
+        await tx.update(sessions).set({ pinnedAt: change.pinned ? new Date() : null }).where(eq(sessions.id, id));
+      }
+      return "updated";
     }
-    if (session.kind !== "chat") return false;
-    if (!session.archivedAt) return true;
-    await tx.update(sessions).set({ archivedAt: null }).where(eq(sessions.id, id));
-    const { dispatchSessionEvents } = await import("./workflow-triggers.ts");
-    await dispatchSessionEvents(tx, {
-      workspaceId,
-      session: { ...session, archivedAt: null },
-      event: { on: "unarchived" },
-    });
-    return true;
+    if (session.kind !== "director") return "no-autonomy";
+    if (session.autonomy !== change.autonomy) {
+      await tx.update(sessions).set({ autonomy: change.autonomy }).where(eq(sessions.id, id));
+      await appendEvents(tx, id, [{ type: "autonomy-updated", autonomy: change.autonomy }]);
+    }
+    return "updated";
   });
-}
-
-/**
- * Pin a session to the top of the sidebar, above the "Recent" group. Pinning
- * is organization only: it doesn't touch runs, and everything else about the
- * session stays the same. Pinning a pinned session is a no-op that still
- * succeeds and keeps the first time, so the order between pinned sessions is
- * stable. Only chats can be pinned: subagent and workflow transcripts aren't
- * on the sidebar, so pinning one would show nothing.
- */
-export async function pinSession(
-  id: string,
-  userId: string,
-  workspaceId: string
-): Promise<"pinned" | "not-found" | "not-chat"> {
-  if (!isSessionId(id)) return "not-found";
-  const [session] = await db()
-    .select({ kind: sessions.kind, pinnedAt: sessions.pinnedAt })
-    .from(sessions)
-    .where(
-      and(
-        eq(sessions.id, id),
-        eq(sessions.workspaceId, workspaceId),
-        eq(sessions.userId, userId)
-      )
-    );
-  if (!session) return "not-found";
-  if (session.kind !== "chat") return "not-chat";
-  if (!session.pinnedAt) {
-    await db().update(sessions).set({ pinnedAt: new Date() }).where(eq(sessions.id, id));
-  }
-  return "pinned";
-}
-
-/**
- * Take a session out of the sidebar's pinned group. Returns `false` if the
- * session isn't the caller's (or doesn't exist). Unpinning a session that
- * isn't pinned is a no-op that still succeeds.
- */
-export async function unpinSession(
-  id: string,
-  userId: string,
-  workspaceId: string
-): Promise<boolean> {
-  if (!isSessionId(id)) return false;
-  const [session] = await db()
-    .select({ kind: sessions.kind, pinnedAt: sessions.pinnedAt })
-    .from(sessions)
-    .where(
-      and(
-        eq(sessions.id, id),
-        eq(sessions.workspaceId, workspaceId),
-        eq(sessions.userId, userId)
-      )
-    );
-  if (!session || session.kind !== "chat") return false;
-  if (session.pinnedAt) {
-    await db().update(sessions).set({ pinnedAt: null }).where(eq(sessions.id, id));
-  }
-  return true;
 }
 
 /**
@@ -542,14 +472,14 @@ export async function unpinSession(
  * `gone`.
  *
  * Deleting a manager also stops the active runs of its subagents first (each
- * in its own transaction); the child sessions then cascade. A subagent
- * session is read-only: delete its manager instead.
+ * in its own transaction); the child sessions then cascade. The transcripts of
+ * subagents and workflows are read-only.
  */
 export async function deleteSession(
   id: string,
   userId: string,
   workspaceId: string | null
-): Promise<"deleted" | "not-found" | "subagent" | "task"> {
+): Promise<"deleted" | "not-found" | "subagent" | "workflow" | "task"> {
   if (!isSessionId(id)) return "not-found";
   const [session] = await db()
     .select({ kind: sessions.kind })
@@ -562,26 +492,46 @@ export async function deleteSession(
       )
     );
   if (!session) return "not-found";
-  if (session.kind === "subagent") return "subagent";
+  if (session.kind === "subagent" || session.kind === "workflow") return session.kind;
   // A task's conversation goes with the task (`deleteTask`).
   if (session.kind === "task") return "task";
   return removeSession(id, workspaceId);
 }
 
 /**
- * Permanently delete many sessions at once, for the all-sessions screen's
- * selection. Every id goes through `deleteSession`, so active runs are stopped
- * and stored files removed; ids that aren't this user's chats in the workspace
- * change nothing. Returns how many sessions the call deleted.
+ * Archive or delete many of the user's sessions at once, for the all-sessions
+ * screen's selection. Each goes through `updateSession` or `deleteSession`,
+ * so runs are stopped. Ids that aren't in the user's lists (someone else's
+ * session, one of a workspace they can't open, a transcript, nothing at all)
+ * change nothing. Returns how many sessions the call changed.
  */
-export async function deleteSessions(
+export async function changeSessions(
+  action: BulkSessionsAction,
   ids: string[],
   userId: string,
-  workspaceId: string
+  /** Only the chats of this workspace. */
+  within?: string
 ): Promise<number> {
+  const wanted = [...new Set(ids)].filter(isSessionId);
+  if (!wanted.length) return 0;
+  const own = await db()
+    .select({ id: sessions.id, workspaceId: sessions.workspaceId })
+    .from(sessions)
+    .leftJoin(workspaceMembers, membershipOf(userId))
+    .where(
+      and(
+        inArray(sessions.id, wanted),
+        listedFor(userId),
+        within ? and(eq(sessions.kind, "chat"), eq(sessions.workspaceId, within)) : undefined
+      )
+    );
   let count = 0;
-  for (const id of new Set(ids)) {
-    if ((await deleteSession(id, userId, workspaceId)) === "deleted") count++;
+  for (const { id, workspaceId } of own) {
+    const result =
+      action === "archive"
+        ? await updateSession(id, userId, workspaceId, { archived: true })
+        : await deleteSession(id, userId, workspaceId);
+    if (result === "updated" || result === "deleted") count++;
   }
   return count;
 }

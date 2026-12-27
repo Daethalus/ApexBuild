@@ -181,6 +181,10 @@ async function insertActivity(
 /** Which tasks a listing includes: the board's by default (archived ones are hidden). */
 export type TaskArchiveFilter = "exclude" | "include" | "only";
 
+/** Whether `value` picks which tasks a list includes. */
+export const isTaskArchiveFilter = (value: string): value is TaskArchiveFilter =>
+  value === "exclude" || value === "include" || value === "only";
+
 /** The workspace's tasks, oldest first. Archived tasks are left out unless asked for. */
 export async function listTasks(
   workspaceId: string,

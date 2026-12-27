@@ -787,7 +787,7 @@ test("list_workspace_tasks covers the caller's workspaces, one workspace or a st
   assert.equal(one.priority, "none");
   assert.equal(one.archivedAt, null);
   assert.deepEqual(one.workspace, { id: workspaceA.id, slug: workspaceA.slug });
-  assert.equal(one.url, `/${workspaceA.slug}/tasks/${reviewing.id}`);
+  assert.equal(one.url, `/tasks/${reviewing.id}`);
   assert.equal(one.sessionId, taskSession.id, "the task's session is linked");
   assert.equal(
     all.tasks.find((task) => task.id === done.id).sessionId,
@@ -1004,7 +1004,7 @@ test("get_workspace_task reads description, names, session and activity", async 
   assert.equal(detail.task.archived, false);
   assert.equal(detail.task.archivedAt, null);
   assert.deepEqual(detail.task.workspace, { id: workspaceA.id, slug: workspaceA.slug });
-  assert.equal(detail.task.url, `/${workspaceA.slug}/tasks/${created.task.id}`);
+  assert.equal(detail.task.url, `/tasks/${created.task.id}`);
   assert.ok(detail.activity.some((entry) => entry.kind === "created"));
   assert.ok(
     detail.activity.some(

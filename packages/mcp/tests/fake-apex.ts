@@ -404,6 +404,8 @@ export async function startFakeApex(): Promise<FakeApex> {
       id,
       title,
       kind: "chat",
+      workspace: { id: "workspace-1", name: "Acme", slug: "acme" },
+      autonomy: "ask_first",
       createdAt: now(),
       updatedAt: now(),
       lastActivityAt: now(),
@@ -511,8 +513,10 @@ export async function startFakeApex(): Promise<FakeApex> {
         return;
       }
     }
-    if (parts[0] === "api" && parts[1] === "workspaces" && parts.length >= 4) {
-      const rest = parts.slice(3);
+    // Sessions and tasks are named by their id alone; the rest names its workspace.
+    const byId = parts[0] === "api" && (parts[1] === "sessions" || parts[1] === "tasks");
+    if (byId || (parts[0] === "api" && parts[1] === "workspaces" && parts.length >= 4)) {
+      const rest = byId ? parts.slice(1) : parts.slice(3);
       if (rest[0] === "environment-variables") {
         if (rest.length === 1 && req.method === "GET") {
           send(res, 200, {
@@ -545,18 +549,15 @@ export async function startFakeApex(): Promise<FakeApex> {
           }
         }
       }
-      if (rest[0] === "sessions") {
+      if (rest[0] === "sessions" && byId) {
         if (rest.length === 1 && req.method === "GET") {
-          send(res, 200, { sessions: [...sessions.values()] });
+          const archived = url.searchParams.get("archived") === "true";
+          send(res, 200, { sessions: [...sessions.values()].filter((item) => !!item.archivedAt === archived) });
           return;
         }
         if (rest.length === 1 && req.method === "POST") {
           const input = (body ?? {}) as { title?: string };
           send(res, 201, { session: createSession(input.title ?? "New session") });
-          return;
-        }
-        if (rest.length === 2 && rest[1] === "archived" && req.method === "GET") {
-          send(res, 200, { sessions: [] });
           return;
         }
         const session = sessions.get(rest[1] ?? "");
@@ -593,8 +594,8 @@ export async function startFakeApex(): Promise<FakeApex> {
           send(res, 202, { stopped: true });
           return;
         }
-        if (rest.length === 3 && rest[2] === "archive") {
-          session.archivedAt = req.method === "DELETE" ? null : now();
+        if (rest.length === 2 && req.method === "PATCH") {
+          session.archivedAt = (body as { archived: boolean }).archived ? now() : null;
           send(res, 204);
           return;
         }
@@ -728,7 +729,7 @@ export async function startFakeApex(): Promise<FakeApex> {
           send(res, 201, { task });
           return;
         }
-        const task = tasks.find((item) => item.id === rest[1]);
+        const task = byId ? tasks.find((item) => item.id === rest[1]) : undefined;
         if (!task) {
           send(res, 404, { error: "Task not found" });
           return;

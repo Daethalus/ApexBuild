@@ -12,10 +12,11 @@
 //
 // Lock order: the task's session before the task, the order `spawn_subagents`
 // in that session uses (it locks its session, then assigns the task).
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 
 import type { RunInfo, SessionEvent } from "@apex/protocol/sessions";
 import type {
+  AccountTasksResponse,
   Task,
   TaskActivity,
   TaskSession,
@@ -24,7 +25,16 @@ import type {
 } from "@apex/protocol/tasks";
 
 import { db, isUniqueViolation, isUuid, type Tx } from "./db/index.ts";
-import { type SessionRow, sessions, subagents, tasks, users } from "./db/schema.ts";
+import {
+  type SessionRow,
+  sessions,
+  subagents,
+  taskLabels,
+  tasks,
+  users,
+  workspaceMembers,
+  workspaces,
+} from "./db/schema.ts";
 import { managerForRun } from "./agents-store.ts";
 import { taskAssignmentPrompt } from "./agent-environment.ts";
 import { queueRun } from "./runs.ts";
@@ -39,8 +49,10 @@ import {
   addSessionActivity,
   assignTaskToUser,
   startTaskWork,
+  type TaskArchiveFilter,
   taskLabelNames,
   toTask,
+  toTaskLabel,
 } from "./tasks-store.ts";
 
 /** Longest note a person can add to the brief. */
@@ -93,21 +105,21 @@ export async function taskSessionOf(
   return toTaskSession(row, waiting);
 }
 
-/** The sessions of the workspace's tasks, by task id, for the board. */
-export async function taskSessionsFor(workspaceId: string): Promise<Record<string, TaskSession>> {
-  const rows = await db()
-    .select({
-      id: sessions.id,
-      taskId: sessions.taskId,
-      agentId: sessions.agentId,
-      userId: sessions.userId,
-      activeRun: sessions.activeRun,
-      lastRun: sessions.lastRun,
-      updatedAt: sessions.updatedAt,
-      waiting: waitingForSubagents,
-    })
-    .from(sessions)
-    .where(and(eq(sessions.workspaceId, workspaceId), eq(sessions.kind, "task")));
+const sessionViewColumns = {
+  id: sessions.id,
+  taskId: sessions.taskId,
+  agentId: sessions.agentId,
+  userId: sessions.userId,
+  activeRun: sessions.activeRun,
+  lastRun: sessions.lastRun,
+  updatedAt: sessions.updatedAt,
+  waiting: waitingForSubagents,
+};
+
+/** Task sessions by their task's id. */
+function byTask(
+  rows: (SessionView & { taskId: string | null; waiting: boolean })[]
+): Record<string, TaskSession> {
   const out: Record<string, TaskSession> = {};
   for (const row of rows) {
     if (row.taskId) out[row.taskId] = toTaskSession(row, !!row.waiting);
@@ -115,6 +127,70 @@ export async function taskSessionsFor(workspaceId: string): Promise<Record<strin
   return out;
 }
 
+/** The sessions of the workspace's tasks, by task id, for the board. */
+export async function taskSessionsFor(workspaceId: string): Promise<Record<string, TaskSession>> {
+  return byTask(
+    await db()
+      .select(sessionViewColumns)
+      .from(sessions)
+      .where(and(eq(sessions.workspaceId, workspaceId), eq(sessions.kind, "task")))
+  );
+}
+
+/**
+ * The tasks assigned to the user in every workspace they can open, by last
+ * change, with those workspaces' labels and the tasks' sessions. Three
+ * queries on one snapshot, however many workspaces and tasks there are.
+ */
+export async function listAccountTasks(
+  userId: string,
+  options: { archived?: TaskArchiveFilter } = {}
+): Promise<AccountTasksResponse> {
+  const archived = options.archived ?? "exclude";
+  return db().transaction(
+    async (tx) => {
+      const mine = and(
+        eq(tasks.assigneeUserId, userId),
+        archived === "exclude" ? isNull(tasks.archivedAt) : undefined,
+        archived === "only" ? isNotNull(tasks.archivedAt) : undefined
+      );
+      const isMember = and(
+        eq(workspaceMembers.workspaceId, tasks.workspaceId),
+        eq(workspaceMembers.userId, userId)
+      );
+      const rows = await tx
+        .select({
+          task: tasks,
+          workspace: { id: workspaces.id, name: workspaces.name, slug: workspaces.slug },
+        })
+        .from(tasks)
+        .innerJoin(workspaceMembers, isMember)
+        .innerJoin(workspaces, eq(workspaces.id, tasks.workspaceId))
+        .where(mine)
+        .orderBy(desc(tasks.updatedAt), asc(tasks.id));
+      const workspaceIds = [...new Set(rows.map((row) => row.workspace.id))];
+      const labels = workspaceIds.length
+        ? await tx
+            .select()
+            .from(taskLabels)
+            .where(inArray(taskLabels.workspaceId, workspaceIds))
+            .orderBy(sql`lower(${taskLabels.name})`, asc(taskLabels.createdAt))
+        : [];
+      const taskSessions = await tx
+        .select(sessionViewColumns)
+        .from(tasks)
+        .innerJoin(workspaceMembers, isMember)
+        .innerJoin(sessions, and(eq(sessions.taskId, tasks.id), eq(sessions.kind, "task")))
+        .where(mine);
+      return {
+        tasks: rows.map(({ task, workspace }) => ({ ...toTask(task), workspace })),
+        labels: labels.map(toTaskLabel),
+        sessions: byTask(taskSessions),
+      };
+    },
+    { accessMode: "read only" }
+  );
+}
 
 /** A start that didn't happen: why, and the HTTP status for the Start route. */
 export class TaskSessionError extends Error {

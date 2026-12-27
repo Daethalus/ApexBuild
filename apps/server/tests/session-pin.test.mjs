@@ -166,7 +166,7 @@ test("pinned sessions stay at the top of the sidebar", { timeout: 120_000 }, asy
         returning id
       `;
       await api(`/sessions/${row.id}/pin`, { workspace, method: "POST", status: 409 });
-      await api(`/sessions/${row.id}/pin`, { workspace, method: "DELETE", status: 404 });
+      await api(`/sessions/${row.id}/pin`, { workspace, method: "DELETE", status: 409 });
     });
 
     await t.test("unknown sessions are 404s", async () => {

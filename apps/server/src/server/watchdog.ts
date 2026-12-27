@@ -24,6 +24,7 @@ import { and, desc, eq, gt, gte, inArray, isNotNull, notExists, notInArray, or, 
 
 import type { Escalation, EscalationSeverity, EscalationSource } from "@apex/protocol/director";
 
+import { sessionHref } from "../lib/workspaces/links.ts";
 import { isWorkspaceAdmin, type WorkspaceRole } from "../lib/workspaces/types.ts";
 
 import { ago, db, type Tx } from "./db/index.ts";
@@ -881,7 +882,7 @@ function describeGroup(
     "",
     ...listed.map((run) => {
       const session = run.sessionId ? context.sessions.get(run.sessionId) : undefined;
-      const where = session ? `"${clip(session.title, 60)}" /${workspace.slug}/sessions/${run.sessionId}` : run.runId;
+      const where = session ? `"${clip(session.title, 60)}" ${sessionHref(run.sessionId!)}` : run.runId;
       return `- ${run.at.toISOString().slice(0, 16).replace("T", " ")} UTC, ${run.kind ?? "failed"}: ${where}`;
     }),
     ...(count > listed.length ? [`- and ${count - listed.length} more`] : []),
@@ -904,7 +905,7 @@ function describe(candidate: Candidate, context: WorkspaceContext): Content {
       ? `A run failed in ${subject}`
       : `${kindLabel(candidate.kind)} in ${subject}`;
   const link = candidate.sessionId
-    ? `/${workspace.slug}/sessions/${candidate.sessionId}`
+    ? sessionHref(candidate.sessionId)
     : `/${workspace.slug}`;
   const details = [
     candidate.kinds.length ? `Issue: ${candidate.kinds.join(", ")}` : null,

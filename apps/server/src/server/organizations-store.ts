@@ -30,6 +30,7 @@ import {
   externalWorkers,
   organizationMembers,
   organizations,
+  sessions,
   users,
   workers,
   workspaceMembers,
@@ -58,7 +59,9 @@ export class OrganizationError extends Error {
  * Make `workspace_members` say what the organization says, for all its
  * workspaces or for one: the only writer of that table. Whoever loses a
  * workspace can no longer accept a workflow handed to them there, and their
- * open event streams end (`access:<user>`).
+ * open event streams end (`access:<user>`). Their director sessions go on
+ * without the workspace: one anchored there would still read its knowledge
+ * and be deleted with it.
  */
 export async function syncWorkspaceAccess(
   tx: Tx,
@@ -99,6 +102,12 @@ export async function syncWorkspaceAccess(
       .update(workflows)
       .set({ handoverToId: null, handoverRequestedAt: null })
       .where(and(eq(workflows.workspaceId, workspaceId), eq(workflows.handoverToId, userId)));
+    await tx
+      .update(sessions)
+      .set({ workspaceId: null })
+      .where(
+        and(eq(sessions.workspaceId, workspaceId), eq(sessions.userId, userId), eq(sessions.kind, "director"))
+      );
     await signal(tx, { topic: `access:${userId}`, type: "access" });
   }
   await tx.run(sql`

@@ -97,7 +97,7 @@ export async function resolveTask(
     return task;
   }
   if (!value) throw new ApexInputError("Pass a task id or number, e.g. `#12`.");
-  return (await client.task(workspace, value)).task;
+  return (await client.task(value)).task;
 }
 
 /** Find a workflow by id or by (unambiguous) name. */

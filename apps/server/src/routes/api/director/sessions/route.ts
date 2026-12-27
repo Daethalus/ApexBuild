@@ -13,7 +13,10 @@ import {
   DirectorError,
   getOrCreateDirector,
   listDirectorSessions,
+  toDirectorSummary,
 } from "../../../../server/director-store.ts";
+
+// The old address of `/api/sessions` for director sessions. Goes when the web app no longer uses it.
 
 /**
  * The user's director sessions, newest first, with the director (created on
@@ -60,7 +63,7 @@ export const POST = withApi(async (request: Request) => {
   }
   try {
     return Response.json(
-      { session: await createDirectorSession(user.id, autonomy) },
+      { session: toDirectorSummary(await createDirectorSession(user.id, autonomy)) },
       { status: 201 }
     );
   } catch (err) {

@@ -17,6 +17,7 @@ import type {
   EscalationStatus,
 } from "@apex/protocol/director";
 
+import { sessionHref } from "../lib/workspaces/links.ts";
 import { isWorkspaceAdmin } from "../lib/workspaces/types.ts";
 
 import { db, isUuid, type Tx } from "./db/index.ts";
@@ -194,7 +195,7 @@ export function escalationBrief(escalation: Escalation, workers = ""): string {
     "",
     `Workspace: ${escalation.workspace.name} (/${escalation.workspace.slug})`,
     escalation.sessionId
-      ? `Session: /${escalation.workspace.slug}/sessions/${escalation.sessionId}`
+      ? `Session: ${sessionHref(escalation.sessionId)}`
       : null,
     `Severity: ${escalation.severity}`,
     `Escalation: ${escalation.id}`,

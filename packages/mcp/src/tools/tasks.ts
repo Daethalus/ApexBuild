@@ -219,7 +219,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
         const workspace = await ctx.pickWorkspace(args.workspace);
         const resolved = await resolveTask(ctx.client, workspace, args.task);
         const [detail, labels, members] = await Promise.all([
-          ctx.client.task(workspace, resolved.id),
+          ctx.client.task(resolved.id),
           ctx.client.taskLabels(workspace),
           ctx.client.members(workspace).catch(() => []),
         ]);
@@ -364,7 +364,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
             "Nothing to change. Pass at least one of title, description, status, priority, assignee, labels, add_labels, remove_labels or archived."
           );
         }
-        const result = await ctx.client.updateTask(workspace, resolved.id, {
+        const result = await ctx.client.updateTask(resolved.id, {
           ...patch,
           ...(args.start_session !== undefined ? { startSession: args.start_session } : {}),
         });
@@ -396,7 +396,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
       runTool(async () => {
         const workspace = await ctx.pickWorkspace(args.workspace);
         const resolved = await resolveTask(ctx.client, workspace, args.task);
-        const comment = await ctx.client.commentOnTask(workspace, resolved.id, args.body);
+        const comment = await ctx.client.commentOnTask(resolved.id, args.body);
         return ok(
           `Commented on #${resolved.number} at ${when(comment.createdAt)}: ${clip(args.body, 500)}`
         );
@@ -471,7 +471,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
       runTool(async () => {
         const workspace = await ctx.pickWorkspace(args.workspace);
         const resolved = await resolveTask(ctx.client, workspace, args.task);
-        await ctx.client.deleteTask(workspace, resolved.id);
+        await ctx.client.deleteTask(resolved.id);
         return ok(`Deleted task #${resolved.number} "${resolved.title}".`);
       })
   );

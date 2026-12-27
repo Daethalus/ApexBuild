@@ -10,6 +10,9 @@ import type {
   Repository,
 } from "@apex/protocol/git";
 import type {
+  AccountSession,
+  AccountSessionDetail,
+  AccountSessionsResponse,
   SessionDetail,
   SessionProgress,
   SessionProgressEvent,
@@ -128,12 +131,13 @@ export type AgentsResponse = { agents: AgentDefinition[] };
 export type AgentResponse = { agent: AgentDefinition };
 export type RuntimesResponse = { runtimes: RuntimeInfo[] };
 
-export type SessionsResponse = { sessions: SessionSummary[] };
-export type SessionResponse = { session: SessionDetail };
-/** `GET /api/workspaces/:workspace/sessions/:id/progress`. */
+/** `GET /api/sessions`. */
+export type SessionsResponse = AccountSessionsResponse;
+export type SessionResponse = { session: AccountSessionDetail };
+/** `GET /api/sessions/:id/progress`. */
 export type SessionProgressResponse = { progress: SessionProgress };
-/** `POST /api/workspaces/:workspace/sessions` answers with the new summary. */
-export type CreateSessionResponse = { session: SessionSummary };
+/** `POST /api/sessions` answers with the new session. */
+export type CreateSessionResponse = { session: AccountSession };
 
 export type RunStatus = "queued" | "running" | "completed" | "cancelled" | "failed";
 export type RunInfo = {

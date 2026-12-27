@@ -183,6 +183,8 @@ export async function uploadUserFile(
     );
   if (!session) throw new FileError("Session not found", 404);
   if (session.kind === "subagent") throw new FileError("Subagent sessions are read-only.", 409);
+  if (session.kind === "workflow") throw new FileError("Workflow transcripts are read-only.", 409);
+  if (session.kind === "director") throw new FileError("The director doesn't take files.", 409);
   return store(upload, { workspaceId: user.workspaceId, sessionId, runId: null }, async (row) => {
     try {
       await db().insert(files).values(row);

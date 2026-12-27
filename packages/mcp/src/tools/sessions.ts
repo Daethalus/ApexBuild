@@ -6,6 +6,7 @@ import path from "node:path";
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type {
+  AccountSessionDetail,
   ChatMessage,
   SessionDetail,
   SessionProgress,
@@ -171,16 +172,25 @@ function sessionText(session: SessionDetail, options: { tools: boolean; maxChars
   return lines.join("\n").trim();
 }
 
+type InWorkspace = Pick<AccountSessionDetail, "workspace">;
+
+const inWorkspace = ({ workspace }: InWorkspace): string => (workspace ? ` in ${workspace.slug}` : "");
+
+/** The id of the manager agent `reference` names in the session's workspace. */
+async function agentOfSession(client: ApexClient, { workspace }: InWorkspace, reference: string): Promise<string> {
+  if (!workspace) throw new ApexInputError("The director replies in this session; leave out agent_id.");
+  return (await resolveAgent(client, workspace.slug, reference)).id;
+}
+
 /** Poll the session until the run ends, or the timeout passes. */
 async function waitForRun(
   client: ApexClient,
-  workspace: string,
   sessionId: string,
   runId: string | undefined,
   timeoutSeconds: number
 ): Promise<{ session: SessionDetail; run: RunInfo | null; timedOut: boolean }> {
   const deadline = Date.now() + timeoutSeconds * 1000;
-  let session = await client.session(workspace, sessionId);
+  let session = await client.session(sessionId);
   let delay = 750;
   for (;;) {
     const run = runId
@@ -197,7 +207,7 @@ async function waitForRun(
     }
     await sleep(Math.min(delay, remaining));
     delay = Math.min(delay * 1.5, 3_000);
-    session = await client.session(workspace, sessionId);
+    session = await client.session(sessionId);
   }
 }
 
@@ -299,7 +309,7 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
         "List your chat sessions in a workspace, newest first, with their run status, real last activity and what an active run is doing. Use get_session to read one, or get_session_progress to watch a running one.",
       inputSchema: {
         workspace: z.string().optional().describe(WORKSPACE_ARG),
-        archived: z.boolean().optional().describe("List archived sessions instead of the sidebar."),
+        archived: z.boolean().optional().describe("List the archived sessions instead."),
         limit: z.number().int().min(1).max(200).optional().describe("Most sessions to list (default 30)."),
       },
       annotations: { readOnlyHint: true },
@@ -307,9 +317,7 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
     async (args) =>
       runTool(async () => {
         const workspace = await ctx.pickWorkspace(args.workspace);
-        const sessions = args.archived
-          ? await ctx.client.archivedSessions(workspace)
-          : await ctx.client.sessions(workspace);
+        const sessions = await ctx.client.sessions(workspace, { archived: args.archived ?? false });
         const limit = args.limit ?? 30;
         const shown = sessions.slice(0, limit);
         return ok(
@@ -330,7 +338,6 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
       description:
         "Read one session's details and transcript: messages, the agent's replies, subagents, repositories and run status. Use list_sessions to find the id; for a running session's lightweight progress without the transcript, use get_session_progress.",
       inputSchema: {
-        workspace: z.string().optional().describe(WORKSPACE_ARG),
         session_id: z.string().describe("The session's id."),
         include_tool_calls: z
           .boolean()
@@ -341,8 +348,7 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
     },
     async (args) =>
       runTool(async () => {
-        const workspace = await ctx.pickWorkspace(args.workspace);
-        const session = await ctx.client.session(workspace, args.session_id);
+        const session = await ctx.client.session(args.session_id);
         return ok(sessionText(session, { tools: args.include_tool_calls ?? false }));
       })
   );
@@ -354,7 +360,6 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
       description:
         "Lightweight progress view of a session, made for polling a running one: status, real last activity and what the agent is doing now, tool-call count, the last N tool calls with truncated results, commits pushed, the latest test result, and (with since) only newer activity. Small: use this instead of get_session with include_tool_calls while an agent works.",
       inputSchema: {
-        workspace: z.string().optional().describe(WORKSPACE_ARG),
         session_id: z.string().describe("The session's id."),
         limit: z
           .number()
@@ -372,8 +377,7 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
     },
     async (args) =>
       runTool(async () => {
-        const workspace = await ctx.pickWorkspace(args.workspace);
-        const progress = await ctx.client.sessionProgress(workspace, args.session_id, {
+        const progress = await ctx.client.sessionProgress(args.session_id, {
           ...(args.limit !== undefined && { limit: args.limit }),
           ...(args.since !== undefined && { since: args.since }),
         });
@@ -410,7 +414,7 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
         const agentId = args.agent_id
           ? (await resolveAgent(ctx.client, workspace, args.agent_id)).id
           : undefined;
-        const started = await ctx.client.startRun(workspace, session.id, {
+        const started = await ctx.client.startRun(session.id, {
           message: args.message ?? "",
           ...(agentId ? { agentId } : {}),
           ...(args.attachments?.length ? { attachments: args.attachments } : {}),
@@ -430,7 +434,6 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
       description:
         "Send a message to an existing session and start the agent's run. Returns immediately; use wait_for_run or get_session to read the reply. If the session is still working on a reply, the message is queued and starts once that run ends. Use chat to send and wait in one call.",
       inputSchema: {
-        workspace: z.string().optional().describe(WORKSPACE_ARG),
         session_id: z.string().describe("The session's id."),
         message: z.string().describe("What to ask the agent. May be empty when attaching files."),
         agent_id: z.string().optional().describe("Manager agent id or name for this reply."),
@@ -442,22 +445,21 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
     },
     async (args) =>
       runTool(async () => {
-        const workspace = await ctx.pickWorkspace(args.workspace);
         if (!args.message.trim() && !args.attachments?.length) {
           throw new ApexInputError("Write a message or attach at least one file.");
         }
         const agentId = args.agent_id
-          ? (await resolveAgent(ctx.client, workspace, args.agent_id)).id
+          ? await agentOfSession(ctx.client, await ctx.client.session(args.session_id), args.agent_id)
           : undefined;
-        const started = await ctx.client.startRun(workspace, args.session_id, {
+        const started = await ctx.client.startRun(args.session_id, {
           message: args.message,
           ...(agentId ? { agentId } : {}),
           ...(args.attachments?.length ? { attachments: args.attachments } : {}),
         });
         return ok(
           started.run
-            ? `${runLine(started.run)}\nSession ${args.session_id} in ${workspace}. Use wait_for_run (run_id ${started.run.id}) to wait for the reply.`
-            : `${queuedLine(started.queued!)}\nSession ${args.session_id} in ${workspace}.`
+            ? `${runLine(started.run)}\nSession ${args.session_id}. Use wait_for_run (run_id ${started.run.id}) to wait for the reply.`
+            : `${queuedLine(started.queued!)}\nSession ${args.session_id}.`
         );
       })
   );
@@ -469,7 +471,7 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
       description:
         "Send a message to a session and wait for the manager agent's reply. Creates a session when session_id is omitted. Apex agents do real work, so replies can take minutes; if the wait ends first, the run keeps going — call wait_for_run. A message sent while the session still works is queued and this returns at once: read the session later.",
       inputSchema: {
-        workspace: z.string().optional().describe(WORKSPACE_ARG),
+        workspace: z.string().optional().describe(`${WORKSPACE_ARG} For a new session; ignored with session_id.`),
         session_id: z.string().optional().describe("An existing session to continue. Omit to create one."),
         title: z.string().optional().describe("Title for the new session (ignored with session_id)."),
         message: z.string().describe("What to ask the agent."),
@@ -489,16 +491,13 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
     },
     async (args) =>
       runTool(async () => {
-        const workspace = await ctx.pickWorkspace(args.workspace);
         const session = args.session_id
-          ? await ctx.client.session(workspace, args.session_id)
-          : await ctx.client.createSession(workspace, {
+          ? await ctx.client.session(args.session_id)
+          : await ctx.client.createSession(await ctx.pickWorkspace(args.workspace), {
               ...(args.title ? { title: args.title } : {}),
             });
-        const agentId = args.agent_id
-          ? (await resolveAgent(ctx.client, workspace, args.agent_id)).id
-          : undefined;
-        const started = await ctx.client.startRun(workspace, session.id, {
+        const agentId = args.agent_id ? await agentOfSession(ctx.client, session, args.agent_id) : undefined;
+        const started = await ctx.client.startRun(session.id, {
           message: args.message,
           ...(agentId ? { agentId } : {}),
           ...(args.attachments?.length ? { attachments: args.attachments } : {}),
@@ -506,7 +505,7 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
         if (!started.run) {
           return ok(
             [
-              `Session ${session.id} "${session.title}" in ${workspace}`,
+              `Session ${session.id} "${session.title}"${inWorkspace(session)}`,
               queuedLine(started.queued!),
             ].join("\n")
           );
@@ -514,14 +513,13 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
         const run = started.run;
         const waited = await waitForRun(
           ctx.client,
-          workspace,
           session.id,
           run.id,
           args.timeout_seconds ?? 180
         );
         const reply = replyText(waited.session);
         const head = [
-          `Session ${session.id} "${waited.session.title}" in ${workspace}`,
+          `Session ${session.id} "${waited.session.title}"${inWorkspace(session)}`,
           runLine(waited.run),
         ].join("\n");
         if (waited.timedOut) {
@@ -551,7 +549,6 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
       description:
         "Wait for an agent run to finish and return its status and reply. Use after send_message or when chat timed out.",
       inputSchema: {
-        workspace: z.string().optional().describe(WORKSPACE_ARG),
         session_id: z.string().describe("The session's id."),
         run_id: z
           .string()
@@ -569,10 +566,8 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
     },
     async (args) =>
       runTool(async () => {
-        const workspace = await ctx.pickWorkspace(args.workspace);
         const waited = await waitForRun(
           ctx.client,
-          workspace,
           args.session_id,
           args.run_id,
           args.timeout_seconds ?? 180
@@ -605,15 +600,13 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
       title: "Stop a session",
       description: "Stop everything running in a session: its active run and all of its subagents.",
       inputSchema: {
-        workspace: z.string().optional().describe(WORKSPACE_ARG),
         session_id: z.string().describe("The session's id."),
       },
       annotations: { destructiveHint: true },
     },
     async (args) =>
       runTool(async () => {
-        const workspace = await ctx.pickWorkspace(args.workspace);
-        await ctx.client.stopSession(workspace, args.session_id);
+        await ctx.client.stopSession(args.session_id);
         return ok(`Stopped session ${args.session_id}.`);
       })
   );
@@ -623,9 +616,8 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
     {
       title: "Archive or restore a session",
       description:
-        "Archive a session so it leaves the sidebar (nothing is deleted), or restore it with archived=false.",
+        "Archive a session: it leaves the list of sessions and its runs stop, but nothing is deleted. archived=false restores it.",
       inputSchema: {
-        workspace: z.string().optional().describe(WORKSPACE_ARG),
         session_id: z.string().describe("The session's id."),
         archived: z.boolean().optional().describe("true to archive (default), false to restore."),
       },
@@ -633,12 +625,10 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
     },
     async (args) =>
       runTool(async () => {
-        const workspace = await ctx.pickWorkspace(args.workspace);
+        await ctx.client.archiveSession(args.session_id, args.archived ?? true);
         if (args.archived === false) {
-          await ctx.client.unarchiveSession(workspace, args.session_id);
-          return ok(`Restored session ${args.session_id} to the sidebar.`);
+          return ok(`Restored session ${args.session_id}.`);
         }
-        await ctx.client.archiveSession(workspace, args.session_id);
         return ok(`Archived session ${args.session_id}. Its messages and files are kept.`);
       })
   );
@@ -650,15 +640,13 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
       description:
         "Delete a session for good, with its messages, files and runs. Archiving keeps it instead. This can't be undone.",
       inputSchema: {
-        workspace: z.string().optional().describe(WORKSPACE_ARG),
         session_id: z.string().describe("The session's id."),
       },
       annotations: { destructiveHint: true },
     },
     async (args) =>
       runTool(async () => {
-        const workspace = await ctx.pickWorkspace(args.workspace);
-        await ctx.client.deleteSession(workspace, args.session_id);
+        await ctx.client.deleteSession(args.session_id);
         return ok(`Deleted session ${args.session_id}.`);
       })
   );
@@ -670,7 +658,6 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
       description:
         "Upload a file from this machine to a session, then pass the returned id in `attachments` to chat, send_message or create_session. The MCP server must be able to read the path.",
       inputSchema: {
-        workspace: z.string().optional().describe(WORKSPACE_ARG),
         session_id: z.string().describe("The session the file belongs to."),
         path: z.string().describe("Path to the file on this machine."),
         name: z.string().optional().describe("Name to give it in Apex. Default: the file's base name."),
@@ -678,9 +665,10 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
     },
     async (args) =>
       runTool(async () => {
-        const workspace = await ctx.pickWorkspace(args.workspace);
         const name = args.name?.trim() || path.basename(args.path);
-        const limits = await ctx.client.chatOptions(workspace);
+        const session = await ctx.client.session(args.session_id);
+        if (!session.workspace) throw new ApexInputError("The director doesn't take files.");
+        const limits = await ctx.client.chatOptions(session.workspace.slug);
         let bytes: Uint8Array;
         try {
           bytes = await readFile(args.path);
@@ -694,7 +682,7 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
             `${name} is ${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB; this server allows at most ${(limits.files.maxBytes / 1024 / 1024).toFixed(0)} MB per file.`
           );
         }
-        const file = await ctx.client.uploadSessionFile(workspace, args.session_id, {
+        const file = await ctx.client.uploadSessionFile(args.session_id, {
           name,
           bytes,
           contentType: contentTypeFor(name),

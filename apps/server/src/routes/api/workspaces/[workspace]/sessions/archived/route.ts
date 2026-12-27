@@ -1,15 +1,11 @@
+// The old address of `/api/sessions?archived=true`. Goes when the web app no longer uses it.
 import { requireWorkspace, withApi } from "../../../../../../server/auth-guard.ts";
-import { listArchivedSessions } from "../../../../../../server/sessions-store.ts";
+import { listAccountSessions } from "../../../../../../server/sessions-store.ts";
 import type { RouteContext } from "../../../../../../http/route.ts";
 
-/**
- * This user's archived sessions in the workspace, most recently archived
- * first. Shown under Settings → Archived sessions, where they can be restored
- * or deleted for good.
- */
 export const GET = withApi(
   async (_request: Request, ctx: RouteContext<"/api/workspaces/[workspace]/sessions/archived">) => {
-    const { workspace } = await ctx.params;
-    const { user, workspaceId } = await requireWorkspace(workspace);
-    return Response.json({ sessions: await listArchivedSessions(user.id, workspaceId) });
-  });
+    const { user, workspaceId } = await requireWorkspace((await ctx.params).workspace);
+    return Response.json({ sessions: await listAccountSessions(user.id, { of: { workspaceId }, archived: true }) });
+  }
+);

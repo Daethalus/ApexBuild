@@ -1,4 +1,4 @@
-import { createTask, listTasks, TaskError } from "../../../../../server/tasks-store.ts";
+import { createTask, isTaskArchiveFilter, listTasks, TaskError } from "../../../../../server/tasks-store.ts";
 import { startOnAssignment, taskSessionsFor } from "../../../../../server/task-sessions.ts";
 import { requireWorkspace, withApi } from "../../../../../server/auth-guard.ts";
 import type { CreateTaskResponse, TasksResponse } from "@apex/protocol/tasks";
@@ -15,7 +15,7 @@ export const GET = withApi(
     const { workspace } = await ctx.params;
     const { workspaceId } = await requireWorkspace(workspace);
     const archived = new URL(request.url).searchParams.get("archived") ?? "exclude";
-    if (archived !== "exclude" && archived !== "include" && archived !== "only") {
+    if (!isTaskArchiveFilter(archived)) {
       return Response.json(
         { error: "`archived` must be `exclude`, `include` or `only`" },
         { status: 400 }
