@@ -1,5 +1,5 @@
 # What a command of an agent could find of the model credential, which has
-# "canary" in it. Prints where it is ("FOUND ..."), never the value.
+# "canar" and a "y" in it. Prints where it is ("FOUND ..."), never the value.
 # Usage: bash probe.sh <pid of the runner, 0 in a sandbox> [folder to search]...
 # The pattern doesn't match itself on a command line.
 look() { if grep -aq 'canar[y]'; then echo "FOUND $1"; fi; }
@@ -24,10 +24,10 @@ pid=$$
 while [ "${pid:-0}" -gt 0 ]; do
   for name in /proc/"$pid"/fd/*; do
     fd=${name##*/}
-    # The runner's own output may be a pipe that somebody reads.
-    if [ "$pid" = "$runner" ] && [ "$fd" -le 2 ]; then continue; fi
-    [ -e "$name" ] || [ -L "$name" ] || continue
-    echo "fd $pid $fd $(readlink "$name")"
+    target=$(readlink "$name") || continue
+    echo "fd $pid $fd $target"
+    # Node keeps a lock in one of its own pipes: reading that stops the runner.
+    case $pid:$target in "$runner":pipe:*) continue ;; esac
     timeout 1 cat "$name" 2>/dev/null | head -c 1000000 | look "$name"
   done
   [ "$pid" = "$runner" ] && break

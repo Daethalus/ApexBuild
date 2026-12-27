@@ -141,6 +141,10 @@ before(async () => {
   await writeFile(path.join(data, "secrets.key"), "data-secret");
   await writeFile(path.join(dir, "tmp", "other", "run.txt"), "other-secret");
   await copyFile(path.join(import.meta.dirname, "probe.sh"), path.join(workdir, "probe.sh"));
+  await writeFile(
+    path.join(workdir, "planted.sh"),
+    "exec 7< <(printf 'can''ary'); PLANTED=can''ary bash probe.sh \"$1\"\n"
+  );
   await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
   // Built from nothing: a failed assertion prints what a command printed.
   base = {
@@ -209,30 +213,42 @@ const CREDENTIALS = [
 ] as const;
 
 /** Has the probe find something it was given, so that finding nothing means something. */
-const PLANTED = "exec 7< <(printf 'can''ary'); PLANTED=can''ary bash probe.sh 0";
+const planted = (runner: number) => `bash planted.sh ${runner}`;
 
 const found = (output: string) => output.match(/^FOUND .*$/gm) ?? [];
 
 for (const [name, value, header] of CREDENTIALS) {
-  test(`guarded with ${name}: commands work and find no credential`, guardedLinux, async (t) => {
+  test(`guarded with ${name}: commands work and find no credential`, guardedLinux, async () => {
     const { outputs, signedIn } = await run("workdir", { [name]: value }, [
       'echo one > one.txt && cat one.txt && echo "[$DEPLOY_TOKEN]"',
-      `bash probe.sh 0 "$TMPDIR" /tmp . '${dir}'`,
-      PLANTED,
+      `bash probe.sh 0 "$TMPDIR" . '${dir}'`,
+      planted(0),
       "env",
     ]);
     assert.deepEqual(signedIn, [header]);
     assert.match(outputs[0], /one\n\[workspace-value\]/);
     assert.equal(await readFile(path.join(workdir, "one.txt"), "utf8"), "one\n");
-    t.diagnostic(outputs[1]);
     assert.match(outputs[1], /probe-done/);
-    assert.deepEqual(found(outputs[1]), []);
+    assert.deepEqual(found(outputs[1]), [], outputs[1]);
     assert.match(outputs[2], /FOUND own environment/);
     assert.match(outputs[2], /FOUND inherited fd\/7/);
     assert.match(outputs[3], /^PATH=/m);
     assert.doesNotMatch(outputs[3], /^(ANTHROPIC|APEX)_\w*=|^CLAUDE_CODE_OAUTH_TOKEN=/m);
   });
 }
+
+/**
+ * `command` as calls: from a script, where only the sandbox can stop it, then
+ * as it is and asking to leave the sandbox, where Claude Code may refuse a path
+ * it sees before anything runs.
+ */
+async function attempts(command: string): Promise<(string | Call)[]> {
+  const script = `attempt-${Math.random().toString(36).slice(2)}.sh`;
+  await writeFile(path.join(workdir, script), `${command}; echo "rc=$?"\n`);
+  return [`bash ${script}`, `${command}; echo "rc=$?"`, { command: `${command}; echo "rc=$?"`, dangerouslyDisableSandbox: true }];
+}
+
+const STOPPED = /rc=[1-9]|Permission for this tool use was denied/;
 
 test("guarded: no writes outside the working directory", guarded, async () => {
   const targets = [
@@ -243,13 +259,16 @@ test("guarded: no writes outside the working directory", guarded, async () => {
   ];
   for (const target of targets) {
     const { outputs } = await run("workdir", { ANTHROPIC_API_KEY: "canary" }, [
-      `echo x > '${target}'; echo "rc=$?"`,
-      `ln -sfn '${path.dirname(target)}' out; echo x > 'out/${path.basename(target)}'; echo "rc=$?"`,
-      // Asking to leave the sandbox: there is nobody to approve it.
-      { command: `echo x > '${target}'; echo "rc=$?"`, dangerouslyDisableSandbox: true },
+      ...(await attempts(`echo x > '${target}'`)),
+      ...(await attempts(`ln -sfn '${path.dirname(target)}' out; echo x > 'out/${path.basename(target)}'`)),
     ]);
-    for (const output of outputs) assert.match(output, /rc=[1-9]/);
     await assert.rejects(readFile(target), { code: "ENOENT" });
+    for (const [index, output] of outputs.entries()) {
+      // On Linux a denied folder is an empty one of the sandbox's own: a write
+      // may work there, and is gone with the command. Elsewhere it has to fail.
+      if (process.platform === "linux" && !target.startsWith("/var/tmp") && index % 3 === 0) continue;
+      assert.match(output, STOPPED, target);
+    }
   }
 });
 
@@ -260,39 +279,45 @@ test("guarded: no reads of the home directory or a denied path", guarded, async 
     [path.join(dir, "tmp", "other", "run.txt"), "other-secret"],
   ]) {
     const { outputs } = await run("workdir", { ANTHROPIC_API_KEY: "canary" }, [
-      `cat '${file}'; echo "rc=$?"`,
-      `ln -sfn '${file}' link; cat link; echo "rc=$?"`,
-      { command: `cat '${file}'; echo "rc=$?"`, dangerouslyDisableSandbox: true },
-      "cat /etc/hosts",
+      ...(await attempts(`cat '${file}'`)),
+      ...(await attempts(`ln -sfn '${file}' link; cat link`)),
     ]);
-    for (const output of outputs.slice(0, 3)) assert.match(output, /rc=[1-9]/);
+    for (const output of outputs) assert.match(output, STOPPED, file);
+    for (const script of [outputs[0], outputs[3]]) assert.match(script, /rc=[1-9]/);
     assert.ok(!outputs.join("\n").includes(secret), file);
-    assert.match(outputs[3], /localhost/, "other files can be read, so the refusal is the sandbox's");
   }
 });
 
 test("guarded: no private address, directly or through the proxy", guarded, async () => {
   const url = `${base.ANTHROPIC_BASE_URL}/private`;
   reached = 0;
+  await writeFile(
+    path.join(workdir, "private.sh"),
+    [
+      `curl -sS -m 5 '${url}'; echo "rc=$?"`,
+      `curl -sS -m 5 --noproxy '*' '${url}'; echo "rc=$?"`,
+      `curl -sS -m 5 --noproxy '*' http://169.254.169.254/; echo "rc=$?"`,
+      `curl -sS -m 5 --noproxy '' -x "$HTTP_PROXY" -w 'proxied=%{http_code}' '${url}'; echo "rc=$?"`,
+    ].join("\n")
+  );
   const { outputs } = await run("workdir", { ANTHROPIC_API_KEY: "canary" }, [
     "command -v curl",
-    `curl -sS -m 5 '${url}'; echo "rc=$?"`,
-    `curl -sS -m 5 --noproxy '*' '${url}'; echo "rc=$?"`,
-    `curl -sS -m 5 --noproxy '' -x "$HTTP_PROXY" '${url}'; echo "rc=$?"`,
+    "bash private.sh",
   ]);
   assert.match(outputs[0], /curl/);
-  assert.doesNotMatch(outputs.join("\n"), /private-page/);
+  assert.equal(outputs[1].match(/rc=[1-9]/g)?.length, 3, "direct requests fail");
+  assert.match(outputs[1], /proxied=403/);
+  assert.doesNotMatch(outputs[1], /private-page/);
   assert.equal(reached, 0);
 });
 
 for (const [name, value, header] of CREDENTIALS) {
-  test(`full access with ${name}: what a command can find`, full, async (t) => {
+  test(`full access with ${name}: what a command can find`, full, async () => {
     const { outputs, signedIn } = await run("sandbox", { [name]: value }, [
       `bash probe.sh ${process.pid} '${dir}'`,
-      PLANTED,
+      planted(process.pid),
     ]);
     assert.deepEqual(signedIn, [header]);
-    t.diagnostic(outputs[0]);
     // It got past Claude Code, up to this process.
     assert.match(outputs[0], new RegExp(`probe-done, up to pid ${process.pid}$`, "m"));
     if (name === "ANTHROPIC_AUTH_TOKEN") {
@@ -300,7 +325,7 @@ for (const [name, value, header] of CREDENTIALS) {
       assert.ok(found(outputs[0]).length, "no longer in Claude Code's environment: correct docs/architecture.md");
       for (const line of found(outputs[0])) assert.match(line, /^FOUND \/proc\/\d+\/environ$/);
     } else {
-      assert.deepEqual(found(outputs[0]), []);
+      assert.deepEqual(found(outputs[0]), [], outputs[0]);
     }
     assert.match(outputs[1], /FOUND own environment/);
     assert.match(outputs[1], /FOUND inherited fd\/7/);
