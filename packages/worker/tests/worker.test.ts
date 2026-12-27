@@ -168,10 +168,9 @@ function makeWorker(
   provider: FakeProvider,
   slots = 4,
   extra: Partial<WorkerOptions> = {}
-): { worker: SandboxWorker; workerId: string } {
-  const workerId = `w-${randomUUID()}`;
+): { worker: SandboxWorker } {
   const worker = new SandboxWorker({
-    workerId,
+    owner: "test",
     instanceId: randomUUID(),
     slots,
     backendUrl: "http://backend.test",
@@ -181,7 +180,7 @@ function makeWorker(
     log: () => {},
     ...extra,
   });
-  return { worker, workerId };
+  return { worker };
 }
 
 test("a claimed run is reported as creating before create resolves", async () => {
@@ -364,7 +363,7 @@ test("a 403 from the backend is fatal", { timeout: 5_000 }, async () => {
   const provider = new FakeProvider();
   const fatal: Error[] = [];
   const worker = new SandboxWorker({
-    workerId: `w-${randomUUID()}`,
+    owner: "test",
     instanceId: randomUUID(),
     slots: 1,
     backendUrl: "http://backend.test",
@@ -414,7 +413,7 @@ function httpWorker(
 ) {
   const http = stubFetch(handler);
   const worker = new SandboxWorker({
-    workerId: `w-${randomUUID()}`,
+    owner: "test",
     instanceId: randomUUID(),
     slots: 1,
     backendUrl: "http://backend.test",
@@ -532,6 +531,65 @@ test("a fatal answer ends the runs in progress", { timeout: 5_000 }, async () =>
   await worker.stop();
   assert.equal(provider.sandboxes[0].destroyed, 1);
   assert.equal(worker.tracked.length, 0);
+});
+
+test("a drain takes no new runs and waits for the current ones", { timeout: 5_000 }, async () => {
+  const backend = new StubBackend();
+  const provider = new FakeProvider();
+  backend.batches.push([claimed(), claimed()]);
+  const { worker } = makeWorker(backend, provider);
+  worker.start();
+  await waitFor("both sandboxes", () => worker.tracked.filter((t) => t.state === "running").length === 2);
+
+  let drained = false;
+  const drain = worker.drain(60_000).then(() => (drained = true));
+  // The claim that was waiting is over by then.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  backend.push([claimed()]);
+  provider.sandboxes[0].exit.resolve({ ok: true });
+  await waitFor("the first run's end", () => worker.tracked.length === 1);
+  await worker.heartbeat();
+  assert.equal(backend.heartbeats.at(-1)?.slots, 1, "no slot is reported as free");
+  assert.equal(drained, false);
+  provider.sandboxes[1].exit.resolve({ ok: true });
+  await drain;
+  assert.equal(provider.sandboxes.length, 2, "nothing was claimed during the drain");
+  assert.deepEqual(backend.exits.map(({ exit }) => exit.reason), [undefined, undefined]);
+});
+
+test("a drain ends what is left after its time, and an idle one ends at once", { timeout: 5_000 }, async () => {
+  const backend = new StubBackend();
+  const provider = new FakeProvider();
+  backend.batches.push([claimed()]);
+  const { worker } = makeWorker(backend, provider);
+  worker.start();
+  await waitFor("the sandbox", () => worker.tracked[0]?.state === "running");
+  await worker.drain(100);
+  assert.equal(provider.sandboxes[0].destroyed, 1);
+  assert.equal(backend.exits[0].exit.reason, "The worker shut down.");
+
+  const idle = makeWorker(new StubBackend(), new FakeProvider()).worker;
+  idle.start();
+  await idle.drain(60_000);
+});
+
+test("a takeover during a drain leaves the runs alone", { timeout: 5_000 }, async () => {
+  const backend = new StubBackend();
+  const provider = new FakeProvider();
+  backend.batches.push([claimed()]);
+  const fatal: Error[] = [];
+  const { worker } = makeWorker(backend, provider, 4, { onFatal: (err) => fatal.push(err) });
+  worker.start();
+  await waitFor("the sandbox", () => worker.tracked[0]?.state === "running");
+  const drain = worker.drain(60_000);
+  backend.heartbeat = async () => {
+    throw new WorkerTakenOverError("taken over");
+  };
+  await worker.heartbeat();
+  assert.deepEqual([fatal.length, provider.sandboxes[0].destroyed], [0, 0]);
+  provider.sandboxes[0].exit.resolve({ ok: true });
+  await drain;
+  assert.equal(backend.exits.length, 1);
 });
 
 test("a run that ends while the worker stops is reported once", { timeout: 5_000 }, async () => {

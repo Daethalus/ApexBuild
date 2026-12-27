@@ -1,13 +1,14 @@
 // The local provider: one Node process on this machine per run, each with a
 // working directory and temp directory of its own under a sandbox root.
 // Isolation is `none`: the runner and its agent run as this process's user, so
-// the runner runs the agent guarded.
+// the runner runs the agent guarded. On a machine that is itself a sandbox
+// (`sandboxed`: a container or a VM that holds nothing else) it is `container`.
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
 import { isElectron } from "@apex/agent/node";
-import type { Sandbox, SandboxProvider, SandboxSpec } from "@apex/provider";
+import type { Sandbox, SandboxIsolation, SandboxProvider, SandboxSpec } from "@apex/provider";
 
 import { runnerEnv } from "./env.ts";
 import { startProcess, type RunningProcess } from "./process.ts";
@@ -35,13 +36,18 @@ export type LocalProviderOptions = {
   env: Readonly<Record<string, string | undefined>>;
   /** Diagnostics, and every line the runners print. */
   log(...args: unknown[]): void;
+  /**
+   * This machine is a sandbox that holds nothing else: declare isolation
+   * `container`, so agents run with full permissions. Default false.
+   */
+  sandboxed?: boolean;
   /** `process.execPath` is Electron's binary. Detected; tests set it. */
   electron?: boolean;
 };
 
 class LocalProvider implements SandboxProvider {
   readonly name = "local";
-  readonly isolation = "none" as const;
+  readonly isolation: SandboxIsolation;
 
   readonly #options: LocalProviderOptions;
   readonly #entry: string;
@@ -50,6 +56,7 @@ class LocalProvider implements SandboxProvider {
 
   constructor(options: LocalProviderOptions) {
     this.#options = options;
+    this.isolation = options.sandboxed ? "container" : "none";
     this.#entry = path.resolve(options.runnerEntry);
     this.#sandboxRoot = path.resolve(options.sandboxRoot);
   }
@@ -70,6 +77,12 @@ class LocalProvider implements SandboxProvider {
     ];
     if (removed.length) {
       log(`Removed ${removed.length} stale sandbox director${removed.length === 1 ? "y" : "ies"}.`);
+    }
+    if (this.isolation !== "none") {
+      log(
+        "APEX_LOCAL_SANDBOXED is set: this machine counts as a sandbox, so agents run with " +
+          "full permissions and can read anything the worker can, including its token."
+      );
     }
   }
 

@@ -22,6 +22,13 @@
       "when": 1798390702541,
       "tag": "0002_agent_full_access",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1798394043878,
+      "tag": "0003_external_workers",
+      "breakpoints": true
     }
   ]
 }

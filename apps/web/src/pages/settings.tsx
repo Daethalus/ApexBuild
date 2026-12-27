@@ -11,5 +11,6 @@ export { ModelSecretsSettings } from "@/components/model-secrets/model-secrets-s
 export { NotificationSettings } from "@/components/settings/notification-settings";
 export { RegistrationSettings } from "@/components/registration/registration-settings";
 export { RepositoriesSettings } from "@/components/repositories/repositories-settings";
+export { WorkersScreen } from "@/components/workers/workers-screen";
 export { WorkspaceGeneralSettings } from "@/components/workspaces/workspace-general-settings";
 export { WorkspaceMembersSettings } from "@/components/workspaces/workspace-members-settings";

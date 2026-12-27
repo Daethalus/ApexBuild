@@ -24,7 +24,7 @@ import { closeDb, db } from "./server/db/index.ts";
 import { lockDataDirectory } from "./server/instance-lock.ts";
 import { builtinArticles } from "./server/knowledge/builtin.ts";
 import { beginDrain, endDrain } from "./server/lifecycle.ts";
-import { settleRuns, startRunSweeper, stopRunSweeper } from "./server/runs.ts";
+import { settleRuns, shiftLeasesForGap, startRunSweeper, stopRunSweeper } from "./server/runs.ts";
 import { ensureSecretsKey } from "./server/secrets.ts";
 import { startWatchdog, stopWatchdog } from "./server/watchdog.ts";
 import { workerToken } from "./server/worker-token.ts";
@@ -139,6 +139,10 @@ export async function startServer(): Promise<RunningServer> {
     if (failed || requeued) {
       console.log(`[runs] The last stop cut off ${failed} run(s); ${requeued} went back in the queue.`);
     }
+
+    // The runs on external workers went on meanwhile: give them the time back
+    // before the first of them reconnects.
+    await shiftLeasesForGap();
 
     let port = listenPort();
     const app = createApp({ port: () => port, webDirectory: findWebApp() });

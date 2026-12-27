@@ -1,6 +1,7 @@
 import "./helpers/env.ts";
 import { startTestServer } from "./helpers/server.mjs";
 import { sql } from "./helpers/sql.mjs";
+import { workerTokenFor } from "./helpers/workers.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
@@ -15,7 +16,7 @@ import { test } from "node:test";
 // never reported. Checks and worker liveness are global: run it on its own,
 // not in parallel with other files that register workers or claim
 // (`node --test --test-concurrency=1` for several files).
-const { baseUrl, workerToken } = await startTestServer();
+const { baseUrl } = await startTestServer();
 
 const QUEUE_TIMEOUT_MS = Number(process.env.APEX_QUEUE_TIMEOUT_MS ?? 120_000);
 
@@ -38,10 +39,10 @@ test("model checks", { timeout: 180_000 }, async (t) => {
     return data;
   }
 
-  async function workerRequest(path, body) {
+  async function workerRequest(path, { workerId, ...body }) {
     const response = await fetch(new URL(`/api/worker${path}`, baseUrl), {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${workerToken}` },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${await workerTokenFor(workerId)}` },
       body: JSON.stringify(body),
     });
     const data = response.status === 204 ? undefined : await response.json().catch(() => undefined);

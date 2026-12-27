@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import { settleRuns } from "../src/server/runs.ts";
 
-async function run({ status, attached = false, worker = "built-in", cancelled = false }) {
+async function run({ status, attached = false, worker = "local", cancelled = false }) {
   const [workspace] = await sql`insert into workspaces (name, slug) values ('W', ${randomUUID()}) returning id`;
   const [session] = await sql`insert into sessions (workspace_id, title) values (${workspace.id}, 'S') returning id`;
   const id = `run-${randomUUID()}`;
@@ -21,12 +21,13 @@ async function run({ status, attached = false, worker = "built-in", cancelled = 
 }
 
 test("attached runs fail, claimed ones go back in the queue, waiting ones stay", async () => {
-  await sql`insert into workers (id, instance_id, provider, slots) values ('built-in', 'i', 'local', 2)`;
+  await sql`insert into workers (id, instance_id, provider, slots) values ('local', 'i', 'local', 2), ('external', 'i', 'local', 2)`;
   const working = await run({ status: "running", attached: true });
   const claimed = await run({ status: "queued" });
   const cancelled = await run({ status: "queued", cancelled: true });
   const waiting = await run({ status: "queued", worker: null });
   const finished = await run({ status: "completed", attached: true });
+  const external = await run({ status: "running", attached: true, worker: "external" });
 
   const result = await settleRuns("The server was stopped while this run was working.");
   assert.deepEqual(result, { failed: 1, requeued: 1 });
@@ -44,7 +45,8 @@ test("attached runs fail, claimed ones go back in the queue, waiting ones stay",
   assert.equal((await cancelled()).status, "cancelled");
   assert.equal((await waiting()).status, "queued");
   assert.equal((await finished()).status, "completed");
-  assert.equal((await sql`select 1 from workers`).length, 0);
+  assert.equal((await external()).status, "running", "an external worker's run goes on");
+  assert.deepEqual((await sql`select id from workers`).map((row) => row.id), ["external"]);
 
   // Again changes nothing.
   assert.deepEqual(await settleRuns("Again."), { failed: 0, requeued: 0 });

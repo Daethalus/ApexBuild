@@ -1242,12 +1242,24 @@ export const runTranscripts = sqliteTable(
 export type RunTranscriptRow = typeof runTranscripts.$inferSelect;
 
 /**
- * The long-lived worker processes. A worker is online while `last_seen_at` is
- * newer than `WORKER_LEASE_MS`. Claims and heartbeats upsert the row; rows are
- * not deleted automatically.
+ * The external workers a server admin added, each with a token of its own.
+ * The built-in worker has no row. Deleting a row revokes the token.
+ */
+export const externalWorkers = sqliteTable("external_workers", {
+  /** The name the admin gave it, also its id in `workers` and `runs`. */
+  id: text("id").primaryKey(),
+  /** SHA-256 of the token, which is shown once and never stored. */
+  tokenHash: text("token_hash").notNull().unique(),
+  createdAt: timestamptz("created_at").notNull().$defaultFn(now),
+});
+
+/**
+ * The workers that have connected, built-in or external. A worker is online
+ * while `last_seen_at` is newer than `WORKER_LEASE_MS`. Claims and heartbeats
+ * upsert the row; it goes when the worker is removed.
  */
 export const workers = sqliteTable("workers", {
-  /** The worker's name; `local` for the built-in one. */
+  /** The external worker's name; `local` for the built-in one. */
   id: text("id").primaryKey(),
   /** Random per process. Tells a restart apart from two processes sharing an id. */
   instanceId: text("instance_id").notNull(),

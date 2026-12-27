@@ -123,6 +123,16 @@ test("destroy removes the sandbox directory, even after a hard kill", async () =
   assert.equal(existsSync(dir), false);
 });
 
+test("isolation is container only on a machine declared a sandbox, and the log warns", async () => {
+  const logs: string[] = [];
+  const root = await mkdtemp(path.join(tmpdir(), "apex-local-"));
+  const log = (...args: unknown[]) => void logs.push(args.join(" "));
+  assert.equal((await providerWith(root, { log })).isolation, "none");
+  assert.deepEqual(logs, []);
+  assert.equal((await providerWith(root, { log, sandboxed: true })).isolation, "container");
+  assert.match(logs.join("\n"), /full permissions and can read anything the worker can, including its token/);
+});
+
 test("the startup sweep removes old sandbox directories and keeps new ones", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "apex-local-test-"));
   const ownerDir = path.join(root, "local-test-worker");

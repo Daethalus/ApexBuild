@@ -124,12 +124,24 @@ Every variable is optional.
 | `APEX_WEB_DIR` | the built `apps/web/dist` | Static files to serve |
 | `APEX_LAUNCH_TOKEN` | none | `local` mode: secret for the automatic sign-in |
 | `APEX_RUNNER_ENTRY` | `../runner/index.js` next to the bundle, or this checkout's runner | The runner's entry script, run with `process.execPath` |
-| `APEX_WORKER_SLOTS` | `4` | Runs at once; `0` starts no worker |
+| `APEX_WORKER_SLOTS` | `4` | Runs at once in the built-in worker, up to 32; `0` starts no worker |
 | `APEX_SECRETS_KEY` | generated | 32 bytes in base64; overrides `secrets.key` |
 
-The server's environment also reaches the agent runtimes, through the allowlist
+The server's (or external worker's) environment also reaches the agent runtimes, through the allowlist
 in `packages/provider-local/src/env.ts`: model credentials, proxy settings, and
 `APEX_CLAUDE_PATH`, `APEX_CODEX_PATH` and `PI_PACKAGE_DIR` (§7).
+
+An external worker (`node index.js worker`, §5.6) is another process with its
+own variables, and reads none of the server's above except
+`APEX_RUNNER_ENTRY`:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `APEX_SERVER_URL` | required | The server's URL |
+| `APEX_WORKER_TOKEN` | required | The token shown when the worker was added |
+| `APEX_WORKER_SLOTS` | `4` | Runs at once, 1 to 32 |
+| `APEX_WORKER_DRAIN_MS` | `25000` | How long the current runs may still take after SIGTERM |
+| `APEX_LOCAL_SANDBOXED` | off | `true` or `1`: this machine or container is itself the sandbox, so agents run without guards (§5.6). A server whose built-in worker is on refuses to start with it |
 
 Data directory: `apex.db`, `secrets.key` (generated on first start, mode
 0600), `files/`, `sandboxes/`, and `apex.lock` while a server runs: a second
@@ -237,35 +249,76 @@ RabbitMQ couldn't do, and it would be one more service to deploy.
 | | Built-in worker | External worker |
 | --- | --- | --- |
 | Where | in the server process | its own process or container, `server` mode only |
-| Token | generated at each start | created by a server admin, one per worker, stored as a hash, revocable |
+| Token | generated at each start, never stored | created by a server admin, one per worker, stored as a hash, revocable |
 | When the server restarts | its runs end with it and are settled | its runs go on and reconnect |
 
-An external worker is the same image with another command, and needs two
-settings:
+An external worker is the same image with another command
+(`node index.js worker`, or `node apps/server/dist/index.js worker` in a
+checkout), and needs two settings:
 
 ```sh
-docker run -e APEX_SERVER_URL=https://apex.example.com -e APEX_WORKER_TOKEN=… \
+docker run -d --stop-timeout 30 \
+  -e APEX_SERVER_URL=https://apex.example.com -e APEX_WORKER_TOKEN=… \
   ghcr.io/…/apexbuild worker
 ```
 
-- `APEX_WORKER_SLOTS` (4) and `APEX_WORKER_DRAIN_MS` (25000) are optional. On
-  SIGTERM it takes no new runs and gives the current ones that long to end.
+- It opens no database and needs no data directory or volume. Its runs work in
+  `apexbuild-worker-<uid>` in the system's temp folder (`TMPDIR`).
+- It waits for a server that can't be reached, at the start and later. It ends
+  with code 1 and says why when a setting is wrong or its token is refused.
+- On SIGTERM it takes no new runs and gives the current ones
+  `APEX_WORKER_DRAIN_MS` to end; runs still going then fail with a message. A
+  second signal stops it at once. The container's stop timeout must be longer
+  than the drain: Docker's default is 10 seconds.
 - The token names the worker, so there is no id to configure. A second process
-  with the same token takes over from the first, which stops.
-- Server settings → Workers lists the workers (name, online or not, slots in
-  use, last seen), adds one, showing the command above with its token once, and
-  removes one. It is not shown in `local` mode.
-- A worker that goes silent loses its lease. Runs that had not started go back
-  in the queue; started ones fail with a message, as in ApexAgent.
-- A worker receives the model secrets and git tokens of the runs it takes, so
-  it must be a trusted machine.
+  with the same token takes over from the first, which ends its runs and exits
+  with code 0, so that a restart policy for failures doesn't take the worker
+  back. A process that is already draining keeps its runs until they end, so a
+  rolling update works. Two processes that are always restarted need two tokens.
+- A server restart, clean or after a crash, settles only the built-in worker's
+  runs. Leases are extended by the time the server was away, so the runs of
+  external workers go on; they keep their events and send them again for up to
+  5 minutes.
+- A worker that goes silent loses its lease after 30 seconds. Runs that had not
+  started go back in the queue; started ones fail with a message, as in
+  ApexAgent.
+- A worker receives the prompts, model secrets and git tokens of the runs it
+  takes, and it can take any run in the queue, so it must be a trusted machine.
+  Use an `https` URL.
 - With `APEX_WORKER_SLOTS=0` on the server and one external worker, agents run
-  in a container without the server's database and keys.
+  in a container without the server's database and keys. They are still
+  guarded as on any machine, unless `APEX_LOCAL_SANDBOXED=true` says that the
+  container is the sandbox: agents then get isolation `container`, can read
+  everything in it, the worker's token included, and share it with the other
+  runs there. The worker logs a warning.
+
+Server settings → Workers lists the workers (name, online or not, slots in use,
+last seen), adds one, showing the command above with its token once, and removes
+one. Neither the page nor its API exists in `local` mode, and an external
+worker's token is refused there.
+
+| API, server admins only | |
+| --- | --- |
+| `GET /api/workers` | `{ workers }`, the built-in one (`local`) included |
+| `POST /api/workers` | `{ name }` → `{ worker, token }`. The only time the token is shown. Needs a browser session: an API key can't create one |
+| `DELETE /api/workers/:id` | Revokes the token at once. The worker's runs are handled as if it had gone silent |
+
+A name is the worker's id: up to 64 letters, digits, `.`, `_` and `-`, starting
+with a letter or digit, and not `local`.
 
 What SQLite can't do is several server processes on one database. The server
-locks its data directory and refuses to start when another one uses it. If one
-server is ever not enough, that is the point to add Postgres; nothing else
-needs it.
+locks its data directory and refuses to start when another one uses it. The
+lock is the operating system's, so a crash frees it; it needs a local disk, not
+a network file system. If one server is ever not enough, that is the point to
+add Postgres; nothing else needs it.
+
+The data directory's disk matters more than the CPU. SQLite waits for the disk
+(`fsync`) in the server's one thread, about once per 4 MB written, and nobody is
+answered meanwhile: unnoticeable on an ordinary SSD, seconds on a disk whose
+`fsync` takes seconds. `apps/server/scripts/load-test/index.ts` measures it:
+with 40 runs on 5 workers, each writing 20 pieces of text a second, watched by
+5 browsers, and the data in memory, the server used about 85 % of a core and
+text reached the browser in 60 ms (p50) and 130 ms (p95).
 
 ## 6. Web contract
 

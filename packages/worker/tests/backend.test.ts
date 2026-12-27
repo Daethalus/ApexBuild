@@ -59,7 +59,6 @@ function notApex(status: number, body = "<html><body>404 page not found</body></
 }
 
 const claimRequest: ClaimRequest = {
-  workerId: "w-test",
   instanceId: "i-test",
   slots: 1,
   provider: "fake",
@@ -67,7 +66,6 @@ const claimRequest: ClaimRequest = {
 };
 
 const heartbeatReport: Heartbeat = {
-  workerId: "w-test",
   instanceId: "i-test",
   provider: "fake",
   isolation: "none",
@@ -76,7 +74,6 @@ const heartbeatReport: Heartbeat = {
 };
 
 const exitReport: SandboxExit = {
-  workerId: "w-test",
   instanceId: "i-test",
   attempt: 1,
   stage: "run",

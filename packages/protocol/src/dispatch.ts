@@ -6,8 +6,9 @@
 //   POST /api/worker/sandboxes/:runId/exited          SandboxExit → 204
 //   POST /api/worker/sandboxes/:runId/issues          SandboxIssueReport → 204
 //
-// Every request carries `Authorization: Bearer <worker token>`, the token
-// the server generates for its own worker each time it starts.
+// Every request carries `Authorization: Bearer <worker token>`. The token names
+// the worker: the server generates one for its built-in worker each time it
+// starts, and a server admin creates one for each external worker.
 
 /**
  * How far a provider's sandboxes are separated from the machine they run on
@@ -32,9 +33,7 @@ export function isSandboxIsolation(value: unknown): value is SandboxIsolation {
 
 /** Sent with every request. */
 export type WorkerIdentity = {
-  /** Stable id. `^[A-Za-z0-9._-]{1,64}$` */
-  workerId: string;
-  /** Random per process. */
+  /** Random per process: a second process with the same token takes over. */
   instanceId: string;
 };
 

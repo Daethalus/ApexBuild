@@ -147,7 +147,7 @@ async function setup(t: TestContext, options: Partial<StartWorkerOptions> = {}) 
   const worker: RunningWorker = await startWorker({
     backendUrl: `http://127.0.0.1:${port}`,
     token: TOKEN,
-    workerId: "test-worker",
+    owner: "test-worker",
     slots: 2,
     sandboxRoot: path.join(root, "sandboxes"),
     runnerEntry: RUNNER_ENTRY,
@@ -183,7 +183,7 @@ test("a worker started before the server runs what the server queues", { timeout
   assert.equal(exit.exitCode, 0);
   assert.equal(backend.claims[0].slots, 2);
   assert.equal(backend.claims[0].isolation, "none");
-  assert.equal(backend.heartbeats[0].workerId, "test-worker");
+  assert.ok(!("workerId" in backend.heartbeats[0]), "the token names the worker");
 
   await worker.stop();
   assert.deepEqual(await readdir(sandboxes).catch(() => []), [], "the run's directory is removed");
@@ -230,14 +230,14 @@ test("options that can't work are refused at the start", async () => {
   const options: StartWorkerOptions = {
     backendUrl: "http://127.0.0.1:9",
     token: TOKEN,
-    workerId: "test-worker",
+    owner: "test-worker",
     slots: 1,
     sandboxRoot: path.join(tmpdir(), "apex-worker-unused"),
     runnerEntry: RUNNER_ENTRY,
     log: () => {},
   };
   await assert.rejects(startWorker({ ...options, slots: 0 }), /slots must be an integer from 1 to 32/);
-  await assert.rejects(startWorker({ ...options, workerId: "../x" }), /workerId must match/);
+  await assert.rejects(startWorker({ ...options, owner: "../x" }), /owner must match/);
   await assert.rejects(startWorker({ ...options, runnerEntry: "/nonexistent/runner.js" }), {
     message: `No runner found at ${path.resolve("/nonexistent/runner.js")}.`,
   });

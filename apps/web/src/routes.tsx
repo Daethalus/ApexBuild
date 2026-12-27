@@ -103,8 +103,8 @@ const workflowEditor = () => import("@/pages/workflow-editor");
 const knowledge = () => import("@/pages/knowledge");
 const agents = () => import("@/pages/agents");
 
-/** Sign-up rules mean nothing with one automatic account, so `local` mode has no such page. */
-async function registrationLoader(): Promise<null> {
+/** Sign-up rules and more workers are for online servers: `local` mode has no such pages. */
+async function serverModeLoader(): Promise<null> {
   if ((await rootLoader()) === "local") redirect("/settings/github-app");
   return null;
 }
@@ -169,10 +169,11 @@ export const routes: RouteObject[] = [
             children: [
               {
                 path: "registration",
-                loader: registrationLoader,
+                loader: serverModeLoader,
                 ...lazy(settings, "RegistrationSettings"),
               },
               { path: "github-app", ...lazy(settings, "GitHubAppSettings") },
+              { path: "workers", loader: serverModeLoader, ...lazy(settings, "WorkersScreen") },
             ],
           },
         ],
