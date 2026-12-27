@@ -354,7 +354,7 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
                 value={input}
                 workspaceSelect={
                   <WorkspaceSelect
-                    className="min-w-0 shrink"
+                    className="min-w-0 max-w-1/2 shrink"
                     director
                     disabled={!draft || submitting}
                     name={meta?.workspace?.name}
