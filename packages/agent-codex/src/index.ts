@@ -41,7 +41,7 @@ import { turnStats } from "./cost.ts";
 import {
   codexEnv,
   createCodexHome,
-  refreshedAuthJson,
+  keepRefreshedSignIn,
   removeCodexHome,
   watchAuth,
   type CodexHome,
@@ -150,7 +150,6 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
   if (typeof plan === "string") return { status: "failed", error: plan };
   if (signal.aborted) return { status: "aborted" };
 
-  const seededAuth = process.env.CODEX_AUTH_JSON?.trim();
   let home: CodexHome | undefined;
   let writer: TranscriptWriter | undefined;
   /** Why the turn failed, from `turn.failed` or a thrown error. */
@@ -379,18 +378,10 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     }
   } finally {
     await writer?.stop().catch(() => {});
-    // A ChatGPT sign-in Codex refreshed: keep the rotated tokens, or the
-    // workspace's copy goes stale in about a week. Best effort; the worker
-    // only accepts secrets this run was given.
-    if (home && seededAuth) {
-      const refreshed = await refreshedAuthJson(home, seededAuth);
-      if (refreshed && context.saveSecret) {
-        await context
-          .saveSecret("CODEX_AUTH_JSON", refreshed)
-          .catch((err: unknown) => log("[codex]", `Couldn't keep the refreshed ChatGPT sign-in: ${errorMessage(err)}`));
-      }
+    if (home) {
+      await keepRefreshedSignIn(home, context);
+      await removeCodexHome(home);
     }
-    if (home) await removeCodexHome(home);
   }
 
   if (signal.aborted) return { status: "aborted" };
@@ -416,7 +407,6 @@ async function complete(request: CompletionRequest, context: CompletionContext):
   if (!codexInstalled()) throw new Error("Codex isn't installed in this runner.");
   const provider = await selectProvider(request.model.id);
   if (!provider) throw new Error(`The worker has no credentials for ${request.model.name}.`);
-  const seededAuth = process.env.CODEX_AUTH_JSON?.trim();
   let home: CodexHome | undefined;
   const workdir = await mkdtemp(path.join(tmpdir(), ONCE_WORKDIR_PREFIX));
   const levels = await levelsFor(request.model.id, provider);
@@ -457,15 +447,10 @@ async function complete(request: CompletionRequest, context: CompletionContext):
       }
     }
   } finally {
-    if (home && seededAuth) {
-      const refreshed = await refreshedAuthJson(home, seededAuth);
-      if (refreshed && context.saveSecret) {
-        await context
-          .saveSecret("CODEX_AUTH_JSON", refreshed)
-          .catch((err: unknown) => log("[codex]", `Couldn't keep the refreshed ChatGPT sign-in: ${errorMessage(err)}`));
-      }
+    if (home) {
+      await keepRefreshedSignIn(home, context);
+      await removeCodexHome(home);
     }
-    if (home) await removeCodexHome(home);
     await rm(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
   }
   if (signal.aborted) throw new Error("Aborted.");
