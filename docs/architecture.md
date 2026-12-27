@@ -562,11 +562,11 @@ reader and subagents all go through.
 
 How Claude is confined (`confinementOptions` in
 `packages/agent-claude-sdk/src/index.ts`): the settings of Claude Code's own
-sandbox, bubblewrap on Linux. Tried there with Claude Code 2.1.354, once with each
-kind of credential:
+sandbox, bubblewrap on Linux. Tried there with Claude Code 2.1.354, the search for
+credentials once with each kind:
 
 - Before a command runs, Claude Code refuses a path outside that it can see in
-  it, and constructs such as `<(…)`. What a script does only the sandbox stops,
+  it, and some shell constructs. What a script does only the sandbox stops,
   so that is what the tests use, also with the request to leave the sandbox.
 - Everything is mounted read-only but the working directory and Claude Code's own
   temp folder. In place of the home directory and each `APEX_DENY_READ` path a
@@ -582,7 +582,7 @@ kind of credential:
 To repeat these tests: `scripts/guarded-tests.sh --setup`, then
 `scripts/guarded-tests.sh`, on Linux as an ordinary user. It fails when the
 sandbox doesn't work, where `npm test` skips. The GitHub Actions workflow
-"Guarded mode", started by hand, does the same.
+"Guarded mode", started by hand, does the same (written, not run yet).
 
 ### 10.1 Full access
 
