@@ -289,9 +289,12 @@ An external worker is the same image with another command
 checkout), and needs two settings:
 
 ```sh
-docker run -d --stop-timeout 30 \
-  -e APEX_SERVER_URL=https://apex.example.com -e APEX_WORKER_TOKEN=… \
-  ghcr.io/…/apexbuild worker
+docker run -d --name apexbuild-worker --restart unless-stopped --stop-timeout 60 \
+  --cap-drop ALL --security-opt no-new-privileges \
+  -e APEX_SERVER_URL=https://apex.example.com \
+  -e APEX_WORKER_TOKEN=apexw_… \
+  -e APEX_LOCAL_SANDBOXED=true \
+  ghcr.io/daethalus/apexbuild worker
 ```
 
 - It opens no database and needs no data directory or volume. Its runs work in

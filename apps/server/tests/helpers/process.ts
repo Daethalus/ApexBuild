@@ -13,8 +13,13 @@ after(() => {
 });
 
 /** The server as a process on `directory`: its address, or the code and text it failed with. */
-export async function startOn(directory: string, env: Record<string, string> = {}) {
+export async function startOn(
+  directory: string,
+  env: Record<string, string> = {},
+  user: { uid?: number; gid?: number } = {}
+) {
   const child = spawn(process.execPath, [entry], {
+    ...user,
     env: {
       ...process.env,
       APEX_DATA_DIR: directory,

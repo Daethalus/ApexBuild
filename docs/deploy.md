@@ -182,7 +182,7 @@ Look first at `docker compose ps` and `docker compose logs server` (or `worker`,
 | What you see | Why, and what to do |
 | --- | --- |
 | Signed out again right after signing in | `APEX_PUBLIC_URL` is https but you opened it over http. Use the https address. |
-| "unable to open database file" | You use a folder instead of a volume and it belongs to root: `sudo chown -R 1000:1000 <folder>`. |
+| "can't write to its data folder /data" | You use a folder instead of a volume and it, or a file in it, belongs to root: `sudo chown -R 1000:1000 <folder>`. |
 | "Another ApexBuild server is already using /data" | Two servers share a volume. Stop one. |
 | The worker "refused APEX_WORKER_TOKEN" | The token is wrong or the worker was removed. Add a new one. |
 | Runs stay queued | The worker isn't running. `docker compose ps` must list it; is `COMPOSE_PROFILES=worker` in `.env`? |
