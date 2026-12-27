@@ -11,7 +11,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { workspaceHref } from "@/lib/workspaces/links";
+import { sessionHref, taskHref, workspaceHref } from "@/lib/workspaces/links";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 import { connectorSlugOf, isConnectorToolName } from "@apex/protocol/connectors";
 import type { ChatTool } from "@apex/protocol/sessions";
@@ -186,6 +186,12 @@ function StateIcon({ state }: { state: ChatTool["state"] }) {
   }
 }
 
+/** An article's page. A director's session has no workspace to open it in. */
+const articleHref = (workspace: string, article: string) =>
+  workspace ? workspaceHref(workspace, `/knowledge/${encodeURIComponent(article)}`) : undefined;
+
+const linkTo = (href: string | undefined) => (href ? { href, label: "Open" } : undefined);
+
 function summarize(tool: ChatTool, workspace: string): Summary {
   const output = parse(tool.output);
   switch (tool.name) {
@@ -195,7 +201,7 @@ function summarize(tool: ChatTool, workspace: string): Summary {
         return {
           title: `Created #${task.number} · ${task.title}`,
           link: {
-            href: workspaceHref(workspace, `/tasks/${task.id}`),
+            href: taskHref(task.id),
             label: `Open #${task.number}`,
           },
         };
@@ -203,17 +209,11 @@ function summarize(tool: ChatTool, workspace: string): Summary {
       return { title: "Creating a task" };
     }
     case "create_workspace_task": {
-      const task = (output as { task?: TaskView & { workspace?: { slug?: string } } } | null)?.task;
+      const task = (output as { task?: TaskView } | null)?.task;
       if (task) {
-        const slug = task.workspace?.slug;
         return {
           title: `Created #${task.number} · ${task.title}`,
-          ...(slug && {
-            link: {
-              href: workspaceHref(slug, `/tasks/${task.id}`),
-              label: `Open #${task.number}`,
-            },
-          }),
+          link: { href: taskHref(task.id), label: `Open #${task.number}` },
         };
       }
       return { title: "Creating a task" };
@@ -225,7 +225,7 @@ function summarize(tool: ChatTool, workspace: string): Summary {
         return {
           title: `Updated #${result.task.number}${changes}`,
           link: {
-            href: workspaceHref(workspace, `/tasks/${result.task.id}`),
+            href: taskHref(result.task.id),
             label: `Open #${result.task.number}`,
           },
         };
@@ -248,7 +248,7 @@ function summarize(tool: ChatTool, workspace: string): Summary {
           items: spawned.subagents.map((s) => ({
             key: s.id,
             href: s.sessionId
-              ? workspaceHref(workspace, `/sessions/${s.sessionId}`)
+              ? sessionHref(s.sessionId)
               : undefined,
             text: `${s.agent}: ${s.title}`,
           })),
@@ -272,7 +272,7 @@ function summarize(tool: ChatTool, workspace: string): Summary {
         return {
           title: `Retrying ${retried.agent}: ${retried.title} (attempt ${retried.attempt} of ${retried.maxAttempts})`,
           link: {
-            href: workspaceHref(workspace, `/sessions/${retried.sessionId}`),
+            href: sessionHref(retried.sessionId),
             label: "Open transcript",
           },
         };
@@ -339,12 +339,7 @@ function summarize(tool: ChatTool, workspace: string): Summary {
       if (tool.state === "output-available" && written?.article && written.title) {
         return {
           title: `${create ? "Created" : "Updated"} “${written.title}”`,
-          link: {
-            href:
-              written.url ??
-              workspaceHref(workspace, `/knowledge/${encodeURIComponent(written.article)}`),
-            label: "Open",
-          },
+          link: linkTo(written.url ?? articleHref(workspace, written.article)),
         };
       }
       return {
@@ -392,7 +387,7 @@ function summarize(tool: ChatTool, workspace: string): Summary {
         title: `Searched the knowledge base${what}: ${count}`,
         items: found.results.map((result) => ({
           key: result.article,
-          href: workspaceHref(workspace, `/knowledge/${encodeURIComponent(result.article)}`),
+          href: articleHref(workspace, result.article),
           text: result.title,
         })),
       };
@@ -405,10 +400,7 @@ function summarize(tool: ChatTool, workspace: string): Summary {
       if (tool.state === "output-available" && read?.article && read.title) {
         return {
           title: `Read “${read.title}”`,
-          link: {
-            href: workspaceHref(workspace, `/knowledge/${encodeURIComponent(read.article)}`),
-            label: "Open",
-          },
+          link: linkTo(articleHref(workspace, read.article)),
         };
       }
       const id = typeof tool.input.article === "string" ? tool.input.article : "";

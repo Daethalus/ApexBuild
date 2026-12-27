@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { sessionHref, workspaceHome } from "@/lib/workspaces/links";
 import type { PlatformOverview } from "@apex/protocol/director";
 
 import { initials, relativeTime, roleLabel, totalTasks } from "./format";
@@ -92,7 +93,7 @@ export function OverviewSections({ overview }: { overview: PlatformOverview }) {
                   <TableCell>
                     <Link
                       className="flex items-center gap-2.5"
-                      href={`/${encodeURIComponent(workspace.slug)}/sessions`}
+                      href={workspaceHome(workspace.slug)}
                     >
                       <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted font-medium text-[10px]">
                         {initials(workspace.name)}
@@ -139,7 +140,7 @@ export function OverviewSections({ overview }: { overview: PlatformOverview }) {
                     <Link
                       aria-label={`Open ${workspace.name}`}
                       className="text-muted-foreground hover:text-foreground"
-                      href={`/${encodeURIComponent(workspace.slug)}/sessions`}
+                      href={workspaceHome(workspace.slug)}
                     >
                       <ArrowRightIcon className="size-4" />
                     </Link>
@@ -160,7 +161,7 @@ export function OverviewSections({ overview }: { overview: PlatformOverview }) {
         <ul className="divide-y overflow-hidden rounded-xl border bg-card">
           {recentSessions.length === 0 ? (
             <li className="px-5 py-8 text-center text-muted-foreground text-sm">
-              No sessions yet. Open a workspace and start one.
+              No sessions yet. Start one from Sessions.
             </li>
           ) : (
             recentSessions.map((session) => {
@@ -170,7 +171,7 @@ export function OverviewSections({ overview }: { overview: PlatformOverview }) {
                 <li key={session.id}>
                   <Link
                     className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/50"
-                    href={`/${encodeURIComponent(session.workspace.slug)}/sessions/${session.id}`}
+                    href={sessionHref(session.id)}
                   >
                     <Icon className={cn("size-4 shrink-0", state.className)} />
                     <span className="min-w-0 flex-1">

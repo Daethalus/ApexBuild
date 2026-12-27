@@ -20,11 +20,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { fileUrl } from "@/lib/sessions/client";
 import { cn } from "@/lib/utils";
-import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 import {
   type FileAttachment,
-  fileUrl,
   formatBytes,
   isPreviewableImage,
 } from "@apex/protocol/files";
@@ -148,8 +147,7 @@ function AttachmentSize({ url }: { url: string }) {
 
 /**
  * The files attached to a message: image thumbnails that open an in-page
- * viewer, and cards with a download link. The workspace slug comes from the
- * page's URL, like every other link.
+ * viewer, and cards with a download link.
  */
 export function MessageAttachments({
   attachments,
@@ -159,7 +157,6 @@ export function MessageAttachments({
   /** `end` for the user's messages, which sit on the right. */
   align?: "start" | "end";
 }) {
-  const workspace = useWorkspaceSlug();
   const [viewing, setViewing] = useState<FileAttachment | null>(null);
 
   if (attachments.length === 0) return null;
@@ -184,7 +181,7 @@ export function MessageAttachments({
                 alt={attachment.name}
                 className="max-h-[200px] max-w-[240px] object-cover"
                 loading="lazy"
-                src={fileUrl(workspace, attachment.id)}
+                src={fileUrl(attachment.id)}
               />
             </button>
           ) : (
@@ -199,7 +196,7 @@ export function MessageAttachments({
               <span className="min-w-0 flex-1">
                 <a
                   className="block truncate text-xs hover:underline"
-                  href={fileUrl(workspace, attachment.id)}
+                  href={fileUrl(attachment.id)}
                   rel="noreferrer"
                   target="_blank"
                   title={attachment.name}
@@ -214,7 +211,7 @@ export function MessageAttachments({
                 aria-label={`Download ${attachment.name}`}
                 className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
                 download
-                href={fileUrl(workspace, attachment.id, { download: true })}
+                href={fileUrl(attachment.id, { download: true })}
                 title={`Download ${attachment.name}`}
               >
                 <DownloadIcon className="size-3.5" />
@@ -244,7 +241,7 @@ export function MessageAttachments({
               <img
                 alt={viewing.name}
                 className="block max-h-[calc(100dvh-10rem)] max-w-full object-contain"
-                src={fileUrl(workspace, viewing.id)}
+                src={fileUrl(viewing.id)}
               />
             </div>
             <DialogFooter className="sm:justify-between">
@@ -254,7 +251,7 @@ export function MessageAttachments({
               <a
                 className={buttonVariants({ variant: "outline", size: "sm" })}
                 download
-                href={fileUrl(workspace, viewing.id, { download: true })}
+                href={fileUrl(viewing.id, { download: true })}
               >
                 <DownloadIcon className="size-3.5" />
                 Download

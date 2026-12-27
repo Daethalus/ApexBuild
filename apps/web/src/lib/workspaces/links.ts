@@ -1,14 +1,32 @@
 /**
- * Path helpers for workspace-scoped URLs. A workspace only ever exists in the
- * address bar: pages live at `/{slug}/...` and their API at
- * `/api/workspaces/{slug}/...`, so every link and request is built from the
- * slug the URL named — nothing is stored.
+ * Paths of pages and API routes. What belongs to a workspace is at
+ * `/{slug}/...` and `/api/workspaces/{slug}/...`. Sessions and tasks are named
+ * by their id alone (docs/architecture.md §11): always link to them with
+ * `sessionHref` and `taskHref`.
  */
 
 /** A page path inside a workspace: `/{slug}{path}` (`path` starts with `/`). */
 export function workspaceHref(workspace: string, path = ""): string {
   return `/${encodeURIComponent(workspace)}${path}`;
 }
+
+/** Where a workspace opens: its board. */
+export const workspaceHome = (workspace: string) => workspaceHref(workspace, "/tasks");
+
+/** The new session page, with the list of sessions beside it. */
+export const sessionsHref = "/sessions";
+
+/** Every session, with a filter. */
+export const allSessionsHref = "/sessions/all";
+
+/** A session's page: a chat, the director's, a task's, or a transcript. */
+export const sessionHref = (id: string) => `/sessions/${encodeURIComponent(id)}`;
+
+/** The tasks assigned to the user. */
+export const tasksHref = "/tasks";
+
+/** A task's page. */
+export const taskHref = (id: string) => `/tasks/${encodeURIComponent(id)}`;
 
 /** A workspace-scoped API path: `/api/workspaces/{slug}{path}`. */
 export function workspaceApi(workspace: string, path = ""): string {

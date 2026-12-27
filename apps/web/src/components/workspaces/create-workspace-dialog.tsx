@@ -20,6 +20,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { request } from "@/lib/api-client";
 import { useAppMode } from "@/lib/app-mode";
+import { useWorkspaces } from "@/components/workspaces/workspaces-provider";
 import { organizationsApi } from "@/lib/organizations/client";
 import type { OrganizationMembership } from "@/lib/organizations/types";
 import {
@@ -29,8 +30,8 @@ import {
 } from "@/lib/workspaces/types";
 
 /**
- * Create a workspace from anywhere in the account chrome. The dashboard and
- * the workspace switcher share it. It goes to the user's own organization, or
+ * Create a workspace, from the overview, the workspace switcher or a workspace
+ * select. It goes to the user's own organization, or
  * to another one they administer: everyone there can open it.
  */
 export function CreateWorkspaceDialog({
@@ -40,6 +41,7 @@ export function CreateWorkspaceDialog({
   onClose: () => void;
   onCreated: (workspace: WorkspaceMembership) => void | Promise<void>;
 }) {
+  const { putWorkspace } = useWorkspaces();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
@@ -75,6 +77,7 @@ export function CreateWorkspaceDialog({
         "/api/workspaces",
         { method: "POST", body: JSON.stringify({ name, description, organizationId: organization?.id }) }
       );
+      putWorkspace(workspace);
       await onCreated(workspace);
     } catch (error) {
       setError(error instanceof Error ? error.message : "Could not create workspace.");

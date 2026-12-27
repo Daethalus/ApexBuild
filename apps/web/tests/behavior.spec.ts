@@ -4,24 +4,28 @@ import { expect, ids, pathOf, setCookies, test } from "./app.ts";
 import { fixtures } from "./mock/api.ts";
 
 test("moving between pages keeps the layout and what was typed", async ({ page }) => {
-  let accessReads = 0;
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/workspaces/acme/access") accessReads++;
-  });
-  await page.goto("/acme/sessions");
+  const reads: string[] = [];
+  page.on("request", (request) => reads.push(new URL(request.url()).pathname));
+  await page.goto("/sessions");
   const composer = page.getByPlaceholder("Message ApexBuild...").filter({ visible: true });
   await composer.fill("A half-written message");
   await page.evaluate(() => {
     (document.querySelector("aside") as HTMLElement & { mark?: boolean }).mark = true;
   });
 
-  await page.getByRole("link", { name: "Tasks", exact: true }).click();
-  await expect(page.getByText("Add dark mode to invoices")).toBeVisible();
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(page.getByText("Workspace activity")).toBeVisible();
   await expect(composer).toHaveCount(0);
   await page.getByRole("link", { name: "Knowledge", exact: true }).click();
-  await expect(page.getByText("How we release")).toBeVisible();
+  await expect(page.getByText("Manager / worker knowledge")).toBeVisible();
+  // Into a workspace, around in it, and back.
+  await page.getByRole("link", { name: /^Acme/ }).click();
+  await expect(page.getByText("Add dark mode to invoices")).toBeVisible();
+  await page.getByRole("link", { name: "Agents", exact: true }).click();
+  await expect(page.getByText("Reviewer").filter({ visible: true }).first()).toBeVisible();
   await page.goBack();
   await expect(page.getByText("Add dark mode to invoices")).toBeVisible();
+  await page.getByRole("link", { name: "Account home" }).click();
   await page.getByRole("link", { name: "Sessions", exact: true }).click();
   await expect(composer).toHaveValue("A half-written message");
 
@@ -30,17 +34,18 @@ test("moving between pages keeps the layout and what was typed", async ({ page }
       () => (document.querySelector("aside") as HTMLElement & { mark?: boolean }).mark
     )
   ).toBe(true);
-  // The layout read its data once.
-  expect(accessReads).toBe(1);
+  // The layouts read their data once.
+  expect(reads.filter((path) => path === "/api/workspaces/acme/access")).toHaveLength(1);
+  expect(reads.filter((path) => path === "/api/auth/me")).toHaveLength(1);
 });
 
 test("switching sessions resets the conversation", async ({ page }) => {
-  await page.goto(`/acme/sessions/${ids.chat}`);
+  await page.goto(`/sessions/${ids.chat}`);
   await expect(page.getByText(/The retry logic is in place/)).toBeVisible();
   await page.getByRole("link", { name: /Audit the invoice exports/ }).click();
   await expect(page.getByText(/asked two people/).filter({ visible: true })).toBeVisible();
   await expect(page.getByText(/The retry logic is in place/)).toBeHidden();
-  expect(pathOf(page)).toBe(`/acme/sessions/${ids.subagents}`);
+  expect(pathOf(page)).toBe(`/sessions/${ids.subagents}`);
 });
 
 test("a link opened in a new tab stays the browser's", async ({ page, context }) => {
@@ -52,7 +57,7 @@ test("a link opened in a new tab stays the browser's", async ({ page, context })
 });
 
 test("Markdown renders code, math and diagrams from the app's own files", async ({ page }) => {
-  await page.goto(`/acme/sessions/${ids.chat}`);
+  await page.goto(`/sessions/${ids.chat}`);
   // Drawn when the browser is idle, which takes seconds with many tests at once.
   await expect(page.locator('[data-streamdown="mermaid"] svg').first()).toBeVisible({
     timeout: 20_000,
@@ -81,7 +86,7 @@ test("Markdown renders code, math and diagrams from the app's own files", async 
 });
 
 test("the session panel ends with the repositories", async ({ page }) => {
-  await page.goto(`/acme/sessions/${ids.chat}`);
+  await page.goto(`/sessions/${ids.chat}`);
   const panel = page.getByRole("complementary", { name: "Session details" });
   await expect(panel.getByText("payments", { exact: true })).toBeVisible();
   await expect(panel.getByRole("button", { name: /Manager agent|Repositories/i })).toHaveCount(2);
@@ -289,12 +294,12 @@ async function controlEvents(page: Page) {
 }
 
 for (const { name, start, path, away } of [
-  { name: "chat", start: `/acme/sessions/${ids.chat}`, path: `/sessions/${ids.chat}/events`, away: "Agents" },
-  { name: "director's chat", start: `/director/${ids.director}`, path: `/director/sessions/${ids.director}/events`, away: "Overview" },
+  { name: "chat", start: `/sessions/${ids.chat}`, path: `/sessions/${ids.chat}/events`, away: "Knowledge" },
+  { name: "director's chat", start: `/sessions/${ids.director}`, path: `/sessions/${ids.director}/events`, away: "Overview" },
 ]) {
   test(`a ${name} left while an event waits for its frame goes on when it is shown again`, async ({ page }) => {
     const events = await controlEvents(page);
-    const cursor = (fixtures[`/api${start.replace("/acme/", "/workspaces/acme/").replace("/director/", "/director/sessions/")}`] as {
+    const cursor = (fixtures[`/api${start}`] as {
       session: { cursor: number };
     }).session.cursor;
     await page.goto(start);
@@ -317,17 +322,17 @@ for (const { name, start, path, away } of [
 // The answer to a sent message and the run's events come on two connections:
 // a short run can be over before the answer is there.
 for (const { name, start, path, placeholder } of [
-  { name: "chat", start: `/acme/sessions/${ids.chat}`, path: `/sessions/${ids.chat}`, placeholder: "Message ApexBuild..." },
-  { name: "director's chat", start: `/director/${ids.director}`, path: `/director/sessions/${ids.director}`, placeholder: "Ask your director…" },
-  { name: "task's chat", start: `/acme/tasks/${ids.task}`, path: `/sessions/${ids.chat}`, placeholder: "Message " },
+  { name: "chat", start: `/sessions/${ids.chat}`, path: `/sessions/${ids.chat}`, placeholder: "Message ApexBuild..." },
+  { name: "director's chat", start: `/sessions/${ids.director}`, path: `/sessions/${ids.director}`, placeholder: "Ask your director…" },
+  { name: "task's chat", start: `/tasks/${ids.task}`, path: `/sessions/${ids.chat}`, placeholder: "Message " },
 ]) {
   test(`a run that ends before its request is answered doesn't keep a ${name} working`, async ({ page }) => {
     const events = await controlEvents(page);
     if (start.includes("/tasks/")) {
       // The recorded task has no manager yet: give it one, in the chat's session.
-      const detail = fixtures[`/api/workspaces/acme/tasks/${ids.task}`] as { task: { assigneeId: string } };
+      const detail = fixtures[`/api/tasks/${ids.task}`] as { task: { assigneeId: string } };
       const session = { id: ids.chat, agentId: null, userId: detail.task.assigneeId, state: "completed", activeRunId: null, updatedAt: new Date().toISOString() };
-      await page.route(`**/api/workspaces/acme/tasks/${ids.task}`, (route) =>
+      await page.route(`**/api/tasks/${ids.task}`, (route) =>
         route.fulfill({ json: { ...detail, session } })
       );
     }

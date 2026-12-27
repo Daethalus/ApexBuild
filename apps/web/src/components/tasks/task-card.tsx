@@ -13,8 +13,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { workspaceHref } from "@/lib/workspaces/links";
-import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
+import { taskHref } from "@/lib/workspaces/links";
 import type { WorkspaceMember } from "@/lib/workspaces/types";
 import { TASK_LIMITS, type Task, type UpdateTaskRequest } from "@apex/protocol/tasks";
 
@@ -59,7 +58,6 @@ export function TaskCard({
   onPatch: (task: Task, patch: UpdateTaskRequest) => void;
   onManageLabels: () => void;
 }) {
-  const workspace = useWorkspaceSlug();
   return (
     <div
       className={cn(
@@ -81,7 +79,7 @@ export function TaskCard({
         aria-label={`Open ${taskKey(task)}: ${task.title}`}
         className="absolute inset-0 z-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         draggable={false}
-        href={workspaceHref(workspace, `/tasks/${task.id}`)}
+        href={taskHref(task.id)}
       />
       <div className="flex h-5 items-center gap-2">
         <span className="font-mono text-[11px] text-muted-foreground tabular-nums">

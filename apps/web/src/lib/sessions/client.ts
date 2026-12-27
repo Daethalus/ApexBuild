@@ -1,110 +1,108 @@
-// Browser-side client for the workspace's sessions: `/api/workspaces/{slug}/sessions`.
+// Browser-side client for the user's sessions, of every workspace and the
+// director: `/api/sessions` (docs/architecture.md §11.4).
 import { ApiError, request } from "@/lib/api-client";
 import { workspaceApi } from "@/lib/workspaces/links";
 import type { UploadFileResponse } from "@apex/protocol/files";
 import type {
+  AccountSession,
+  AccountSessionDetail,
+  AccountSessionPatch,
+  AccountSessionsResponse,
   BulkSessionsAction,
   BulkSessionsResponse,
   ChatOptions,
   ChatRequest,
+  CreateAccountSessionRequest,
   CreatePullRequestResponse,
   MergePullRequestResponse,
   RunInfo,
-  SessionDetail,
+  SessionAutonomy,
   SessionEventEnvelope,
-  SessionSummary,
   StartRunResponse,
 } from "@apex/protocol/sessions";
 
 export { ApiError } from "@/lib/api-client";
 
-const sessionUrl = (workspace: string, id: string) =>
-  workspaceApi(workspace, `/sessions/${encodeURIComponent(id)}`);
+const SESSIONS = "/api/sessions";
+
+const sessionUrl = (id: string) => `${SESSIONS}/${encodeURIComponent(id)}`;
 
 /** Sessions per bulk request, so a whole-selection action stays a few quick calls. */
 const BULK_CHUNK = 100;
 
 /** `POST /sessions/bulk` in chunks; resolves with how many sessions changed. */
-async function bulkSessions(workspace: string, action: BulkSessionsAction, ids: string[]) {
+async function bulkSessions(action: BulkSessionsAction, ids: string[]) {
   let count = 0;
   for (let i = 0; i < ids.length; i += BULK_CHUNK) {
-    const response = await request<BulkSessionsResponse>(
-      workspaceApi(workspace, "/sessions/bulk"),
-      {
-        method: "POST",
-        body: JSON.stringify({ action, ids: ids.slice(i, i + BULK_CHUNK) }),
-      }
-    );
+    const response = await request<BulkSessionsResponse>(`${SESSIONS}/bulk`, {
+      method: "POST",
+      body: JSON.stringify({ action, ids: ids.slice(i, i + BULK_CHUNK) }),
+    });
     count += response.count;
   }
   return count;
 }
 
+const patch = (id: string, body: AccountSessionPatch) =>
+  request<void>(sessionUrl(id), { method: "PATCH", body: JSON.stringify(body) });
+
+/** Browser URL of a file's content. `download`: always a download, never shown inline. */
+export const fileUrl = (id: string, options?: { download?: boolean }) =>
+  `/api/files/${encodeURIComponent(id)}${options?.download ? "?download=1" : ""}`;
+
 export const sessionsApi = {
-  list: (workspace: string) =>
-    request<{ sessions: SessionSummary[] }>(workspaceApi(workspace, "/sessions")).then(
-      (r) => r.sessions
-    ),
+  /** The user's chats and director sessions, by last change. */
+  list: () => request<AccountSessionsResponse>(SESSIONS).then((r) => r.sessions),
 
-  /** This user's archived sessions, most recently archived first. */
-  listArchived: (workspace: string) =>
-    request<{ sessions: SessionSummary[] }>(
-      workspaceApi(workspace, "/sessions/archived")
-    ).then((r) => r.sessions),
+  /** The archived ones, most recently archived first. */
+  listArchived: () =>
+    request<AccountSessionsResponse>(`${SESSIONS}?archived=true`).then((r) => r.sessions),
 
-  get: (workspace: string, id: string) =>
-    request<{ session: SessionDetail }>(sessionUrl(workspace, id)).then((r) => r.session),
+  get: (id: string) =>
+    request<{ session: AccountSessionDetail }>(sessionUrl(id)).then((r) => r.session),
 
-  create: (workspace: string, title?: string) =>
-    request<{ session: SessionSummary }>(workspaceApi(workspace, "/sessions"), {
+  create: (body: CreateAccountSessionRequest) =>
+    request<{ session: AccountSession }>(SESSIONS, {
       method: "POST",
-      body: JSON.stringify({ title }),
+      body: JSON.stringify(body),
     }).then((r) => r.session),
 
   /**
    * Archive the session: it leaves the sidebar and moves to Settings →
-   * Archived sessions. Reversible; `remove` deletes it for good instead.
+   * Archived sessions, or put it back. `remove` deletes it for good instead.
    */
-  archive: (workspace: string, id: string) =>
-    request<void>(`${sessionUrl(workspace, id)}/archive`, { method: "POST" }),
+  setArchived: (id: string, archived: boolean) => patch(id, { archived }),
 
-  /** Put an archived session back in the sidebar. */
-  unarchive: (workspace: string, id: string) =>
-    request<void>(`${sessionUrl(workspace, id)}/archive`, { method: "DELETE" }),
+  /** Pin the session above the sidebar's Recent group, or unpin it. */
+  setPinned: (id: string, pinned: boolean) => patch(id, { pinned }),
 
-  /** Pin the session above the sidebar's Recent group. `unpin` reverses it. */
-  pin: (workspace: string, id: string) =>
-    request<void>(`${sessionUrl(workspace, id)}/pin`, { method: "POST" }),
+  /** Change how much a director session may do without asking first. */
+  setAutonomy: (id: string, autonomy: SessionAutonomy) => patch(id, { autonomy }),
 
-  /** Return a pinned session to its place in the sidebar's Recent group. */
-  unpin: (workspace: string, id: string) =>
-    request<void>(`${sessionUrl(workspace, id)}/pin`, { method: "DELETE" }),
-
-  /** Permanently delete the session. `archive` is the reversible option. */
-  remove: (workspace: string, id: string) =>
-    request<void>(sessionUrl(workspace, id), { method: "DELETE" }),
+  /** Permanently delete the session. Archiving is the reversible option. */
+  remove: (id: string) => request<void>(sessionUrl(id), { method: "DELETE" }),
 
   /**
    * Archive many sessions at once, for the all-sessions screen's selection.
    * Resolves with how many were archived; `removeMany` deletes for good.
    */
-  archiveMany: (workspace: string, ids: string[]) =>
-    bulkSessions(workspace, "archive", ids),
+  archiveMany: (ids: string[]) => bulkSessions("archive", ids),
 
   /** Permanently delete many sessions at once; `archiveMany` is reversible. */
-  removeMany: (workspace: string, ids: string[]) =>
-    bulkSessions(workspace, "delete", ids),
+  removeMany: (ids: string[]) => bulkSessions("delete", ids),
 
+  /** What a workspace's composer offers: the user's managers there, and what may be attached. */
   options: (workspace: string) =>
     request<ChatOptions>(workspaceApi(workspace, "/chat/options")),
 
   /**
    * Send a message or regenerate. Returns as soon as the run is queued (or,
    * when another run is working, as soon as the message is queued behind it);
-   * the reply arrives on the session's event stream (see `subscribe`).
+   * the reply arrives on the session's event stream (see `subscribe`). A director
+   * session doesn't queue: it answers 409 while a run works.
    */
-  startRun: (workspace: string, id: string, body: ChatRequest) =>
-    request<StartRunResponse>(`${sessionUrl(workspace, id)}/runs`, {
+  startRun: (id: string, body: ChatRequest) =>
+    request<StartRunResponse>(`${sessionUrl(id)}/runs`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
@@ -113,26 +111,26 @@ export const sessionsApi = {
    * Take a message back out of the session's queue before its turn starts
    * (docs/queued-messages.md).
    */
-  withdrawQueued: (workspace: string, id: string, messageId: string) =>
+  withdrawQueued: (id: string, messageId: string) =>
     request<void>(
-      `${sessionUrl(workspace, id)}/queue/${encodeURIComponent(messageId)}`,
+      `${sessionUrl(id)}/queue/${encodeURIComponent(messageId)}`,
       { method: "DELETE" }
     ),
 
-  cancelRun: (workspace: string, runId: string) =>
+  cancelRun: (runId: string) =>
     request<{ run: RunInfo }>(
-      workspaceApi(workspace, `/runs/${encodeURIComponent(runId)}/cancel`),
+      `/api/runs/${encodeURIComponent(runId)}/cancel`,
       { method: "POST" }
     ).then((r) => r.run),
 
   /** "Stop all": the active manager run and every active subagent. */
-  stop: (workspace: string, id: string) =>
-    request<void>(`${sessionUrl(workspace, id)}/stop`, { method: "POST" }),
+  stop: (id: string) =>
+    request<void>(`${sessionUrl(id)}/stop`, { method: "POST" }),
 
   /** Ask one subagent of a session to stop. */
-  cancelSubagent: (workspace: string, id: string, subagentId: string) =>
+  cancelSubagent: (id: string, subagentId: string) =>
     request<{ title: string }>(
-      `${sessionUrl(workspace, id)}/subagents/${encodeURIComponent(subagentId)}/cancel`,
+      `${sessionUrl(id)}/subagents/${encodeURIComponent(subagentId)}/cancel`,
       { method: "POST" }
     ),
 
@@ -143,14 +141,13 @@ export const sessionsApi = {
    * `request` (which sends JSON).
    */
   uploadFile: async (
-    workspace: string,
     sessionId: string,
     file: Blob,
     name: string,
     signal?: AbortSignal
   ) => {
     const res = await fetch(
-      `${sessionUrl(workspace, sessionId)}/files?name=${encodeURIComponent(name)}`,
+      `${sessionUrl(sessionId)}/files?name=${encodeURIComponent(name)}`,
       {
         method: "POST",
         body: file,
@@ -170,8 +167,8 @@ export const sessionsApi = {
    * API. Returns as soon as it exists; the panel follows
    * `repository-updated` events for its state.
    */
-  createPullRequest: (workspace: string, id: string, repositoryId?: string) =>
-    request<CreatePullRequestResponse>(`${sessionUrl(workspace, id)}/pull-requests`, {
+  createPullRequest: (id: string, repositoryId?: string) =>
+    request<CreatePullRequestResponse>(`${sessionUrl(id)}/pull-requests`, {
       method: "POST",
       body: JSON.stringify({ repositoryId }),
     }).then((r) => r.repository),
@@ -181,9 +178,9 @@ export const sessionsApi = {
    * conflicts: a subagent of the session now resolves them, and merging again
    * when it finishes completes the merge.
    */
-  mergePullRequest: (workspace: string, id: string, repositoryId?: string) =>
+  mergePullRequest: (id: string, repositoryId?: string) =>
     request<MergePullRequestResponse>(
-      `${sessionUrl(workspace, id)}/pull-requests/merge`,
+      `${sessionUrl(id)}/pull-requests/merge`,
       { method: "POST", body: JSON.stringify({ repositoryId }) }
     ),
 
@@ -193,7 +190,6 @@ export const sessionsApi = {
    * last event it received. Returns a function that closes the stream.
    */
   subscribe(
-    workspace: string,
     id: string,
     cursor: number,
     handlers: {
@@ -209,7 +205,7 @@ export const sessionsApi = {
     }
   ) {
     const source = new EventSource(
-      `${sessionUrl(workspace, id)}/events?after=${cursor}`
+      `${sessionUrl(id)}/events?after=${cursor}`
     );
     source.onopen = () => handlers.onConnectionChange?.(true);
     source.onmessage = (message) => {

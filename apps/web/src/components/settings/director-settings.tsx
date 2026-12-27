@@ -21,7 +21,9 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { agentsApi } from "@/lib/agents/client";
+import { useSessions } from "@/components/sessions/sessions-provider";
 import { directorApi } from "@/lib/director/client";
+import { sessionHref } from "@/lib/workspaces/links";
 import { AGENT_LIMITS, type RuntimeInfo } from "@apex/protocol/agents";
 import type { DirectorAgent } from "@apex/protocol/director";
 
@@ -35,6 +37,7 @@ const draftOf = (director: DirectorAgent): Draft => ({
 
 export function DirectorSettings() {
   const router = useRouter();
+  const { createSession } = useSessions();
   const [director, setDirector] = useState<DirectorAgent | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [catalog, setCatalog] = useState<RuntimeInfo[]>([]);
@@ -110,14 +113,14 @@ export function DirectorSettings() {
     }
   };
 
-  /** Create a session and open it; the landing page's entry point is this too. */
+  /** Create a session and open it. */
   const start = async () => {
     if (starting) return;
     setStarting(true);
     setFormError(null);
     try {
-      const session = await directorApi.createSession();
-      router.push(`/director/${session.id}`);
+      const session = await createSession({ kind: "director" });
+      router.push(sessionHref(session.id));
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Could not start a director session.");
     } finally {

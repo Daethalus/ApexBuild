@@ -6,8 +6,6 @@ const nobody = "7b7a2a35-7b06-4b3a-a4f5-000000000000";
 test("pages of things that don't exist say so", async ({ ada: { page }, team, allowed }) => {
   allowed.push(new RegExp(` /api/.*(${nobody}|nope).* 404$`), new RegExp(`^GET /(${team.slug}|nowhere)/`));
   for (const [path, text] of [
-    [`sessions/${nobody}`, /doesn.t exist|not found/i],
-    [`tasks/${nobody}`, /not found|doesn.t exist/i],
     [`workflows/${nobody}`, /not found|doesn.t exist/i],
     [`workflows/${nobody}/runs`, /not found|doesn.t exist/i],
     [`agents/${nobody}`, /not found|doesn.t exist|no longer exists/i],
@@ -17,12 +15,19 @@ test("pages of things that don't exist say so", async ({ ada: { page }, team, al
     await page.goto(`/${team.slug}/${path}`);
     await expect(page.getByText(text).first(), path).toBeVisible();
   }
+  for (const [path, text] of [
+    [`/sessions/${nobody}`, "Session not found"],
+    [`/tasks/${nobody}`, "Task not found"],
+  ] as const) {
+    await page.goto(path);
+    await expect(page.getByText(text).first(), path).toBeVisible();
+  }
 });
 
 test("empty pages say what to do first", async ({ ada: { page }, team }) => {
   for (const [path, text] of [
-    ["sessions", /manager/i],
-    ["sessions/all", /No sessions/],
+    ["/sessions", /manager/i],
+    ["/sessions/all", /No sessions/],
     ["tasks", "No tasks yet"],
     ["workflows", /No workflows yet/],
     ["agents", /No .*agents/i],
@@ -30,7 +35,7 @@ test("empty pages say what to do first", async ({ ada: { page }, team }) => {
     ["settings/repositories", "No repositories yet."],
     ["settings/connectors", "No connectors yet"],
   ] as const) {
-    await page.goto(`/${team.slug}/${path}`);
+    await page.goto(path.startsWith("/") ? path : `/${team.slug}/${path}`);
     await expect(page.getByText(text).filter({ visible: true }).first(), path).toBeVisible();
   }
 });

@@ -3,6 +3,7 @@ import Link from "@/lib/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { PageHeader } from "@/components/page-header";
+import { AutonomyIcon } from "@/components/director/autonomy-menu";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,24 +15,27 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
+import { ALL, WorkspaceSelect } from "@/components/workspaces/workspace-select";
 import { cn } from "@/lib/utils";
-import { workspaceHref } from "@/lib/workspaces/links";
-import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
+import { sessionHref, sessionsHref } from "@/lib/workspaces/links";
+import { DIRECTOR } from "@/lib/workspaces/workspace-choice";
 
+import { SessionOrigin } from "./session-origin";
 import { sessionState } from "./session-state";
 import { sortSessions, useSessions } from "./sessions-provider";
 
 const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /**
- * Where the sidebar's **View all** goes: every session in the workspace, with
- * checkboxes for archiving or deleting many at once. The sidebar itself lists
+ * Where the sidebar's **View all** goes: every session of the user, in any
+ * workspace and with the director, with a filter for one of them and checkboxes for archiving or deleting many at once. The sidebar itself lists
  * only the last 20 recent sessions; nothing else about the sessions changes
  * here, so a row still opens its conversation.
  */
 export function AllSessionsScreen() {
-  const workspace = useWorkspaceSlug();
   const { sessions, error, refresh, archiveSessions, deleteSessions } = useSessions();
+  /** The workspace (or director) whose sessions are listed; `ALL` lists every one. */
+  const [filter, setFilter] = useState(ALL);
   /** Ids the user ticked; an id that leaves the list is ignored, not acted on. */
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<"archive" | "delete" | null>(null);
@@ -53,7 +57,14 @@ export function AllSessionsScreen() {
     void refresh();
   }, [refresh]);
 
-  const list = useMemo(() => (sessions ? sortSessions(sessions) : null), [sessions]);
+  const list = useMemo(() => {
+    if (!sessions) return null;
+    const shown = sessions.filter((session) =>
+      filter === ALL ||
+      (filter === DIRECTOR ? session.kind === "director" : session.workspace?.slug === filter)
+    );
+    return sortSessions(shown);
+  }, [filter, sessions]);
   const selectedCount = list ? list.filter((s) => selected.has(s.id)).length : 0;
   const allSelected = (list?.length ?? 0) > 0 && selectedCount === (list?.length ?? 0);
   const someSelected = selectedCount > 0 && !allSelected;
@@ -126,7 +137,7 @@ export function AllSessionsScreen() {
       <PageHeader title="All sessions">
         <Link
           className={buttonVariants({ size: "sm" })}
-          href={workspaceHref(workspace, "/sessions")}
+          href={sessionsHref}
         >
           <PlusIcon />
           New session
@@ -136,11 +147,11 @@ export function AllSessionsScreen() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-4xl space-y-4 px-4 py-6">
           <p className="max-w-2xl text-muted-foreground text-sm">
-            Every session in this workspace, newest first. The sidebar lists the last 20 recent
+            Every session of your workspaces and your director, newest first. The sidebar lists the last 20 recent
             ones; tick sessions here to archive or delete them together.{" "}
             <Link
               className="underline underline-offset-2 hover:text-foreground"
-              href={workspaceHref(workspace, "/settings/archived-sessions")}
+              href={"/settings/archived-sessions"}
             >
               Archived sessions
             </Link>
@@ -159,12 +170,28 @@ export function AllSessionsScreen() {
               {notice.action === "archived" && (
                 <Link
                   className="underline underline-offset-2 hover:text-foreground"
-                  href={workspaceHref(workspace, "/settings/archived-sessions")}
+                  href={"/settings/archived-sessions"}
                 >
                   View archived
                 </Link>
               )}
             </p>
+          )}
+
+          {sessions !== null && sessions.length > 0 && (
+            <WorkspaceSelect
+              all="All sessions"
+              className="border-border"
+              create={false}
+              director
+              disabled={busy !== null}
+              onChange={(next) => {
+                setFilter(next);
+                setSelected(new Set());
+                setNotice(null);
+              }}
+              value={filter}
+            />
           )}
 
           {list === null ? (
@@ -177,7 +204,9 @@ export function AllSessionsScreen() {
           ) : list.length === 0 ? (
             <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed px-6 py-12 text-center">
               <MessageSquareIcon className="size-8 text-muted-foreground" />
-              <p className="font-medium text-sm">No sessions yet</p>
+              <p className="font-medium text-sm">
+                {filter === ALL ? "No sessions yet" : "No sessions here yet"}
+              </p>
               <p className="max-w-sm text-muted-foreground text-sm">
                 Start a session and it shows up here, ready to be archived or deleted.
               </p>
@@ -255,10 +284,14 @@ export function AllSessionsScreen() {
                       {state.label && <span className="sr-only">{state.label}</span>}
                       <Link
                         className="min-w-0 flex-1 truncate font-medium text-sm hover:underline"
-                        href={workspaceHref(workspace, `/sessions/${session.id}`)}
+                        href={sessionHref(session.id)}
                       >
                         {session.title}
                       </Link>
+                      {session.kind === "director" && session.autonomy === "automatic" && (
+                        <AutonomyIcon value={session.autonomy} />
+                      )}
+                      <SessionOrigin session={session} />
                       {session.pinnedAt && (
                         <span
                           className="flex shrink-0 items-center text-muted-foreground"

@@ -106,7 +106,7 @@ export function NotificationSettings() {
               </span>
               <span className="block text-muted-foreground text-sm">
                 Choose which approvals, reviews, failures, mentions, task completions and
-                workflow messages trigger desktop alerts for the open workspace. Turning off a
+                workflow messages trigger desktop alerts for all your workspaces. Turning off a
                 type still sends those items to your inbox and counts them in the unread badge.
               </span>
               <span className="mt-1 block text-muted-foreground text-sm">

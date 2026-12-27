@@ -4,26 +4,19 @@ import Link from "@/lib/link";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { buttonVariants } from "@/components/ui/button";
 import type { KnowledgeArticle } from "@apex/protocol/knowledge";
-import type { PlatformOverview } from "@apex/protocol/director";
 
-import { AccountShell } from "../landing/account-shell";
+import { PageHeader } from "../page-header";
 import { ApexBadge, DirectorBadge } from "./shared";
 
 /**
- * One of ApexBuild's own articles, read from the account dashboard
+ * One of ApexBuild's own articles, read from the account's pages
  * (`/knowledge/[slug]`). Workspace articles open inside their workspace's
  * Knowledge page instead, where the workspace's members can edit them.
  */
-export function DashboardArticleScreen({
-  article,
-  overview,
-}: {
-  article: KnowledgeArticle;
-  overview: PlatformOverview;
-}) {
+export function DashboardArticleScreen({ article }: { article: KnowledgeArticle }) {
   return (
-    <AccountShell
-      actions={
+    <main className="flex min-w-0 flex-1 flex-col">
+      <PageHeader title="Knowledge">
         <Link
           className={buttonVariants({ size: "sm", variant: "outline" })}
           href="/knowledge"
@@ -31,10 +24,8 @@ export function DashboardArticleScreen({
           <ArrowLeftIcon />
           All knowledge
         </Link>
-      }
-      overview={overview}
-      title="Knowledge"
-    >
+      </PageHeader>
+      <div className="min-h-0 flex-1 overflow-y-auto">
       <article className="mx-auto w-full max-w-3xl px-5 pt-8 pb-16 sm:px-10">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="font-semibold text-2xl leading-tight tracking-tight">{article.title}</h1>
@@ -59,6 +50,7 @@ export function DashboardArticleScreen({
           )}
         </div>
       </article>
-    </AccountShell>
+      </div>
+    </main>
   );
 }

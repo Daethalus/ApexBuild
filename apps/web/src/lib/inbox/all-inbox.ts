@@ -1,6 +1,5 @@
-// The account landing page's inbox: every workspace's inbox in one place
-// (docs/directors.md §7). Each item carries the workspace it came from, so the
-// UI can filter by workspace and link into `/{slug}/sessions/...`.
+// The inboxes of every workspace in one place (docs/directors.md §7). Each item
+// carries the workspace it came from.
 import type { InboxItem } from "./types";
 
 /** The workspace an all-inbox item belongs to. */

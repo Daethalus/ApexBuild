@@ -243,8 +243,19 @@ export { Watch };
 
 export const pathOf = (page: Page) => new URL(page.url()).pathname;
 
-/** The chat's composer. */
-/** Pages you left stay in the document, hidden (`router/keep-alive.tsx`): look at the shown one. */
+/** The workspace select of the shown composer, with `name` chosen. */
+export const chosenWorkspace = (page: Page, name: string) =>
+  page.locator("form").filter({ visible: true }).getByRole("button", { name });
+
+/** Choose another workspace, or "Director", for a new session. */
+export async function chooseWorkspace(page: Page, from: string, to: string) {
+  await chosenWorkspace(page, from).click();
+  await page.getByRole("option", { name: to }).click();
+}
+
+/**
+ * The chat's composer. Pages you left stay in the document, hidden (`router/keep-alive.tsx`): look at the shown one.
+ */
 export const composer = (page: Page) => page.getByPlaceholder("Message ApexBuild...").filter({ visible: true });
 
 /** Write a message and send it, as the Enter key does. */

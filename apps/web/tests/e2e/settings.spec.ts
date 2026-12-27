@@ -85,7 +85,7 @@ test("connectors: an API key, then a run uses its tool", async ({ ada: { page, a
     await card.getByLabel("Let agents use delete_everything").click();
     await expect(card.getByRole("button", { name: /8 of 9 tools on/ })).toBeVisible();
 
-    await page.goto(`/${team.slug}/sessions`);
+    await page.goto("/sessions");
     await say(page, script({ tool: "tracker__echo", input: { text: "hello there" } }, { reply: "Asked it." }));
     await expect(page.getByText("Asked it.", { exact: true })).toBeVisible();
     expect(mcp.state.calls).toEqual([expect.objectContaining({ tool: "echo", args: { text: "hello there" } })]);
@@ -145,7 +145,7 @@ test("repositories: add with a token, a run clones, commits and pushes", async (
     await expect(page.getByText("Your access: Local host")).toBeVisible();
     await expect(page.getByText(/default branch main/)).toBeVisible();
 
-    await page.goto(`/${team.slug}/sessions`);
+    await page.goto("/sessions");
     await say(
       page,
       script(
@@ -275,7 +275,6 @@ test("every settings page opens", async ({ ada: { page }, team, server, browser,
     ["connectors", "Connectors"],
     ["environment-variables", "Environment variables"],
     ["members", "Members"],
-    ["archived-sessions", "Archived sessions"],
   ];
   const personal = [
     ["account", "Account"],
@@ -284,6 +283,7 @@ test("every settings page opens", async ({ ada: { page }, team, server, browser,
     ["git-access", "Git access"],
     ["director", "Director"],
     ["notifications", "Notifications"],
+    ["archived-sessions", "Archived sessions"],
     ["api-keys", "API keys"],
   ];
   for (const [slug, title] of sections) {

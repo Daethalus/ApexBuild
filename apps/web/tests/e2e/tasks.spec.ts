@@ -28,7 +28,8 @@ test("the board: add, drag, filter, label, list, archive", async ({ ada: { page 
   await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]{36}$/);
   await expect(page.locator("strong, [data-streamdown=strong]").getByText("next")).toBeVisible();
 
-  await page.getByRole("link", { name: "Tasks", exact: true }).first().click();
+  // The breadcrumb leads to the board, the sidebar to the tasks of the account.
+  await page.getByRole("main").getByRole("link", { name: "Tasks", exact: true }).click();
   await expect(card(page, "Write the changelog")).toBeVisible();
   await column(page, "Backlog").getByRole("button", { name: "Add a task to Backlog" }).click();
   for (const title of ["Second task", "Third task"]) {
@@ -88,7 +89,7 @@ test("the board: add, drag, filter, label, list, archive", async ({ ada: { page 
 test("a task's page: edit, properties, comments, delete", async ({ ada, team }) => {
   const { page, api } = ada;
   const task = await createTask(api, team.slug, { title: "Fix the login", status: "todo" });
-  await page.goto(`/${team.slug}/tasks/${task.id}`);
+  await page.goto(`/tasks/${task.id}`);
   await page.getByLabel("Title").fill("Fix the login page");
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Add a description…" }).click();
@@ -142,7 +143,7 @@ test("a manager works on a task in a session of its own", async ({ ada, team, pe
     ),
   });
   expect(task.number).toBe(1);
-  await page.goto(`/${team.slug}/tasks/${task.id}`);
+  await page.goto(`/tasks/${task.id}`);
   await page.getByRole("tab", { name: "Agent" }).click();
   await expect(page.getByText("No manager works on this task yet")).toBeVisible();
   await page.getByRole("button", { name: "Assign to me and start Lead" }).click();
@@ -166,7 +167,7 @@ test("a manager works on a task in a session of its own", async ({ ada, team, pe
 
   const grace = await person("Grace Hopper");
   await api.addMember(team, grace);
-  await grace.page.goto(`/${team.slug}/tasks/${task.id}`);
+  await grace.page.goto(`/tasks/${task.id}`);
   await expect(grace.page.getByText("Almost done.", { exact: true })).toBeVisible();
   await expect(grace.page.getByText("Ada Lovelace works on this task with their own manager.")).toBeVisible();
   await expect(grace.page.getByLabel("Message Lead")).toHaveCount(0);

@@ -7,7 +7,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { tasksApi } from "@/lib/tasks/client";
 import { useAdoptFieldText } from "@/lib/use-adopt-field-text";
-import { workspaceHref } from "@/lib/workspaces/links";
+import { taskHref, workspaceHref } from "@/lib/workspaces/links";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 import {
   isTaskStatus,
@@ -90,7 +90,7 @@ export function NewTaskScreen() {
       // Assigning only records the assignee: they start a manager from the task page.
       const { task } = await tasksApi.create(workspace, { ...draft, title });
       // Replace, so going back from the new task returns to the board.
-      router.replace(workspaceHref(workspace, `/tasks/${task.id}`));
+      router.replace(taskHref(task.id));
     } catch (err) {
       setError(messageOf(err, "Could not create the task."));
       setSaving(false);

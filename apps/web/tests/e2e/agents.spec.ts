@@ -57,7 +57,7 @@ test("create a manager and a worker, edit and delete one", async ({ ada: { page 
   await expect(page.getByText("No worker agents yet.")).toBeVisible();
 
   // The new default answers a new session.
-  await page.getByRole("link", { name: "Sessions" }).click();
+  await page.goto("/sessions");
   await expect(page.getByText("Ask anything — Head of research replies.")).toBeVisible();
   await say(page, script({ reply: "At your service." }));
   await expect(page.getByText("At your service.", { exact: true })).toBeVisible();

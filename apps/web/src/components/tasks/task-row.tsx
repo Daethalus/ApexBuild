@@ -10,8 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { workspaceHref } from "@/lib/workspaces/links";
-import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
+import { taskHref } from "@/lib/workspaces/links";
 import type { WorkspaceMember } from "@/lib/workspaces/types";
 import type { Task, UpdateTaskRequest } from "@apex/protocol/tasks";
 
@@ -41,7 +40,6 @@ export function TaskRow({
   onPatch: (task: Task, patch: UpdateTaskRequest) => void;
   onManageLabels: () => void;
 }) {
-  const workspace = useWorkspaceSlug();
   return (
     <li className="group/row relative flex h-10 items-center gap-1 border-b border-border/60 pr-3 pl-2.5 transition-colors hover:bg-muted/40 has-[a:focus-visible]:bg-muted/40">
       <PriorityPicker
@@ -59,7 +57,7 @@ export function TaskRow({
           task.status === "cancelled" && "text-muted-foreground line-through decoration-muted-foreground/60",
           task.archivedAt && "text-muted-foreground"
         )}
-        href={workspaceHref(workspace, `/tasks/${task.id}`)}
+        href={taskHref(task.id)}
       >
         {task.title}
       </Link>

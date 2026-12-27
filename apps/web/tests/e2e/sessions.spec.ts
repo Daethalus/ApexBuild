@@ -17,11 +17,10 @@ test.beforeEach(async ({ ada, team }) => {
 
 test("a reply streams in, with thinking and a tool call, and survives a reload in the middle", async ({
   ada: { page },
-  team,
   server,
 }) => {
   const second = gate(server);
-  await page.goto(`/${team.slug}/sessions`);
+  await page.goto("/sessions");
   await expect(page.getByText("How can I help you today?")).toBeVisible();
   await say(
     page,
@@ -51,8 +50,8 @@ test("a reply streams in, with thinking and a tool call, and survives a reload i
   await expect(page.getByRole("complementary", { name: "Session details" })).toContainText("Done");
 });
 
-test("attachments go up with a message and come back from the agent", async ({ ada: { page }, team }) => {
-  await page.goto(`/${team.slug}/sessions`);
+test("attachments go up with a message and come back from the agent", async ({ ada: { page } }) => {
+  await page.goto("/sessions");
   await page.locator("input[type=file]").setInputFiles([
     { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("the notes\n") },
     {
@@ -83,9 +82,8 @@ test("attachments go up with a message and come back from the agent", async ({ a
 
 test("messages queue during a run, one is taken back, and stopping starts the next", async ({
   ada: { page },
-  team,
 }) => {
-  await page.goto(`/${team.slug}/sessions`);
+  await page.goto("/sessions");
   await say(page, script({ reply: "Working on it." }, { sleep: 60_000 }, { reply: "Never said." }));
   await expect(reply(page, "Working on it.")).toBeVisible();
 
@@ -103,8 +101,8 @@ test("messages queue during a run, one is taken back, and stopping starts the ne
   await expect(working(page)).toHaveCount(0);
 });
 
-test("a failed reply says why, and regenerating it works", async ({ ada: { page }, team }) => {
-  await page.goto(`/${team.slug}/sessions`);
+test("a failed reply says why, and regenerating it works", async ({ ada: { page } }) => {
+  await page.goto("/sessions");
   await say(page, script({ reply: "I'll try." }, { errorUnlessRetry: "The model is overloaded." }, { reply: "Done now." }));
   await expect(page.getByRole("alert")).toContainText("The model is overloaded.");
   await expect(reply(page, "I'll try.")).toBeVisible();
@@ -118,10 +116,10 @@ test("a failed reply says why, and regenerating it works", async ({ ada: { page 
   await expect(working(page)).toHaveCount(0);
 });
 
-test("two browsers follow one session", async ({ ada, team, server }) => {
+test("two browsers follow one session", async ({ ada, server }) => {
   const three = gate(server);
   const { page } = ada;
-  await page.goto(`/${team.slug}/sessions`);
+  await page.goto("/sessions");
   await say(page, script({ title: "Shared" }, { reply: "One." }));
   await expect(reply(page, "One.")).toBeVisible();
   const second = await ada.context.newPage();
@@ -148,7 +146,7 @@ test("subagents work in parallel and report to their manager", async ({ ada, tea
     title,
     prompt: script(...steps),
   });
-  await page.goto(`/${team.slug}/sessions`);
+  await page.goto("/sessions");
   await say(
     page,
     script(
@@ -185,7 +183,7 @@ test("subagents work in parallel and report to their manager", async ({ ada, tea
 test("a running subagent is stopped", async ({ ada, team }) => {
   const { page, api } = ada;
   await api.agent(team.slug, "Reader", "worker");
-  await page.goto(`/${team.slug}/sessions`);
+  await page.goto("/sessions");
   await say(
     page,
     script({
@@ -200,9 +198,9 @@ test("a running subagent is stopped", async ({ ada, team }) => {
   await expect(panel).not.toContainText("Waiting for subagents");
 });
 
-test("pin, archive, restore and delete", async ({ ada, team }) => {
+test("pin, archive, restore and delete", async ({ ada }) => {
   const { page } = ada;
-  await page.goto(`/${team.slug}/sessions`);
+  await page.goto("/sessions");
   for (const title of ["Alpha", "Beta", "Gamma"]) {
     await sidebar(page).getByRole("link", { name: "New session" }).click();
     // Until it is shown, the composer on the page is still the last chat's.
@@ -223,7 +221,7 @@ test("pin, archive, restore and delete", async ({ ada, team }) => {
 
   await menu("Gamma", "Archive");
   await expect(sidebar(page).getByText("Session archived.")).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/${team.slug}/sessions$`));
+  await expect(page).toHaveURL(/\/sessions$/);
   await sidebar(page).getByRole("link", { name: "View archived" }).click();
   await page.getByRole("link", { name: "Gamma" }).click();
   await expect(page.getByText("This session is archived and hidden from the sidebar.")).toBeVisible();
@@ -241,7 +239,7 @@ test("pin, archive, restore and delete", async ({ ada, team }) => {
   await expect(page.getByText("2 sessions archived.")).toBeVisible();
   await expect(page.getByText("No sessions yet", { exact: true })).toBeVisible();
 
-  await page.goto(`/${team.slug}/settings/archived-sessions`);
+  await page.goto("/settings/archived-sessions");
   await page.getByRole("listitem").filter({ hasText: "Alpha" }).getByRole("button", { name: "Delete" }).click();
   await page.getByRole("button", { name: "Delete permanently" }).click();
   await expect(page.getByRole("link", { name: "Alpha" })).toHaveCount(0);
@@ -250,23 +248,23 @@ test("pin, archive, restore and delete", async ({ ada, team }) => {
 
 test("a session of someone else, or none, isn't found", async ({ ada, team, person, allowed }) => {
   const { page } = ada;
-  await page.goto(`/${team.slug}/sessions`);
+  await page.goto("/sessions");
   await say(page, script({ reply: "Private." }));
   await expect(reply(page, "Private.")).toBeVisible();
   const grace = await person("Grace Hopper");
   await ada.api.addMember(team, grace);
-  allowed.push(/^GET \/api\/workspaces\/[^/]+\/sessions\/[0-9a-f-]+(\/events[^ ]*)? 404$/);
+  allowed.push(/^GET \/api\/sessions\/[0-9a-f-]+(\/events[^ ]*)? 404$/);
   await grace.page.goto(pathOf(page));
   await expect(grace.page.getByText("Session not found")).toBeVisible();
 });
 
 // People have no search box for sessions, as in ApexAgent: their agents search.
-test("an agent finds an earlier session by its words", async ({ ada: { page }, team }) => {
-  await page.goto(`/${team.slug}/sessions`);
+test("an agent finds an earlier session by its words", async ({ ada: { page } }) => {
+  await page.goto("/sessions");
   await say(page, script({ title: "Holiday photos" }, { reply: "The zeppelin flew." }));
   await expect(reply(page, "The zeppelin flew.")).toBeVisible();
   await expect(sidebar(page).getByRole("link", { name: "Holiday photos" })).toBeVisible();
-  await page.goto(`/${team.slug}/sessions`);
+  await page.goto("/sessions");
   await say(page, script({ title: "Second" }, { tool: "search_sessions", input: { query: "zeppelin" } }, { reply: "Found it." }));
   await expect(reply(page, "Found it.")).toBeVisible();
   await page.getByRole("button", { name: /search_sessions/ }).click();

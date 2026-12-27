@@ -15,15 +15,10 @@ import { isWorkspaceAdmin } from "@/lib/workspaces/types";
 import { cn } from "@/lib/utils";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 
+import { initials } from "../landing/format";
 import { serverSettingsHref } from "../settings/settings-sections";
 import { useWorkspaces } from "../workspaces/workspaces-provider";
 import { useCurrentUser } from "./current-user-provider";
-
-const initials = (name: string, email: string) => {
-  const source = name.trim() || email.split("@")[0] || "?";
-  const parts = source.split(/[\s._-]+/).filter(Boolean);
-  return (parts.length > 1 ? parts[0][0] + parts[1][0] : source.slice(0, 2)).toUpperCase();
-};
 
 export function UserMenu() {
   const workspace = useWorkspaceSlug();
@@ -49,7 +44,7 @@ export function UserMenu() {
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 text-left hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-ring"
       >
         <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted font-medium text-xs">
-          {initials(user.name, user.email)}
+          {initials(user.name, user.email.split("@")[0])}
         </span>
         <span className="min-w-0">
           <span className="block truncate font-medium text-sm">{user.name || user.email}</span>
@@ -67,10 +62,10 @@ export function UserMenu() {
           <UserIcon />
           Account settings
         </DropdownMenuItem>
-        {/* The account's director: its own settings and sessions (docs/directors.md). */}
+        {/* The account's director, for every workspace (docs/directors.md). */}
         <DropdownMenuItem className="py-2" render={<Link href="/settings/director" />}>
           <SparklesIcon />
-          Director
+          Director settings
         </DropdownMenuItem>
         {workspace && role && isWorkspaceAdmin(role) && (
           <DropdownMenuItem

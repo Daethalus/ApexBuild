@@ -2,31 +2,30 @@ import { BookOpenIcon } from "lucide-react";
 import Link from "@/lib/link";
 
 import { Badge } from "@/components/ui/badge";
-import type { PlatformOverview } from "@apex/protocol/director";
 import type {
   DashboardKnowledgeListItem,
   DashboardKnowledgeResponse,
 } from "@apex/protocol/knowledge";
 
-import { AccountShell } from "../landing/account-shell";
 import { plural, relativeTime } from "../landing/format";
+import { PageHeader } from "../page-header";
 import { ApexBadge } from "./shared";
 
 /**
- * The account dashboard's Knowledge page (docs/knowledge-base.md §6.3): the
+ * The account's Knowledge page (docs/knowledge-base.md §6.3): the
  * articles separated by who may search and read them. Director knowledge is
  * visible only to the account's director; manager / worker knowledge is what
  * every workspace manager and worker sees.
  */
 export function DashboardKnowledgeScreen({
-  initialOverview,
   knowledge,
 }: {
-  initialOverview: PlatformOverview;
   knowledge: DashboardKnowledgeResponse;
 }) {
   return (
-    <AccountShell overview={initialOverview} title="Knowledge">
+    <main className="flex min-w-0 flex-1 flex-col">
+      <PageHeader title="Knowledge" />
+      <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-5xl space-y-10 px-4 py-6 sm:px-6 lg:px-8">
         <p className="max-w-3xl text-muted-foreground text-sm">
           What your agents can search and read, separated by who sees what. Your director reads
@@ -48,7 +47,8 @@ export function DashboardKnowledgeScreen({
           title="Manager / worker knowledge"
         />
       </div>
-    </AccountShell>
+      </div>
+    </main>
   );
 }
 

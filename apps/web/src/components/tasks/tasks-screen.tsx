@@ -201,7 +201,7 @@ export function TasksScreen() {
     setTasks((prev) => prev?.map((t) => (t.id === task.id ? optimistic : t)) ?? null);
     setError(null);
     try {
-      const { task: updated, start } = await tasksApi.update(workspace, task.id, patch);
+      const { task: updated, start } = await tasksApi.update(task.id, patch);
       setTasks((prev) => prev?.map((t) => (t.id === updated.id ? updated : t)) ?? null);
       // With `startSession`, assigning yourself starts your manager (docs/task-sessions.md).
       if (start?.status === "started" || start?.status === "busy") {

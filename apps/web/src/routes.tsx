@@ -1,11 +1,11 @@
-// Every page of the app and the code it loads. URLs, nesting, redirects and
-// guards are ApexAgent's (its `app/` folder, `next.config.ts` and `proxy.ts`).
+// Every page of the app and the code it loads. Which URLs there are, and which
+// name a workspace: docs/architecture.md §11.1.
 import type { ComponentType } from "react";
 import {
   type LoaderFunction,
   type LoaderFunctionArgs,
   type RouteObject,
-  type ShouldRevalidateFunctionArgs,
+  type ShouldRevalidateFunction,
   useLoaderData,
 } from "react-router";
 
@@ -19,6 +19,9 @@ import { KeepAliveOutlet } from "@/router/keep-alive";
 
 /** Pages that change who is signed in: nothing of the last account stays alive behind them. */
 const AUTH_PAGES = new Set(["login", "register", "invite", "onboarding"]);
+
+/** First segments outside the app's own layout, which all other pages share. */
+const OUTSIDE = new Set([...AUTH_PAGES, "oauth"]);
 
 async function rootLoader(): Promise<AppMode> {
   // Only what is shown depends on it, never what is allowed: a server that
@@ -34,7 +37,11 @@ function RootLayout() {
   return (
     <AppModeContext value={mode}>
       <TooltipProvider>
-        <KeepAliveOutlet depth={0} forget={(key) => AUTH_PAGES.has(key)} />
+        <KeepAliveOutlet
+          depth={0}
+          forget={(key) => AUTH_PAGES.has(key)}
+          group={(segment) => (OUTSIDE.has(segment) ? segment : "")}
+        />
       </TooltipProvider>
     </AppModeContext>
   );
@@ -71,15 +78,19 @@ function lazy<M extends object>(
  * Like Next.js, a layout loads its data once and keeps it while you move
  * between its pages. `router.refresh()` and another workspace load it again.
  */
-const once = ({
+const once: ShouldRevalidateFunction = ({
   currentParams,
   nextParams,
   currentUrl,
   nextUrl,
   defaultShouldRevalidate,
-}: ShouldRevalidateFunctionArgs) =>
+}) =>
   currentParams.workspace !== nextParams.workspace ||
   (currentUrl.href === nextUrl.href && defaultShouldRevalidate);
+
+/** The same for what doesn't depend on the workspace. */
+const onceForAll: ShouldRevalidateFunction = ({ currentUrl, nextUrl, defaultShouldRevalidate }) =>
+  currentUrl.href === nextUrl.href && defaultShouldRevalidate;
 
 const to = (path: string) => () => redirect(path);
 const toWorkspace =
@@ -89,9 +100,9 @@ const toWorkspace =
 
 const authLayout = () => import("@/pages/auth-layout");
 const auth = () => import("@/pages/auth");
+const appLayout = () => import("@/pages/app-layout");
 const account = () => import("@/pages/account");
 const accountArticle = () => import("@/pages/account-article");
-const director = () => import("@/pages/director");
 const settingsLayouts = () => import("@/pages/settings-layout");
 const settings = () => import("@/pages/settings");
 const workspaceLayout = () => import("@/pages/workspace-layout");
@@ -127,7 +138,6 @@ export const routes: RouteObject[] = [
     // flash, as there was none while Next.js rendered on the server.
     HydrateFallback: () => null,
     children: [
-      { index: true, ...lazy(account, "HomePage", "homeLoader") },
       {
         ...lazy(authLayout, "default"),
         children: [
@@ -138,136 +148,140 @@ export const routes: RouteObject[] = [
           { path: "oauth/authorize", ...lazy(auth, "AuthorizeAppPage", "authorizeLoader") },
         ],
       },
-      section("knowledge", 1, [
-        { index: true, ...lazy(account, "DashboardKnowledgePage", "knowledgeLoader") },
-        { path: ":slug", ...lazy(accountArticle, "DashboardArticlePage", "articleLoader") },
-      ]),
       {
-        path: "director",
-        shouldRevalidate: once,
-        ...lazy(director, "DirectorLayout", "directorLoader"),
+        id: "app",
+        shouldRevalidate: onceForAll,
+        ...lazy(appLayout, "AppLayout", "appLoader"),
         children: [
-          { index: true, ...lazy(director, "NewDirectorChatPage") },
-          // The layout itself shows the list of every session here.
-          { path: "all", Component: () => null },
-          { path: ":id", ...lazy(director, "DirectorChatPage") },
-        ],
-      },
-      {
-        path: "settings",
-        shouldRevalidate: once,
-        ...lazy(settingsLayouts, "SettingsLayout", "settingsLoader"),
-        children: [
-          { index: true, loader: to("/settings/account") },
           {
-            ...lazy(settingsLayouts, "PersonalSettingsLayout"),
+            ...lazy(appLayout, "AccountLayout"),
             children: [
-              { path: "account", ...lazy(settings, "AccountSettings") },
-              {
-                path: "organizations",
-                loader: serverModeOnly("/settings/account"),
-                children: [
-                  { index: true, ...lazy(settings, "OrganizationsSettings") },
-                  { path: ":organization", ...lazy(settings, "OrganizationPage") },
-                ],
-              },
-              { path: "model-secrets", ...lazy(settings, "ModelSecretsSettings") },
-              { path: "git-access", ...lazy(settings, "GitAccessSettings") },
-              { path: "director", ...lazy(settings, "DirectorSettings") },
-              { path: "notifications", ...lazy(settings, "NotificationSettings") },
-              { path: "api-keys", ...lazy(settings, "ApiKeysSettings") },
+              { index: true, ...lazy(account, "HomePage", "homeLoader") },
+              section("sessions", 1, [
+                { index: true, ...lazy(sessions, "NewSessionPage") },
+                { path: "all", ...lazy(sessions, "AllSessionsPage") },
+                { path: ":id", ...lazy(sessions, "SessionPage") },
+              ]),
+              section("tasks", 1, [
+                // The user's own tasks aren't built yet.
+                { index: true, loader: () => notFound() },
+                { path: ":id", ...lazy(tasks, "TaskPage") },
+              ]),
+              section("knowledge", 1, [
+                { index: true, ...lazy(account, "DashboardKnowledgePage", "knowledgeLoader") },
+                { path: ":slug", ...lazy(accountArticle, "DashboardArticlePage", "articleLoader") },
+              ]),
             ],
           },
-          {
-            shouldRevalidate: once,
-            ...lazy(settingsLayouts, "ServerSettingsLayout", "serverSettingsLoader"),
-            children: [
-              {
-                path: "registration",
-                loader: serverModeOnly("/settings/github-app"),
-                ...lazy(settings, "RegistrationSettings"),
-              },
-              { path: "github-app", ...lazy(settings, "GitHubAppSettings") },
-              { path: "workers", loader: serverModeOnly("/settings/github-app"), ...lazy(settings, "WorkersScreen") },
-            ],
-          },
-        ],
-      },
-      {
-        path: ":workspace",
-        shouldRevalidate: once,
-        ...lazy(workspaceLayout, "WorkspaceLayout", "workspaceLoader"),
-        children: [
-          { index: true, loader: toWorkspace("/sessions") },
-          { path: "inbox", ...lazy(inbox, "InboxPage") },
-          section("sessions", 2, [
-            { index: true, ...lazy(sessions, "NewSessionPage") },
-            { path: "all", ...lazy(sessions, "AllSessionsPage") },
-            { path: ":id", ...lazy(sessions, "SessionPage") },
-          ]),
-          section("tasks", 2, [
-            { index: true, ...lazy(tasks, "TasksPage") },
-            { path: "new", ...lazy(tasks, "NewTaskPage") },
-            { path: ":id", ...lazy(tasks, "TaskPage") },
-          ]),
-          section("workflows", 2, [
-            { index: true, ...lazy(workflows, "WorkflowsPage") },
-            { path: ":id", ...lazy(workflowEditor, "WorkflowPage") },
-            { path: ":id/runs", ...lazy(workflows, "WorkflowRunsPage") },
-            { path: ":id/runs/:runId", ...lazy(workflowEditor, "WorkflowRunPage") },
-          ]),
-          section("knowledge", 2, [
-            { index: true, ...lazy(knowledge, "KnowledgePage") },
-            { path: "new", ...lazy(knowledge, "NewArticlePage") },
-            { path: ":slug", ...lazy(knowledge, "ArticlePage") },
-          ]),
-          section("agents", 2, [
-            { index: true, ...lazy(agents, "AgentsPage") },
-            { path: "new", ...lazy(agents, "NewAgentPage") },
-            { path: ":id", ...lazy(agents, "AgentPage") },
-          ]),
           {
             path: "settings",
-            ...lazy(settingsLayouts, "WorkspaceSettingsLayout"),
             children: [
-              { index: true, loader: toWorkspace("/settings/general") },
-              // Settings that once lived in a workspace: old links still work.
-              { path: "account", loader: to("/settings/account") },
-              { path: "model-secrets", loader: to("/settings/model-secrets") },
-              { path: "registration", loader: to("/settings/registration") },
-              { path: "github-app", loader: to("/settings/github-app") },
-              { path: "repositories", ...lazy(settings, "RepositoriesSettings") },
-              { path: "environment-variables", ...lazy(settings, "EnvironmentVariablesSettings") },
-              { path: "archived-sessions", ...lazy(settings, "ArchivedSessionsSettings") },
+              { index: true, loader: to("/settings/account") },
               {
-                // Members get the pages above; the rest are the admins'.
-                loader: ({ params }) =>
-                  requireWorkspaceAdmin(
-                    params.workspace!,
-                    `/${encodeURIComponent(params.workspace!)}/agents`
-                  ),
-                shouldRevalidate: once,
+                ...lazy(settingsLayouts, "PersonalSettingsLayout"),
                 children: [
-                  { path: "general", ...lazy(settings, "WorkspaceGeneralSettings") },
+                  { path: "account", ...lazy(settings, "AccountSettings") },
                   {
-                    path: "members",
-                    loader: serverModeOnly("/:workspace/settings/general"),
-                    ...lazy(settings, "WorkspaceMembersSettings"),
+                    path: "organizations",
+                    loader: serverModeOnly("/settings/account"),
+                    children: [
+                      { index: true, ...lazy(settings, "OrganizationsSettings") },
+                      { path: ":organization", ...lazy(settings, "OrganizationPage") },
+                    ],
                   },
-                  { path: "connectors", ...lazy(settings, "ConnectorsSettings") },
+                  { path: "model-secrets", ...lazy(settings, "ModelSecretsSettings") },
+                  { path: "git-access", ...lazy(settings, "GitAccessSettings") },
+                  { path: "director", ...lazy(settings, "DirectorSettings") },
+                  { path: "notifications", ...lazy(settings, "NotificationSettings") },
+                  { path: "api-keys", ...lazy(settings, "ApiKeysSettings") },
+                  { path: "archived-sessions", ...lazy(settings, "ArchivedSessionsSettings") },
+                ],
+              },
+              {
+                shouldRevalidate: onceForAll,
+                ...lazy(settingsLayouts, "ServerSettingsLayout", "serverSettingsLoader"),
+                children: [
+                  {
+                    path: "registration",
+                    loader: serverModeOnly("/settings/github-app"),
+                    ...lazy(settings, "RegistrationSettings"),
+                  },
+                  { path: "github-app", ...lazy(settings, "GitHubAppSettings") },
+                  { path: "workers", loader: serverModeOnly("/settings/github-app"), ...lazy(settings, "WorkersScreen") },
                 ],
               },
             ],
           },
+          {
+            path: ":workspace",
+            shouldRevalidate: once,
+            ...lazy(workspaceLayout, "WorkspaceLayout", "workspaceLoader"),
+            children: [
+              { index: true, loader: toWorkspace("/tasks") },
+              { path: "inbox", ...lazy(inbox, "InboxPage") },
+              section("tasks", 2, [
+                { index: true, ...lazy(tasks, "TasksPage") },
+                { path: "new", ...lazy(tasks, "NewTaskPage") },
+              ]),
+              section("workflows", 2, [
+                { index: true, ...lazy(workflows, "WorkflowsPage") },
+                { path: ":id", ...lazy(workflowEditor, "WorkflowPage") },
+                { path: ":id/runs", ...lazy(workflows, "WorkflowRunsPage") },
+                { path: ":id/runs/:runId", ...lazy(workflowEditor, "WorkflowRunPage") },
+              ]),
+              section("knowledge", 2, [
+                { index: true, ...lazy(knowledge, "KnowledgePage") },
+                { path: "new", ...lazy(knowledge, "NewArticlePage") },
+                { path: ":slug", ...lazy(knowledge, "ArticlePage") },
+              ]),
+              section("agents", 2, [
+                { index: true, ...lazy(agents, "AgentsPage") },
+                { path: "new", ...lazy(agents, "NewAgentPage") },
+                { path: ":id", ...lazy(agents, "AgentPage") },
+              ]),
+              {
+                path: "settings",
+                ...lazy(settingsLayouts, "WorkspaceSettingsLayout"),
+                children: [
+                  { index: true, loader: toWorkspace("/settings/general") },
+                  // Settings that once lived in a workspace: old links still work.
+                  { path: "account", loader: to("/settings/account") },
+                  { path: "model-secrets", loader: to("/settings/model-secrets") },
+                  { path: "registration", loader: to("/settings/registration") },
+                  { path: "github-app", loader: to("/settings/github-app") },
+                  { path: "repositories", ...lazy(settings, "RepositoriesSettings") },
+                  { path: "environment-variables", ...lazy(settings, "EnvironmentVariablesSettings") },
+                  {
+                    // Members get the pages above; the rest are the admins'.
+                    loader: ({ params }) =>
+                      requireWorkspaceAdmin(
+                        params.workspace!,
+                        `/${encodeURIComponent(params.workspace!)}/agents`
+                      ),
+                    shouldRevalidate: once,
+                    children: [
+                      { path: "general", ...lazy(settings, "WorkspaceGeneralSettings") },
+                      {
+                        path: "members",
+                        loader: serverModeOnly("/:workspace/settings/general"),
+                        ...lazy(settings, "WorkspaceMembersSettings"),
+                      },
+                      { path: "connectors", ...lazy(settings, "ConnectorsSettings") },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            path: "*",
+            // Signed-out visitors go to sign in, whatever the address.
+            loader: async () => {
+              await requireUser();
+              notFound();
+            },
+          },
         ],
-      },
-      {
-        path: "*",
-        // Signed-out visitors go to sign in, whatever the address.
-        loader: async () => {
-          await requireUser();
-          notFound();
-        },
       },
     ],
   },

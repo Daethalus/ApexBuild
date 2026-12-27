@@ -1,32 +1,12 @@
-import { Outlet } from "react-router";
-
-import { CurrentUserProvider } from "@/components/auth/current-user-provider";
 import { SettingsShell } from "@/components/settings/settings-shell";
-import { WorkspacesProvider } from "@/components/workspaces/workspaces-provider";
-import type { AuthUser } from "@/lib/auth/types";
 import { redirect } from "@/lib/navigation";
 import { requireUser } from "@/router/data";
 import { KeepAliveOutlet } from "@/router/keep-alive";
-import { useRouteData } from "@/router/route-data";
-
-export const settingsLoader = () => requireUser();
 
 /**
- * Account and server settings are the same whichever workspace the visitor is
- * in, so the URL names no workspace. Each area brings its own chrome.
+ * The account's personal settings. They are the same whichever workspace the
+ * visitor is in, so like the server's their URL names none.
  */
-export function SettingsLayout() {
-  const user = useRouteData<AuthUser>();
-  return (
-    <CurrentUserProvider initialUser={user}>
-      <WorkspacesProvider>
-        <Outlet />
-      </WorkspacesProvider>
-    </CurrentUserProvider>
-  );
-}
-
-/** The account's personal settings. */
 export function PersonalSettingsLayout() {
   return (
     <SettingsShell area="personal" back="/">

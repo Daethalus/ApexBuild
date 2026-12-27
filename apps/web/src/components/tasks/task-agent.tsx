@@ -38,7 +38,7 @@ import { sessionsApi } from "@/lib/sessions/client";
 import { useLiveSession } from "@/lib/sessions/use-live-session";
 import { tasksApi } from "@/lib/tasks/client";
 import { cn } from "@/lib/utils";
-import { workspaceHref } from "@/lib/workspaces/links";
+import { sessionHref, workspaceHref } from "@/lib/workspaces/links";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 import type { AgentDefinition } from "@apex/protocol/agents";
 import {
@@ -168,7 +168,7 @@ function StartManager({
     setError(null);
     try {
       onStarted(
-        await tasksApi.startSession(workspace, task.id, {
+        await tasksApi.startSession(task.id, {
           agentId: manager.id,
           ...(note.trim() && { message: note.trim() }),
         })
@@ -290,7 +290,6 @@ function LiveTaskSession({
   onStarted: (result: StartTaskSessionResponse) => void;
   onChanged: () => void;
 }) {
-  const workspace = useWorkspaceSlug();
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [busy, setBusy] = useState<"stop" | "restart" | null>(null);
@@ -330,7 +329,7 @@ function LiveTaskSession({
     },
     [onChanged, session]
   );
-  const live = useLiveSession(workspace, session.id, onEvent);
+  const live = useLiveSession(session.id, onEvent);
   const state = live.session;
   const activeRun = state?.activeRun ?? null;
   const messages = state?.messages ?? [];
@@ -370,7 +369,7 @@ function LiveTaskSession({
     setError(null);
     setSubmitting(true);
     try {
-      const result = await sessionsApi.startRun(workspace, session.id, {
+      const result = await sessionsApi.startRun(session.id, {
         message: text,
         messageId: id,
         ...(next && { agentId: next.id }),
@@ -414,7 +413,7 @@ function LiveTaskSession({
     setError(null);
     setSubmitting(true);
     try {
-      await sessionsApi.startRun(workspace, session.id, {
+      await sessionsApi.startRun(session.id, {
         regenerate: true,
         ...(next && { agentId: next.id }),
       });
@@ -430,7 +429,7 @@ function LiveTaskSession({
     setBusy("stop");
     setError(null);
     try {
-      await sessionsApi.stop(workspace, session.id);
+      await sessionsApi.stop(session.id);
       onChanged();
     } catch (err) {
       setError(messageOf(err, "Could not stop the manager."));
@@ -444,7 +443,7 @@ function LiveTaskSession({
     setWithdrawing(messageId);
     setError(null);
     try {
-      await sessionsApi.withdrawQueued(workspace, session.id, messageId);
+      await sessionsApi.withdrawQueued(session.id, messageId);
     } catch (err) {
       setError(messageOf(err, "Could not take the message back."));
     } finally {
@@ -458,7 +457,7 @@ function LiveTaskSession({
     setError(null);
     try {
       onStarted(
-        await tasksApi.startSession(workspace, task.id, next ? { agentId: next.id } : {})
+        await tasksApi.startSession(task.id, next ? { agentId: next.id } : {})
       );
     } catch (err) {
       setError(messageOf(err, "Could not start the manager again."));
@@ -516,7 +515,7 @@ function LiveTaskSession({
           <Link
             aria-label="Open the conversation on its own page"
             className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-muted-foreground text-xs hover:bg-muted hover:text-foreground"
-            href={workspaceHref(workspace, `/sessions/${session.id}`)}
+            href={sessionHref(session.id)}
             title="Open the conversation on its own page: repositories and pull requests"
           >
             <ExternalLinkIcon className="size-3.5" />
@@ -590,7 +589,7 @@ function LiveTaskSession({
           onCancel={
             canWrite
               ? (id) => {
-                  sessionsApi.cancelSubagent(workspace, session.id, id).catch((err) => {
+                  sessionsApi.cancelSubagent(session.id, id).catch((err) => {
                     setError(messageOf(err, "Could not cancel the subagent."));
                   });
                 }
@@ -656,7 +655,7 @@ function LiveTaskSession({
                 disabled={!activeRun}
                 onClick={() => {
                   if (!activeRun) return;
-                  sessionsApi.cancelRun(workspace, activeRun.id).catch((err) => {
+                  sessionsApi.cancelRun(activeRun.id).catch((err) => {
                     setError(messageOf(err, "Could not stop the reply."));
                   });
                 }}
@@ -697,7 +696,6 @@ function SubagentList({
   /** Cancel one; omitted when you can't (you aren't the task's assignee). */
   onCancel?: (id: string) => void;
 }) {
-  const workspace = useWorkspaceSlug();
   const done = subagents.filter((s) => s.status !== "queued" && s.status !== "running").length;
   return (
     <section aria-label="Subagents" className="rounded-xl border">
@@ -715,7 +713,7 @@ function SubagentList({
               <TaskSessionIcon state={subagent.status} />
               <Link
                 className="min-w-0 truncate font-medium underline-offset-4 hover:underline"
-                href={workspaceHref(workspace, `/sessions/${subagent.sessionId}`)}
+                href={sessionHref(subagent.sessionId)}
               >
                 {subagent.title}
               </Link>

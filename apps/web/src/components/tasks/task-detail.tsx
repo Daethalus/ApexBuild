@@ -26,7 +26,7 @@ import {
 } from "react";
 
 import { MessageResponse } from "@/components/ai-elements/message";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogClose,
@@ -45,10 +45,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { tasksApi } from "@/lib/tasks/client";
-import { workspaceHref } from "@/lib/workspaces/links";
+import { sessionHref, workspaceHref } from "@/lib/workspaces/links";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 import type { WorkspaceMember } from "@/lib/workspaces/types";
 import type { AgentDefinition } from "@apex/protocol/agents";
@@ -58,6 +57,7 @@ import {
   type Task,
   type TaskActivity,
   type TaskActor,
+  type TaskDetailResponse,
   type TaskSession,
   type UpdateTaskRequest,
 } from "@apex/protocol/tasks";
@@ -66,8 +66,11 @@ import { agentCompany } from "../agents/model-icon";
 import { useCurrentUser } from "../auth/current-user-provider";
 import { PageHeader } from "../page-header";
 import { useWorkspaceMembers } from "../workspaces/use-workspace-members";
+import { WorkspaceTile } from "../workspaces/workspace-tile";
+import { useWorkspaces } from "../workspaces/workspaces-provider";
 import { type TaskLabelsApi, useAgents, useHotkey, useTaskLabels } from "./hooks";
 import { TaskAgent } from "./task-agent";
+import { type TaskFailure, taskFailure, TaskUnavailable } from "./task-unavailable";
 import { LabelChip, LabelDot, LabelPicker, ManageLabelsDialog } from "./task-labels";
 import { AssigneePicker, memberRef, PriorityPicker, StatusPicker } from "./task-pickers";
 import { TASK_SESSION_META, TaskSessionIcon } from "./task-session-meta";
@@ -86,17 +89,20 @@ import {
   withTaskPatch,
 } from "./task-meta";
 
-type LoadState = "loading" | "ready" | "not-found" | "error";
-
 /** The tabs under the description: the manager's conversation, or the task's activity. */
 type Tab = "agent" | "activity";
 
 /** Wait this long after the manager's last change before reading the task again. */
 const REFRESH_DELAY_MS = 400;
 
-/** A task's page: edit it in place, follow its activity and comment on it. */
-export function TaskDetail({ taskId }: { taskId: string }) {
+/**
+ * A task: edit it in place, follow its activity and comment on it. The page
+ * around it provides the task's workspace.
+ */
+export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
+  const taskId = initial.task.id;
   const workspace = useWorkspaceSlug();
+  const { workspace: home } = useWorkspaces();
   const router = useRouter();
   /** Your agents: the managers you start on tasks assigned to you. */
   const { agents } = useAgents();
@@ -106,15 +112,16 @@ export function TaskDetail({ taskId }: { taskId: string }) {
   const labels = useTaskLabels();
   /** "Manage labels" is open. */
   const [managingLabels, setManagingLabels] = useState(false);
-  const [task, setTask] = useState<Task | null>(null);
-  const [activity, setActivity] = useState<TaskActivity[]>([]);
-  const [loadState, setLoadState] = useState<LoadState>("loading");
+  const [task, setTask] = useState<Task>(initial.task);
+  const [activity, setActivity] = useState<TaskActivity[]>(initial.activity);
+  /** Why the task can't be shown any more. */
+  const [failure, setFailure] = useState<TaskFailure | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [copied, setCopied] = useState(false);
   /** The conversation of the manager working on the task (docs/task-sessions.md). */
-  const [session, setSession] = useState<TaskSession | null>(null);
+  const [session, setSession] = useState<TaskSession | null>(initial.session ?? null);
   /** The tab picked; until then, the agent's when a manager works on the task. */
   const [pickedTab, setTab] = useState<Tab | null>(null);
   const tab: Tab = pickedTab ?? (session ? "agent" : "activity");
@@ -122,26 +129,31 @@ export function TaskDetail({ taskId }: { taskId: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // (Re)load every time the page is shown, so it never shows a stale copy.
+  // Reload every time the page is shown again, so it never shows a stale copy.
+  const loaded = useRef(true);
   useEffect(() => {
+    if (loaded.current) {
+      loaded.current = false;
+      return;
+    }
     let cancelled = false;
-    tasksApi.get(workspace, taskId).then(
+    tasksApi.get(taskId).then(
       (detail) => {
         if (cancelled) return;
         setTask(detail.task);
         setActivity(detail.activity);
         setSession(detail.session ?? null);
-        setLoadState("ready");
+        setFailure(null);
       },
       (err) => {
         if (cancelled) return;
-        setLoadState(err instanceof ApiError && err.status === 404 ? "not-found" : "error");
+        setFailure(taskFailure(err));
       }
     );
     return () => {
       cancelled = true;
     };
-  }, [taskId, workspace]);
+  }, [taskId]);
 
   useEffect(() => {
     if (!copied) return;
@@ -157,7 +169,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
     if (refreshTimer.current) clearTimeout(refreshTimer.current);
     refreshTimer.current = setTimeout(() => {
       refreshTimer.current = null;
-      tasksApi.get(workspace, taskId).then(
+      tasksApi.get(taskId).then(
         (detail) => {
           setTask(detail.task);
           setActivity(detail.activity);
@@ -166,7 +178,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
         () => {} // The next change or a reload of the page catches up.
       );
     }, REFRESH_DELAY_MS);
-  }, [taskId, workspace]);
+  }, [taskId]);
 
   useEffect(
     () => () => {
@@ -195,12 +207,11 @@ export function TaskDetail({ taskId }: { taskId: string }) {
 
   /** Save a change, showing it right away. Resolves to whether it was saved. */
   const save = async (patch: UpdateTaskRequest): Promise<boolean> => {
-    if (!task) return false;
     const previous = task;
     setTask(withTaskPatch(task, patch));
     setError(null);
     try {
-      const result = await tasksApi.update(workspace, task.id, patch);
+      const result = await tasksApi.update(task.id, patch);
       setTask(result.task);
       setActivity((current) => [...current, ...result.activity]);
       // With `startSession`, assigning yourself starts your manager (docs/task-sessions.md).
@@ -224,17 +235,15 @@ export function TaskDetail({ taskId }: { taskId: string }) {
   };
 
   const comment = async (body: string) => {
-    if (!task) return;
-    const created = await tasksApi.comment(workspace, task.id, body);
+    const created = await tasksApi.comment(task.id, body);
     setActivity((current) => [...current, created]);
-    setTask((current) => current && { ...current, updatedAt: created.createdAt });
+    setTask((current) => ({ ...current, updatedAt: created.createdAt }));
   };
 
   const removeComment = async (entry: TaskActivity) => {
-    if (!task) return;
     setActivity((current) => current.filter((a) => a.id !== entry.id));
     try {
-      await tasksApi.removeComment(workspace, task.id, entry.id);
+      await tasksApi.removeComment(task.id, entry.id);
     } catch (err) {
       setActivity((current) =>
         [...current, entry].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
@@ -244,10 +253,9 @@ export function TaskDetail({ taskId }: { taskId: string }) {
   };
 
   const remove = async () => {
-    if (!task) return;
     setDeleting(true);
     try {
-      await tasksApi.remove(workspace, task.id);
+      await tasksApi.remove(task.id);
       router.push(workspaceHref(workspace, "/tasks"));
     } catch (err) {
       setError(messageOf(err, "Could not delete the task."));
@@ -264,7 +272,12 @@ export function TaskDetail({ taskId }: { taskId: string }) {
   };
 
   const title = (
-    <>
+    <span className="flex min-w-0 items-center">
+      {home && (
+        <span className="mr-2" title={home.name}>
+          <WorkspaceTile name={home.name} />
+        </span>
+      )}
       <Link
         className="text-muted-foreground hover:text-foreground"
         href={workspaceHref(workspace, "/tasks")}
@@ -272,228 +285,189 @@ export function TaskDetail({ taskId }: { taskId: string }) {
         Tasks
       </Link>
       <span className="mx-1.5 text-muted-foreground">/</span>
-      {task ? (
-        <>
-          <span className="font-mono text-muted-foreground">{taskKey(task)}</span>
-          <span className="ml-2">{task.title}</span>
-        </>
-      ) : (
-        "Task"
-      )}
-    </>
+        <span className="font-mono text-muted-foreground">{taskKey(task)}</span>
+        <span className="ml-2 truncate">{task.title}</span>
+    </span>
   );
 
-  if (loadState === "not-found" || loadState === "error") {
-    return (
-      <main className="flex min-w-0 flex-1 flex-col">
-        <PageHeader title={title} />
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-          <p className="font-medium">
-            {loadState === "not-found" ? "Task not found" : "Couldn't load this task"}
-          </p>
-          <p className="max-w-sm text-muted-foreground text-sm">
-            {loadState === "not-found"
-              ? "It may have been deleted, or it belongs to another workspace."
-              : "Check that the API is reachable and try again."}
-          </p>
-          <Link
-            className={buttonVariants({ variant: "outline" })}
-            href={workspaceHref(workspace, "/tasks")}
-          >
-            Back to tasks
-          </Link>
-        </div>
-      </main>
-    );
-  }
+  if (failure) return <TaskUnavailable failure={failure} />;
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       <PageHeader title={title}>
-        {task && (
-          <>
-            <Button
-              aria-label="Copy link"
-              onClick={copyLink}
-              size="icon-sm"
-              title={copied ? "Copied" : "Copy link"}
-              variant="ghost"
-            >
-              {copied ? <CheckIcon /> : <LinkIcon />}
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={<Button aria-label="More actions" size="icon-sm" variant="ghost" />}
-              >
-                <EllipsisIcon />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem onClick={copyLink}>
-                  <LinkIcon />
-                  Copy link
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => void save({ archived: !task.archivedAt })}>
-                  {task.archivedAt ? <Undo2Icon /> : <ArchiveIcon />}
-                  {task.archivedAt ? "Restore task" : "Archive task"}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => setConfirmDelete(true)} variant="destructive">
-                  <Trash2Icon />
-                  Delete task
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </>
-        )}
+        <Button
+          aria-label="Copy link"
+          onClick={copyLink}
+          size="icon-sm"
+          title={copied ? "Copied" : "Copy link"}
+          variant="ghost"
+        >
+          {copied ? <CheckIcon /> : <LinkIcon />}
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={<Button aria-label="More actions" size="icon-sm" variant="ghost" />}
+          >
+            <EllipsisIcon />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuItem onClick={copyLink}>
+              <LinkIcon />
+              Copy link
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void save({ archived: !task.archivedAt })}>
+              {task.archivedAt ? <Undo2Icon /> : <ArchiveIcon />}
+              {task.archivedAt ? "Restore task" : "Archive task"}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => setConfirmDelete(true)} variant="destructive">
+              <Trash2Icon />
+              Delete task
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </PageHeader>
 
-      {!task ? (
-        <div className="flex flex-1 items-center justify-center gap-2 text-muted-foreground text-sm">
-          <Spinner />
-          Loading task…
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1">
-          <div className="min-w-0 flex-1 overflow-y-auto">
-            <div className="mx-auto w-full max-w-3xl px-5 pt-8 pb-16 sm:px-10">
-              {error && (
-                <div
-                  className="mb-4 flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-destructive text-sm"
-                  role="alert"
-                >
-                  <span className="min-w-0 flex-1">{error}</span>
-                  <Button aria-label="Dismiss error" onClick={() => setError(null)} size="icon-xs" variant="ghost">
-                    <XIcon />
-                  </Button>
-                </div>
-              )}
-
-              {notice && (
-                <div
-                  className="mb-4 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-800 text-sm dark:text-amber-300"
-                  role="status"
-                >
-                  <span className="min-w-0 flex-1">{notice}</span>
-                  <Button aria-label="Dismiss" onClick={() => setNotice(null)} size="icon-xs" variant="ghost">
-                    <XIcon />
-                  </Button>
-                </div>
-              )}
-
-              {task.archivedAt && (
-                <div
-                  className="mb-4 flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-muted-foreground text-sm"
-                  role="status"
-                >
-                  <ArchiveIcon className="size-4 shrink-0" />
-                  <span className="min-w-0 flex-1">
-                    This task is archived, so the board leaves it out. Its activity and the
-                    manager’s conversation are still here.
-                  </span>
-                  <Button onClick={() => void save({ archived: false })} size="xs" variant="outline">
-                    <Undo2Icon />
-                    Restore
-                  </Button>
-                </div>
-              )}
-
-              <TitleEditor onSave={(value) => save({ title: value })} value={task.title} />
-
-              <div className="mt-4 flex flex-wrap gap-1.5 lg:hidden">
-                <StatusPicker onChange={(status) => void save({ status })} value={task.status} />
-                <PriorityPicker onChange={(priority) => void save({ priority })} value={task.priority} />
-                <AssigneePicker
-                  currentUserId={user.id}
-                  members={members}
-                  onChange={(assigneeId) => void save({ assigneeId })}
-                  value={task.assigneeId}
-                />
-                <LabelPicker
-                  labels={labels}
-                  onManage={() => setManagingLabels(true)}
-                  onToggle={(labelId, on) => void save(labelPatch(labelId, on))}
-                  value={task.labelIds}
-                />
+      <div className="flex min-h-0 flex-1">
+        <div className="min-w-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-3xl px-5 pt-8 pb-16 sm:px-10">
+            {error && (
+              <div
+                className="mb-4 flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-destructive text-sm"
+                role="alert"
+              >
+                <span className="min-w-0 flex-1">{error}</span>
+                <Button aria-label="Dismiss error" onClick={() => setError(null)} size="icon-xs" variant="ghost">
+                  <XIcon />
+                </Button>
               </div>
+            )}
 
-              <div className="mt-5">
-                <DescriptionEditor
-                  onSave={(value) => save({ description: value })}
-                  value={task.description}
-                />
+            {notice && (
+              <div
+                className="mb-4 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-800 text-sm dark:text-amber-300"
+                role="status"
+              >
+                <span className="min-w-0 flex-1">{notice}</span>
+                <Button aria-label="Dismiss" onClick={() => setNotice(null)} size="icon-xs" variant="ghost">
+                  <XIcon />
+                </Button>
               </div>
+            )}
 
-              <section className="mt-12 border-t pt-4">
-                <div aria-label="Task sections" className="mb-5 flex items-center gap-1" role="tablist">
-                  <TabButton
-                    controls="task-tab-agent"
-                    onSelect={() => setTab("agent")}
-                    selected={tab === "agent"}
-                  >
-                    <WorkflowIcon className="size-3.5" />
-                    Agent
-                    {session && <TaskSessionIcon state={session.state} />}
-                  </TabButton>
-                  <TabButton
-                    controls="task-tab-activity"
-                    onSelect={() => setTab("activity")}
-                    selected={tab === "activity"}
-                  >
-                    Activity
-                    <span className="text-muted-foreground text-xs tabular-nums">{activity.length}</span>
-                  </TabButton>
-                </div>
-                {/* Both stay mounted, so switching tabs keeps the conversation's stream and draft. */}
-                <div hidden={tab !== "agent"} id="task-tab-agent" role="tabpanel">
-                  <TaskAgent
-                    agents={agents}
-                    assigneeName={
-                      task.assigneeId ? (memberById.get(task.assigneeId)?.name ?? null) : null
-                    }
-                    onChanged={refresh}
-                    onStarted={started}
-                    session={session}
-                    task={task}
-                  />
-                </div>
-                <div hidden={tab !== "activity"} id="task-tab-activity" role="tabpanel">
-                  <ActivityFeed
-                    activity={activity}
-                    agents={agents}
-                    members={memberById}
-                    onDeleteComment={removeComment}
-                    onOpenAgent={() => setTab("agent")}
-                  />
-                  <div className="mt-6">
-                    <CommentComposer onSubmit={comment} />
-                  </div>
-                </div>
-              </section>
+            {task.archivedAt && (
+              <div
+                className="mb-4 flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-muted-foreground text-sm"
+                role="status"
+              >
+                <ArchiveIcon className="size-4 shrink-0" />
+                <span className="min-w-0 flex-1">
+                  This task is archived, so the board leaves it out. Its activity and the
+                  manager’s conversation are still here.
+                </span>
+                <Button onClick={() => void save({ archived: false })} size="xs" variant="outline">
+                  <Undo2Icon />
+                  Restore
+                </Button>
+              </div>
+            )}
+
+            <TitleEditor onSave={(value) => save({ title: value })} value={task.title} />
+
+            <div className="mt-4 flex flex-wrap gap-1.5 lg:hidden">
+              <StatusPicker onChange={(status) => void save({ status })} value={task.status} />
+              <PriorityPicker onChange={(priority) => void save({ priority })} value={task.priority} />
+              <AssigneePicker
+                currentUserId={user.id}
+                members={members}
+                onChange={(assigneeId) => void save({ assigneeId })}
+                value={task.assigneeId}
+              />
+              <LabelPicker
+                labels={labels}
+                onManage={() => setManagingLabels(true)}
+                onToggle={(labelId, on) => void save(labelPatch(labelId, on))}
+                value={task.labelIds}
+              />
             </div>
-          </div>
 
-          <aside className="hidden w-72 shrink-0 overflow-y-auto border-l bg-sidebar/30 lg:block">
-            <PropertiesPanel
-              currentUserId={user.id}
-              labels={labels}
-              members={members}
-              onManageLabels={() => setManagingLabels(true)}
-              onOpenAgent={() => setTab("agent")}
-              onSave={save}
-              session={session}
-              task={task}
-            />
-          </aside>
+            <div className="mt-5">
+              <DescriptionEditor
+                onSave={(value) => save({ description: value })}
+                value={task.description}
+              />
+            </div>
+
+            <section className="mt-12 border-t pt-4">
+              <div aria-label="Task sections" className="mb-5 flex items-center gap-1" role="tablist">
+                <TabButton
+                  controls="task-tab-agent"
+                  onSelect={() => setTab("agent")}
+                  selected={tab === "agent"}
+                >
+                  <WorkflowIcon className="size-3.5" />
+                  Agent
+                  {session && <TaskSessionIcon state={session.state} />}
+                </TabButton>
+                <TabButton
+                  controls="task-tab-activity"
+                  onSelect={() => setTab("activity")}
+                  selected={tab === "activity"}
+                >
+                  Activity
+                  <span className="text-muted-foreground text-xs tabular-nums">{activity.length}</span>
+                </TabButton>
+              </div>
+              {/* Both stay mounted, so switching tabs keeps the conversation's stream and draft. */}
+              <div hidden={tab !== "agent"} id="task-tab-agent" role="tabpanel">
+                <TaskAgent
+                  agents={agents}
+                  assigneeName={
+                    task.assigneeId ? (memberById.get(task.assigneeId)?.name ?? null) : null
+                  }
+                  onChanged={refresh}
+                  onStarted={started}
+                  session={session}
+                  task={task}
+                />
+              </div>
+              <div hidden={tab !== "activity"} id="task-tab-activity" role="tabpanel">
+                <ActivityFeed
+                  activity={activity}
+                  agents={agents}
+                  members={memberById}
+                  onDeleteComment={removeComment}
+                  onOpenAgent={() => setTab("agent")}
+                />
+                <div className="mt-6">
+                  <CommentComposer onSubmit={comment} />
+                </div>
+              </div>
+            </section>
+          </div>
         </div>
-      )}
+
+        <aside className="hidden w-72 shrink-0 overflow-y-auto border-l bg-sidebar/30 lg:block">
+          <PropertiesPanel
+            currentUserId={user.id}
+            labels={labels}
+            members={members}
+            onManageLabels={() => setManagingLabels(true)}
+            onOpenAgent={() => setTab("agent")}
+            onSave={save}
+            session={session}
+            task={task}
+          />
+        </aside>
+      </div>
 
       <ManageLabelsDialog
         labels={labels}
         onDeleted={(labelId) =>
-          setTask(
-            (current) =>
-              current && { ...current, labelIds: current.labelIds.filter((id) => id !== labelId) }
-          )
+          setTask((current) => ({
+            ...current,
+            labelIds: current.labelIds.filter((id) => id !== labelId),
+          }))
         }
         onOpenChange={setManagingLabels}
         open={managingLabels}
@@ -503,10 +477,10 @@ export function TaskDetail({ taskId }: { taskId: string }) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Delete {task ? taskKey(task) : "this task"}?
+              Delete {taskKey(task)}?
             </DialogTitle>
             <DialogDescription>
-              “{task?.title}” and its activity and comments are deleted for good. Its number is not
+              “{task.title}” and its activity and comments are deleted for good. Its number is not
               reused.
             </DialogDescription>
           </DialogHeader>
@@ -837,12 +811,11 @@ function AgentActorAvatar({ agent }: { agent: AgentDefinition | null }) {
 }
 
 function ActorName({ actor }: { actor: TaskActor }) {
-  const workspace = useWorkspaceSlug();
   if (actor.kind === "user") return <span className="font-medium text-foreground">You</span>;
   return (
     <Link
       className="font-medium text-foreground underline-offset-4 hover:underline"
-      href={workspaceHref(workspace, `/sessions/${actor.sessionId}`)}
+      href={sessionHref(actor.sessionId)}
     >
       {actor.agent.name}
     </Link>
@@ -865,7 +838,6 @@ function ActivityFeed({
   /** Show the manager's conversation (the Agent tab). */
   onOpenAgent: () => void;
 }) {
-  const workspace = useWorkspaceSlug();
   const agentById = new Map((agents ?? []).map((agent) => [agent.id, agent]));
   const fullAgent = (ref: { id: string } | null) => (ref ? (agentById.get(ref.id) ?? null) : null);
   return (
@@ -924,7 +896,7 @@ function ActivityFeed({
                 <>
                   <Link
                     className="font-medium text-foreground underline-offset-4 hover:underline"
-                    href={workspaceHref(workspace, `/sessions/${entry.sessionId}`)}
+                    href={sessionHref(entry.sessionId)}
                   >
                     {entry.agent.name}
                   </Link>{" "}
@@ -932,7 +904,7 @@ function ActivityFeed({
                   <span>·</span>{" "}
                   <Link
                     className="underline-offset-4 hover:text-foreground hover:underline"
-                    href={workspaceHref(workspace, `/sessions/${entry.sessionId}`)}
+                    href={sessionHref(entry.sessionId)}
                   >
                     view session
                   </Link>

@@ -1,4 +1,4 @@
-import { composer, expect, say, script, test } from "./app.ts";
+import { chooseWorkspace, composer, expect, say, script, test } from "./app.ts";
 
 test("knowledge: write, edit, search, delete", async ({ ada: { page }, team }) => {
   await page.goto(`/${team.slug}/knowledge`);
@@ -56,7 +56,7 @@ test("two people edit one article: the second chooses whose stays", async ({ ada
 
 test("a manager's article waits for the user's confirmation", async ({ ada: { page, api }, team }) => {
   await api.agent(team.slug, "Lead");
-  await page.goto(`/${team.slug}/sessions`);
+  await page.goto("/sessions");
   await say(
     page,
     script(
@@ -83,7 +83,8 @@ test("the director: choose its model, chat, change how it asks", async ({ ada: {
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Saved your director.").first()).toBeVisible();
 
-  await page.goto("/director");
+  await page.goto("/sessions");
+  await chooseWorkspace(page, team.name, "Director");
   await expect(page.getByText("Talk to Chief")).toBeVisible();
   const composer = page.getByPlaceholder("Ask your director…").filter({ visible: true });
   await composer.fill(
@@ -96,7 +97,7 @@ test("the director: choose its model, chat, change how it asks", async ({ ada: {
     )
   );
   await composer.press("Enter");
-  await expect(page).toHaveURL(/\/director\/[\w-]+$/);
+  await expect(page).toHaveURL(/\/sessions\/[0-9a-f-]{36}$/);
   await expect(page.locator("strong, [data-streamdown=strong]").getByText("around")).toBeVisible();
   await page.reload();
   await expect(page.locator("strong, [data-streamdown=strong]").getByText("around")).toBeVisible();

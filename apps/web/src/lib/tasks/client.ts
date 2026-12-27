@@ -1,7 +1,10 @@
-// Browser-side client for the workspace's tasks: `/api/workspaces/{slug}/tasks`.
+// Browser-side client for tasks. The board, its labels and new tasks are a
+// workspace's (`/api/workspaces/{slug}/tasks`); one task is found by its id
+// alone (`/api/tasks/{id}`, docs/architecture.md §11.4).
 import { request } from "@/lib/api-client";
 import { workspaceApi } from "@/lib/workspaces/links";
 import type {
+  AccountTaskDetailResponse,
   ArchiveTasksRequest,
   ArchiveTasksResponse,
   CreateTaskLabelRequest,
@@ -11,7 +14,6 @@ import type {
   StartTaskSessionRequest,
   StartTaskSessionResponse,
   TaskActivity,
-  TaskDetailResponse,
   TaskLabel,
   TaskLabelsResponse,
   TasksResponse,
@@ -23,8 +25,7 @@ import type {
 const labelUrl = (workspace: string, id: string) =>
   workspaceApi(workspace, `/tasks/labels/${encodeURIComponent(id)}`);
 
-const taskUrl = (workspace: string, id: string) =>
-  workspaceApi(workspace, `/tasks/${encodeURIComponent(id)}`);
+const taskUrl = (id: string) => `/api/tasks/${encodeURIComponent(id)}`;
 
 export const tasksApi = {
   list: (workspace: string) =>
@@ -36,7 +37,7 @@ export const tasksApi = {
       workspaceApi(workspace, `/tasks${options.includeArchived ? "?archived=include" : ""}`)
     ),
 
-  get: (workspace: string, id: string) => request<TaskDetailResponse>(taskUrl(workspace, id)),
+  get: (id: string) => request<AccountTaskDetailResponse>(taskUrl(id)),
 
   /** Create a task; with `startSession`, assigning yourself starts your manager (`start`). */
   create: (workspace: string, body: CreateTaskRequest) =>
@@ -46,21 +47,21 @@ export const tasksApi = {
     }),
 
   /** Change a task; with `startSession`, assigning yourself starts your manager (`start`). */
-  update: (workspace: string, id: string, body: UpdateTaskRequest) =>
-    request<UpdateTaskResponse>(taskUrl(workspace, id), {
+  update: (id: string, body: UpdateTaskRequest) =>
+    request<UpdateTaskResponse>(taskUrl(id), {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
 
   /** Start a manager on the task, in the task's session (docs/task-sessions.md). */
-  startSession: (workspace: string, id: string, body: StartTaskSessionRequest = {}) =>
-    request<StartTaskSessionResponse>(`${taskUrl(workspace, id)}/session`, {
+  startSession: (id: string, body: StartTaskSessionRequest = {}) =>
+    request<StartTaskSessionResponse>(`${taskUrl(id)}/session`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
 
-  remove: (workspace: string, id: string) =>
-    request<void>(taskUrl(workspace, id), { method: "DELETE" }),
+  remove: (id: string) =>
+    request<void>(taskUrl(id), { method: "DELETE" }),
 
   /** Archive (or restore) many tasks at once, e.g. a whole board column. */
   archiveMany: (workspace: string, body: ArchiveTasksRequest) =>
@@ -69,14 +70,14 @@ export const tasksApi = {
       body: JSON.stringify(body),
     }),
 
-  comment: (workspace: string, id: string, body: string) =>
-    request<{ comment: TaskActivity }>(`${taskUrl(workspace, id)}/comments`, {
+  comment: (id: string, body: string) =>
+    request<{ comment: TaskActivity }>(`${taskUrl(id)}/comments`, {
       method: "POST",
       body: JSON.stringify({ body }),
     }).then((r) => r.comment),
 
-  removeComment: (workspace: string, id: string, commentId: string) =>
-    request<void>(`${taskUrl(workspace, id)}/comments/${encodeURIComponent(commentId)}`, {
+  removeComment: (id: string, commentId: string) =>
+    request<void>(`${taskUrl(id)}/comments/${encodeURIComponent(commentId)}`, {
       method: "DELETE",
     }),
 
