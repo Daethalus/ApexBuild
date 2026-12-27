@@ -57,6 +57,73 @@ function newSession(target: string, autonomy = "ask_first") {
   };
 }
 
+type Task = Record<string, unknown> & { id: string; assigneeId: string | null; archivedAt: string | null };
+const tasksOf = (slug: string) =>
+  (fixtures[`/api/workspaces/${slug}/tasks`] as { tasks: Task[]; sessions?: Record<string, unknown> } | undefined) ?? { tasks: [] };
+
+/** `GET /api/tasks`: the admin's tasks of every workspace's fixture. */
+function accountTasks(archived: string | null) {
+  const mine = workspaces.flatMap(({ id, name, slug }) =>
+    tasksOf(slug)
+      .tasks.filter((task) => task.assigneeId === admin.id && (archived === "include" || !task.archivedAt))
+      .map((task) => ({ ...task, workspace: { id, name, slug } }))
+  );
+  const used = new Set(mine.map(({ workspace }) => workspace.slug));
+  return {
+    tasks: mine,
+    labels: [...used].flatMap(
+      (slug) => (fixtures[`/api/workspaces/${slug}/tasks/labels`] as { labels: unknown[] }).labels
+    ),
+    sessions: Object.assign({}, ...[...used].map((slug) => tasksOf(slug).sessions ?? {})),
+  };
+}
+
+/** The task a workspace's `POST …/tasks` "creates": its id, by the workspace's slug. */
+export const newTasks: Record<string, string> = {
+  acme: "bbbbbbbb-0000-4000-8000-000000000001",
+  "research-lab": "bbbbbbbb-0000-4000-8000-000000000002",
+};
+
+const newTask = (slug: string, body: object = {}) => ({
+  id: newTasks[slug],
+  number: 99,
+  title: "New task",
+  description: "",
+  status: "backlog",
+  priority: "none",
+  assigneeId: null,
+  labelIds: [],
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+  completedAt: null,
+  archivedAt: null,
+  ...body,
+});
+
+/** What writing to a task answers, or null when the path is none of its routes. */
+async function taskWrite(request: IncomingMessage, url: URL) {
+  const create = /^\/api\/workspaces\/([^/]+)\/tasks(\/archive)?$/.exec(url.pathname);
+  const change = /^\/api\/tasks\/([^/]+)$/.exec(url.pathname);
+  if (!(create && request.method === "POST") && !(change && request.method === "PATCH")) return null;
+  const json = JSON.parse((await bodyOf(request)).toString());
+  if (create) {
+    return create[2]
+      ? { status: 200, body: { count: json.ids.length } }
+      : { status: 201, body: { task: newTask(create[1], json) } };
+  }
+  const before = workspaces.flatMap(({ slug }) => tasksOf(slug).tasks).find(({ id }) => id === change![1]);
+  if (!before) return { status: 404, body: { error: "Task not found" } };
+  const { archived, addLabelIds = [], removeLabelIds = [], ...patch } = json;
+  const labelIds = [...new Set([...(before.labelIds as string[]), ...addLabelIds])];
+  const task = {
+    ...before,
+    ...patch,
+    labelIds: labelIds.filter((id) => !removeLabelIds.includes(id)),
+    ...(archived !== undefined && { archivedAt: archived ? new Date().toISOString() : null }),
+  };
+  return { status: 200, body: { task, activity: [] } };
+}
+
 async function bodyOf(request: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(chunk as Buffer);
@@ -160,10 +227,17 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
         session: { ...newSession(created[0]), messages: [], subagents: [], repositories: [], queued: [], agent: null, agentId: null, cursor: 0 },
       });
     }
+    if (path === "/api/tasks") return send(200, accountTasks(url.searchParams.get("archived")));
+    const task = Object.entries(newTasks).find(([, id]) => path === `/api/tasks/${id}`);
+    if (task) {
+      const { id, name, slug } = workspaces.find((workspace) => workspace.slug === task[0])!;
+      return send(200, { task: newTask(slug), activity: [], session: null, workspace: { id, name, slug } });
+    }
     const found = fixtures[path + url.search] ?? fixtures[path];
     return found ? send(200, found) : send(404, { error: "Not found" });
   }
-  void sessionWrite(request, url).then((answer) => {
+  const write = path.startsWith("/api/sessions") ? sessionWrite : taskWrite;
+  void write(request, url).then((answer) => {
     if (!answer) return send(200, {});
     if (answer.body) return send(answer.status, answer.body);
     response.writeHead(answer.status);
