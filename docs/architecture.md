@@ -213,6 +213,9 @@ executor, and ApexAgent's worker routes that aren't in the table.
 Someone who isn't in a workspace gets the same 404 for it as for one that
 doesn't exist, on every route and in every tool.
 
+A repository's URL is `https://`. `http://` is accepted too when
+`APEX_GIT_ALLOWED_PROTOCOLS`, which the runners' git follows, lists `http`.
+
 The MCP endpoint's OAuth resource is `<origin>/mcp`, where the origin is
 `APEX_PUBLIC_URL` or else the request's own.
 

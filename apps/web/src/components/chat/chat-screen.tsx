@@ -1051,7 +1051,8 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
               />
             ) : (
               <ConversationMessages
-                canRegenerate={!readOnly}
+                // The reply ends before its run settles; until then a click would be lost.
+                canRegenerate={!readOnly && status === "ready"}
                 messages={messages}
                 onConfirm={readOnly ? undefined : confirm}
                 onRegenerate={regenerate}
