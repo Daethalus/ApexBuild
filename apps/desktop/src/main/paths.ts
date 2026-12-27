@@ -12,6 +12,31 @@ export const BUNDLE = {
   runner: { from: "packages/runner/dist", to: "runner", entry: "index.js" },
 } as const;
 
+/**
+ * The agent runtimes' files the runner's bundle can't hold: the variable that
+ * names each in the server's environment, the npm package it comes in and the
+ * path inside that package. scripts/stage.mjs copies these packages to the
+ * runner's `node_modules`.
+ */
+export function agentFiles(platform: NodeJS.Platform, arch: string) {
+  const exe = platform === "win32" ? ".exe" : "";
+  const target = { win32: "pc-windows-msvc", darwin: "apple-darwin" }[platform as string] ?? "unknown-linux-musl";
+  const triple = `${arch === "arm64" ? "aarch64" : "x86_64"}-${target}`;
+  return [
+    { variable: "APEX_CLAUDE_PATH", name: `@anthropic-ai/claude-agent-sdk-${platform}-${arch}`, file: `claude${exe}` },
+    { variable: "APEX_CODEX_PATH", name: `@openai/codex-${platform}-${arch}`, file: `vendor/${triple}/bin/codex${exe}` },
+    // Pi takes its package folder, not a file.
+    { variable: "PI_PACKAGE_DIR", name: "@earendil-works/pi-coding-agent", file: "" },
+  ];
+}
+
+/** Those variables for a packaged app, whose runner is in `runnerDir`. */
+export function agentEnv(runnerDir: string, platform: NodeJS.Platform = process.platform, arch: string = process.arch) {
+  return Object.fromEntries(
+    agentFiles(platform, arch).map(({ variable, name, file }) => [variable, path.join(runnerDir, "node_modules", name, file)]),
+  );
+}
+
 export type Bundled = { serverEntry: string; webDir: string; runnerEntry: string };
 
 export function bundledPaths(options: {

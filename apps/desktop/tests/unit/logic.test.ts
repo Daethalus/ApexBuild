@@ -8,7 +8,7 @@ import { after, describe, it } from "node:test";
 import { fallbackPath, mergePaths, parseShellPath, readShellPath, serverEnv, userPath } from "../../src/main/env.ts";
 import { redact, RotatingLog } from "../../src/main/log.ts";
 import { decideNavigation } from "../../src/main/navigation.ts";
-import { bundledPaths } from "../../src/main/paths.ts";
+import { agentEnv, bundledPaths } from "../../src/main/paths.ts";
 import { choosePort, DEFAULT_PORT, isPortFree } from "../../src/main/port.ts";
 import { addRecent, defaultSettings, loadSettings, parseSettings, saveSettings } from "../../src/main/settings.ts";
 import { normalizeServerUrl, probeServer } from "../../src/main/urls.ts";
@@ -200,6 +200,15 @@ describe("environment", () => {
 });
 
 describe("bundled paths", () => {
+  it("names the agent runtimes' files for the platform", () => {
+    const linux = agentEnv("/res/runner", "linux", "x64");
+    assert.equal(linux.APEX_CLAUDE_PATH, path.join("/res/runner/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude"));
+    assert.equal(linux.APEX_CODEX_PATH, path.join("/res/runner/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"));
+    assert.equal(linux.PI_PACKAGE_DIR, path.join("/res/runner/node_modules/@earendil-works/pi-coding-agent"));
+    assert.match(agentEnv("/r", "darwin", "arm64").APEX_CODEX_PATH!, /codex-darwin-arm64.vendor.aarch64-apple-darwin.bin.codex$/);
+    assert.match(agentEnv("/r", "win32", "x64").APEX_CODEX_PATH!, /x86_64-pc-windows-msvc.bin.codex\.exe$/);
+    assert.match(agentEnv("/r", "win32", "x64").APEX_CLAUDE_PATH!, /claude\.exe$/);
+  });
   it("uses resources when packaged and ignores overrides", () => {
     const paths = bundledPaths({ packaged: true, resourcesPath: "/res", appPath: "/res/app.asar", env: { APEX_DESKTOP_SERVER_ENTRY: "/x" } });
     assert.equal(paths.serverEntry, path.join("/res", "server", "index.js"));

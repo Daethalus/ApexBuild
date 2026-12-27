@@ -3,7 +3,8 @@
 An Electron shell around the server (`docs/architecture.md` §7).
 
 ```sh
-npm run dev         # needs apps/server/dist and apps/web/dist
+npm run dev         # needs apps/server/dist and apps/web/dist;
+                    # `npm run dev:desktop` at the root builds them first
 npm run typecheck
 npm test            # unit, lifecycle and app tests; needs a display
 xvfb-run -a npm test                 # on a headless Linux machine
@@ -20,6 +21,7 @@ npm run package -- --dir             # unpacked only
   against a package that holds the fake server.
 - If Electron's binary is missing, run `npx install-electron`.
 - Package each platform on that platform: only the installed agent SDK binaries
-  of the building machine go into the app.
+  of the building machine go into the app (`scripts/stage.mjs`). Build the
+  runner first: `npm run build -w packages/runner`.
 - Settings, data and logs are under Electron's `userData` directory (logs on
   macOS: `~/Library/Logs/ApexBuild`).

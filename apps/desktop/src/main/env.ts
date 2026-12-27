@@ -84,7 +84,16 @@ export async function userPath(env = process.env, platform = process.platform, t
 /** The environment of the local server (docs/architecture.md §5.1). */
 export function serverEnv(
   base: NodeJS.ProcessEnv,
-  values: { path: string; dataDir: string; port: number; token: string; webDir: string; runnerEntry?: string },
+  values: {
+    path: string;
+    dataDir: string;
+    port: number;
+    token: string;
+    webDir: string;
+    runnerEntry?: string;
+    /** Where the agent runtimes' files are (`agentEnv`); only a packaged app says. */
+    agentEnv?: Record<string, string>;
+  },
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(base)) {
@@ -94,6 +103,7 @@ export function serverEnv(
   }
   return {
     ...env,
+    ...values.agentEnv,
     PATH: values.path,
     ELECTRON_RUN_AS_NODE: "1",
     APEX_MODE: "local",

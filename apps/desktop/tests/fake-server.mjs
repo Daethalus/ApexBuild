@@ -109,7 +109,7 @@ const server = createServer((request, response) => {
       pid: process.pid,
       signedIn,
       electron: process.versions.electron ?? null,
-      env: Object.fromEntries(Object.entries(env).filter(([key]) => /^(APEX_|ELECTRON_|PATH$)/.test(key) && key !== "APEX_LAUNCH_TOKEN")),
+      env: Object.fromEntries(Object.entries(env).filter(([key]) => /^(APEX_|ELECTRON_|PI_|PATH$)/.test(key) && key !== "APEX_LAUNCH_TOKEN")),
       tokenLength: env.APEX_LAUNCH_TOKEN?.length ?? 0,
     });
   }

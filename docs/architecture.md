@@ -239,11 +239,18 @@ Same origin as the API, so requests use relative URLs.
   modules), and the agent runtimes' native binaries are outside the asar
   archive: `resources/server/index.js` (from `apps/server/dist`, with
   everything it reads at run time, such as `drizzle/`), `resources/web` (from
-  `apps/web/dist`) and `resources/runner/index.js` (from
-  `packages/runner/dist`; packages it doesn't bundle are copied to
-  `resources/runner/node_modules`). The app sets `APEX_CLAUDE_PATH` and
-  `APEX_CODEX_PATH` to those binaries, and `PI_PACKAGE_DIR` to Pi's package
-  folder, in the server's environment.
+  `apps/web/dist`) and `resources/runner` (from `packages/runner/dist`).
+- The runner's build bundles all its JavaScript into `index.js`, with the two
+  files Pi loads from beside it (`image-resize-worker.js`,
+  `photon_rs_bg.wasm`). Three packages can't be bundled and are copied to
+  `resources/runner/node_modules`: the building machine's
+  `@anthropic-ai/claude-agent-sdk-<platform>-<arch>` and
+  `@openai/codex-<platform>-<arch>` (the binaries) and
+  `@earendil-works/pi-coding-agent` (Pi's package folder, without its
+  dependencies and its own bundle). The app sets `APEX_CLAUDE_PATH`,
+  `APEX_CODEX_PATH` and `PI_PACKAGE_DIR` to them in the server's environment.
+  In a checkout they are unset and the runner finds all three in
+  `node_modules`.
 - `ELECTRON_RUN_AS_NODE` must not reach the commands an agent runs: the server
   and runner remove it from those environments, and set it only when they start
   `process.execPath` as Node.
