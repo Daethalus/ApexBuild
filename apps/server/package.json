@@ -13,7 +13,7 @@
     "start": "node src/main.ts",
     "build": "node scripts/build.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --test-concurrency=4 \"tests/**/*.test.ts\"",
+    "test": "node --test --test-concurrency=4 \"tests/**/*.test.{ts,mjs}\"",
     "routes": "node scripts/generate-routes.ts",
     "db:generate": "drizzle-kit generate"
   },

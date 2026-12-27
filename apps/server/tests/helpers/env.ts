@@ -11,7 +11,11 @@ export const dataDir = mkdtempSync(path.join(tmpdir(), "apexbuild-test-"));
 process.env.APEX_DATA_DIR = dataDir;
 process.env.APEX_WORKER_SLOTS = "0";
 
+/** Runs before the database closes, e.g. to stop a server. */
+export const cleanups: (() => unknown)[] = [];
+
 after(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
   const { closeDb } = await import("../../src/server/db/index.ts");
   await closeDb();
   rmSync(dataDir, { recursive: true, force: true });

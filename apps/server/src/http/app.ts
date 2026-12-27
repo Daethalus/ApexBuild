@@ -69,6 +69,27 @@ function crossSiteRefusal(request: Request, pathname: string): Response | null {
   );
 }
 
+/** The largest rest of a body worth reading to keep the connection. */
+const MAX_DISCARDED_BYTES = 256 * 1024 * 1024;
+
+/**
+ * Read what a route left of the request's body, e.g. an upload refused for its
+ * size. Until the client has sent it all, it doesn't read the answer, and the
+ * next request on the connection waits behind it.
+ */
+async function discardBody(request: Request): Promise<void> {
+  if (request.method === "GET" || request.method === "HEAD" || request.bodyUsed) return;
+  const { body } = request;
+  if (!body || body.locked) return;
+  let size = 0;
+  try {
+    // Leaving the loop cancels the body, which closes the connection.
+    for await (const chunk of body) if ((size += chunk.length) > MAX_DISCARDED_BYTES) break;
+  } catch {
+    // The client is gone.
+  }
+}
+
 /** Nothing of ApexBuild may be framed, and the agent APIs say who answered. */
 function withHeaders(response: Response, pathname: string): Response {
   let out = response;
@@ -117,6 +138,7 @@ export function createApp(options: AppOptions): Hono {
       (isAgentApi(pathname) ? protocolRefusal(request) : crossSiteRefusal(request, pathname));
     if (refusal) c.res = refusal;
     else await withRequest(request, next);
+    void discardBody(request);
     const response = withHeaders(c.res, pathname);
     if (response !== c.res) {
       // Hono merges the old headers into a replaced response; start clean.

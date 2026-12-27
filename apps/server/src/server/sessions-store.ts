@@ -131,7 +131,7 @@ export const waitingForSubagents = sql<boolean>`(${sessions}.${sessions.activeRu
   select 1 from ${subagents} sub
   where sub.parent_session_id = ${sessions}.${sessions.id}
     and sub.delivery = 'pending'
-))`;
+))`.mapWith(Boolean);
 
 /** Any subagent row this chat still has to report, for a single session. */
 export async function hasPendingSubagents(tx: Tx, parentSessionId: string): Promise<boolean> {

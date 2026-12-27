@@ -113,7 +113,7 @@ export async function requestDiscovery(
     const [latest] = await tx
       .select({
         row: modelDiscoveries,
-        recent: sql<boolean>`${modelDiscoveries.createdAt} > ${ago(AUTO_RETRY_MS)}`,
+        recent: sql<boolean>`${modelDiscoveries.createdAt} > ${ago(AUTO_RETRY_MS)}`.mapWith(Boolean),
       })
       .from(modelDiscoveries)
       .where(eq(modelDiscoveries.userId, userId))

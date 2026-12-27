@@ -304,7 +304,7 @@ async function taskViewIn(
   // Tasks are assigned to members.
   const [assignee] = task.assigneeId
     ? await tx
-        .select({ name: sql<string>`coalesce(nullif(trim(${users.name}), ''), split_part(${users.email}, '@', 1))` })
+        .select({ name: sql<string>`coalesce(nullif(trim(${users.name}), ''), substr(${users.email}, 1, instr(${users.email}, '@') - 1))` })
         .from(users)
         .where(eq(users.id, task.assigneeId))
         .limit(1)

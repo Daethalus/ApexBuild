@@ -73,7 +73,7 @@ const rowSelection = {
   claimAt: sessionRepositories.mergeClaimAt,
   claimSession: sql<string | null>`(select title from ${sessions} c where c.id = ${sessionRepositories.mergeClaimSessionId})`,
   note: sessionRepositories.mergeNote,
-  at: sql<Date>`coalesce(${sessionRepositories.autoMergeAt}, ${sessionRepositories.updatedAt})`,
+  at: sql<Date>`coalesce(${sessionRepositories.autoMergeAt}, ${sessionRepositories.updatedAt})`.mapWith(sessionRepositories.updatedAt),
 };
 
 /** A timestamp column or a raw SQL expression: both are dates once read. */

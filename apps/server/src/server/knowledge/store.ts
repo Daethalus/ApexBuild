@@ -489,7 +489,7 @@ async function freeSlug(tx: Tx, workspaceId: string, base: string): Promise<stri
         .where(
           and(
             eq(knowledgeArticles.workspaceId, workspaceId),
-            sql`starts_with(${knowledgeArticles.slug}, ${base.slice(0, KNOWLEDGE_LIMITS.slugMax - MAX_SUFFIX_CHARS)})`
+            sql`instr(${knowledgeArticles.slug}, ${base.slice(0, KNOWLEDGE_LIMITS.slugMax - MAX_SUFFIX_CHARS)}) = 1`
           )
         )
     ).map((row) => row.slug)

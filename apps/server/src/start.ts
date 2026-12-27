@@ -138,7 +138,8 @@ export async function startServer(): Promise<RunningServer> {
 
     let port = listenPort();
     const app = createApp({ port: () => port, webDirectory: findWebApp() });
-    http = createAdaptorServer({ fetch: app.fetch }) as Server;
+    // `app` reads bodies the routes leave; the adapter would cut the connection.
+    http = createAdaptorServer({ fetch: app.fetch, autoCleanupIncoming: false }) as Server;
     port = await listen(http, port, listenHost());
     currentUrl = localUrl(listenHost(), port);
     startRunSweeper();
