@@ -1,0 +1,21 @@
+# The tests of guarded mode on a machine where its OS sandbox works. Started by
+# hand: Actions → Guarded mode → Run workflow. It needs no secrets.
+name: Guarded mode
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: scripts/guarded-tests.sh --setup
+      - run: scripts/guarded-tests.sh
