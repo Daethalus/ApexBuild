@@ -71,6 +71,8 @@ export function DirectorChat({ sessionId }: { sessionId?: string }) {
   const queueRef = useRef<SessionEventEnvelope[]>([]);
   const frameRef = useRef<number | null>(null);
   const lastSeqRef = useRef(0);
+  /** Runs that ended: the answer to the request that started one can come after its last event. */
+  const finishedRunsRef = useRef(new Set<string>());
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // Reuse a created draft if starting its first run fails.
   const draftId = useRef<string | null>(null);
@@ -106,12 +108,9 @@ export function DirectorChat({ sessionId }: { sessionId?: string }) {
       lastSeqRef.current = event.seq;
       queueRef.current.push(event);
       frameRef.current ??= requestAnimationFrame(flush);
-      if (
-        event.type === "run-updated" &&
-        isTerminalRunStatus(event.run.status) &&
-        event.run.status === "failed"
-      ) {
-        setError(event.run.error ?? "The reply failed.");
+      if (event.type === "run-updated" && isTerminalRunStatus(event.run.status)) {
+        finishedRunsRef.current.add(event.run.id);
+        if (event.run.status === "failed") setError(event.run.error ?? "The reply failed.");
       }
     };
 
@@ -212,7 +211,11 @@ export function DirectorChat({ sessionId }: { sessionId?: string }) {
         const run = await directorApi.startRun(sessionId, body);
         // The `run-updated` event usually beats this response; if it didn't,
         // show the run as active until it arrives.
-        setSession((prev) => (prev && !prev.activeRun ? { ...prev, activeRun: run } : prev));
+        setSession((prev) =>
+          prev && !prev.activeRun && !finishedRunsRef.current.has(run.id)
+            ? { ...prev, activeRun: run }
+            : prev
+        );
       } catch (err) {
         setSession(
           (prev) =>

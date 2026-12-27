@@ -267,6 +267,8 @@ async function controlEvents(page: Page) {
   return {
     following: (path: string) =>
       page.waitForFunction((path) => (window as unknown as Controls).streams(path) === 1, path),
+    emit: (path: string, event: object) =>
+      page.evaluate(([path, event]) => (window as unknown as Controls).emit(path, event, false), [path, event] as const),
     /** A message of the agent arrives; with `hold`, its frame doesn't come yet. */
     message: (path: string, seq: number, text: string, hold = false) =>
       page.evaluate(
@@ -309,6 +311,53 @@ for (const { name, start, path, away } of [
     // The snapshot is loaded again, and then the stream goes on after it.
     await events.message(path, cursor + 1, "After coming back.");
     await expect(page.getByText("After coming back.")).toBeVisible();
+  });
+}
+
+// The answer to a sent message and the run's events come on two connections:
+// a short run can be over before the answer is there.
+for (const { name, start, path, placeholder } of [
+  { name: "chat", start: `/acme/sessions/${ids.chat}`, path: `/sessions/${ids.chat}`, placeholder: "Message ApexBuild..." },
+  { name: "director's chat", start: `/director/${ids.director}`, path: `/director/sessions/${ids.director}`, placeholder: "Ask your director…" },
+  { name: "task's chat", start: `/acme/tasks/${ids.task}`, path: `/sessions/${ids.chat}`, placeholder: "Message " },
+]) {
+  test(`a run that ends before its request is answered doesn't keep a ${name} working`, async ({ page }) => {
+    const events = await controlEvents(page);
+    if (start.includes("/tasks/")) {
+      // The recorded task has no manager yet: give it one, in the chat's session.
+      const detail = fixtures[`/api/workspaces/acme/tasks/${ids.task}`] as { task: { assigneeId: string } };
+      const session = { id: ids.chat, agentId: null, userId: detail.task.assigneeId, state: "completed", activeRunId: null, updatedAt: new Date().toISOString() };
+      await page.route(`**/api/workspaces/acme/tasks/${ids.task}`, (route) =>
+        route.fulfill({ json: { ...detail, session } })
+      );
+    }
+    const run = { id: "run-1", status: "queued", trigger: "user", agentId: null };
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    await page.route(`**${path}/runs`, async (route) => {
+      await answered;
+      await route.fulfill({ status: 202, json: { run } });
+    });
+    await page.goto(start);
+    if (start.includes("/tasks/")) await page.getByRole("tab", { name: "Agent" }).click();
+    await events.following(`${path}/events`);
+    const composer = page.getByPlaceholder(placeholder).filter({ visible: true });
+    await composer.fill("Quick question");
+    const sent = page.waitForRequest(`**${path}/runs`);
+    await composer.press("Enter");
+    await sent;
+
+    const at = new Date().toISOString();
+    await events.emit(`${path}/events`, { type: "run-updated", seq: 1001, at, run });
+    await events.message(`${path}/events`, 1002, "Quick answer.");
+    await events.emit(`${path}/events`, { type: "run-updated", seq: 1003, at, run: { ...run, status: "completed" } });
+    await expect(page.getByText("Quick answer.")).toBeVisible();
+    const response = page.waitForResponse(`**${path}/runs`);
+    answer();
+    await (await response).finished();
+    await composer.fill("Another one");
+    await expect(page.getByRole("button", { name: /^(Submit|Send)/ }).filter({ visible: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
   });
 }
 
