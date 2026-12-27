@@ -207,3 +207,134 @@ test.describe("full access to the computer", () => {
     expect("fullAccess" in (await saved)).toBe(false);
   });
 });
+
+/**
+ * Event streams the test speaks for (`emit`), and animation frames that wait
+ * for `releaseFrames` when an event asked for them: a page can then be left
+ * between an event and the frame that shows it.
+ */
+async function controlEvents(page: Page) {
+  await page.addInitScript(() => {
+    const sources = new Set<{ url: string; onmessage?: (event: { data: string }) => void }>();
+    let holding = false;
+    let held: (() => void)[] = [];
+    const cancelled = new Set<number>();
+    const request = window.requestAnimationFrame.bind(window);
+    const cancel = window.cancelAnimationFrame.bind(window);
+    let nextId = 1_000_000_000;
+    window.requestAnimationFrame = (callback) => {
+      if (!holding) return request(callback);
+      const id = nextId++;
+      held.push(() => void (cancelled.has(id) || callback(performance.now())));
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      cancelled.add(id);
+      cancel(id);
+    };
+    Object.assign(window, {
+      EventSource: class {
+        static CLOSED = 2;
+        readyState = 1;
+        onmessage?: (event: { data: string }) => void;
+        constructor(readonly url: string) {
+          sources.add(this);
+        }
+        addEventListener() {}
+        close() {
+          sources.delete(this);
+        }
+      },
+      streams: (path: string) => [...sources].filter((source) => source.url.includes(path)).length,
+      emit: (path: string, event: object, hold: boolean) => {
+        holding = hold;
+        for (const source of sources) {
+          if (source.url.includes(path)) source.onmessage?.({ data: JSON.stringify(event) });
+        }
+        holding = false;
+      },
+      releaseFrames: () => {
+        for (const run of held) run();
+        held = [];
+      },
+    });
+  });
+  type Controls = {
+    streams(path: string): number;
+    emit(path: string, event: object, hold: boolean): void;
+    releaseFrames(): void;
+  };
+  return {
+    following: (path: string) =>
+      page.waitForFunction((path) => (window as unknown as Controls).streams(path) === 1, path),
+    /** A message of the agent arrives; with `hold`, its frame doesn't come yet. */
+    message: (path: string, seq: number, text: string, hold = false) =>
+      page.evaluate(
+        ([path, event, hold]) => (window as unknown as Controls).emit(path, event, hold),
+        [
+          path,
+          {
+            type: "message-added",
+            seq,
+            at: new Date().toISOString(),
+            message: { id: `live-${seq}`, role: "assistant", versions: [text] },
+          },
+          hold,
+        ] as const
+      ),
+    releaseFrames: () => page.evaluate(() => (window as unknown as Controls).releaseFrames()),
+  };
+}
+
+for (const { name, start, path, away } of [
+  { name: "chat", start: `/acme/sessions/${ids.chat}`, path: `/sessions/${ids.chat}/events`, away: "Agents" },
+  { name: "director's chat", start: `/director/${ids.director}`, path: `/director/sessions/${ids.director}/events`, away: "Overview" },
+]) {
+  test(`a ${name} left while an event waits for its frame goes on when it is shown again`, async ({ page }) => {
+    const events = await controlEvents(page);
+    const cursor = (fixtures[`/api${start.replace("/acme/", "/workspaces/acme/").replace("/director/", "/director/sessions/")}`] as {
+      session: { cursor: number };
+    }).session.cursor;
+    await page.goto(start);
+    await events.following(path);
+    await events.message(path, cursor + 1, "Before leaving.");
+    await expect(page.getByText("Before leaving.")).toBeVisible();
+
+    await events.message(path, cursor + 2, "While leaving.", true);
+    await page.getByRole("link", { name: away, exact: true }).first().click();
+    await expect(page.getByText("Before leaving.")).toBeHidden();
+    await events.releaseFrames();
+    await page.goBack();
+    await events.following(path);
+    // The snapshot is loaded again, and then the stream goes on after it.
+    await events.message(path, cursor + 1, "After coming back.");
+    await expect(page.getByText("After coming back.")).toBeVisible();
+  });
+}
+
+test("a model list doesn't change under the mouse when a model check ends", async ({ page }) => {
+  const codex = (models: object[]) => ({
+    runtimes: [{ id: "codex-sdk", name: "Codex SDK", description: "", models }],
+  });
+  const models = ["One", "Two", "Three"].map((name) => ({ id: name.toLowerCase(), name, provider: "openai" }));
+  let checked = false;
+  await page.route("**/api/runtimes", (route) => route.fulfill({ json: codex(checked ? [] : models) }));
+  await page.route("**/runtimes/discovery", (route) =>
+    route.fulfill({
+      json: { discovery: { id: "discovery-1", status: checked ? "completed" : "running", trigger: "auto", createdAt: new Date().toISOString() } },
+    })
+  );
+  await page.goto("/acme/agents/new");
+  await page.getByLabel("Primary model").click();
+  await expect(page.getByRole("option", { name: "Two" })).toBeVisible();
+
+  // The workers turn out to have no credentials for this runtime.
+  checked = true;
+  await expect(page.getByText(/Checking which models/)).toHaveCount(0);
+  await expect(page.getByText(/no longer offers/)).toBeVisible();
+  await expect(page.getByRole("option")).toHaveCount(3);
+  await page.getByRole("option", { name: "Two" }).click();
+  // Closed, it follows the catalog again, and the row says what is wrong with the choice.
+  await expect(page.getByText('Codex SDK no longer offers "two". Pick another model.')).toBeVisible();
+  await expect(page.getByLabel("Primary model")).toBeDisabled();
+});

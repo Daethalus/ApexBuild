@@ -570,7 +570,7 @@ function chainProblems(rows: ChainRow[], catalog: RuntimeInfo[] | null) {
 function RuntimeRow({
   row,
   index,
-  catalog,
+  catalog: latest,
   problem,
   canMoveUp,
   canMoveDown,
@@ -590,6 +590,11 @@ function RuntimeRow({
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
 }) {
+  // A model check can end while a picker is open. Its list stays as it was
+  // opened: choices that move or vanish under the mouse can't be clicked.
+  const [opened, setOpened] = useState<RuntimeInfo[] | null>(null);
+  const catalog = opened ?? latest;
+  const hold = (open: boolean) => setOpened(open ? latest : null);
   const runtime = catalog?.find((r) => r.id === row.runtime);
   const model = runtime?.models.find((m) => m.id === row.model);
   const position = chainPosition(index);
@@ -630,6 +635,7 @@ function RuntimeRow({
           {position}
         </span>
         <RowSelect
+          onOpenChange={hold}
           items={(catalog ?? []).map((r) => ({ value: r.id, label: r.name }))}
           label={`${position} runtime`}
           onChange={(value) => {
@@ -640,6 +646,7 @@ function RuntimeRow({
           value={row.runtime}
         />
         <RowSelect
+          onOpenChange={hold}
           items={providers.map((p) => ({ value: p.id, label: p.name }))}
           label={`${position} provider`}
           onChange={(value) => chooseModel(models.find((m) => providerOf(m) === value))}
@@ -647,6 +654,7 @@ function RuntimeRow({
           value={provider}
         />
         <RowSelect
+          onOpenChange={hold}
           items={providerModels.map((m) => ({ value: m.id, label: m.name }))}
           label={`${position} model`}
           onChange={(value) => chooseModel(providerModels.find((m) => m.id === value))}
@@ -655,6 +663,7 @@ function RuntimeRow({
         />
         {levelItems.length > 1 ? (
           <RowSelect
+            onOpenChange={hold}
             items={levelItems}
             label={`${position} ${levelNoun(model?.thinking)}`}
             onChange={(value) => onChange({ thinking: value === DEFAULT_LEVEL ? undefined : value })}
@@ -725,6 +734,7 @@ function RowSelect({
   items,
   value,
   onChange,
+  onOpenChange,
   title,
 }: {
   /** The trigger's accessible name, e.g. "Primary model". */
@@ -733,6 +743,7 @@ function RowSelect({
   items: { value: string; label: string }[];
   value: string | undefined;
   onChange: (value: string) => void;
+  onOpenChange: (open: boolean) => void;
   /** Tooltip; the selected label by default. */
   title?: string;
 }) {
@@ -747,6 +758,7 @@ function RowSelect({
       onValueChange={(next) => {
         if (typeof next === "string") onChange(next);
       }}
+      onOpenChange={onOpenChange}
       // "" shows the placeholder.
       value={value ?? ""}
     >
