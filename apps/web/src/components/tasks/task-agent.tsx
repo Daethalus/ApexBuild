@@ -296,7 +296,7 @@ function LiveTaskSession({
   const [busy, setBusy] = useState<"stop" | "restart" | null>(null);
   /** The queued message whose withdrawal is in flight. */
   const [withdrawing, setWithdrawing] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(session.error ?? null);
   /**
    * How the last run ended, from the stream, until the task's copy catches
    * up: it counts only while `session` is still the copy it was seen with.

@@ -10,10 +10,23 @@ import type { Connection } from "./connection.ts";
 
 type Journal = { entries: { tag: string; when: number }[] };
 
+/** A migration failed and was undone. The message is what the log and the desktop app show. */
+class MigrationError extends Error {
+  constructor(tag: string, cause: unknown) {
+    super(
+      `The database couldn't be upgraded to this version (migration ${tag}). Nothing in it was changed, ` +
+        `so the version used before still opens it. Reason: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause }
+    );
+    this.name = "MigrationError";
+  }
+}
+
 /** Bring the database up to date. Everything pending is one transaction: all of it applies, or none. */
 export function migrate(connection: Connection, folder: string): void {
   const journal = JSON.parse(readFileSync(path.join(folder, "meta", "_journal.json"), "utf8")) as Journal;
   connection.exec("pragma foreign_keys = off");
+  let current: string | undefined;
   try {
     connection.exec("begin immediate");
     try {
@@ -28,6 +41,7 @@ export function migrate(connection: Connection, folder: string): void {
       }
       const pending = journal.entries.filter((entry) => entry.when > applied);
       for (const entry of pending) {
+        current = entry.tag;
         const text = readFileSync(path.join(folder, `${entry.tag}.sql`), "utf8");
         for (const statement of text.split("--> statement-breakpoint")) {
           if (statement.trim()) connection.exec(statement);
@@ -44,7 +58,7 @@ export function migrate(connection: Connection, folder: string): void {
       connection.exec("commit");
     } catch (err) {
       if (connection.raw.isTransaction) connection.exec("rollback");
-      throw err;
+      throw current ? new MigrationError(current, err) : err;
     }
   } finally {
     connection.exec("pragma foreign_keys = on");

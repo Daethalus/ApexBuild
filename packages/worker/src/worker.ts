@@ -2,7 +2,7 @@
 // in heartbeats, and clean up what the backend no longer wants.
 import { setTimeout as sleep } from "node:timers/promises";
 
-import type { ClaimedRun, HeartbeatResponse, SandboxExit } from "@apex/protocol/dispatch";
+import { type ClaimedRun, type HeartbeatResponse, type SandboxExit, WORKER_SHUT_DOWN } from "@apex/protocol/dispatch";
 import { MAX_RUN_ISSUE_OUTPUT_CHARS } from "@apex/protocol/run-issues";
 import type { Sandbox, SandboxExitInfo, SandboxProvider } from "@apex/provider";
 
@@ -182,7 +182,7 @@ export class SandboxWorker {
     await sandbox?.destroy().catch(() => {});
     // A creation in flight destroys what it started before it settles.
     await tracked.creation;
-    await this.#reportExited(tracked, stage, "The worker shut down.", {
+    await this.#reportExited(tracked, stage, WORKER_SHUT_DOWN, {
       ...(output && { output }),
       ...(runningSince !== undefined && { ranMs: Date.now() - runningSince }),
     });

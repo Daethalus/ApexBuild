@@ -23,7 +23,7 @@ import {
 import { closeDb, db } from "./server/db/index.ts";
 import { lockDataDirectory } from "./server/instance-lock.ts";
 import { builtinArticles } from "./server/knowledge/builtin.ts";
-import { beginDrain, endDrain } from "./server/lifecycle.ts";
+import { beginDrain, endDrain, serverCrashedReason, serverStoppedReason } from "./server/lifecycle.ts";
 import { settleRuns, shiftLeasesForGap, startRunSweeper, stopRunSweeper } from "./server/runs.ts";
 import { ensureSecretsKey } from "./server/secrets.ts";
 import { startWatchdog, stopWatchdog } from "./server/watchdog.ts";
@@ -97,6 +97,7 @@ export async function startServer(): Promise<RunningServer> {
   const answering = new Set<Promise<unknown>>();
   let worker: RunningWorker | null = null;
   let stopping: Promise<void> | undefined;
+  let opened = false;
 
   const shutDown = async () => {
     // Event streams and long polls end first, so their requests are over.
@@ -117,9 +118,12 @@ export async function startServer(): Promise<RunningServer> {
       // A request whose client is gone may still be writing.
       await within(Promise.allSettled(answering), REQUESTS_MS, "Finishing the last requests");
     }
-    await settleRuns("The server was stopped while this run was working.").catch((err) =>
-      console.error("[shutdown] Ending the runs failed:", err)
-    );
+    // Not after a database that couldn't be opened: this would try it again.
+    if (opened) {
+      await settleRuns(serverStoppedReason()).catch((err) =>
+        console.error("[shutdown] Ending the runs failed:", err)
+      );
+    }
     await closeDb();
     unlock();
     currentUrl = null;
@@ -130,12 +134,13 @@ export async function startServer(): Promise<RunningServer> {
     ensureSecretsKey();
     // Opens and migrates the database: a problem with it stops the start.
     db();
+    opened = true;
     builtinArticles();
     if (isLocalMode()) await ensureLocalOwner();
     if ((await ensureAdminAccount()) === "created") {
       console.log(`Created the admin account ${process.env.APEX_ADMIN_EMAIL?.trim()}.`);
     }
-    const { failed, requeued } = await settleRuns("The server stopped while this run was working.");
+    const { failed, requeued } = await settleRuns(serverCrashedReason());
     if (failed || requeued) {
       console.log(`[runs] The last stop cut off ${failed} run(s); ${requeued} went back in the queue.`);
     }

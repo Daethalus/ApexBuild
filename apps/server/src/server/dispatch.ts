@@ -25,6 +25,7 @@ import {
   type Heartbeat,
   type HeartbeatResponse,
   type SandboxExit,
+  WORKER_SHUT_DOWN,
   type SandboxIsolation,
   type SandboxIssueReport,
   type SandboxReport,
@@ -35,15 +36,17 @@ import { MAX_RUN_ISSUE_OUTPUT_CHARS } from "@apex/protocol/run-issues";
 import { ago, db, type Tx } from "./db/index.ts";
 import { ACTIVE_RUN_STATUSES, externalWorkers, runIssues, type RunRow, runs, sessions, workerInstances, workers } from "./db/schema.ts";
 import { claimDiscoveries, discoverySandboxExited, isDiscoveryId, reconcileDiscoveries } from "./discoveries.ts";
-import { isDraining, onDrain } from "./lifecycle.ts";
+import { isDraining, onDrain, serverStoppedReason } from "./lifecycle.ts";
 import { clearQueueNotice, finishRun, isActive, leaseFor, lockRun, requeueRunInTx } from "./runs.ts";
 import { parseRunIssueReport, recordReportedIssue, recordRunIssue, tail } from "./run-issues.ts";
 import { watch } from "./signals.ts";
+import { SERVER_STOPPED_ISSUE } from "./watchdog-kinds.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
 import { servesRun } from "./worker-organizations.ts";
 import {
   assertCurrentWorker,
   assertNotRevoked,
+  BUILT_IN_WORKER,
   takenOver,
   type WorkerCaller,
   type WorkerCredential,
@@ -522,6 +525,18 @@ export async function sandboxExited(
 
     if (run.cancelRequested) {
       await finishRun(tx, run, "cancelled");
+      return;
+    }
+    // Somebody stopped the worker, and it ended its runs: not a crash.
+    if (exit.reason === WORKER_SHUT_DOWN) {
+      const builtIn = identity.workerId === BUILT_IN_WORKER;
+      await finishRun(
+        tx,
+        run,
+        "failed",
+        builtIn ? serverStoppedReason() : "The worker shut down while this run was working.",
+        { kind: builtIn ? SERVER_STOPPED_ISSUE : "sandbox_exited", source: "worker", details: exitDetails(exit) }
+      );
       return;
     }
     const reason = exit.reason ? `: ${exit.reason}` : ".";

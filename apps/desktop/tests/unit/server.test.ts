@@ -109,6 +109,11 @@ describe("server process", () => {
     assert.equal(server.running, false);
   });
 
+  it("rejects a failed start with the server's own words when it said why", async () => {
+    const { server } = await setup({ FAKE_FAIL_START: "The database couldn't be upgraded." });
+    await assert.rejects(server.start(), { message: "The database couldn't be upgraded." });
+  });
+
   it("gives up on a server that is never ready", async () => {
     const { server, pids } = await setup({ FAKE_NEVER_READY: "1" }, { readyTimeoutMs: 5000 });
     await assert.rejects(server.start(), /not ready/);

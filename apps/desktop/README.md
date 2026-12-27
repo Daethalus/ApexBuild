@@ -37,18 +37,25 @@ npm run test:packaged                # the packaged app with the real server
 - `APEX_E2E_EXECUTABLE=release/linux-unpacked/apexbuild` runs the app tests
   against a package that holds the fake server.
 - `test:packaged` needs a package made from the real builds (`npm run build` in
-  the root, then `npm run package -- --dir`). No model is called, so it passes
-  without a network: `unshare -rn sh -c 'ip link set lo up && xvfb-run -a npm run test:packaged'`.
+  the root, then `npm run package -- --dir`). No model is called and your own
+  credentials and sign-ins are left out, so it passes without a network: `unshare -rn sh -c 'ip link set lo up && xvfb-run -a npm run test:packaged'`.
 - The app drops inherited `APEX_*` variables. A test turns the scripted runtime
   on with `test-env.json` in the app's `resources` (see `src/main/env.ts`).
 - If Electron's binary is missing, run `npx install-electron`.
+
+## Agents on this computer
+
+Claude Code, Codex and Pi come with the app. They run guarded, in a folder of
+their own: Claude Code has a shell only where its sandbox works, Codex needs its
+sandbox and refuses to run without it (always on Windows, and on Ubuntu 24.04 as
+installed), and Pi has no shell. "Full access to this computer" on an agent's
+page lifts that for one agent. What each system needs: `docs/architecture.md` §10.
 
 ## Installers
 
 Package each platform on that platform: only the installed agent SDK binaries
 of the building machine go into the app (`scripts/stage.mjs`). Build first
-(`npm run build` in the root). The workflow `.github/workflows/desktop.yml`
-(Actions → Desktop → Run workflow) does this on all three and uploads them.
+(`npm run build` in the root). The repository has no CI workflow for it.
 
 - Linux: the `.deb` needs the system's `xz` and `ar`
   (`apt install xz-utils binutils`); without them electron-builder fails in

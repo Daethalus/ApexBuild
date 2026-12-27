@@ -290,7 +290,7 @@ async function startLocal(retried = false, lockDeadline = Date.now() + LOCK_WAIT
   } catch (error) {
     if (quitting) return;
     // The port was taken between the check and the start: take another one.
-    if (!retried && child.tail().includes("EADDRINUSE")) {
+    if (!retried && /Port \d+ on \S+ is already in use/.test(child.tail())) {
       settings.port = null;
       return startLocal(true, lockDeadline);
     }

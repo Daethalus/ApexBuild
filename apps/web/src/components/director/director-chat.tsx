@@ -129,6 +129,9 @@ export function DirectorChat({ sessionId }: { sessionId?: string }) {
           subagents: detail.subagents,
           autonomy: detail.autonomy,
         });
+        if (!detail.activeRun && detail.lastRun?.status === "failed") {
+          setError(detail.lastRun.error ?? "The reply failed.");
+        }
         setLoadState("ready");
         close = directorApi.subscribe(sessionId, detail.cursor, {
           onEvent,
