@@ -6,6 +6,8 @@ import { requireWorkspace, withApi } from "../../../../../../../server/auth-guar
 
 import { subscribe } from "../../../../../../../server/event-log.ts";
 import { drainingResponse, isDraining, onDrain } from "../../../../../../../server/lifecycle.ts";
+import { watch } from "../../../../../../../server/signals.ts";
+import { workspaceRole } from "../../../../../../../server/workspaces-store.ts";
 import type { SessionEventEnvelope } from "@apex/protocol/sessions";
 import type { RouteContext } from "../../../../../../../http/route.ts";
 
@@ -25,7 +27,8 @@ function parseSeq(value: string | null) {
  * snapshot), then streams new events as they are published.
  *
  * Named control events: `reset` (cursor no longer available — reload the
- * snapshot) and `gone` (session deleted). Both end the stream. If reading
+ * snapshot) and `gone` (session deleted, or the user can no longer open its
+ * workspace). Both end the stream. If reading
  * the log fails, the stream just ends and `EventSource` reconnects.
  */
 export const GET = withApi(async (request: Request, ctx: RouteContext<"/api/workspaces/[workspace]/sessions/[id]/events">) => {
@@ -58,6 +61,7 @@ export const GET = withApi(async (request: Request, ctx: RouteContext<"/api/work
     start(controller) {
       let open = true;
       let unsubscribe = () => {};
+      let unwatchAccess = () => {};
       // Assigned once `end` exists; `cleanup` unregisters it either way.
       let offDrain = () => {};
       const write = (chunk: string) => {
@@ -88,16 +92,31 @@ export const GET = withApi(async (request: Request, ctx: RouteContext<"/api/work
         offDrain();
         clearInterval(heartbeat);
         unsubscribe();
+        unwatchAccess();
       };
       // A drain closes this stream; `end` writes nothing extra, so the browser
       // reconnects at once with its cursor.
       offDrain = onDrain("session events", () => end());
       request.signal.addEventListener("abort", () => cleanup());
 
-      subscribe(id, after, {
-        onEvent: sendEvent,
-        onEnd: (reason) => end(reason === "error" ? undefined : reason),
-      }).then(
+      // Someone removed from the workspace reads no further. Watched before the
+      // check, so a removal since `requireWorkspace` isn't missed.
+      const checkAccess = async () => {
+        if (open && !(await workspaceRole(user.id, workspaceId))) end("gone");
+      };
+      const follow = async () => {
+        unwatchAccess = await watch(`access:${user.id}`, {
+          onSignal: () => void checkAccess().catch(() => end()),
+        });
+        if (!open) unwatchAccess();
+        await checkAccess();
+        if (!open) return () => {};
+        return subscribe(id, after, {
+          onEvent: sendEvent,
+          onEnd: (reason) => end(reason === "error" ? undefined : reason),
+        });
+      };
+      follow().then(
         (unsub) => {
           unsubscribe = unsub;
           if (!open) unsub(); // Ended (or the client left) while subscribing.

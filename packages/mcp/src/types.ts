@@ -89,7 +89,10 @@ export type Workspace = {
   /** The URL segment every workspace-scoped call names. */
   slug: string;
   description: string;
+  /** The account's role in the workspace's organization. */
   role: "admin" | "member";
+  /** The organization that owns it. Absent from an older server. */
+  organization?: { id: string; name: string } | null;
   autoMerge: boolean;
   createdAt: string;
   updatedAt: string;
@@ -201,7 +204,7 @@ export type ServerUsersResponse = { users: ServerUser[] };
 export type UpdateServerUserResponse = { user: ServerUser };
 export type DeleteServerUserResponse = {
   deletedWorkspaces: string[];
-  promotedAdmins: { workspace: string; user: string }[];
+  promotedAdmins: { organization: string; user: string }[];
 };
 
 /** `DELETE /api/github-app`. */

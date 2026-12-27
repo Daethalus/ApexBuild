@@ -7,9 +7,11 @@
 // "current workspace" anywhere, frontend or backend.
 
 import type { AuthUser } from "../lib/auth/types.ts";
+import type { OrganizationMembership } from "../lib/organizations/types.ts";
 import { isWorkspaceAdmin, type Workspace, type WorkspaceRole } from "../lib/workspaces/types.ts";
 
 import { AuthError, getAuthUser } from "./auth-store.ts";
+import { OrganizationError, organizationMembership } from "./organizations-store.ts";
 import { getRequestUser } from "./request-auth.ts";
 import { resolveWorkspace, workspaceRole } from "./workspaces-store.ts";
 
@@ -66,8 +68,8 @@ export type WorkspaceAccess = {
 };
 
 /**
- * The workspace a URL names and the signed-in user's role in it, or
- * 401/403/404. `param` is the URL's workspace segment: the slug the browser
+ * The workspace a URL names and the signed-in user's role in it, or 401/404:
+ * one they can't open looks like one that doesn't exist. `param` is the URL's workspace segment: the slug the browser
  * navigates by, or the workspace's id.
  */
 export async function requireWorkspace(param: string): Promise<WorkspaceAccess> {
@@ -75,7 +77,7 @@ export async function requireWorkspace(param: string): Promise<WorkspaceAccess> 
   const workspace = await urlWorkspace(param);
   if (!workspace) throw new ApiError("Workspace not found", 404);
   const role = await workspaceRole(user.id, workspace.id);
-  if (!role) throw new ApiError("You don't have access to this workspace", 403);
+  if (!role) throw new ApiError("Workspace not found", 404);
   return { user, workspace, workspaceId: workspace.id, role };
 }
 
@@ -88,8 +90,40 @@ export async function requireWorkspaceAdmin(param: string): Promise<WorkspaceAcc
   return access;
 }
 
+/** What an organization guard hands back: the user, and the organization with their role in it. */
+export type OrganizationAccess = { user: AuthUser; organization: OrganizationMembership };
+
+/**
+ * The organization a URL names by id, for one of its members, or 401/404. An
+ * organization the user isn't in looks like one that doesn't exist.
+ */
+export async function requireOrganization(id: string): Promise<OrganizationAccess> {
+  const user = await requireUser();
+  const organization = await organizationMembership(user.id, id);
+  if (!organization) throw new ApiError("Organization not found", 404);
+  return { user, organization };
+}
+
+/** Like `requireOrganization`, but the caller needs admin rights too. */
+export async function requireOrganizationAdmin(id: string): Promise<OrganizationAccess> {
+  const access = await requireOrganization(id);
+  if (!isWorkspaceAdmin(access.organization.role)) {
+    throw new ApiError("Only the organization's admins can do that", 403);
+  }
+  return access;
+}
+
+/** The request's JSON body, or a 400. */
+export async function jsonBody(request: Request): Promise<unknown> {
+  try {
+    return await request.json();
+  } catch {
+    throw new ApiError("Invalid JSON body", 400);
+  }
+}
+
 const isHttpError = (error: unknown): error is Error & { status: number } =>
-  error instanceof ApiError || error instanceof AuthError;
+  error instanceof ApiError || error instanceof AuthError || error instanceof OrganizationError;
 
 /**
  * Wrap a route handler so expected authorization/validation errors become JSON

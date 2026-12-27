@@ -10,7 +10,7 @@
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 
 import type {
-  AddWorkspaceMemberInput,
+  AddOrganizationMemberInput,
   AddWorkspaceRepositoryInput,
   CommentOnWorkspaceTaskInput,
   CreateWorkspaceAgentInput,
@@ -23,6 +23,7 @@ import type {
   GetWorkspaceInput,
   GetWorkspaceTaskInput,
   ListEscalationsInput,
+  ListOrganizationMembersInput,
   ListRunIssuesInput,
   ListWorkspaceTasksInput,
   ListWorkspacesInput,
@@ -33,15 +34,15 @@ import type {
   ListWorkspaceSessionsInput,
   NotifyUserInput,
   ReadSessionInput,
-  RemoveWorkspaceMemberInput,
+  RemoveOrganizationMemberInput,
   ResolveEscalationInput,
   RetrySessionRunInput,
-  SearchWorkspaceUsersInput,
+  SearchOrganizationUsersInput,
   SendManagerMessageInput,
   StartManagerSessionInput,
+  UpdateOrganizationMemberInput,
   UpdateWorkspaceAgentInput,
   UpdateWorkspaceInput,
-  UpdateWorkspaceMemberInput,
   UpdateWorkspaceRepositoryInput,
   UpdateWorkspaceTaskInput,
 } from "@apex/protocol/tools";
@@ -54,7 +55,8 @@ import {
 } from "@apex/protocol/tasks";
 import { isWorkspaceAdmin, type WorkspaceRole } from "@apex/protocol/workspaces";
 
-import type { Workspace } from "../../lib/workspaces/types.ts";
+import type { OrganizationMembership } from "../../lib/organizations/types.ts";
+import type { Workspace, WorkspaceMembership } from "../../lib/workspaces/types.ts";
 
 import {
   AgentError,
@@ -94,17 +96,22 @@ import {
   listUserModelSecrets,
   ModelSecretsError,
 } from "../model-secrets-store.ts";
+import {
+  addOrganizationMember,
+  listOrganizationMembers,
+  listOrganizations,
+  OrganizationError,
+  removeOrganizationMember,
+  searchOrganizationUsers,
+  updateOrganizationMemberRole,
+} from "../organizations-store.ts";
 import { tail, toRunIssue } from "../run-issues.ts";
 import {
-  addWorkspaceMember,
   createWorkspace,
   listWorkspaceMembers,
   listWorkspaces,
-  removeWorkspaceMember,
   resolveWorkspace,
-  searchWorkspaceUsers,
   updateWorkspace,
-  updateWorkspaceMemberRole,
   workspaceRole,
   WorkspaceError,
 } from "../workspaces-store.ts";
@@ -114,7 +121,6 @@ import { ToolError, type ToolContext } from "./types.ts";
 const json = (value: unknown) => JSON.stringify(value);
 
 const NOT_FOUND = "Workspace not found";
-const NO_ACCESS = "You don't have access to this workspace";
 const NOT_ADMIN = "Only workspace admins can do that";
 
 /** How much console output one run issue contributes to a result. */
@@ -142,11 +148,10 @@ export function actor(ctx: ToolContext): string {
 export async function accessTo(ctx: ToolContext, ref: string): Promise<Access> {
   const userId = actor(ctx);
   const workspace = await resolveWorkspace(ref.trim());
-  // A caller who cannot open a workspace gets the same answer whether or not
-  // it exists only for unknown ids; a known workspace is a plain refusal.
+  // A workspace the caller cannot open looks like one that does not exist.
   if (!workspace) throw new ToolError(NOT_FOUND);
   const role = await workspaceRole(userId, workspace.id);
-  if (!role) throw new ToolError(NO_ACCESS);
+  if (!role) throw new ToolError(NOT_FOUND);
   return { workspace, role, admin: isWorkspaceAdmin(role) };
 }
 
@@ -155,6 +160,46 @@ async function adminAccessTo(ctx: ToolContext, ref: string): Promise<Access> {
   const access = await accessTo(ctx, ref);
   if (!access.admin) throw new ToolError(NOT_ADMIN);
   return access;
+}
+
+/**
+ * The organization `ref` names (id, or a name only one of them has) among the
+ * user's own. One they aren't in looks like one that doesn't exist.
+ */
+async function organizationTo(ctx: ToolContext, ref: string): Promise<OrganizationMembership> {
+  const list = await listOrganizations(actor(ctx));
+  const value = ref.trim();
+  const byId = list.find((organization) => organization.id === value);
+  if (byId) return byId;
+  const named = list.filter((organization) => same(organization.name, value));
+  if (named.length === 1) return named[0];
+  const choices = (named.length ? named : list).map(({ name, id }) => `${name} (${id})`).join(", ");
+  throw new ToolError(
+    named.length
+      ? `Several organizations are called "${ref}". Pass the id: ${choices}.`
+      : `No organization "${ref}". The user's organizations: ${choices}.`
+  );
+}
+
+/** `organizationTo`, and the caller must be one of its admins. */
+async function adminOrganizationTo(ctx: ToolContext, ref: string): Promise<OrganizationMembership> {
+  const organization = await organizationTo(ctx, ref);
+  if (!isWorkspaceAdmin(organization.role)) {
+    throw new ToolError("Only the organization's admins can do that");
+  }
+  return organization;
+}
+
+/** Run a store call, its expected refusals as tool errors. */
+async function refusable<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (err) {
+    if (err instanceof WorkspaceError || err instanceof OrganizationError) {
+      throw new ToolError(err.message);
+    }
+    throw err;
+  }
 }
 
 /** The repository `ref` names (id, name or URL) in a workspace, with the caller's own access. */
@@ -196,6 +241,12 @@ function workspaceView(workspace: Workspace, role: WorkspaceRole) {
       }
     : base;
 }
+
+/** A workspace as a member sees it, with the organization that owns it. */
+const memberView = (workspace: WorkspaceMembership) => ({
+  ...workspaceView(workspace, workspace.role),
+  organization: workspace.organization,
+});
 
 /** The ids of every workspace the caller can open. */
 async function callerWorkspaceIds(ctx: ToolContext): Promise<string[]> {
@@ -395,45 +446,46 @@ export const directorTools = {
     const memberships = await listWorkspaces(userId);
     const visible = input.adminOnly ? memberships.filter((w) => isWorkspaceAdmin(w.role)) : memberships;
     return json({
-      workspaces: visible.map((workspace) => workspaceView(workspace, workspace.role)),
+      workspaces: visible.map(memberView),
       total: visible.length,
     });
   },
 
   async getWorkspace(ctx: ToolContext, input: GetWorkspaceInput) {
     const { workspace, role } = await accessTo(ctx, input.workspace);
-    return json({ workspace: workspaceView(workspace, role) });
+    const mine = (await listWorkspaces(actor(ctx))).find(({ id }) => id === workspace.id);
+    return json({ workspace: mine ? memberView(mine) : workspaceView(workspace, role) });
   },
 
   async createWorkspace(ctx: ToolContext, input: CreateWorkspaceInput) {
     const userId = actor(ctx);
-    try {
-      const workspace = await createWorkspace(userId, {
+    const organization =
+      input.organization !== undefined && (await organizationTo(ctx, input.organization));
+    const workspace = await refusable(() =>
+      createWorkspace(userId, {
         name: input.name,
         description: input.description ?? "",
-      });
-      return json({ workspace });
-    } catch (err) {
-      if (err instanceof WorkspaceError) throw new ToolError(err.message);
-      throw err;
-    }
+        ...(organization && { organizationId: organization.id }),
+      })
+    );
+    return json({ workspace });
   },
 
   async updateWorkspace(ctx: ToolContext, input: UpdateWorkspaceInput) {
     const userId = actor(ctx);
     const { workspace } = await adminAccessTo(ctx, input.workspace);
-    try {
-      const updated = await updateWorkspace(userId, workspace.id, {
+    const organization =
+      input.organization !== undefined && (await organizationTo(ctx, input.organization));
+    const updated = await refusable(() =>
+      updateWorkspace(userId, workspace.id, {
         ...(input.name !== undefined && { name: input.name }),
         ...(input.description !== undefined && { description: input.description }),
         ...(input.autoMerge !== undefined && { autoMerge: input.autoMerge }),
-      });
-      if (!updated) throw new ToolError(NOT_FOUND);
-      return json({ workspace: updated });
-    } catch (err) {
-      if (err instanceof WorkspaceError) throw new ToolError(err.message);
-      throw err;
-    }
+        ...(organization && { organizationId: organization.id }),
+      })
+    );
+    if (!updated) throw new ToolError(NOT_FOUND);
+    return json({ workspace: updated });
   },
 
   // -------------------------------------------------------------------------
@@ -447,57 +499,52 @@ export const directorTools = {
     return json({ members: await listWorkspaceMembers(workspace.id) });
   },
 
-  async searchWorkspaceUsers(ctx: ToolContext, input: SearchWorkspaceUsersInput) {
-    const { workspace } = await adminAccessTo(ctx, input.workspace);
+  // People belong to the organization, which gives them its workspaces
+  //.
+
+  async listOrganizations(ctx: ToolContext) {
+    return json({ organizations: await listOrganizations(actor(ctx)) });
+  },
+
+  async listOrganizationMembers(ctx: ToolContext, input: ListOrganizationMembersInput) {
+    // For admins, as `listWorkspaceMembers` is: it has everyone's email.
+    const { id } = await adminOrganizationTo(ctx, input.organization);
+    return json({ members: await listOrganizationMembers(id) });
+  },
+
+  async searchOrganizationUsers(ctx: ToolContext, input: SearchOrganizationUsersInput) {
+    const { id } = await adminOrganizationTo(ctx, input.organization);
     const query = noNul(input.query).trim();
     if (!query) throw new ToolError("Pass a name or email to search for.");
     return json({
-      users: await searchWorkspaceUsers(workspace.id, query),
-      note: "Accounts already in this workspace are left out. add_workspace_member adds one by id.",
+      users: await searchOrganizationUsers(id, query),
+      note: "Accounts already in this organization are left out. add_organization_member adds one by id.",
     });
   },
 
-  async addWorkspaceMember(ctx: ToolContext, input: AddWorkspaceMemberInput) {
-    const { workspace } = await adminAccessTo(ctx, input.workspace);
+  async addOrganizationMember(ctx: ToolContext, input: AddOrganizationMemberInput) {
+    const { id } = await adminOrganizationTo(ctx, input.organization);
     if (!isUuid(input.user)) throw new ToolError("Account not found");
-    try {
-      const member = await addWorkspaceMember(workspace.id, {
-        userId: input.user,
-        role: input.role ?? "member",
-      });
-      return json({ member });
-    } catch (err) {
-      if (err instanceof WorkspaceError) throw new ToolError(err.message);
-      throw err;
-    }
+    const member = await refusable(() =>
+      addOrganizationMember(id, { userId: input.user, role: input.role ?? "member" })
+    );
+    return json({ member });
   },
 
-  async updateWorkspaceMember(ctx: ToolContext, input: UpdateWorkspaceMemberInput) {
-    const { workspace } = await adminAccessTo(ctx, input.workspace);
-    if (!isUuid(input.user)) throw new ToolError("Member not found");
-    try {
-      const member = await updateWorkspaceMemberRole(workspace.id, input.user, {
-        role: input.role,
-      });
-      return json({ member });
-    } catch (err) {
-      if (err instanceof WorkspaceError) throw new ToolError(err.message);
-      throw err;
-    }
+  async updateOrganizationMember(ctx: ToolContext, input: UpdateOrganizationMemberInput) {
+    const { id } = await adminOrganizationTo(ctx, input.organization);
+    const member = await refusable(() =>
+      updateOrganizationMemberRole(id, input.user, { role: input.role })
+    );
+    return json({ member });
   },
 
-  async removeWorkspaceMember(ctx: ToolContext, input: RemoveWorkspaceMemberInput) {
-    const { workspace } = await adminAccessTo(ctx, input.workspace);
-    if (!isUuid(input.user)) throw new ToolError("Member not found");
-    try {
-      if (!(await removeWorkspaceMember(workspace.id, input.user))) {
-        throw new ToolError("Member not found");
-      }
-      return `Removed the member from "${workspace.name}".`;
-    } catch (err) {
-      if (err instanceof WorkspaceError) throw new ToolError(err.message);
-      throw err;
+  async removeOrganizationMember(ctx: ToolContext, input: RemoveOrganizationMemberInput) {
+    const { id, name } = await adminOrganizationTo(ctx, input.organization);
+    if (!(await refusable(() => removeOrganizationMember(id, input.user)))) {
+      throw new ToolError("Member not found");
     }
+    return `Removed the member from "${name}" and all its workspaces.`;
   },
 
   // -------------------------------------------------------------------------

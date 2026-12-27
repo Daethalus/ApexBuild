@@ -36,6 +36,7 @@ const labelNames = z.array(z.string().min(1).max(64)).max(20);
 
 /** A workspace's slug or id, as the director tools take it. */
 const workspaceRef = z.string().min(1).max(200);
+const organizationRef = z.string().min(1).max(200);
 
 /** One runtime/model/thinking choice of an agent's chain. */
 const runtimeChoice = z.object({
@@ -177,30 +178,34 @@ export const toolSchemas = {
   create_workspace: z.object({
     name: z.string().min(1).max(WORKSPACE_NAME_LIMIT),
     description: z.string().max(WORKSPACE_DESCRIPTION_LIMIT).optional(),
+    organization: organizationRef.optional(),
   }),
   update_workspace: z.object({
     workspace: workspaceRef,
     name: z.string().min(1).max(WORKSPACE_NAME_LIMIT).optional(),
     description: z.string().max(WORKSPACE_DESCRIPTION_LIMIT).optional(),
     autoMerge: z.boolean().optional(),
+    organization: organizationRef.optional(),
   }),
   list_workspace_members: z.object({ workspace: workspaceRef }),
-  search_workspace_users: z.object({
-    workspace: workspaceRef,
+  list_organizations: z.object({}),
+  list_organization_members: z.object({ organization: organizationRef }),
+  search_organization_users: z.object({
+    organization: organizationRef,
     query: z.string().min(1).max(100),
   }),
-  add_workspace_member: z.object({
-    workspace: workspaceRef,
+  add_organization_member: z.object({
+    organization: organizationRef,
     user: z.string().min(1).max(64),
     role: z.enum(["admin", "member"]).optional(),
   }),
-  update_workspace_member: z.object({
-    workspace: workspaceRef,
+  update_organization_member: z.object({
+    organization: organizationRef,
     user: z.string().min(1).max(64),
     role: z.enum(["admin", "member"]),
   }),
-  remove_workspace_member: z.object({
-    workspace: workspaceRef,
+  remove_organization_member: z.object({
+    organization: organizationRef,
     user: z.string().min(1).max(64),
   }),
   list_workspace_repositories: z.object({ workspace: workspaceRef }),

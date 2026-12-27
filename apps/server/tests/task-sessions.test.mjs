@@ -77,9 +77,8 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
     });
     workspaceIds.push(workspace.id);
     const ws = workspace.slug;
-    await api("/members", {
+    await api(`/organizations/${workspace.organization.id}/members`, {
       cookie: alice.cookie,
-      workspace: ws,
       method: "POST",
       body: { userId: bob.id, role: "member" },
       status: 201,

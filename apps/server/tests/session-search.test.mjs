@@ -146,13 +146,12 @@ test("session search and reads are workspace-scoped and read-only", { timeout: 2
   for (const [user, name] of [["a", "Session test A"], ["b", "Session test B"], ["c", "Session test C"]]) {
     cookies.set(user, await signUp(name));
   }
-  const shared = (await createWorkspace("a", `Sessions test ${randomUUID()}`)).slug;
+  const { slug: shared, organization } = await createWorkspace("a", `Sessions test ${randomUUID()}`);
   const outside = (await createWorkspace("c", `Sessions outside ${randomUUID()}`)).slug;
-  // Add B to A's workspace without an invite link.
+  // Add B to A's workspace, through its organization.
   const { data: me } = await api("/auth/me", { user: "b" });
-  await api("/members", {
+  await api(`/organizations/${organization.id}/members`, {
     user: "a",
-    workspace: shared,
     method: "POST",
     body: { userId: me.user.id, role: "member" },
     status: 201,

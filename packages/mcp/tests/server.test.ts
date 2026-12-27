@@ -115,6 +115,7 @@ test("chat creates a session, sends the message with the API key, and waits for 
     arguments: {},
   })) as CallToolResult;
   assert.match(text(workspaces), /acme/);
+  assert.match(text(workspaces), /organization "Acme Inc"/);
 
   const result = (await client.callTool({
     name: "chat",

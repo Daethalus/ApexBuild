@@ -4,9 +4,10 @@
 // Two invariants keep a server usable:
 // - a server keeps at least one admin (the last one can't be demoted or
 //   deleted, and nobody deletes their own account);
-// - a workspace keeps at least one admin: deleting an admin promotes the
-//   longest-standing remaining member. A workspace whose only member is
-//   deleted goes with them, since nobody could open it again.
+// - an organization keeps at least one admin: deleting an admin promotes the
+//   longest-standing remaining member. An organization whose only member is
+//   deleted goes with them, workspaces included, since nobody could open them
+//   again.
 import { and, asc, count, desc, eq, inArray, or, sql } from "drizzle-orm";
 
 import type { DeleteServerUserResponse, OAuthProvider, ServerUser } from "../lib/auth/types.ts";
@@ -17,6 +18,8 @@ import {
   agents,
   files,
   oauthAccounts,
+  organizationMembers,
+  organizations,
   sessions,
   tasks,
   type UserRow,
@@ -25,6 +28,9 @@ import {
   workspaces,
 } from "./db/schema.ts";
 import { deleteStoredFiles } from "./files/store.ts";
+import { syncWorkspaceAccess } from "./organizations-store.ts";
+import { signal } from "./signals.ts";
+import { workerOf } from "./worker-organizations.ts";
 import { transcriptStorageKeys } from "./transcripts.ts";
 
 export class ServerUserError extends Error {
@@ -166,19 +172,19 @@ type MemberRow = {
   email: string;
 };
 
-const workspaceMembersOf = (tx: Tx, workspaceId: string): Promise<MemberRow[]> =>
+const organizationMembersOf = (tx: Tx, organizationId: string): Promise<MemberRow[]> =>
   tx
     .select({
-      userId: workspaceMembers.userId,
-      role: workspaceMembers.role,
-      createdAt: workspaceMembers.createdAt,
+      userId: organizationMembers.userId,
+      role: organizationMembers.role,
+      createdAt: organizationMembers.createdAt,
       name: users.name,
       email: users.email,
     })
-    .from(workspaceMembers)
-    .innerJoin(users, eq(users.id, workspaceMembers.userId))
-    .where(eq(workspaceMembers.workspaceId, workspaceId))
-    .orderBy(asc(workspaceMembers.createdAt), asc(workspaceMembers.userId));
+    .from(organizationMembers)
+    .innerJoin(users, eq(users.id, organizationMembers.userId))
+    .where(eq(organizationMembers.organizationId, organizationId))
+    .orderBy(asc(organizationMembers.createdAt), asc(organizationMembers.userId));
 
 /**
  * Delete a workspace with everything in it. Workspaces don't cascade to
@@ -196,9 +202,11 @@ async function deleteWorkspaceRows(tx: Tx, workspaceId: string): Promise<void> {
  * Delete an account and its sessions, files and inbox. The acting admin can't
  * delete their own account, and the last server admin can't be deleted.
  *
- * A workspace the account administered gets its longest-standing other member
- * as admin. A workspace where the account was the only member is deleted:
- * nobody could open it after the account is gone.
+ * An organization the account administered gets its longest-standing other
+ * member as admin, unless it has another. One where the account was the only
+ * member is deleted with its workspaces: nobody could open them after the
+ * account is gone. That waits until its workers are given to another
+ * organization, so a dedicated worker never turns public by itself.
  */
 export async function deleteServerUser(
   actorId: string,
@@ -233,39 +241,55 @@ export async function deleteServerUser(
       }
     }
 
-    const deletedWorkspaces: { id: string; name: string }[] = [];
+    const deletedOrganizations: string[] = [];
     const promotedAdmins: DeleteServerUserResponse["promotedAdmins"] = [];
 
     const administered = await tx
-      .select({ id: workspaces.id, name: workspaces.name })
-      .from(workspaceMembers)
-      .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
-      .where(and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.role, "admin")))
-      .orderBy(asc(workspaces.id));
+      .select({ id: organizations.id, name: organizations.name })
+      .from(organizationMembers)
+      .innerJoin(organizations, eq(organizations.id, organizationMembers.organizationId))
+      .where(and(eq(organizationMembers.userId, userId), eq(organizationMembers.role, "admin")))
+      .orderBy(asc(organizations.id));
 
-    for (const workspace of administered) {
-      const members = await workspaceMembersOf(tx, workspace.id);
+    for (const organization of administered) {
+      const members = await organizationMembersOf(tx, organization.id);
       const others = members.filter((member) => member.userId !== userId);
       if (others.some((member) => member.role === "admin")) continue;
       if (!others.length) {
-        deletedWorkspaces.push(workspace);
+        deletedOrganizations.push(organization.id);
         continue;
       }
       const next = others[0];
       await tx
-        .update(workspaceMembers)
+        .update(organizationMembers)
         .set({ role: "admin" })
         .where(
           and(
-            eq(workspaceMembers.workspaceId, workspace.id),
-            eq(workspaceMembers.userId, next.userId)
+            eq(organizationMembers.organizationId, organization.id),
+            eq(organizationMembers.userId, next.userId)
           )
         );
+      await syncWorkspaceAccess(tx, organization.id);
       promotedAdmins.push({
-        workspace: workspace.name,
+        organization: organization.name,
         user: next.name || next.email,
       });
     }
+
+    const assigned = await workerOf(tx, deletedOrganizations);
+    if (assigned) {
+      throw new ServerUserError(
+        `The worker ${assigned} belongs to an organization only this account is in. Give it to another one first, in Server settings → Workers.`,
+        409
+      );
+    }
+    const deletedWorkspaces = deletedOrganizations.length
+      ? await tx
+          .select({ id: workspaces.id, name: workspaces.name })
+          .from(workspaces)
+          .where(inArray(workspaces.organizationId, deletedOrganizations))
+          .orderBy(asc(workspaces.createdAt), asc(workspaces.id))
+      : [];
 
     // A task's conversation belongs to the task, not to the member who
     // started its manager: keep it, and its
@@ -315,6 +339,10 @@ export async function deleteServerUser(
     });
 
     for (const workspace of deletedWorkspaces) await deleteWorkspaceRows(tx, workspace.id);
+    if (deletedOrganizations.length) {
+      await tx.delete(organizations).where(inArray(organizations.id, deletedOrganizations));
+    }
+    await signal(tx, { topic: `access:${userId}`, type: "access" });
     // Their sessions, files, inbox items, memberships and OAuth links cascade.
     await tx.delete(users).where(eq(users.id, userId));
     return {

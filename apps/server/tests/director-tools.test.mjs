@@ -17,10 +17,12 @@ const DIRECTOR_TOOLS = [
   "create_workspace",
   "update_workspace",
   "list_workspace_members",
-  "search_workspace_users",
-  "add_workspace_member",
-  "update_workspace_member",
-  "remove_workspace_member",
+  "list_organizations",
+  "list_organization_members",
+  "search_organization_users",
+  "add_organization_member",
+  "update_organization_member",
+  "remove_organization_member",
   "list_workspace_repositories",
   "add_workspace_repository",
   "update_workspace_repository",
@@ -104,6 +106,7 @@ const { ToolError } = await import("../src/server/platform-tools/types.ts");
 let dbModule;
 const userIds = [];
 const workspaceIds = [];
+const organizationIds = [];
 let userA;
 let userB;
 let workspaceA;
@@ -146,12 +149,26 @@ async function errorOf(fn) {
   assert.fail("expected a ToolError");
 }
 
-async function workspace(name) {
+/** A workspace, in an organization of its own when it has `members` ([user, role]). */
+async function workspace(name, members = []) {
+  let organizationId = null;
+  if (members.length) {
+    const [organization] = await sql`
+      insert into organizations (name) values (${`${name} org`}) returning id`;
+    organizationId = organization.id;
+    organizationIds.push(organizationId);
+  }
   const [row] = await sql`
-    insert into workspaces (name, slug)
-    values (${name}, ${`director-${randomUUID().slice(0, 8)}`})
-    returning id, slug, name`;
+    insert into workspaces (name, slug, organization_id)
+    values (${name}, ${`director-${randomUUID().slice(0, 8)}`}, ${organizationId})
+    returning id, slug, name, organization_id`;
   workspaceIds.push(row.id);
+  for (const [person, role] of members) {
+    await sql`insert into organization_members (organization_id, user_id, role)
+      values (${organizationId}, ${person.id}, ${role})`;
+    await sql`insert into workspace_members (workspace_id, user_id, role)
+      values (${row.id}, ${person.id}, ${role})`;
+  }
   return row;
 }
 
@@ -199,13 +216,8 @@ before(async () => {
   dbModule = await import("../src/server/db/index.ts");
   userA = await user("Ada Director");
   userB = await user("Bea Member");
-  workspaceA = await workspace("Director tools A");
-  workspaceB = await workspace("Director tools B");
-  await sql`
-    insert into workspace_members (workspace_id, user_id, role) values
-      (${workspaceA.id}, ${userA.id}, 'admin'),
-      (${workspaceA.id}, ${userB.id}, 'member'),
-      (${workspaceB.id}, ${userB.id}, 'admin')`;
+  workspaceA = await workspace("Director tools A", [[userA, "admin"], [userB, "member"]]);
+  workspaceB = await workspace("Director tools B", [[userB, "admin"]]);
   otherChat = await insertSession({
     workspaceId: workspaceA.id,
     userId: userB.id,
@@ -216,6 +228,7 @@ before(async () => {
 after(async () => {
   for (const id of userIds) await sql`delete from users where id = ${id}`.catch(() => null);
   for (const id of workspaceIds) await sql`delete from workspaces where id = ${id}`.catch(() => null);
+  for (const id of organizationIds) await sql`delete from organizations where id = ${id}`.catch(() => null);
   if (dbModule) await dbModule.closeDb();
 });
 
@@ -282,8 +295,6 @@ test("a non-member workspace is refused for reads and writes", async (t) => {
     ["getWorkspace", { workspace: workspaceB.id }],
     ["getWorkspace", { workspace: workspaceB.slug }],
     ["listWorkspaceMembers", { workspace: workspaceB.id }],
-    ["searchWorkspaceUsers", { workspace: workspaceB.id, query: "Ada" }],
-    ["addWorkspaceMember", { workspace: workspaceB.id, user: userA.id, role: "member" }],
     ["listWorkspaceRepositories", { workspace: workspaceB.id }],
     ["addWorkspaceRepository", { workspace: workspaceB.id, url: "https://github.com/acme/web" }],
     ["updateWorkspaceRepository", { workspace: workspaceB.id, repository: "web", description: "x" }],
@@ -303,8 +314,21 @@ test("a non-member workspace is refused for reads and writes", async (t) => {
   ]) {
     assert.equal(
       await errorOf(() => call(tool, ctx, input)),
-      "You don't have access to this workspace",
+      "Workspace not found",
       `${tool} refuses another user's workspace`
+    );
+  }
+  // So is another user's organization, which isn't even said to exist.
+  const organization = workspaceB.organization_id;
+  for (const [tool, input] of [
+    ["listOrganizationMembers", {}],
+    ["searchOrganizationUsers", { query: "Ada" }],
+    ["addOrganizationMember", { user: userA.id, role: "admin" }],
+  ]) {
+    assert.match(
+      await errorOf(() => call(tool, ctx, { organization, ...input })),
+      /^No organization/,
+      `${tool} refuses another user's organization`
     );
   }
   // An unknown workspace is a 404-like answer.
@@ -323,10 +347,7 @@ test("a member cannot mutate a workspace or its people", async (t) => {
 
   for (const [tool, input] of [
     ["updateWorkspace", { workspace: workspaceA.id, name: "Member edit" }],
-    ["searchWorkspaceUsers", { workspace: workspaceA.id, query: "Ada" }],
-    ["addWorkspaceMember", { workspace: workspaceA.id, user: userA.id, role: "member" }],
-    ["updateWorkspaceMember", { workspace: workspaceA.id, user: userB.id, role: "admin" }],
-    ["removeWorkspaceMember", { workspace: workspaceA.id, user: userA.id }],
+    ["listWorkspaceMembers", { workspace: workspaceA.id }],
     ["addWorkspaceRepository", { workspace: workspaceA.id, url: "https://github.com/acme/web", public: true }],
     ["updateWorkspaceRepository", { workspace: workspaceA.id, repository: "web", description: "x" }],
     ["deleteWorkspaceRepository", { workspace: workspaceA.id, repository: "web" }],
@@ -334,6 +355,20 @@ test("a member cannot mutate a workspace or its people", async (t) => {
     assert.equal(
       await errorOf(() => call(tool, ctx, input)),
       "Only workspace admins can do that",
+      `${tool} refuses a plain member`
+    );
+  }
+  const organization = workspaceA.organization_id;
+  for (const [tool, input] of [
+    ["listOrganizationMembers", {}],
+    ["searchOrganizationUsers", { query: "Ada" }],
+    ["addOrganizationMember", { user: userA.id, role: "member" }],
+    ["updateOrganizationMember", { user: userB.id, role: "admin" }],
+    ["removeOrganizationMember", { user: userA.id }],
+  ]) {
+    assert.equal(
+      await errorOf(() => call(tool, ctx, { organization, ...input })),
+      "Only the organization's admins can do that",
       `${tool} refuses a plain member`
     );
   }
@@ -362,37 +397,47 @@ test("a member cannot mutate a workspace or its people", async (t) => {
   );
 });
 
-test("an admin searches accounts and adds one to the workspace", async (t) => {
+test("an admin searches accounts and adds one to the organization", async (t) => {
   const newcomer = await user(`Nia Newcomer ${randomUUID().slice(0, 8)}`);
   const ctx = ctxFor(userA.id, workspaceA);
 
+  const organization = workspaceA.organization_id;
+  const mine = JSON.parse(await call("listOrganizations", ctx, {})).organizations;
+  assert.deepEqual(
+    mine.map(({ id, role, members, workspaces }) => ({ id, role, members, workspaces })),
+    [{ id: organization, role: "admin", members: 2, workspaces: 1 }]
+  );
+
   // Search matches names and emails and leaves out people already in the
-  // workspace.
+  // organization. A name only one of the user's organizations has names it.
   const found = JSON.parse(
-    await call("searchWorkspaceUsers", ctx, { workspace: workspaceA.id, query: newcomer.name })
+    await call("searchOrganizationUsers", ctx, {
+      organization: "director tools a ORG",
+      query: newcomer.name,
+    })
   );
   assert.deepEqual(found.users.map((u) => u.id), [newcomer.id]);
   assert.deepEqual(Object.keys(found.users[0]).sort(), ["avatarUrl", "email", "id", "name"]);
   const existing = JSON.parse(
-    await call("searchWorkspaceUsers", ctx, { workspace: workspaceA.id, query: "Ada Director" })
+    await call("searchOrganizationUsers", ctx, { organization, query: "Ada Director" })
   );
   assert.ok(!existing.users.some((u) => u.id === userA.id));
 
   // An empty query is refused and an unknown id can't be added.
   assert.equal(
-    await errorOf(() => call("searchWorkspaceUsers", ctx, { workspace: workspaceA.id, query: "   " })),
+    await errorOf(() => call("searchOrganizationUsers", ctx, { organization, query: "   " })),
     "Pass a name or email to search for."
   );
   assert.equal(
     await errorOf(() =>
-      call("addWorkspaceMember", ctx, { workspace: workspaceA.id, user: randomUUID(), role: "member" })
+      call("addOrganizationMember", ctx, { organization, user: randomUUID(), role: "member" })
     ),
     "Account not found"
   );
 
   const added = JSON.parse(
-    await call("addWorkspaceMember", ctx, {
-      workspace: workspaceA.id,
+    await call("addOrganizationMember", ctx, {
+      organization,
       user: newcomer.id,
       role: "member",
     })
@@ -407,18 +452,62 @@ test("an admin searches accounts and adds one to the workspace", async (t) => {
   // They are a member now: the search leaves them out and adding again is
   // refused.
   const after = JSON.parse(
-    await call("searchWorkspaceUsers", ctx, { workspace: workspaceA.id, query: newcomer.name })
+    await call("searchOrganizationUsers", ctx, { organization, query: newcomer.name })
   );
   assert.deepEqual(after.users, []);
   assert.equal(
-    await errorOf(() =>
-      call("addWorkspaceMember", ctx, { workspace: workspaceA.id, user: newcomer.id })
-    ),
-    "That account is already a member of this workspace."
+    await errorOf(() => call("addOrganizationMember", ctx, { organization, user: newcomer.id })),
+    "That account is already in this organization."
   );
 
-  await sql`delete from workspace_members
+  // A role holds in all its workspaces, and leaving it takes them away.
+  const listed = JSON.parse(await call("listWorkspaceMembers", ctx, { workspace: workspaceA.id }));
+  assert.ok(listed.members.some((m) => m.userId === newcomer.id && m.role === "member"));
+  await call("updateOrganizationMember", ctx, { organization, user: newcomer.id, role: "admin" });
+  const promoted = JSON.parse(await call("listOrganizationMembers", ctx, { organization }));
+  assert.equal(promoted.members.find((m) => m.userId === newcomer.id).role, "admin");
+  await call("removeOrganizationMember", ctx, { organization, user: newcomer.id });
+  const left = await sql`
+    select 1 from workspace_members
     where workspace_id = ${workspaceA.id} and user_id = ${newcomer.id}`;
+  assert.equal(left.length, 0);
+  assert.equal(
+    await errorOf(() => call("removeOrganizationMember", ctx, { organization, user: newcomer.id })),
+    "Member not found"
+  );
+});
+
+test("a director creates a workspace in an organization, and moves one", async () => {
+  const ctx = ctxFor(userA.id, workspaceA);
+  const { workspace: created } = JSON.parse(
+    await call("createWorkspace", ctx, {
+      name: `Director made ${randomUUID().slice(0, 8)}`,
+      organization: workspaceA.organization_id,
+    })
+  );
+  workspaceIds.push(created.id);
+  assert.equal(created.organization.id, workspaceA.organization_id);
+  const read = JSON.parse(await call("getWorkspace", ctxFor(userB.id, workspaceA), { workspace: created.id }));
+  assert.deepEqual([read.workspace.role, read.workspace.organization.id], ["member", workspaceA.organization_id]);
+
+  // Another person's organization looks like one that doesn't exist.
+  assert.match(
+    await errorOf(() =>
+      call("updateWorkspace", ctx, { workspace: created.id, organization: workspaceB.organization_id })
+    ),
+    /^No organization/
+  );
+  const target = await workspace("Director target", [[userA, "admin"]]);
+  const { workspace: moved } = JSON.parse(
+    await call("updateWorkspace", ctx, { workspace: created.id, organization: target.organization_id })
+  );
+  assert.equal(moved.organization.id, target.organization_id);
+  assert.equal(
+    await errorOf(() => call("getWorkspace", ctxFor(userB.id, workspaceA), { workspace: created.id })),
+    "Workspace not found"
+  );
+  // The overview test below counts Ada's workspaces.
+  await sql`delete from workspaces where id in ${sql([created.id, target.id])}`;
 });
 
 // ---------------------------------------------------------------------------
@@ -762,7 +851,7 @@ test("list_workspace_tasks covers the caller's workspaces, one workspace or a st
   // Another user's workspace is refused, and a status the board doesn't have.
   assert.equal(
     await errorOf(() => call("listWorkspaceTasks", ctx, { workspace: workspaceB.id })),
-    "You don't have access to this workspace"
+    "Workspace not found"
   );
   assert.equal(
     await errorOf(() => call("listWorkspaceTasks", ctx, { status: "completed" })),
@@ -819,7 +908,7 @@ test("create_workspace_task creates a task as a member, with labels and an assig
     await errorOf(() =>
       call("createWorkspaceTask", ctxA, { workspace: workspaceB.id, title: "Hidden task" })
     ),
-    "You don't have access to this workspace"
+    "Workspace not found"
   );
   const [{ n: hidden }] = await sql`
     select count(*) as n from tasks
@@ -933,7 +1022,7 @@ test("get_workspace_task reads description, names, session and activity", async 
     await errorOf(() =>
       call("getWorkspaceTask", ctxA, { workspace: workspaceB.id, task: created.task.id })
     ),
-    "You don't have access to this workspace"
+    "Workspace not found"
   );
   const hidden = await insertTask({
     workspaceId: workspaceB.id,
@@ -1138,7 +1227,7 @@ test("update_workspace_task edits every field, archives, restores and reports ch
         status: "todo",
       })
     ),
-    "You don't have access to this workspace"
+    "Workspace not found"
   );
   assert.equal(
     await errorOf(() =>
@@ -1215,7 +1304,7 @@ test("comment_on_workspace_task writes a comment as the director and refuses out
         body: "Refused",
       })
     ),
-    "You don't have access to this workspace"
+    "Workspace not found"
   );
   assert.equal(
     await errorOf(() =>
@@ -1280,7 +1369,7 @@ test("delete_workspace_task deletes the task and its session for good", async (t
     await errorOf(() =>
       call("deleteWorkspaceTask", ctxA, { workspace: workspaceB.id, task: hidden.id })
     ),
-    "You don't have access to this workspace"
+    "Workspace not found"
   );
   assert.equal(
     await errorOf(() =>

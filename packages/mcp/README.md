@@ -107,7 +107,7 @@ All tools act as the API key's user. Workspace tools accept `workspace` (slug or
 | Tool | What it does |
 | --- | --- |
 | `whoami` | The account the key belongs to; a good first call when something is refused. |
-| `list_workspaces` | The workspaces the account can open, with slugs, names, roles and ids. |
+| `list_workspaces` | The workspaces the account can open, with slugs, names, roles, ids and the organization each belongs to. |
 | `list_repositories` | The workspace's git repositories, their default branches and your own git access to each. |
 | `add_repository` | Attach a repository to the workspace by HTTPS URL (workspace admins). Checks the URL with your own credential, or `public: true` to add it without one. |
 | `update_repository` | Change a workspace repository's name, description, default branch, delete-branch-after-merge or read-only setting, or refresh its default branch (workspace admins). |
@@ -162,7 +162,7 @@ All tools act as the API key's user. Workspace tools accept `workspace` (slug or
 | `revoke_registration_invite` | Revoke an invite link. Server admins. |
 | `list_server_users` | Every account on the server, with server-admin and workspace counts. Server admins. |
 | `set_server_admin` | Make an account a server admin, or take that away. Server admins. |
-| `delete_server_user` | Delete an account, with what happened to its workspaces. Server admins. |
+| `delete_server_user` | Delete an account, with what happened to its organizations and their workspaces. Server admins. |
 | `get_github_app` | The server's GitHub App, its links and installations. Server admins. |
 | `delete_github_app` | Delete the GitHub App and every workspace's GitHub connection. Server admins. |
 
