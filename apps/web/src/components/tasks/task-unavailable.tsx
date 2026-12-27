@@ -2,8 +2,7 @@ import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
 import { ApiError } from "@/lib/api-client";
 import Link from "@/lib/link";
-import { workspaceHome } from "@/lib/workspaces/links";
-import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
+import { tasksHref } from "@/lib/workspaces/links";
 
 /** Why a task can't be shown: there is none (to this user), or it didn't load. */
 export type TaskFailure = "not-found" | "error";
@@ -13,8 +12,6 @@ export const taskFailure = (error: unknown): TaskFailure =>
 
 /** What a task's page shows instead of a task it can't show. */
 export function TaskUnavailable({ failure }: { failure: TaskFailure }) {
-  // Unknown when the task never loaded.
-  const workspace = useWorkspaceSlug();
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       <PageHeader title="Task" />
@@ -27,11 +24,9 @@ export function TaskUnavailable({ failure }: { failure: TaskFailure }) {
             ? "It may have been deleted, or you can no longer open its workspace."
             : "Check that the API is reachable and try again."}
         </p>
-        <Link
-          className={buttonVariants({ variant: "outline" })}
-          href={workspace ? workspaceHome(workspace) : "/"}
-        >
-          {workspace ? "Back to tasks" : "Go to Account home"}
+        {/* Not its workspace's board: the user may not be able to open that either. */}
+        <Link className={buttonVariants({ variant: "outline" })} href={tasksHref}>
+          Back to tasks
         </Link>
       </div>
     </main>

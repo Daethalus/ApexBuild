@@ -1,14 +1,17 @@
 import Link from "@/lib/link";
-import { useRouter, useSearchParams } from "@/lib/navigation";
-import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
+import { usePageLocation, useRouter, useSearchParams } from "@/lib/navigation";
+import { type FormEvent, useRef, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { tasksApi } from "@/lib/tasks/client";
+import { type OpenedFrom, openedFromHref, useOpenedFrom } from "@/lib/tasks/opened-from";
 import { useAdoptFieldText } from "@/lib/use-adopt-field-text";
-import { taskHref, workspaceHref } from "@/lib/workspaces/links";
-import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
+import { taskHref } from "@/lib/workspaces/links";
+import { useWorkspaceSlug, WorkspaceScope } from "@/lib/workspaces/use-workspace";
+import { useWorkspaceChoice } from "@/lib/workspaces/workspace-choice";
+import { useShown } from "@/router/keep-alive";
 import {
   isTaskStatus,
   TASK_LIMITS,
@@ -19,6 +22,8 @@ import {
 import { PageHeader } from "../page-header";
 import { useCurrentUser } from "../auth/current-user-provider";
 import { useWorkspaceMembers } from "../workspaces/use-workspace-members";
+import { WorkspaceSelect } from "../workspaces/workspace-select";
+import { useWorkspaces } from "../workspaces/workspaces-provider";
 import { useTaskLabels } from "./hooks";
 import { LabelPicker, ManageLabelsDialog } from "./task-labels";
 import { AssigneePicker, PriorityPicker, StatusPicker } from "./task-pickers";
@@ -30,46 +35,79 @@ type Draft = {
   status: TaskStatus;
   priority: TaskPriority;
   assigneeId: string | null;
-  labelIds: string[];
+  /** Labels are one workspace's: those picked for another don't count. */
+  labels: { workspace: string; ids: string[] };
 };
 
-/** Create a task. `?status=` picks the starting status (default: backlog). */
+/**
+ * Create a task, in the workspace of the form's select. `?status=` picks the
+ * starting status (default: backlog). Opened from a workspace's board it
+ * starts with that workspace, else with the last one chosen and the user as
+ * the assignee.
+ */
 export function NewTaskScreen() {
+  // Each time it is opened it starts anew; going back to it finds the draft.
+  const { key } = usePageLocation();
+  const from = useOpenedFrom() ?? { board: null };
+  return <NewTask from={from} key={key} />;
+}
+
+function NewTask({ from }: { from: OpenedFrom }) {
+  const { workspaces } = useWorkspaces();
+  const [workspace, setWorkspace] = useWorkspaceChoice({ workspaces, preferred: from.board });
+  return (
+    <WorkspaceScope workspace={workspace}>
+      <NewTaskForm from={from} onWorkspace={setWorkspace} />
+    </WorkspaceScope>
+  );
+}
+
+function NewTaskForm({
+  from,
+  onWorkspace,
+}: {
+  from: OpenedFrom;
+  onWorkspace: (workspace: string) => void;
+}) {
+  /** The chosen one, or "". */
   const workspace = useWorkspaceSlug();
+  const { refresh: refreshWorkspaces } = useWorkspaces();
   const router = useRouter();
+  const shown = useShown();
+  const backHref = openedFromHref(from);
   const statusParam = useSearchParams().get("status");
-  const { members } = useWorkspaceMembers();
+  const { members, byId } = useWorkspaceMembers();
   const { user } = useCurrentUser();
   const labels = useTaskLabels();
   const [managingLabels, setManagingLabels] = useState(false);
-  /** The form; `null` until edited, so the defaults follow `?status=`. */
-  const [edited, setEdited] = useState<Draft | null>(null);
-  const draft: Draft = edited ?? {
+  const [draft, setDraft] = useState<Draft>({
     title: "",
     description: "",
     status: isTaskStatus(statusParam) ? statusParam : "backlog",
     priority: "none",
-    assigneeId: null,
-    labelIds: [],
-  };
+    assigneeId: from.board === null ? user.id : null,
+    labels: { workspace, ids: [] },
+  });
+  /** The user is a member wherever they can create a task; others may not be here. */
+  const assigneeKnown = !draft.assigneeId || draft.assigneeId === user.id || members !== null;
+  const assigneeId =
+    draft.assigneeId === user.id || !members || byId.has(draft.assigneeId ?? "")
+      ? draft.assigneeId
+      : null;
+  const labelIds = draft.labels.workspace === workspace ? draft.labels.ids : [];
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
 
-  // The router (`@/router/keep-alive`) hides pages instead of unmounting them, so
-  // the form would keep the last draft when visited again. Reset it on hide.
-  useLayoutEffect(
-    () => () => {
-      setEdited(null);
-      setSaving(false);
-      setError(null);
-      setManagingLabels(false);
-    },
-    []
-  );
-
-  const update = (patch: Partial<Draft>) => setEdited({ ...draft, ...patch });
+  const update = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }));
+  /** For `workspace`: one that was just created there may arrive after another was chosen. */
+  const toggleLabel = (labelId: string, on: boolean) =>
+    setDraft((current) => {
+      const ids = current.labels.workspace === workspace ? current.labels.ids : [];
+      const others = ids.filter((id) => id !== labelId);
+      return { ...current, labels: { workspace, ids: on ? [...others, labelId] : others } };
+    });
 
   // Text typed before the page hydrated (the title is focused at once) or put
   // back by the browser isn't in the draft yet: without this, "Create task"
@@ -78,7 +116,7 @@ export function NewTaskScreen() {
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (saving) return;
+    if (saving || !workspace || !assigneeKnown) return;
     const title = draft.title.replace(/\s+/g, " ").trim();
     if (!title) {
       setError("Give the task a title.");
@@ -88,12 +126,28 @@ export function NewTaskScreen() {
     setError(null);
     try {
       // Assigning only records the assignee: they start a manager from the task page.
-      const { task } = await tasksApi.create(workspace, { ...draft, title });
-      // Replace, so going back from the new task returns to the board.
-      router.replace(taskHref(task.id));
+      const { description, status, priority } = draft;
+      const { task } = await tasksApi.create(workspace, {
+        title,
+        description,
+        status,
+        priority,
+        assigneeId,
+        labelIds,
+      });
+      if (shown.current) {
+        // Replace, so going back from the new task returns to where the form was opened.
+        router.replace(taskHref(task.id), { state: from });
+      } else {
+        // The user left meanwhile. Going back to the form must not offer the same task again.
+        update({ title: "", description: "" });
+        setSaving(false);
+      }
     } catch (err) {
       setError(messageOf(err, "Could not create the task."));
       setSaving(false);
+      // The workspace may be gone: the select then says so.
+      void refreshWorkspaces();
     }
   };
 
@@ -104,7 +158,7 @@ export function NewTaskScreen() {
           <>
             <Link
               className="text-muted-foreground hover:text-foreground"
-              href={workspaceHref(workspace, "/tasks")}
+              href={backHref}
             >
               Tasks
             </Link>
@@ -115,11 +169,11 @@ export function NewTaskScreen() {
       >
         <Link
           className={buttonVariants({ size: "sm", variant: "ghost" })}
-          href={workspaceHref(workspace, "/tasks")}
+          href={backHref}
         >
           Cancel
         </Link>
-        <Button disabled={saving || !draft.title.trim()} form="new-task" size="sm" type="submit">
+        <Button disabled={saving || !workspace || !assigneeKnown || !draft.title.trim()} form="new-task" size="sm" type="submit">
           {saving && <Spinner className="size-3.5" />}
           Create task
         </Button>
@@ -157,26 +211,30 @@ export function NewTaskScreen() {
           />
 
           <div className="mt-4 flex flex-wrap gap-1.5">
+            <WorkspaceSelect
+              className="h-7 min-w-0 max-w-full rounded-md border-border px-2 text-xs"
+              disabled={saving}
+              onChange={onWorkspace}
+              value={workspace || null}
+            />
             <StatusPicker onChange={(status) => update({ status })} value={draft.status} />
             <PriorityPicker onChange={(priority) => update({ priority })} value={draft.priority} />
-            <AssigneePicker
-              currentUserId={user.id}
-              members={members}
-              onChange={(assigneeId) => update({ assigneeId })}
-              value={draft.assigneeId}
-            />
-            <LabelPicker
-              labels={labels}
-              onManage={() => setManagingLabels(true)}
-              onToggle={(labelId, on) =>
-                update({
-                  labelIds: on
-                    ? [...draft.labelIds.filter((id) => id !== labelId), labelId]
-                    : draft.labelIds.filter((id) => id !== labelId),
-                })
-              }
-              value={draft.labelIds}
-            />
+            {workspace && (
+              <>
+                <AssigneePicker
+                  currentUser={user}
+                  members={members}
+                  onChange={(assigneeId) => update({ assigneeId })}
+                  value={assigneeId}
+                />
+                <LabelPicker
+                  labels={labels}
+                  onManage={() => setManagingLabels(true)}
+                  onToggle={toggleLabel}
+                  value={labelIds}
+                />
+              </>
+            )}
           </div>
 
           <div className="mt-6 rounded-lg border bg-card/60 transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
@@ -204,12 +262,7 @@ export function NewTaskScreen() {
 
       <ManageLabelsDialog
         labels={labels}
-        onDeleted={(labelId) =>
-          setEdited(
-            (current) =>
-              current && { ...current, labelIds: current.labelIds.filter((id) => id !== labelId) }
-          )
-        }
+        onDeleted={(labelId) => toggleLabel(labelId, false)}
         onOpenChange={setManagingLabels}
         open={managingLabels}
       />

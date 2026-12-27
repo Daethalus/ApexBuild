@@ -8,6 +8,8 @@ export type LinkProps = Omit<ComponentProps<"a">, "href"> & {
   href: string;
   /** Replace the history entry instead of adding one. */
   replace?: boolean;
+  /** Kept with the history entry, not in the URL. A new tab or window doesn't get it. */
+  state?: unknown;
   /** False keeps the scroll position. */
   scroll?: boolean;
   /** False doesn't load the page's code ahead of the click. */
@@ -17,6 +19,7 @@ export type LinkProps = Omit<ComponentProps<"a">, "href"> & {
 export default function Link({
   href,
   replace,
+  state,
   scroll,
   prefetch,
   onClick,
@@ -49,7 +52,7 @@ export default function Link({
     // Like the browser and next/link: following a link to the page you are on
     // doesn't add a history entry.
     const same = new URL(href, window.location.href).href === window.location.href;
-    navigateTo(href, { replace: replace ?? same, preventScrollReset: scroll === false });
+    navigateTo(href, { replace: replace ?? same, state, preventScrollReset: scroll === false });
   };
 
   return (

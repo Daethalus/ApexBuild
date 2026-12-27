@@ -14,16 +14,14 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { taskHref } from "@/lib/workspaces/links";
-import type { WorkspaceMember } from "@/lib/workspaces/types";
-import { TASK_LIMITS, type Task, type UpdateTaskRequest } from "@apex/protocol/tasks";
+import { TASK_LIMITS, type UpdateTaskRequest } from "@apex/protocol/tasks";
 
-import type { TaskLabelsApi } from "./hooks";
 import { LabelsSubmenu, TaskLabelChips } from "./task-labels";
-import { memberRef } from "./task-pickers";
 import {
   fullDate,
   MemberAvatar,
   labelPatch,
+  type ListedTask,
   messageOf,
   PRIORITY_META,
   PriorityIcon,
@@ -31,7 +29,10 @@ import {
   taskKey,
   timeAgo,
 } from "./task-meta";
+import type { TaskOptions } from "./task-options";
+import { memberRef } from "./task-pickers";
 import { TaskSessionHint } from "./task-session-meta";
+import { openedFromList, TaskWorkspace } from "./task-workspace";
 
 /**
  * A board card. Opens the task's page; drag it onto another column to move it.
@@ -40,24 +41,22 @@ import { TaskSessionHint } from "./task-session-meta";
  */
 export function TaskCard({
   task,
-  assignee,
-  labels,
+  options,
   dragging,
   onDragStart,
   onDragEnd,
   onPatch,
-  onManageLabels,
 }: {
-  task: Task;
-  /** The member it is assigned to; `null` when unassigned or unknown. */
-  assignee: WorkspaceMember | null;
-  labels: TaskLabelsApi;
+  task: ListedTask;
+  options: TaskOptions;
   dragging: boolean;
-  onDragStart: (task: Task) => void;
+  onDragStart: (task: ListedTask) => void;
   onDragEnd: () => void;
-  onPatch: (task: Task, patch: UpdateTaskRequest) => void;
-  onManageLabels: () => void;
+  onPatch: (task: ListedTask, patch: UpdateTaskRequest) => void;
 }) {
+  const labels = options.labels(task);
+  /** `undefined` when unassigned or unknown. */
+  const assignee = options.members(task).list?.find((member) => member.userId === task.assigneeId);
   return (
     <div
       className={cn(
@@ -80,6 +79,7 @@ export function TaskCard({
         className="absolute inset-0 z-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         draggable={false}
         href={taskHref(task.id)}
+        state={openedFromList(task)}
       />
       <div className="flex h-5 items-center gap-2">
         <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
@@ -96,7 +96,10 @@ export function TaskCard({
         )}
         <span className="ml-auto flex items-center gap-1.5">
           <TaskSessionHint taskId={task.id} />
-          {task.assigneeId && (
+          {task.workspace ? (
+            // A list of several workspaces is of the user's own tasks: whose they are says nothing.
+            <TaskWorkspace workspace={task.workspace} />
+          ) : task.assigneeId && (
             <span title={`Assigned to ${assignee?.name ?? "a former member"}`}>
               <MemberAvatar
                 member={assignee ? memberRef(assignee) : { id: task.assigneeId, name: "?" }}
@@ -121,8 +124,10 @@ export function TaskCard({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-40">
               <LabelsSubmenu
-                labels={labels}
-                onManage={onManageLabels}
+                labels={labels.list}
+                labelsError={labels.failed}
+                onManage={options.onManageLabels}
+                onOpen={labels.onOpen}
                 onToggle={(labelId, on) => onPatch(task, labelPatch(labelId, on))}
                 value={task.labelIds}
               />
@@ -149,7 +154,7 @@ export function TaskCard({
         </p>
       </div>
       <TaskLabelChips
-        byId={labels.byId}
+        byId={options.labelsById}
         className="mt-2 flex-wrap"
         labelIds={task.labelIds}
         max={4}

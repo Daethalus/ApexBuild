@@ -50,6 +50,8 @@ function PropertyMenu<T extends string>({
   variant,
   className,
   disabled,
+  onOpen,
+  note,
   children,
 }: {
   /** What the property is, e.g. "Status". */
@@ -61,11 +63,14 @@ function PropertyMenu<T extends string>({
   variant: PickerVariant;
   className?: string;
   disabled?: boolean;
+  onOpen?: () => void;
+  /** Said below the items, e.g. that more are loading. */
+  note?: string;
   /** The trigger's content. */
   children: ReactNode;
 }) {
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={(open) => open && onOpen?.()}>
       <DropdownMenuTrigger
         aria-label={`${label}: ${valueLabel}`}
         className={cn(
@@ -100,6 +105,11 @@ function PropertyMenu<T extends string>({
             </DropdownMenuGroup>
           ))}
         </DropdownMenuRadioGroup>
+        {note && (
+          <DropdownMenuGroup>
+            <DropdownMenuLabel className="font-normal text-muted-foreground">{note}</DropdownMenuLabel>
+          </DropdownMenuGroup>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -193,8 +203,14 @@ export function PriorityPicker({
 
 const UNASSIGNED = "none";
 
+/** A member a task can be assigned to. */
+export type Assignee = Pick<WorkspaceMember, "userId" | "name" | "avatarUrl">;
+
+/** You, as the pickers take it: known before the workspace's members are. */
+export type CurrentUser = { id: string; name: string; avatarUrl: string | null };
+
 /** A member as an avatar shows them. */
-export const memberRef = (member: WorkspaceMember) => ({
+export const memberRef = (member: Assignee) => ({
   id: member.userId,
   name: member.name,
   avatarUrl: member.avatarUrl,
@@ -208,7 +224,9 @@ export const memberRef = (member: WorkspaceMember) => ({
 export function AssigneePicker({
   value,
   members,
-  currentUserId,
+  membersError = false,
+  currentUser,
+  onOpen,
   onChange,
   variant = "chip",
   className,
@@ -216,21 +234,28 @@ export function AssigneePicker({
 }: {
   value: string | null;
   /** The workspace's members; `null` while loading. */
-  members: WorkspaceMember[] | null;
-  /** You, listed first as "Me". */
-  currentUserId?: string;
+  members: Assignee[] | null;
+  /** They couldn't be loaded; opening the picker again tries again. */
+  membersError?: boolean;
+  /** You, listed first. */
+  currentUser: CurrentUser;
+  /** The menu opens: the time to load the members, where they aren't yet. */
+  onOpen?: () => void;
   onChange: (userId: string | null) => void;
   variant?: PickerVariant;
   className?: string;
   disabled?: boolean;
 }) {
-  const member = value ? (members?.find((m) => m.userId === value) ?? null) : null;
+  const me: Assignee = { ...currentUser, userId: currentUser.id };
+  const member = value
+    ? (members?.find((m) => m.userId === value) ?? (value === me.userId ? me : null))
+    : null;
   const name = value
     ? (member?.name ?? (members ? "Former member" : "Loading…"))
     : "Unassigned";
-  const sorted = [...(members ?? [])].sort(
+  const sorted = [...(members ?? [me])].sort(
     (a, b) =>
-      Number(b.userId === currentUserId) - Number(a.userId === currentUserId) ||
+      Number(b.userId === me.userId) - Number(a.userId === me.userId) ||
       a.name.localeCompare(b.name)
   );
   const sections: Section<string>[] = [
@@ -244,7 +269,7 @@ export function AssigneePicker({
       label: "Members",
       items: sorted.map((m) => ({
         value: m.userId,
-        label: m.userId === currentUserId ? `${m.name} (me)` : m.name,
+        label: m.userId === me.userId ? `${m.name} (me)` : m.name,
         icon: <MemberAvatar member={memberRef(m)} size="xs" />,
       })),
     });
@@ -255,7 +280,11 @@ export function AssigneePicker({
       className={className}
       disabled={disabled}
       label="Assignee"
+      note={
+        members ? undefined : membersError ? "Couldn't load the other members" : "Loading members…"
+      }
       onChange={(next) => onChange(next === UNASSIGNED ? null : next)}
+      onOpen={onOpen}
       sections={sections}
       value={value ?? UNASSIGNED}
       valueLabel={name}

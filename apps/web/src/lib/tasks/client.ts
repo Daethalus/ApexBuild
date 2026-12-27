@@ -1,10 +1,12 @@
 // Browser-side client for tasks. The board, its labels and new tasks are a
 // workspace's (`/api/workspaces/{slug}/tasks`); one task is found by its id
-// alone (`/api/tasks/{id}`, docs/architecture.md §11.4).
+// alone, and the user's own come from every workspace (`/api/tasks`,
+// docs/architecture.md §11.4).
 import { request } from "@/lib/api-client";
 import { workspaceApi } from "@/lib/workspaces/links";
 import type {
   AccountTaskDetailResponse,
+  AccountTasksResponse,
   ArchiveTasksRequest,
   ArchiveTasksResponse,
   CreateTaskLabelRequest,
@@ -28,8 +30,9 @@ const labelUrl = (workspace: string, id: string) =>
 const taskUrl = (id: string) => `/api/tasks/${encodeURIComponent(id)}`;
 
 export const tasksApi = {
-  list: (workspace: string) =>
-    request<TasksResponse>(workspaceApi(workspace, "/tasks")).then((r) => r.tasks),
+  /** The tasks assigned to the user in every workspace, with their labels and sessions. */
+  mine: (options: { includeArchived?: boolean } = {}) =>
+    request<AccountTasksResponse>(`/api/tasks${options.includeArchived ? "?archived=include" : ""}`),
 
   /** The tasks with the sessions of those a manager works on, for the board. */
   board: (workspace: string, options: { includeArchived?: boolean } = {}) =>

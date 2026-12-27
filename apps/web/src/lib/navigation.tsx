@@ -21,7 +21,11 @@ export function usePageLocation(): Location {
   return useContext(PageLocationContext) ?? current;
 }
 
-type NavigateOptions = { scroll?: boolean };
+type NavigateOptions = {
+  scroll?: boolean;
+  /** Kept with the history entry, not in the URL: `usePageLocation().state`. */
+  state?: unknown;
+};
 
 /** Whether the app's router can open `href`: a page of ours, not an API route or another site. */
 export function isPageHref(href: string): boolean {
@@ -42,9 +46,13 @@ export function navigateTo(href: string, options: RouterNavigateOptions = {}): v
 
 const router = {
   push: (href: string, options?: NavigateOptions) =>
-    navigateTo(href, { preventScrollReset: options?.scroll === false }),
+    navigateTo(href, { state: options?.state, preventScrollReset: options?.scroll === false }),
   replace: (href: string, options?: NavigateOptions) =>
-    navigateTo(href, { replace: true, preventScrollReset: options?.scroll === false }),
+    navigateTo(href, {
+      replace: true,
+      state: options?.state,
+      preventScrollReset: options?.scroll === false,
+    }),
   back: () => void appRouter().navigate(-1),
   forward: () => void appRouter().navigate(1),
   /**
