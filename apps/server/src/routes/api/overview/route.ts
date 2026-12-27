@@ -1,0 +1,16 @@
+import type { OverviewResponse } from "@apex/protocol/director";
+
+import { requireUser, withApi } from "../../../server/auth-guard.ts";
+import { getPlatformOverview } from "../../../server/overview-store.ts";
+
+/**
+ * The account landing page's dashboard: aggregates for every workspace the
+ * signed-in user belongs to. The caller's own sessions and inbox are the only
+ * per-person rows; everything else is workspace-level aggregate.
+ */
+export const GET = withApi(async () => {
+  const user = await requireUser();
+  return Response.json({
+    overview: await getPlatformOverview(user.id),
+  } satisfies OverviewResponse);
+});

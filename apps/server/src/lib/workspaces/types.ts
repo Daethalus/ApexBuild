@@ -6,7 +6,7 @@ export const WORKSPACE_SLUG_LIMIT = 40;
 /**
  * Admins can change workspace settings, manage members and edit workflows.
  * Members can use everything else: sessions, tasks and workers, and each
- * member has their own agents (docs/user-ownership.md).
+ * member has their own agents.
  */
 export const WORKSPACE_ROLES = ["admin", "member"] as const;
 

@@ -3,7 +3,7 @@
 // server applies it at its next start.
 //
 // - Ids are UUIDs as text, timestamps integer milliseconds, JSON and lists
-//   text (docs/architecture.md §5.5). Defaults for ids and times come from the
+//   text. Defaults for ids and times come from the
 //   application, so a raw `insert` has to give them.
 // - `sessions` + `messages` are the materialized state of each session: what
 //   `GET /api/sessions/:id` returns.
@@ -131,7 +131,7 @@ export const users = sqliteTable("users", {
 }, (t) => [uniqueIndex("users_email_idx").on(t.email)]);
 
 /**
- * The signed-in user's director (docs/directors.md): an account-level agent
+ * The signed-in user's director: an account-level agent
  * that watches every workspace the user can open. One per account for now.
  * It never runs in a sandbox: its runs are queued with `sandbox = false` and
  * carry no git assignment, no files and no runner tools.
@@ -522,7 +522,7 @@ export const repositories = sqliteTable(
     readOnly: boolean("read_only").notNull().default(false),
     /**
      * Delete a session's branch through GitHub's API once its work is merged,
-     * into the default branch or a manager's (docs/branch-cleanup.md). Off
+     * into the default branch or a manager's. Off
      * unless an admin opts in: the branch is the session's work.
      */
     deleteBranchAfterMerge: boolean("delete_branch_after_merge").notNull().default(false),
@@ -537,7 +537,7 @@ export const repositories = sqliteTable(
 
 /**
  * Which of a member's own credentials reaches a workspace repository
- * (docs/user-git-access.md). Recorded once the host said the credential can
+ *. Recorded once the host said the credential can
  * read it: when the member adds the repository, connects a credential, or
  * asks from the repository's row. A run reaches a repository only through its
  * user's row here, or read-only when the repository is public. Deleting the
@@ -590,7 +590,7 @@ export const workspaceEnvironmentVariables = sqliteTable(
   (t) => [primaryKey({ columns: [t.workspaceId, t.name] })]
 );
 
-/** One of a connector's tools as ApexAgent caches it from `tools/list` (docs/connectors.md §4). */
+/** One of a connector's tools as ApexAgent caches it from `tools/list`. */
 export type ConnectorCachedTool = {
   name: string;
   title?: string;
@@ -604,7 +604,7 @@ export type ConnectorCachedTool = {
 };
 
 /**
- * A workspace's connectors (docs/connectors.md §4): remote MCP servers a
+ * A workspace's connectors: remote MCP servers a
  * workspace admin added in Settings → Connectors, whose tools every agent of
  * the workspace gets. The URL, the transport and the non-secret part of the
  * authentication are kept in clear; secrets, custom header values and OAuth
@@ -749,14 +749,14 @@ export const sessions = sqliteTable(
     pinnedAt: timestamptz("pinned_at"),
     /**
      * How much autonomy the session has when the platform would otherwise
-     * ask the user first (docs/directors.md §7.1): `ask_first` (the default)
+     * ask the user first: `ask_first` (the default)
      * makes destructive GitHub calls wait for the user's confirmation;
      * `automatic` approves them automatically. Director sessions use it;
      * workspace sessions keep the default.
      */
     autonomy: text("autonomy").$type<SessionAutonomy>().notNull().default("ask_first"),
     /**
-     * For a task session (docs/task-sessions.md): the task its manager works
+     * For a task session: the task its manager works
      * on. Deleting the task deletes the session (`deleteTask` stops its runs
      * first). Null for every other kind.
      */
@@ -826,7 +826,7 @@ export const inboxItems = sqliteTable(
 );
 
 /**
- * Watchdog escalations (docs/directors.md §8): a workspace problem that needs
+ * Watchdog escalations: a workspace problem that needs
  * a person's or a director's decision. `source_key` deduplicates (a run and
  * its issue kind), so a repeated sweep doesn't notify twice. Runs lost to the
  * same cause on the same worker share one escalation (`group_key`), and
@@ -874,7 +874,7 @@ export const escalations = sqliteTable(
 );
 
 /**
- * The runs an escalation covers (docs/directors.md §8). A run belongs to one
+ * The runs an escalation covers. A run belongs to one
  * escalation, so the primary key is what keeps a later sweep, or a second
  * issue of the same run, from alerting again. Not a foreign key to `runs`:
  * like `run_issues`, it outlives the run.
@@ -912,7 +912,7 @@ export const sessionRepositories = sqliteTable(
     baseBranch: text("base_branch").notNull(),
     /** The last commit pushed. Null: never pushed. */
     pushedSha: text("pushed_sha"),
-    /** The pull request opened from `branch` through the GitHub API (docs/pull-requests.md). */
+    /** The pull request opened from `branch` through the GitHub API. */
     pullRequestNumber: integer("pull_request_number"),
     pullRequestUrl: text("pull_request_url"),
     pullRequestTitle: text("pull_request_title"),
@@ -923,7 +923,7 @@ export const sessionRepositories = sqliteTable(
     /** The subagent resolving the pull request's merge conflicts, while one runs. Not a FK. */
     conflictSubagentId: uuid("conflict_subagent_id"),
     /**
-     * The automatic merge of `branch` (docs/auto-merge.md): a chat session's
+     * The automatic merge of `branch`: a chat session's
      * into the default branch when the workspace has it on, a delegated
      * subagent's into its manager's branch always. `pending`/`merging` are the
      * sweeper's steps; null: nothing queued, or new work was pushed since the
@@ -943,7 +943,7 @@ export const sessionRepositories = sqliteTable(
     /**
      * Who is merging the row, while an agent holds the merge: a merger that
      * claimed a queued one, or the conflict fixer started for it
-     * (docs/merge-queue.md). Null when nobody is. Not a FK.
+     *. Null when nobody is. Not a FK.
      */
     mergeClaimSessionId: uuid("merge_claim_session_id"),
     /** The claiming agent's name. */
@@ -1008,7 +1008,7 @@ export const sessionEvents = sqliteTable(
 
 /**
  * Messages a person wrote while the session's run was still working
- * (docs/queued-messages.md). They are not in the conversation yet: each one
+ *. They are not in the conversation yet: each one
  * becomes a user message and a run when the run before it ends, in `id`
  * order, so the conversation's order is never in doubt.
  *
@@ -1150,7 +1150,7 @@ export const runs = sqliteTable(
     /**
      * When a runner request last reached the backend (assignment or events).
      * A run that goes silent keeps it, so its run issue says how long it was
-     * quiet (docs/run-issues.md).
+     * quiet.
      */
     lastContactAt: timestamptz("last_contact_at"),
     /** When the claiming worker's heartbeat last listed this run's sandbox. */
@@ -1176,7 +1176,7 @@ export const runs = sqliteTable(
 
 /**
  * Everything that went wrong around a run, with the context to tell why
- * (docs/run-issues.md): every failed run, requeue and expired lease, every
+ *: every failed run, requeue and expired lease, every
  * sandbox that exited badly or was destroyed while running, and what runners
  * report about losing the backend. Append-only; the sweeper deletes rows
  * older than `RUN_ISSUE_RETENTION_DAYS`.
@@ -1209,7 +1209,7 @@ export const runIssues = sqliteTable(
 );
 
 /**
- * The runtime transcript a run saved (docs/session-resume.md): its SDK
+ * The runtime transcript a run saved: its SDK
  * session (Claude Code's, Pi's), gzip in the file storage, which a later run
  * of the session continues instead of starting over from the text history.
  * A run saves it while it goes and once it is done, replacing the object each
@@ -1269,7 +1269,7 @@ export const workers = sqliteTable("workers", {
  * when it last ran: a gap means no instance was sweeping, because the app or
  * the database was away, and the leases measured across it are shifted by the
  * gap so an outage doesn't look like a silent runner
- * (docs/zero-downtime-deploys.md §5).
+ *.
  */
 export const controlPlane = sqliteTable(
   "control_plane",
@@ -1320,7 +1320,7 @@ export const runToolCalls = sqliteTable(
 
 /**
  * Calls a director or manager asked to make, waiting for the user's
- * confirmation (docs/github-app.md §8.3, docs/knowledge-base.md §2.4). The
+ * confirmation. The
  * tool answers with `code` instead of acting; the call goes through only when
  * it is made again with the same request and that code, after the user's own
  * message in the same session said "confirm <code>". A code works once, until
@@ -1405,7 +1405,7 @@ export const modelDiscoveries = sqliteTable(
      */
     workspaceId: uuid("workspace_id").references(() => workspaces.id, { onDelete: "cascade" }),
     /**
-     * Whose model secrets the runner gets (docs/user-ownership.md). Null only
+     * Whose model secrets the runner gets. Null only
      * for checks queued before model secrets belonged to users.
      */
     userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
@@ -1443,7 +1443,7 @@ export type ModelDiscoveryRow = typeof modelDiscoveries.$inferSelect;
 
 /**
  * Registered agents (see `@apex/protocol/agents`). Each belongs to one member
- * of one workspace (docs/user-ownership.md): only they see and edit it, and
+ * of one workspace: only they see and edit it, and
  * its runs use their model secrets.
  */
 export const agents = sqliteTable(
@@ -1503,7 +1503,7 @@ export const tasks = sqliteTable(
     /**
      * The member the task is assigned to, one of the workspace's (checked on
      * write). Only they can start a manager on it, and its runs use their
-     * agents and model secrets (docs/user-ownership.md).
+     * agents and model secrets.
      */
     assigneeUserId: uuid("assignee_user_id").references(() => users.id, { onDelete: "set null" }),
     /**
@@ -1530,7 +1530,7 @@ export const tasks = sqliteTable(
 );
 
 /**
- * The labels a workspace's tasks can carry (docs/task-labels.md). Names are
+ * The labels a workspace's tasks can carry. Names are
  * unique per workspace, ignoring case; `color` is one of
  * `TASK_LABEL_COLORS`, checked on write.
  */
@@ -1600,7 +1600,7 @@ export const subagents = sqliteTable(
     /**
      * The manager run whose tool call spawned it. Null for a subagent the
      * platform started on its own: a merge-conflict fix
-     * (docs/pull-requests.md).
+     *.
      */
     spawnedByRunId: text("spawned_by_run_id"),
     /** Worker-role agent, as configured at spawn time. Not a FK (agents can be deleted). */
@@ -1726,14 +1726,14 @@ export const workflows = sqliteTable(
     /** A validated `WorkflowGraph`. */
     graph: jsonb("graph").$type<WorkflowGraph>().notNull(),
     /**
-     * The member the workflow runs as (docs/user-ownership.md): its agent
+     * The member the workflow runs as: its agent
      * nodes run that member's agents with their model secrets, and the node
      * conversations are theirs. The creator at first; null once that account
      * is deleted, and then the workflow can't run until someone takes it over.
      */
     executorId: uuid("executor_id").references(() => users.id, { onDelete: "set null" }),
     /**
-     * The member asked to take the workflow over (docs/user-ownership.md §5),
+     * The member asked to take the workflow over,
      * or null. An admin sets it with `handoverTo`; it is cleared when that
      * member accepts (becoming the executor), declines, or an admin cancels
      * it. The executor stays the current one until then.
@@ -1867,7 +1867,7 @@ export type WorkflowRunNodeRow = typeof workflowRunNodes.$inferSelect;
 export type WorkflowRunLogRow = typeof workflowRunLogs.$inferSelect;
 
 /**
- * A workspace's knowledge base articles (docs/knowledge-base.md §4). Members
+ * A workspace's knowledge base articles. Members
  * write them on the Knowledge page; managers can write them through platform
  * tools only after the user confirms the exact call (§2.4). Agents read them
  * through `search_knowledge` and `read_knowledge`. `search` is generated, so
