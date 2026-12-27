@@ -150,14 +150,14 @@ test("a workflow node is told what it lacks, not that it has no tools", () => {
 });
 
 test("the isolation text differs between sandboxes and a shared machine", () => {
-  assert.match(isolationEnvironment("container"), /You run in a sandbox/);
-  assert.match(isolationEnvironment("vm"), /You run in a sandbox/);
-  assert.match(isolationEnvironment("none"), /not in a sandbox/);
-  assert.match(isolationEnvironment("none"), /only inside your working directory/);
+  assert.match(isolationEnvironment({ isolation: "container" }), /You run in a sandbox/);
+  assert.match(isolationEnvironment({ isolation: "vm" }), /You run in a sandbox/);
+  assert.match(isolationEnvironment({ isolation: "none" }), /not in a sandbox/);
+  assert.match(isolationEnvironment({ isolation: "none" }), /only inside your working directory/);
   // A section of its own, not text under the previous heading (e.g. the
   // manager's "# Tasks and subagents").
   for (const isolation of ["none", "container", "vm"]) {
-    assert.match(isolationEnvironment(isolation), /^# Sandbox\n\n/);
+    assert.match(isolationEnvironment({ isolation }), /^# Sandbox\n\n/);
   }
   assert.doesNotMatch(managerEnvironment(), /the sandbox/);
   assert.doesNotMatch(managerEnvironment(), /You run in a sandbox/);

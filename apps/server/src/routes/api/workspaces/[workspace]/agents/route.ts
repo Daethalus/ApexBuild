@@ -1,4 +1,4 @@
-import { requireWorkspace, withApi } from "../../../../../server/auth-guard.ts";
+import { isBrowserRequest, requireWorkspace, withApi } from "../../../../../server/auth-guard.ts";
 
 import { AgentError, createAgent, listAgents } from "../../../../../server/agents-store.ts";
 import { isUuid } from "../../../../../server/db/index.ts";
@@ -33,7 +33,8 @@ export const GET = withApi(
 
 /**
  * Register an agent of your own. Any member may: their agents run with their
- * own model secrets. Body: `CreateAgentRequest`.
+ * own model secrets. Body: `CreateAgentRequest`; `fullAccess` only from a
+ * browser session.
  */
 export const POST = withApi(
   async (request: Request, ctx: RouteContext<"/api/workspaces/[workspace]/agents">) => {
@@ -46,7 +47,11 @@ export const POST = withApi(
       return Response.json({ error: "Invalid JSON body" }, { status: 400 });
     }
     try {
-      const agent = await createAgent(body, { workspaceId, userId: user.id });
+      const agent = await createAgent(
+        body,
+        { workspaceId, userId: user.id },
+        { browser: await isBrowserRequest(user) }
+      );
       return Response.json({ agent } satisfies AgentResponse, { status: 201 });
     } catch (err) {
       if (err instanceof AgentError) {

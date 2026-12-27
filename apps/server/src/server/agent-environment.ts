@@ -26,11 +26,29 @@ ${TOOLS_AND_HISTORY}`;
  * fetches its assignment, because the isolation is known only once a worker
  * claims the run.
  */
-export function isolationEnvironment(isolation: SandboxIsolation): string {
+export function isolationEnvironment({
+  isolation,
+  fullAccess = false,
+  fullAccessOffered = false,
+}: {
+  isolation: SandboxIsolation;
+  /** The user gave this agent full access to their computer. */
+  fullAccess?: boolean;
+  /** It is guarded, and the user could change that in the agent's settings. */
+  fullAccessOffered?: boolean;
+}): string {
+  if (isolation === "none" && fullAccess) {
+    return `# Where you run
+
+You run on the user's own computer, with the user's own account and full shell, file, code and web tools. Nothing is sandboxed, no tool call asks for approval, and nothing can be undone automatically. Work in your working directory unless the task names another place. Don't delete, overwrite or send away the user's files or credentials unless you are asked to. Programs you start may find the user's own sign-ins (git, SSH, cloud tools): don't use them unless the task needs it. Your working directory may be deleted when you finish, so put everything that matters in your reply, or save it where the user asked for it.`;
+  }
   if (isolation === "none") {
+    const offer = fullAccessOffered
+      ? ' If the task can\'t be done within these limits, say so: the user can turn on "Full access to this computer" in this agent\'s settings (Agents).'
+      : "";
     return `# Sandbox
 
-You run on a shared machine, not in a sandbox, so your tools are restricted. You can read and write files only inside your working directory. Shell commands run in a restricted sandbox with limited network access, or aren't available. Web fetches reach public sites only. Calls outside these limits are denied; don't try to work around them. Web search works as usual. Your working directory may be deleted when you finish, so put everything that matters in your reply.`;
+You run on a shared machine, not in a sandbox, so your tools are restricted. You can read and write files only inside your working directory. Shell commands run in a restricted sandbox with limited network access, or aren't available. Web fetches reach public sites only. Calls outside these limits are denied; don't try to work around them. Web search works as usual. Your working directory may be deleted when you finish, so put everything that matters in your reply.${offer}`;
   }
   return `# Sandbox
 

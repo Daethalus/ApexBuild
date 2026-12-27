@@ -3,8 +3,11 @@
 // email/password and OAuth alike, unless a server admin opens it
 // (`PATCH /api/registration`). While it is closed, a new account needs a live
 // registration invite a server admin creates in Settings → Registration.
+// `local` mode has its one owner account and never another: whoever could add
+// one with an API key would get a browser session, which can do more than a key.
 import { ne } from "drizzle-orm";
 
+import { isLocalMode } from "./config.ts";
 import { db, type Tx } from "./db/index.ts";
 import { serverSettings, users } from "./db/schema.ts";
 import {
@@ -31,6 +34,7 @@ export async function setRegistrationOpen(open: boolean): Promise<void> {
 
 /** Whether a new account may be created, given the invite token it came with. */
 export async function canRegister(inviteToken?: string | null): Promise<boolean> {
+  if (isLocalMode()) return false;
   if (await registrationOpen()) return true;
   if (inviteToken && (await registrationInvitePreview(inviteToken))) return true;
   const [row] = await db().select({ id: users.id }).from(users).limit(1);
@@ -49,6 +53,7 @@ export async function claimRegistrationAccess(
   inviteToken: string | null,
   userId: string
 ): Promise<boolean> {
+  if (isLocalMode()) return false;
   if (inviteToken && (await claimRegistrationInvite(tx, inviteToken, userId))) return true;
   if (await registrationOpen(tx)) return true;
   const [other] = await tx
