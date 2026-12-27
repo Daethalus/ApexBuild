@@ -102,6 +102,33 @@ test("workspaces are listed and created by organization", async ({ page }) => {
   await expect(page.getByText("All 2 people in Acme Inc can open it.")).toBeVisible();
 });
 
+test("a worker is added for an organization, and given to another", async ({ page, allowed }) => {
+  allowed.push(/409/);
+  await page.goto("/settings/workers");
+  const builtIn = page.getByRole("listitem").filter({ hasText: "Built-in worker" });
+  await expect(builtIn).toContainText("Public");
+  await expect(builtIn.getByRole("button")).toHaveCount(0);
+
+  await page.getByLabel("Name").fill("second");
+  await page.getByRole("combobox", { name: "Works for" }).click();
+  await page.getByRole("option", { name: "Acme Inc" }).click();
+  const added = await answer(page, "POST", "/api/workers", 409, { error: "Taken" });
+  await page.getByRole("button", { name: "Add worker" }).click();
+  await expect(page.getByRole("alert")).toContainText("Taken");
+  expect(added).toEqual([{ name: "second", organizationId: ids.organization }]);
+
+  await page.getByRole("button", { name: "Organization of build-box: Acme Inc. Change" }).click();
+  const form = page.getByRole("dialog");
+  await expect(form).toContainText("takes only the work of its workspaces: runs and model checks.");
+  await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+  await form.getByRole("combobox", { name: "Organization" }).click();
+  await page.getByRole("option", { name: "Public (every organization)" }).click();
+  const given = await answer(page, "POST", "/api/workers/build-box/organization", 409, { error: "Not now" });
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toContainText("Not now");
+  expect(given).toEqual([{ organizationId: null }]);
+});
+
 test.describe("the desktop app", () => {
   test.beforeEach(({ context }) => setCookies(context, { "mock-mode": "local" }));
 

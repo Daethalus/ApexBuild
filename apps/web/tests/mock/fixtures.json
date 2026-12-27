@@ -1574,6 +1574,7 @@
   "workers": [
    {
     "id": "local",
+    "organization": null,
     "builtIn": true,
     "online": true,
     "slots": 4,
@@ -1582,11 +1583,25 @@
    },
    {
     "id": "build-box",
+    "organization": {
+     "id": "0c5f9a52-6f5e-4a0e-9a5e-3c1b8f1f7a10",
+     "name": "Acme Inc"
+    },
     "builtIn": false,
     "online": false,
     "slots": null,
     "active": 0,
     "lastSeenAt": null
+   }
+  ],
+  "organizations": [
+   {
+    "id": "b7d1c0de-2a44-4d0f-8a43-51f4f1f0c921",
+    "name": "Ada Lovelace"
+   },
+   {
+    "id": "0c5f9a52-6f5e-4a0e-9a5e-3c1b8f1f7a10",
+    "name": "Acme Inc"
    }
   ],
   "serverUrl": null
