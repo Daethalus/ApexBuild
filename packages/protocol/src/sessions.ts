@@ -513,3 +513,34 @@ export type SessionEventEnvelope = SessionEvent & {
   /** The run that produced the event, if any. */
   runId?: string;
 };
+
+/** The workspace something belongs to, on the pages that show several at once. */
+export type WorkspaceRef = { id: string; name: string; slug: string };
+
+/**
+ * A row of `GET /api/sessions`: one of the caller's chats, in any workspace
+ * they can open, or one of their director sessions.
+ */
+export type AccountSession = SessionSummary & {
+  kind: "chat" | "director";
+  /** `null` for a director session, which works across every workspace. */
+  workspace: WorkspaceRef | null;
+  /** Directors use it. */
+  autonomy: SessionAutonomy;
+};
+
+export type AccountSessionsResponse = { sessions: AccountSession[] };
+
+/** `GET /api/sessions/:id`. `workspace` is `null` for a director session. */
+export type AccountSessionDetail = SessionDetail & { workspace: WorkspaceRef | null };
+
+/** Body of `POST /api/sessions`. `workspace` is a slug or an id. */
+export type CreateAccountSessionRequest =
+  | { kind?: "chat"; workspace: string; title?: string }
+  | { kind: "director"; autonomy?: SessionAutonomy };
+
+/** Body of `PATCH /api/sessions/:id`: exactly one field. Only a director session takes `autonomy`. */
+export type AccountSessionPatch =
+  | { pinned: boolean }
+  | { archived: boolean }
+  | { autonomy: SessionAutonomy };

@@ -10,7 +10,7 @@
 // Only people own tasks: the assignee is the one who
 // starts a manager on the task, with their own agents and model secrets.
 
-import type { RunStatus } from "./sessions.ts";
+import type { RunStatus, WorkspaceRef } from "./sessions.ts";
 
 export const TASK_STATUSES = [
   "backlog",
@@ -390,3 +390,17 @@ export type UpdateTaskLabelRequest = {
  * it (archived ones too) and deleted. `tasks` is how many had it.
  */
 export type DeleteTaskLabelResponse = { tasks: number };
+
+/** A row of `GET /api/tasks`: a task assigned to the caller, in any workspace they can open. */
+export type AccountTask = Task & { workspace: WorkspaceRef };
+
+export type AccountTasksResponse = {
+  tasks: AccountTask[];
+  /** The labels of those tasks' workspaces. */
+  labels: TaskLabel[];
+  /** The sessions of the tasks that have one, by task id. */
+  sessions: Record<string, TaskSession>;
+};
+
+/** `GET /api/tasks/:id` */
+export type AccountTaskDetailResponse = TaskDetailResponse & { workspace: WorkspaceRef };

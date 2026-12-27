@@ -17,8 +17,8 @@ It is read-only: copy from it, never edit it.
    separate worker, database or MCP service to set up, and no required
    environment variable.
 4. The UI looks and behaves exactly like ApexAgent's: same layout, styles,
-   components and texts. Only removed features disappear, and the product name
-   becomes ApexBuild.
+   components and texts. Only removed features disappear, the product name
+   becomes ApexBuild, and sessions and tasks are on the account's pages (§11).
 
 "No internet" is about the app itself. An agent still calls its model
 provider, and git still calls its remote.
@@ -188,7 +188,8 @@ https.
 
 ### 5.4 HTTP API
 
-Paths, bodies and responses are ApexAgent's. Route handlers keep the Web
+Paths, bodies and responses are ApexAgent's, except those of sessions and tasks
+(§11.4). Route handlers keep the Web
 standard signature `(request, { params: Promise<…> }) => Response` and are
 mounted on Hono, so they can be ported almost unchanged. `next/headers` is
 replaced by a request context in `AsyncLocalStorage`.
@@ -413,7 +414,8 @@ Same origin as the API, so requests use relative URLs.
 - Components are copied from ApexAgent with their markup and classes unchanged.
 - `@/lib/navigation` and `@/lib/link` replace `next/navigation` and
   `next/link` with the same API, so component code barely changes.
-- URLs are the same as ApexAgent's, including its redirects.
+- URLs are the same as ApexAgent's, including its redirects, except where §11
+  says otherwise.
 - Nothing is loaded from another host: fonts, icons, syntax highlighting, math
   and diagrams are bundled.
 - `vite dev` proxies `/api` and `/mcp` to the server on port 3000.
@@ -692,3 +694,105 @@ URL-encoded, in base64 or over several lines; a workspace variable has to appear
 as a whole. It doesn't recognise other encodings, shorter pieces, a sign-in Claude
 Code refreshed in the keychain or its file during the run, or what the agent
 writes to files, commits, uploads or sends over the network.
+
+## 11. Account home: sessions and tasks across workspaces
+
+People work in several workspaces at once, so sessions and their own tasks are
+on the account's pages, not inside one workspace. This is where ApexBuild
+leaves ApexAgent's layout on purpose. The style stays: same components,
+classes, spacing and words.
+
+### 11.1 Pages
+
+A session and a task are named by their id alone. A page that shows a
+workspace itself still names it, because that is what the page is about.
+
+| URL | Page | Sidebar |
+| --- | --- | --- |
+| `/` | Overview | account |
+| `/sessions` | New session | account |
+| `/sessions/all` | All sessions, of every workspace and the director | account |
+| `/sessions/:id` | Any session the user may read: a chat, a director session, a task's conversation, a subagent's or workflow's transcript | account |
+| `/tasks` | Every task assigned to the user, of every workspace | account |
+| `/tasks/new` | New task, with a workspace select | account |
+| `/tasks/:id` | One task | account |
+| `/knowledge`, `/settings/…` | as before, plus `/settings/archived-sessions` | as before |
+| `/:workspace` | opens `/:workspace/tasks` | – |
+| `/:workspace/tasks` | The workspace's board, with everyone's tasks | workspace |
+| `/:workspace/{inbox,workflows,knowledge,agents,settings}/…` | as before, without archived sessions | workspace |
+
+- Gone: `/director/…`, `/:workspace/sessions/…`, `/:workspace/tasks/new`,
+  `/:workspace/tasks/:id` and `/:workspace/settings/archived-sessions`. No
+  redirects: nothing was released with them.
+- The slugs `sessions`, `tasks`, `inbox` and every other first segment the app
+  or the server uses are reserved.
+- Account sidebar: Overview, Sessions, Tasks, Knowledge. In the sessions area
+  the list of sessions follows (New session, Pinned, Recent, View all), then the
+  workspaces with their unread counts, which open `/:workspace/tasks`.
+- Workspace sidebar: Account home, Inbox, Tasks, Workflows, Knowledge, Agents.
+- Both sidebars are the same shell with other content. Pages use one header and
+  one way to open the sidebar on a phone.
+- Desktop notifications cover the inboxes of all workspaces, on every page.
+
+### 11.2 The workspace select
+
+The composer of a new session has a workspace select in front of the agent
+select, made of the same parts: same button, same dialog with a search field,
+same rows.
+
+- First the **Director**, "Works across every workspace you can open". Then the
+  workspaces, by organization in `server` mode. Last "Create workspace".
+- Picking a workspace loads its agents and picks its default manager. What the
+  user typed and attached stays.
+- Picking the Director replaces the agent select with the autonomy menu. The
+  director takes no files, so there is no paperclip, and with files attached the
+  message isn't sent and the composer says why.
+- The last choice is remembered in this browser, else it is the first
+  workspace, else the Director.
+- An existing session shows the same select, disabled: a session stays where it
+  was started.
+
+One screen shows every session, the director's too. What a kind of session
+can't do is hidden there (a director has no files, no queue, no repositories,
+no subagent panel). Rows of sessions say which workspace they belong to, or
+that they are the director's. `/sessions/all` filters by it.
+
+### 11.3 The workspace of a page
+
+`useWorkspaceSlug()` is still what components ask. It answers with the
+workspace the page provides (`WorkspaceScope`, filled from the loaded session or
+task, or from the select), else the URL's. Links to sessions and tasks come from
+`sessionHref(id)` and `taskHref(id)` in `lib/workspaces/links.ts`, and never
+name a workspace.
+
+### 11.4 API
+
+A session or task is found by its id. The guard loads it, checks that the
+caller can open its workspace *now*, then applies the rules it had before
+(`session-access.ts`). One the caller may not see is the same 404 as one that
+doesn't exist. A director session is only its owner's, and its anchor workspace
+is never shown: `workspace` is null.
+
+| Request | Body → response |
+| --- | --- |
+| `GET /api/sessions?workspace=&archived=` | `AccountSessionsResponse`: the caller's chats and director sessions, by last change. `workspace`: a slug or id, or `director`. `archived=true`: only the archived ones, last archived first |
+| `POST /api/sessions` | `CreateAccountSessionRequest` → 201 `{ session: AccountSession }` |
+| `POST /api/sessions/bulk` | `BulkSessionsRequest` → `BulkSessionsResponse`, across workspaces |
+| `GET /api/sessions/:id` | `{ session: AccountSessionDetail }` |
+| `PATCH /api/sessions/:id` | `AccountSessionPatch`, one field at a time → 204. Replaces `/archive` and `/pin` |
+| `DELETE /api/sessions/:id` | 204 |
+| `…/:id/{events,files,progress,pull-requests,pull-requests/merge,queue/:messageId,runs,stop,subagents/:subId/cancel}` | as under a workspace before, for every kind of session that has it |
+| `POST /api/runs/:id/cancel`, `GET /api/files/:id` | as under a workspace before |
+| `GET /api/tasks?archived=` | `AccountTasksResponse`: the tasks assigned to the caller. `archived` as on the board |
+| `GET /api/tasks/:id` | `AccountTaskDetailResponse` |
+| `PATCH`, `DELETE /api/tasks/:id`, `…/:id/{comments,comments/:commentId,session}` | as under a workspace before |
+
+- `POST …/:id/runs` in a director session answers like in a chat, but never
+  queues: while a run works it is a 409, as before.
+- These stay under `/api/workspaces/:workspace`: `chat/options`, `tasks` (list
+  and create), `tasks/archive`, `tasks/labels/…`, and everything else.
+  `/api/director` keeps the director's settings.
+- Gone when the web app no longer uses them: `/api/director/sessions/…`, and
+  under `/api/workspaces/:workspace` everything the table replaces.
+- Every link the server writes (tool results, escalations, inbox, the watchdog,
+  built-in articles and instructions) is `/sessions/:id` or `/tasks/:id`.
