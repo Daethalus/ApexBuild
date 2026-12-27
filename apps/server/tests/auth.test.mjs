@@ -47,7 +47,7 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
 
   try {
     await t.test("unauthenticated API requests are refused", async () => {
-      const response = await fetch(new URL("/api/workspaces/some-workspace/sessions", baseUrl));
+      const response = await fetch(new URL("/api/sessions", baseUrl));
       assert.equal(response.status, 401);
       const workspaces = await fetch(new URL("/api/workspaces", baseUrl));
       assert.equal(workspaces.status, 401);
@@ -69,7 +69,7 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       // The account's lists work without one; an unknown workspace is a 404.
       assert.deepEqual((await api("/sessions", { cookie: alice.cookie })).data, { sessions: [] });
       assert.deepEqual((await api("/tasks", { cookie: alice.cookie })).data, { tasks: [], labels: [], sessions: {} });
-      const unknown = await api("/sessions", { cookie: alice.cookie, workspace: "no-such-workspace", status: 404 });
+      const unknown = await api("/sessions?workspace=no-such-workspace", { cookie: alice.cookie, status: 404 });
       assert.equal(unknown.data.error, "Workspace not found");
     });
 
@@ -91,15 +91,14 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
 
       const session = await api("/sessions", {
         cookie: alice.cookie,
-        workspace: workspaceSlug,
         method: "POST",
-        body: { title: "Alice's chat" },
+        body: { workspace: workspaceSlug, title: "Alice's chat" },
         status: 201,
       });
       sessionId = session.data.session.id;
-      assert.equal((await api("/sessions", { cookie: alice.cookie, workspace: workspaceSlug })).data.sessions.length, 1);
+      assert.equal((await api(`/sessions?workspace=${workspaceSlug}`, { cookie: alice.cookie })).data.sessions.length, 1);
       // The workspace's id resolves too: old links and scripts keep working.
-      assert.equal((await api("/sessions", { cookie: alice.cookie, workspace: workspaceId })).data.sessions.length, 1);
+      assert.equal((await api(`/sessions?workspace=${workspaceId}`, { cookie: alice.cookie })).data.sessions.length, 1);
     });
 
     await t.test("a second user in the workspace sees workspace tasks but not another user's sessions", async () => {
@@ -116,7 +115,7 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       assert.equal(workspaces.data.workspaces[0].slug, workspaceSlug);
       assert.equal(workspaces.data.workspaces[0].role, "member");
       await api("/tasks", { cookie: bob.cookie, workspace: workspaceSlug });
-      assert.deepEqual((await api("/sessions", { cookie: bob.cookie, workspace: workspaceSlug })).data.sessions, []);
+      assert.deepEqual((await api(`/sessions?workspace=${workspaceSlug}`, { cookie: bob.cookie })).data.sessions, []);
       assert.equal((await api("/members", { cookie: bob.cookie, workspace: workspaceSlug })).data.members.length, 2);
       await api(`${organization}/users?query=Alice`, { cookie: bob.cookie, status: 403 });
       // Agents are each member's own: a member
@@ -223,7 +222,7 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
         body: { action: "delete-all" },
         status: 400,
       });
-      await api(`/sessions/${sessionId}`, { cookie: bob.cookie, workspace: workspaceSlug, status: 404 });
+      await api(`/sessions/${sessionId}`, { cookie: bob.cookie, status: 404 });
       await api("", {
         cookie: bob.cookie,
         workspace: workspaceSlug,
@@ -298,7 +297,7 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       assert.equal(added.data.member.userId, carol.userId);
       assert.equal(added.data.member.role, "member");
       assert.equal(added.data.member.email, carol.email);
-      assert.equal((await api("/sessions", { cookie: carol.cookie, workspace: workspaceSlug })).data.sessions.length, 0);
+      assert.equal((await api(`/sessions?workspace=${workspaceSlug}`, { cookie: carol.cookie })).data.sessions.length, 0);
       assert.deepEqual(
         (await api("/workspaces", { cookie: carol.cookie })).data.workspaces.map((item) => item.slug),
         [workspaceSlug]

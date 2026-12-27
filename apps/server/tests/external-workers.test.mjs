@@ -41,8 +41,8 @@ await call(`${base}/agents`, {
 });
 
 async function queueRun() {
-  const { data } = await call(`${base}/sessions`, { method: "POST", body: { title: "S" }, headers: admin });
-  const started = await call(`${base}/sessions/${data.session.id}/runs`, {
+  const { data } = await call("/sessions", { method: "POST", body: { workspace: made.workspace.slug, title: "S" }, headers: admin });
+  const started = await call(`/sessions/${data.session.id}/runs`, {
     method: "POST",
     body: { message: "Hello." },
     headers: admin,

@@ -96,14 +96,12 @@ test("dispatch", { timeout: 240_000 }, async (t) => {
 
   async function queuedRun({ workspace, manager }) {
     const { data: created } = await api("/sessions", {
-      workspace,
       method: "POST",
-      body: { title: `Dispatch ${randomUUID()}` },
+      body: { workspace, title: `Dispatch ${randomUUID()}` },
       status: 201,
     });
     const sessionId = created.session.id;
     const { data } = await api(`/sessions/${sessionId}/runs`, {
-      workspace,
       method: "POST",
       body: { agentId: manager.id, message: "Hello." },
       status: 202,
@@ -119,9 +117,9 @@ test("dispatch", { timeout: 240_000 }, async (t) => {
       method: "PATCH",
       body: { runtimes: [{ runtime: runtime.id, model: runtime.models[0].id }] },
     });
-    const { data: created } = await api("/director/sessions", { method: "POST", status: 201 });
+    const { data: created } = await api("/sessions", { method: "POST", body: { kind: "director" }, status: 201 });
     const sessionId = created.session.id;
-    const { data } = await api(`/director/sessions/${sessionId}/runs`, {
+    const { data } = await api(`/sessions/${sessionId}/runs`, {
       method: "POST",
       body: { message: "Hello." },
       status: 202,
@@ -409,7 +407,7 @@ test("dispatch", { timeout: 240_000 }, async (t) => {
       const claimed = await claim(id, 1);
       assert.equal(claimed.data.runs[0]?.runId, runId);
 
-      await api(`/runs/${runId}/cancel`, { workspace: f.workspace, method: "POST", status: 202 });
+      await api(`/runs/${runId}/cancel`, { method: "POST", status: 202 });
       const beat = await heartbeat(id, [{ runId, attempt: 1, state: "creating" }]);
       assert.equal(beat.status, 200);
       assert.deepEqual(beat.data.destroy, [{ runId, attempt: 1 }]);
@@ -420,7 +418,7 @@ test("dispatch", { timeout: 240_000 }, async (t) => {
       const { runId, sessionId } = await queuedRun(f);
       const id = identity();
       await claim(id, 1);
-      await api(`/sessions/${sessionId}`, { workspace: f.workspace, method: "DELETE", status: 204 });
+      await api(`/sessions/${sessionId}`, { method: "DELETE", status: 204 });
       const beat = await heartbeat(id, [{ runId, attempt: 1, state: "creating" }]);
       assert.equal(beat.status, 200);
       assert.deepEqual(beat.data.destroy, [{ runId, attempt: 1 }]);

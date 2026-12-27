@@ -6,7 +6,6 @@
 // Wire types only: safe to import from the browser, the backend and the
 // runner (the runner only sees the assignment, not these types).
 import type { AgentIssue, RuntimeChoice } from "./agents.ts";
-import type { SessionAutonomy } from "./sessions.ts";
 import type { WorkspaceRole } from "./workspaces.ts";
 
 /** The signed-in user's director, as Settings → Director edits it. */
@@ -33,35 +32,6 @@ export type UpdateDirectorRequest = {
   name?: string;
   instructions?: string;
   runtimes?: RuntimeChoice[];
-};
-
-/** A director session as the landing page lists it. */
-export type DirectorSessionSummary = {
-  archivedAt: string | null;
-  pinnedAt: string | null;
-  id: string;
-  title: string;
-  /** ISO 8601 */
-  createdAt: string;
-  /** ISO 8601 */
-  updatedAt: string;
-  /** The run currently queued or running, if any. */
-  status: "idle" | "queued" | "running" | "failed";
-  /** Why a queued run waits, when it does. */
-  waiting: string | null;
-  /** The last run ended in failure. */
-  error: string | null;
-  /** How much this session may do without asking first. */
-  autonomy: SessionAutonomy;
-};
-
-/** `GET /api/director/sessions`. */
-export type DirectorSessionsResponse = {
-  sessions: DirectorSessionSummary[];
-  /** The user's director, created on first read. */
-  director: DirectorAgent;
-  /** Open escalations across the user's workspaces. */
-  openEscalations: number;
 };
 
 /** One workspace as the overview lists it. */
@@ -97,11 +67,12 @@ export type PlatformOverview = {
     onlineWorkers: number;
   };
   workspaces: OverviewWorkspace[];
-  /** The caller's most recently changed sessions across workspaces. */
+  /** The caller's most recently changed chats across workspaces, and director sessions. */
   recentSessions: {
     id: string;
     title: string;
-    workspace: { id: string; name: string; slug: string };
+    /** Null for a director session. */
+    workspace: { id: string; name: string; slug: string } | null;
     updatedAt: string;
     status: "idle" | "queued" | "running" | "failed";
   }[];

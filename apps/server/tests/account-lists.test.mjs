@@ -200,26 +200,6 @@ test("the account's tasks are the assigned ones of every open workspace, by last
   assert.deepEqual(detail.workspace, ref(one));
 });
 
-test("the addresses under a workspace and under the director still answer", async () => {
-  const { as, one, chatOne, chatTwo, director } = await setup();
-  const at = `/workspaces/${one.slug}/sessions`;
-  const { session: added } = await api(at, { as, method: "POST", body: { title: "Old way" }, status: 201 });
-  await api(`${at}/${chatOne.id}/pin`, { as, method: "POST", status: 204 });
-  const listed = async (path) => (await api(path, { as })).sessions.map(({ id }) => id);
-  assert.deepEqual(await listed(at), [chatOne.id, added.id], "the old list has the pinned first");
-  await api(`${at}/${chatOne.id}/pin`, { as, method: "DELETE", status: 204 });
-  await api(`${at}/${added.id}/archive`, { as, method: "POST", status: 204 });
-  assert.deepEqual(await listed(`${at}/archived`), [added.id]);
-  await api(`${at}/${added.id}/archive`, { as, method: "DELETE", status: 204 });
-  await api(`${at}/${chatTwo.id}`, { as, status: 404 });
-  assert.equal((await api(`${at}/${chatOne.id}`, { as })).session.id, chatOne.id);
-
-  assert.deepEqual(await listed("/director/sessions"), [director.id]);
-  assert.equal((await api(`/director/sessions/${director.id}`, { as })).session.id, director.id);
-  await api(`/director/sessions/${director.id}`, { as, method: "DELETE", status: 204 });
-  assert.deepEqual(await listed("/director/sessions"), []);
-});
-
 test("it all works for the one account of `local` mode", async () => {
   const other = await setup();
   process.env.APEX_MODE = "local";

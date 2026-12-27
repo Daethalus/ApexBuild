@@ -27,136 +27,110 @@ import * as r22 from "./api/connected-apps/[id]/route.ts";
 import * as r23 from "./api/connectors/callback/route.ts";
 import * as r24 from "./api/connectors/client-metadata/route.ts";
 import * as r25 from "./api/director/route.ts";
-import * as r26 from "./api/director/sessions/route.ts";
-import * as r27 from "./api/director/sessions/[id]/route.ts";
-import * as r28 from "./api/director/sessions/[id]/events/route.ts";
-import * as r29 from "./api/director/sessions/[id]/runs/route.ts";
-import * as r30 from "./api/director/sessions/[id]/stop/route.ts";
-import * as r31 from "./api/escalations/route.ts";
-import * as r32 from "./api/escalations/[id]/route.ts";
-import * as r33 from "./api/escalations/[id]/director/route.ts";
-import * as r34 from "./api/files/[id]/route.ts";
-import * as r35 from "./api/github-app/route.ts";
-import * as r36 from "./api/github-app/authorized/route.ts";
-import * as r37 from "./api/github-app/created/route.ts";
-import * as r38 from "./api/github-app/installed/route.ts";
-import * as r39 from "./api/health/route.ts";
-import * as r40 from "./api/hooks/workflows/[id]/route.ts";
-import * as r41 from "./api/hooks/workflows/[id]/[secret]/route.ts";
-import * as r42 from "./api/inbox/route.ts";
-import * as r43 from "./api/inbox/[id]/route.ts";
-import * as r44 from "./api/inbox/[id]/restore/route.ts";
-import * as r45 from "./api/knowledge/route.ts";
-import * as r46 from "./api/knowledge/[slug]/route.ts";
-import * as r47 from "./api/oauth/authorize/route.ts";
-import * as r48 from "./api/oauth/check/route.ts";
-import * as r49 from "./api/oauth/register/route.ts";
-import * as r50 from "./api/oauth/revoke/route.ts";
-import * as r51 from "./api/oauth/token/route.ts";
-import * as r52 from "./api/organizations/route.ts";
-import * as r53 from "./api/organizations/[organization]/route.ts";
-import * as r54 from "./api/organizations/[organization]/members/route.ts";
-import * as r55 from "./api/organizations/[organization]/members/[userId]/route.ts";
-import * as r56 from "./api/organizations/[organization]/users/route.ts";
-import * as r57 from "./api/overview/route.ts";
-import * as r58 from "./api/registration/route.ts";
-import * as r59 from "./api/registration/invites/route.ts";
-import * as r60 from "./api/registration/invites/preview/route.ts";
-import * as r61 from "./api/registration/invites/[inviteId]/route.ts";
-import * as r62 from "./api/run-issues/route.ts";
-import * as r63 from "./api/runner/runs/[id]/route.ts";
-import * as r64 from "./api/runner/runs/[id]/commands/route.ts";
-import * as r65 from "./api/runner/runs/[id]/events/route.ts";
-import * as r66 from "./api/runner/runs/[id]/files/route.ts";
-import * as r67 from "./api/runner/runs/[id]/files/[fileId]/route.ts";
-import * as r68 from "./api/runner/runs/[id]/git/access/route.ts";
-import * as r69 from "./api/runner/runs/[id]/git/state/route.ts";
-import * as r70 from "./api/runner/runs/[id]/issues/route.ts";
-import * as r71 from "./api/runner/runs/[id]/model-secrets/[name]/route.ts";
-import * as r72 from "./api/runner/runs/[id]/runtimes/route.ts";
-import * as r73 from "./api/runner/runs/[id]/tools/[name]/route.ts";
-import * as r74 from "./api/runner/runs/[id]/transcript/route.ts";
-import * as r75 from "./api/runs/[id]/cancel/route.ts";
-import * as r76 from "./api/runtimes/route.ts";
-import * as r77 from "./api/sessions/route.ts";
-import * as r78 from "./api/sessions/bulk/route.ts";
-import * as r79 from "./api/sessions/[id]/route.ts";
-import * as r80 from "./api/sessions/[id]/events/route.ts";
-import * as r81 from "./api/sessions/[id]/files/route.ts";
-import * as r82 from "./api/sessions/[id]/progress/route.ts";
-import * as r83 from "./api/sessions/[id]/pull-requests/route.ts";
-import * as r84 from "./api/sessions/[id]/pull-requests/merge/route.ts";
-import * as r85 from "./api/sessions/[id]/queue/[messageId]/route.ts";
-import * as r86 from "./api/sessions/[id]/runs/route.ts";
-import * as r87 from "./api/sessions/[id]/stop/route.ts";
-import * as r88 from "./api/sessions/[id]/subagents/[subId]/cancel/route.ts";
-import * as r89 from "./api/tasks/route.ts";
-import * as r90 from "./api/tasks/[id]/route.ts";
-import * as r91 from "./api/tasks/[id]/comments/route.ts";
-import * as r92 from "./api/tasks/[id]/comments/[commentId]/route.ts";
-import * as r93 from "./api/tasks/[id]/session/route.ts";
-import * as r94 from "./api/users/route.ts";
-import * as r95 from "./api/users/[userId]/route.ts";
-import * as r96 from "./api/worker/claim/route.ts";
-import * as r97 from "./api/worker/heartbeat/route.ts";
-import * as r98 from "./api/worker/sandboxes/[runId]/exited/route.ts";
-import * as r99 from "./api/worker/sandboxes/[runId]/issues/route.ts";
-import * as r100 from "./api/workers/route.ts";
-import * as r101 from "./api/workers/[id]/route.ts";
-import * as r102 from "./api/workers/[id]/organization/route.ts";
-import * as r103 from "./api/workspaces/route.ts";
-import * as r104 from "./api/workspaces/[workspace]/route.ts";
-import * as r105 from "./api/workspaces/[workspace]/access/route.ts";
-import * as r106 from "./api/workspaces/[workspace]/agents/route.ts";
-import * as r107 from "./api/workspaces/[workspace]/agents/[id]/route.ts";
-import * as r108 from "./api/workspaces/[workspace]/chat/options/route.ts";
-import * as r109 from "./api/workspaces/[workspace]/connectors/route.ts";
-import * as r110 from "./api/workspaces/[workspace]/connectors/[id]/route.ts";
-import * as r111 from "./api/workspaces/[workspace]/connectors/[id]/check/route.ts";
-import * as r112 from "./api/workspaces/[workspace]/connectors/[id]/connect/route.ts";
-import * as r113 from "./api/workspaces/[workspace]/environment-variables/route.ts";
-import * as r114 from "./api/workspaces/[workspace]/environment-variables/[name]/route.ts";
-import * as r115 from "./api/workspaces/[workspace]/files/[id]/route.ts";
-import * as r116 from "./api/workspaces/[workspace]/inbox/route.ts";
-import * as r117 from "./api/workspaces/[workspace]/inbox/[id]/route.ts";
-import * as r118 from "./api/workspaces/[workspace]/inbox/[id]/restore/route.ts";
-import * as r119 from "./api/workspaces/[workspace]/knowledge/route.ts";
-import * as r120 from "./api/workspaces/[workspace]/knowledge/[slug]/route.ts";
-import * as r121 from "./api/workspaces/[workspace]/members/route.ts";
-import * as r122 from "./api/workspaces/[workspace]/repositories/route.ts";
-import * as r123 from "./api/workspaces/[workspace]/repositories/[repositoryId]/route.ts";
-import * as r124 from "./api/workspaces/[workspace]/repositories/[repositoryId]/access/route.ts";
-import * as r125 from "./api/workspaces/[workspace]/runs/[id]/cancel/route.ts";
-import * as r126 from "./api/workspaces/[workspace]/runtimes/discovery/route.ts";
-import * as r127 from "./api/workspaces/[workspace]/sessions/route.ts";
-import * as r128 from "./api/workspaces/[workspace]/sessions/archived/route.ts";
-import * as r129 from "./api/workspaces/[workspace]/sessions/bulk/route.ts";
-import * as r130 from "./api/workspaces/[workspace]/sessions/[id]/route.ts";
-import * as r131 from "./api/workspaces/[workspace]/sessions/[id]/archive/route.ts";
-import * as r132 from "./api/workspaces/[workspace]/sessions/[id]/events/route.ts";
-import * as r133 from "./api/workspaces/[workspace]/sessions/[id]/files/route.ts";
-import * as r134 from "./api/workspaces/[workspace]/sessions/[id]/pin/route.ts";
-import * as r135 from "./api/workspaces/[workspace]/sessions/[id]/progress/route.ts";
-import * as r136 from "./api/workspaces/[workspace]/sessions/[id]/pull-requests/route.ts";
-import * as r137 from "./api/workspaces/[workspace]/sessions/[id]/pull-requests/merge/route.ts";
-import * as r138 from "./api/workspaces/[workspace]/sessions/[id]/queue/[messageId]/route.ts";
-import * as r139 from "./api/workspaces/[workspace]/sessions/[id]/runs/route.ts";
-import * as r140 from "./api/workspaces/[workspace]/sessions/[id]/stop/route.ts";
-import * as r141 from "./api/workspaces/[workspace]/sessions/[id]/subagents/[subId]/cancel/route.ts";
-import * as r142 from "./api/workspaces/[workspace]/tasks/route.ts";
-import * as r143 from "./api/workspaces/[workspace]/tasks/archive/route.ts";
-import * as r144 from "./api/workspaces/[workspace]/tasks/labels/route.ts";
-import * as r145 from "./api/workspaces/[workspace]/tasks/labels/[labelId]/route.ts";
-import * as r146 from "./api/workspaces/[workspace]/tasks/[id]/route.ts";
-import * as r147 from "./api/workspaces/[workspace]/tasks/[id]/comments/route.ts";
-import * as r148 from "./api/workspaces/[workspace]/tasks/[id]/comments/[commentId]/route.ts";
-import * as r149 from "./api/workspaces/[workspace]/tasks/[id]/session/route.ts";
-import * as r150 from "./api/workspaces/[workspace]/workflows/route.ts";
-import * as r151 from "./api/workspaces/[workspace]/workflows/[id]/route.ts";
-import * as r152 from "./api/workspaces/[workspace]/workflows/[id]/runs/route.ts";
-import * as r153 from "./api/workspaces/[workspace]/workflows/[id]/runs/[runId]/route.ts";
-import * as r154 from "./api/workspaces/[workspace]/workflows/[id]/runs/[runId]/cancel/route.ts";
-import * as r155 from "./api/workspaces/[workspace]/workflows/[id]/webhook/route.ts";
+import * as r26 from "./api/escalations/route.ts";
+import * as r27 from "./api/escalations/[id]/route.ts";
+import * as r28 from "./api/escalations/[id]/director/route.ts";
+import * as r29 from "./api/files/[id]/route.ts";
+import * as r30 from "./api/github-app/route.ts";
+import * as r31 from "./api/github-app/authorized/route.ts";
+import * as r32 from "./api/github-app/created/route.ts";
+import * as r33 from "./api/github-app/installed/route.ts";
+import * as r34 from "./api/health/route.ts";
+import * as r35 from "./api/hooks/workflows/[id]/route.ts";
+import * as r36 from "./api/hooks/workflows/[id]/[secret]/route.ts";
+import * as r37 from "./api/inbox/route.ts";
+import * as r38 from "./api/inbox/[id]/route.ts";
+import * as r39 from "./api/inbox/[id]/restore/route.ts";
+import * as r40 from "./api/knowledge/route.ts";
+import * as r41 from "./api/knowledge/[slug]/route.ts";
+import * as r42 from "./api/oauth/authorize/route.ts";
+import * as r43 from "./api/oauth/check/route.ts";
+import * as r44 from "./api/oauth/register/route.ts";
+import * as r45 from "./api/oauth/revoke/route.ts";
+import * as r46 from "./api/oauth/token/route.ts";
+import * as r47 from "./api/organizations/route.ts";
+import * as r48 from "./api/organizations/[organization]/route.ts";
+import * as r49 from "./api/organizations/[organization]/members/route.ts";
+import * as r50 from "./api/organizations/[organization]/members/[userId]/route.ts";
+import * as r51 from "./api/organizations/[organization]/users/route.ts";
+import * as r52 from "./api/overview/route.ts";
+import * as r53 from "./api/registration/route.ts";
+import * as r54 from "./api/registration/invites/route.ts";
+import * as r55 from "./api/registration/invites/preview/route.ts";
+import * as r56 from "./api/registration/invites/[inviteId]/route.ts";
+import * as r57 from "./api/run-issues/route.ts";
+import * as r58 from "./api/runner/runs/[id]/route.ts";
+import * as r59 from "./api/runner/runs/[id]/commands/route.ts";
+import * as r60 from "./api/runner/runs/[id]/events/route.ts";
+import * as r61 from "./api/runner/runs/[id]/files/route.ts";
+import * as r62 from "./api/runner/runs/[id]/files/[fileId]/route.ts";
+import * as r63 from "./api/runner/runs/[id]/git/access/route.ts";
+import * as r64 from "./api/runner/runs/[id]/git/state/route.ts";
+import * as r65 from "./api/runner/runs/[id]/issues/route.ts";
+import * as r66 from "./api/runner/runs/[id]/model-secrets/[name]/route.ts";
+import * as r67 from "./api/runner/runs/[id]/runtimes/route.ts";
+import * as r68 from "./api/runner/runs/[id]/tools/[name]/route.ts";
+import * as r69 from "./api/runner/runs/[id]/transcript/route.ts";
+import * as r70 from "./api/runs/[id]/cancel/route.ts";
+import * as r71 from "./api/runtimes/route.ts";
+import * as r72 from "./api/sessions/route.ts";
+import * as r73 from "./api/sessions/bulk/route.ts";
+import * as r74 from "./api/sessions/[id]/route.ts";
+import * as r75 from "./api/sessions/[id]/events/route.ts";
+import * as r76 from "./api/sessions/[id]/files/route.ts";
+import * as r77 from "./api/sessions/[id]/progress/route.ts";
+import * as r78 from "./api/sessions/[id]/pull-requests/route.ts";
+import * as r79 from "./api/sessions/[id]/pull-requests/merge/route.ts";
+import * as r80 from "./api/sessions/[id]/queue/[messageId]/route.ts";
+import * as r81 from "./api/sessions/[id]/runs/route.ts";
+import * as r82 from "./api/sessions/[id]/stop/route.ts";
+import * as r83 from "./api/sessions/[id]/subagents/[subId]/cancel/route.ts";
+import * as r84 from "./api/tasks/route.ts";
+import * as r85 from "./api/tasks/[id]/route.ts";
+import * as r86 from "./api/tasks/[id]/comments/route.ts";
+import * as r87 from "./api/tasks/[id]/comments/[commentId]/route.ts";
+import * as r88 from "./api/tasks/[id]/session/route.ts";
+import * as r89 from "./api/users/route.ts";
+import * as r90 from "./api/users/[userId]/route.ts";
+import * as r91 from "./api/worker/claim/route.ts";
+import * as r92 from "./api/worker/heartbeat/route.ts";
+import * as r93 from "./api/worker/sandboxes/[runId]/exited/route.ts";
+import * as r94 from "./api/worker/sandboxes/[runId]/issues/route.ts";
+import * as r95 from "./api/workers/route.ts";
+import * as r96 from "./api/workers/[id]/route.ts";
+import * as r97 from "./api/workers/[id]/organization/route.ts";
+import * as r98 from "./api/workspaces/route.ts";
+import * as r99 from "./api/workspaces/[workspace]/route.ts";
+import * as r100 from "./api/workspaces/[workspace]/access/route.ts";
+import * as r101 from "./api/workspaces/[workspace]/agents/route.ts";
+import * as r102 from "./api/workspaces/[workspace]/agents/[id]/route.ts";
+import * as r103 from "./api/workspaces/[workspace]/chat/options/route.ts";
+import * as r104 from "./api/workspaces/[workspace]/connectors/route.ts";
+import * as r105 from "./api/workspaces/[workspace]/connectors/[id]/route.ts";
+import * as r106 from "./api/workspaces/[workspace]/connectors/[id]/check/route.ts";
+import * as r107 from "./api/workspaces/[workspace]/connectors/[id]/connect/route.ts";
+import * as r108 from "./api/workspaces/[workspace]/environment-variables/route.ts";
+import * as r109 from "./api/workspaces/[workspace]/environment-variables/[name]/route.ts";
+import * as r110 from "./api/workspaces/[workspace]/inbox/route.ts";
+import * as r111 from "./api/workspaces/[workspace]/inbox/[id]/route.ts";
+import * as r112 from "./api/workspaces/[workspace]/inbox/[id]/restore/route.ts";
+import * as r113 from "./api/workspaces/[workspace]/knowledge/route.ts";
+import * as r114 from "./api/workspaces/[workspace]/knowledge/[slug]/route.ts";
+import * as r115 from "./api/workspaces/[workspace]/members/route.ts";
+import * as r116 from "./api/workspaces/[workspace]/repositories/route.ts";
+import * as r117 from "./api/workspaces/[workspace]/repositories/[repositoryId]/route.ts";
+import * as r118 from "./api/workspaces/[workspace]/repositories/[repositoryId]/access/route.ts";
+import * as r119 from "./api/workspaces/[workspace]/runtimes/discovery/route.ts";
+import * as r120 from "./api/workspaces/[workspace]/tasks/route.ts";
+import * as r121 from "./api/workspaces/[workspace]/tasks/archive/route.ts";
+import * as r122 from "./api/workspaces/[workspace]/tasks/labels/route.ts";
+import * as r123 from "./api/workspaces/[workspace]/tasks/labels/[labelId]/route.ts";
+import * as r124 from "./api/workspaces/[workspace]/workflows/route.ts";
+import * as r125 from "./api/workspaces/[workspace]/workflows/[id]/route.ts";
+import * as r126 from "./api/workspaces/[workspace]/workflows/[id]/runs/route.ts";
+import * as r127 from "./api/workspaces/[workspace]/workflows/[id]/runs/[runId]/route.ts";
+import * as r128 from "./api/workspaces/[workspace]/workflows/[id]/runs/[runId]/cancel/route.ts";
+import * as r129 from "./api/workspaces/[workspace]/workflows/[id]/webhook/route.ts";
 
 /** Every API route, fixed paths before the ones with parameters. */
 export const routes: readonly (readonly [path: string, module: RouteModule])[] = [
@@ -186,134 +160,108 @@ export const routes: readonly (readonly [path: string, module: RouteModule])[] =
   ["/api/connectors/callback", r23],
   ["/api/connectors/client-metadata", r24],
   ["/api/director", r25],
-  ["/api/director/sessions", r26],
-  ["/api/director/sessions/:id", r27],
-  ["/api/director/sessions/:id/events", r28],
-  ["/api/director/sessions/:id/runs", r29],
-  ["/api/director/sessions/:id/stop", r30],
-  ["/api/escalations", r31],
-  ["/api/escalations/:id", r32],
-  ["/api/escalations/:id/director", r33],
-  ["/api/files/:id", r34],
-  ["/api/github-app", r35],
-  ["/api/github-app/authorized", r36],
-  ["/api/github-app/created", r37],
-  ["/api/github-app/installed", r38],
-  ["/api/health", r39],
-  ["/api/hooks/workflows/:id", r40],
-  ["/api/hooks/workflows/:id/:secret", r41],
-  ["/api/inbox", r42],
-  ["/api/inbox/:id", r43],
-  ["/api/inbox/:id/restore", r44],
-  ["/api/knowledge", r45],
-  ["/api/knowledge/:slug", r46],
-  ["/api/oauth/authorize", r47],
-  ["/api/oauth/check", r48],
-  ["/api/oauth/register", r49],
-  ["/api/oauth/revoke", r50],
-  ["/api/oauth/token", r51],
-  ["/api/organizations", r52],
-  ["/api/organizations/:organization", r53],
-  ["/api/organizations/:organization/members", r54],
-  ["/api/organizations/:organization/members/:userId", r55],
-  ["/api/organizations/:organization/users", r56],
-  ["/api/overview", r57],
-  ["/api/registration", r58],
-  ["/api/registration/invites", r59],
-  ["/api/registration/invites/preview", r60],
-  ["/api/registration/invites/:inviteId", r61],
-  ["/api/run-issues", r62],
-  ["/api/runner/runs/:id", r63],
-  ["/api/runner/runs/:id/commands", r64],
-  ["/api/runner/runs/:id/events", r65],
-  ["/api/runner/runs/:id/files", r66],
-  ["/api/runner/runs/:id/files/:fileId", r67],
-  ["/api/runner/runs/:id/git/access", r68],
-  ["/api/runner/runs/:id/git/state", r69],
-  ["/api/runner/runs/:id/issues", r70],
-  ["/api/runner/runs/:id/model-secrets/:name", r71],
-  ["/api/runner/runs/:id/runtimes", r72],
-  ["/api/runner/runs/:id/tools/:name", r73],
-  ["/api/runner/runs/:id/transcript", r74],
-  ["/api/runs/:id/cancel", r75],
-  ["/api/runtimes", r76],
-  ["/api/sessions", r77],
-  ["/api/sessions/bulk", r78],
-  ["/api/sessions/:id", r79],
-  ["/api/sessions/:id/events", r80],
-  ["/api/sessions/:id/files", r81],
-  ["/api/sessions/:id/progress", r82],
-  ["/api/sessions/:id/pull-requests", r83],
-  ["/api/sessions/:id/pull-requests/merge", r84],
-  ["/api/sessions/:id/queue/:messageId", r85],
-  ["/api/sessions/:id/runs", r86],
-  ["/api/sessions/:id/stop", r87],
-  ["/api/sessions/:id/subagents/:subId/cancel", r88],
-  ["/api/tasks", r89],
-  ["/api/tasks/:id", r90],
-  ["/api/tasks/:id/comments", r91],
-  ["/api/tasks/:id/comments/:commentId", r92],
-  ["/api/tasks/:id/session", r93],
-  ["/api/users", r94],
-  ["/api/users/:userId", r95],
-  ["/api/worker/claim", r96],
-  ["/api/worker/heartbeat", r97],
-  ["/api/worker/sandboxes/:runId/exited", r98],
-  ["/api/worker/sandboxes/:runId/issues", r99],
-  ["/api/workers", r100],
-  ["/api/workers/:id", r101],
-  ["/api/workers/:id/organization", r102],
-  ["/api/workspaces", r103],
-  ["/api/workspaces/:workspace", r104],
-  ["/api/workspaces/:workspace/access", r105],
-  ["/api/workspaces/:workspace/agents", r106],
-  ["/api/workspaces/:workspace/agents/:id", r107],
-  ["/api/workspaces/:workspace/chat/options", r108],
-  ["/api/workspaces/:workspace/connectors", r109],
-  ["/api/workspaces/:workspace/connectors/:id", r110],
-  ["/api/workspaces/:workspace/connectors/:id/check", r111],
-  ["/api/workspaces/:workspace/connectors/:id/connect", r112],
-  ["/api/workspaces/:workspace/environment-variables", r113],
-  ["/api/workspaces/:workspace/environment-variables/:name", r114],
-  ["/api/workspaces/:workspace/files/:id", r115],
-  ["/api/workspaces/:workspace/inbox", r116],
-  ["/api/workspaces/:workspace/inbox/:id", r117],
-  ["/api/workspaces/:workspace/inbox/:id/restore", r118],
-  ["/api/workspaces/:workspace/knowledge", r119],
-  ["/api/workspaces/:workspace/knowledge/:slug", r120],
-  ["/api/workspaces/:workspace/members", r121],
-  ["/api/workspaces/:workspace/repositories", r122],
-  ["/api/workspaces/:workspace/repositories/:repositoryId", r123],
-  ["/api/workspaces/:workspace/repositories/:repositoryId/access", r124],
-  ["/api/workspaces/:workspace/runs/:id/cancel", r125],
-  ["/api/workspaces/:workspace/runtimes/discovery", r126],
-  ["/api/workspaces/:workspace/sessions", r127],
-  ["/api/workspaces/:workspace/sessions/archived", r128],
-  ["/api/workspaces/:workspace/sessions/bulk", r129],
-  ["/api/workspaces/:workspace/sessions/:id", r130],
-  ["/api/workspaces/:workspace/sessions/:id/archive", r131],
-  ["/api/workspaces/:workspace/sessions/:id/events", r132],
-  ["/api/workspaces/:workspace/sessions/:id/files", r133],
-  ["/api/workspaces/:workspace/sessions/:id/pin", r134],
-  ["/api/workspaces/:workspace/sessions/:id/progress", r135],
-  ["/api/workspaces/:workspace/sessions/:id/pull-requests", r136],
-  ["/api/workspaces/:workspace/sessions/:id/pull-requests/merge", r137],
-  ["/api/workspaces/:workspace/sessions/:id/queue/:messageId", r138],
-  ["/api/workspaces/:workspace/sessions/:id/runs", r139],
-  ["/api/workspaces/:workspace/sessions/:id/stop", r140],
-  ["/api/workspaces/:workspace/sessions/:id/subagents/:subId/cancel", r141],
-  ["/api/workspaces/:workspace/tasks", r142],
-  ["/api/workspaces/:workspace/tasks/archive", r143],
-  ["/api/workspaces/:workspace/tasks/labels", r144],
-  ["/api/workspaces/:workspace/tasks/labels/:labelId", r145],
-  ["/api/workspaces/:workspace/tasks/:id", r146],
-  ["/api/workspaces/:workspace/tasks/:id/comments", r147],
-  ["/api/workspaces/:workspace/tasks/:id/comments/:commentId", r148],
-  ["/api/workspaces/:workspace/tasks/:id/session", r149],
-  ["/api/workspaces/:workspace/workflows", r150],
-  ["/api/workspaces/:workspace/workflows/:id", r151],
-  ["/api/workspaces/:workspace/workflows/:id/runs", r152],
-  ["/api/workspaces/:workspace/workflows/:id/runs/:runId", r153],
-  ["/api/workspaces/:workspace/workflows/:id/runs/:runId/cancel", r154],
-  ["/api/workspaces/:workspace/workflows/:id/webhook", r155],
+  ["/api/escalations", r26],
+  ["/api/escalations/:id", r27],
+  ["/api/escalations/:id/director", r28],
+  ["/api/files/:id", r29],
+  ["/api/github-app", r30],
+  ["/api/github-app/authorized", r31],
+  ["/api/github-app/created", r32],
+  ["/api/github-app/installed", r33],
+  ["/api/health", r34],
+  ["/api/hooks/workflows/:id", r35],
+  ["/api/hooks/workflows/:id/:secret", r36],
+  ["/api/inbox", r37],
+  ["/api/inbox/:id", r38],
+  ["/api/inbox/:id/restore", r39],
+  ["/api/knowledge", r40],
+  ["/api/knowledge/:slug", r41],
+  ["/api/oauth/authorize", r42],
+  ["/api/oauth/check", r43],
+  ["/api/oauth/register", r44],
+  ["/api/oauth/revoke", r45],
+  ["/api/oauth/token", r46],
+  ["/api/organizations", r47],
+  ["/api/organizations/:organization", r48],
+  ["/api/organizations/:organization/members", r49],
+  ["/api/organizations/:organization/members/:userId", r50],
+  ["/api/organizations/:organization/users", r51],
+  ["/api/overview", r52],
+  ["/api/registration", r53],
+  ["/api/registration/invites", r54],
+  ["/api/registration/invites/preview", r55],
+  ["/api/registration/invites/:inviteId", r56],
+  ["/api/run-issues", r57],
+  ["/api/runner/runs/:id", r58],
+  ["/api/runner/runs/:id/commands", r59],
+  ["/api/runner/runs/:id/events", r60],
+  ["/api/runner/runs/:id/files", r61],
+  ["/api/runner/runs/:id/files/:fileId", r62],
+  ["/api/runner/runs/:id/git/access", r63],
+  ["/api/runner/runs/:id/git/state", r64],
+  ["/api/runner/runs/:id/issues", r65],
+  ["/api/runner/runs/:id/model-secrets/:name", r66],
+  ["/api/runner/runs/:id/runtimes", r67],
+  ["/api/runner/runs/:id/tools/:name", r68],
+  ["/api/runner/runs/:id/transcript", r69],
+  ["/api/runs/:id/cancel", r70],
+  ["/api/runtimes", r71],
+  ["/api/sessions", r72],
+  ["/api/sessions/bulk", r73],
+  ["/api/sessions/:id", r74],
+  ["/api/sessions/:id/events", r75],
+  ["/api/sessions/:id/files", r76],
+  ["/api/sessions/:id/progress", r77],
+  ["/api/sessions/:id/pull-requests", r78],
+  ["/api/sessions/:id/pull-requests/merge", r79],
+  ["/api/sessions/:id/queue/:messageId", r80],
+  ["/api/sessions/:id/runs", r81],
+  ["/api/sessions/:id/stop", r82],
+  ["/api/sessions/:id/subagents/:subId/cancel", r83],
+  ["/api/tasks", r84],
+  ["/api/tasks/:id", r85],
+  ["/api/tasks/:id/comments", r86],
+  ["/api/tasks/:id/comments/:commentId", r87],
+  ["/api/tasks/:id/session", r88],
+  ["/api/users", r89],
+  ["/api/users/:userId", r90],
+  ["/api/worker/claim", r91],
+  ["/api/worker/heartbeat", r92],
+  ["/api/worker/sandboxes/:runId/exited", r93],
+  ["/api/worker/sandboxes/:runId/issues", r94],
+  ["/api/workers", r95],
+  ["/api/workers/:id", r96],
+  ["/api/workers/:id/organization", r97],
+  ["/api/workspaces", r98],
+  ["/api/workspaces/:workspace", r99],
+  ["/api/workspaces/:workspace/access", r100],
+  ["/api/workspaces/:workspace/agents", r101],
+  ["/api/workspaces/:workspace/agents/:id", r102],
+  ["/api/workspaces/:workspace/chat/options", r103],
+  ["/api/workspaces/:workspace/connectors", r104],
+  ["/api/workspaces/:workspace/connectors/:id", r105],
+  ["/api/workspaces/:workspace/connectors/:id/check", r106],
+  ["/api/workspaces/:workspace/connectors/:id/connect", r107],
+  ["/api/workspaces/:workspace/environment-variables", r108],
+  ["/api/workspaces/:workspace/environment-variables/:name", r109],
+  ["/api/workspaces/:workspace/inbox", r110],
+  ["/api/workspaces/:workspace/inbox/:id", r111],
+  ["/api/workspaces/:workspace/inbox/:id/restore", r112],
+  ["/api/workspaces/:workspace/knowledge", r113],
+  ["/api/workspaces/:workspace/knowledge/:slug", r114],
+  ["/api/workspaces/:workspace/members", r115],
+  ["/api/workspaces/:workspace/repositories", r116],
+  ["/api/workspaces/:workspace/repositories/:repositoryId", r117],
+  ["/api/workspaces/:workspace/repositories/:repositoryId/access", r118],
+  ["/api/workspaces/:workspace/runtimes/discovery", r119],
+  ["/api/workspaces/:workspace/tasks", r120],
+  ["/api/workspaces/:workspace/tasks/archive", r121],
+  ["/api/workspaces/:workspace/tasks/labels", r122],
+  ["/api/workspaces/:workspace/tasks/labels/:labelId", r123],
+  ["/api/workspaces/:workspace/workflows", r124],
+  ["/api/workspaces/:workspace/workflows/:id", r125],
+  ["/api/workspaces/:workspace/workflows/:id/runs", r126],
+  ["/api/workspaces/:workspace/workflows/:id/runs/:runId", r127],
+  ["/api/workspaces/:workspace/workflows/:id/runs/:runId/cancel", r128],
+  ["/api/workspaces/:workspace/workflows/:id/webhook", r129],
 ];

@@ -1,12 +1,13 @@
 // The account landing page's dashboard. Every query is
 // scoped to the workspaces the caller belongs to: `workspace_members` is the
-// only way in, exactly like every workspace route.
+// only way in, exactly like every workspace route. Only the caller's director
+// sessions need no workspace.
 //
 // The per-workspace numbers are aggregates of data the workspace's members can
 // already see. `recentSessions` and `unreadInbox` are the caller's own, and the
 // open escalations belong to the caller's workspaces. Nothing here returns
 // another account's session content or inbox.
-import { and, asc, desc, eq, gt, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNull, sql } from "drizzle-orm";
 
 import type { PlatformOverview } from "@apex/protocol/director";
 import { TASK_STATUSES } from "@apex/protocol/tasks";
@@ -25,6 +26,7 @@ import {
   workspaces,
 } from "./db/schema.ts";
 import { escalationsForOverview } from "./escalations-store.ts";
+import { listAccountSessions } from "./sessions-store.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
 import { servesUser } from "./worker-organizations.ts";
 
@@ -47,8 +49,8 @@ type Membership = {
 
 /**
  * The landing page's aggregates over every workspace the user is a member of.
- * An account with no workspace gets zeroes and empty lists; the dashboard
- * renders its empty state and a button to create one.
+ * An account with no workspace gets zeroes and empty lists, except for its
+ * director sessions, which need none.
  */
 export async function getPlatformOverview(userId: string): Promise<PlatformOverview> {
   const memberships: Membership[] = await db()
@@ -63,7 +65,7 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
     .where(eq(workspaceMembers.userId, userId))
     .orderBy(asc(workspaces.createdAt), asc(workspaces.id));
 
-  if (memberships.length === 0) return emptyOverview();
+  if (memberships.length === 0) return { ...emptyOverview(), recentSessions: await recentSessions(userId) };
 
   const workspaceIds = memberships.map((workspace) => workspace.id);
   const failedSince = new Date(Date.now() - FAILED_RUN_WINDOW_MS);
@@ -75,7 +77,7 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
     failedRunRows,
     taskCountRows,
     unreadRows,
-    recentRows,
+    recent,
     escalationRows,
     [onlineWorkerRow],
   ] = await Promise.all([
@@ -136,30 +138,7 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
         )
       )
       .groupBy(inboxItems.workspaceId),
-    // The caller's own non-archived chats, across all their workspaces.
-    db()
-      .select({
-        id: sessions.id,
-        title: sessions.title,
-        updatedAt: sessions.updatedAt,
-        activeRun: sessions.activeRun,
-        lastRun: sessions.lastRun,
-        workspaceId: workspaces.id,
-        workspaceName: workspaces.name,
-        workspaceSlug: workspaces.slug,
-      })
-      .from(sessions)
-      .innerJoin(workspaces, eq(workspaces.id, sessions.workspaceId))
-      .where(
-        and(
-          inArray(sessions.workspaceId, workspaceIds),
-          eq(sessions.userId, userId),
-          eq(sessions.kind, "chat"),
-          isNull(sessions.archivedAt)
-        )
-      )
-      .orderBy(desc(sessions.updatedAt), desc(sessions.id))
-      .limit(RECENT_SESSIONS_LIMIT),
+    recentSessions(userId),
     // Watchdog escalations: problems in the caller's workspaces that nobody has
     // resolved or dismissed yet.
     escalationsForOverview(userId, OPEN_ESCALATIONS_LIMIT),
@@ -232,21 +211,27 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
   return {
     totals,
     workspaces: overviewWorkspaces,
-    recentSessions: recentRows.map((row) => ({
-      id: row.id,
-      title: row.title,
-      workspace: { id: row.workspaceId, name: row.workspaceName, slug: row.workspaceSlug },
-      updatedAt: row.updatedAt.toISOString(),
-      status: sessionStatus(row.activeRun, row.lastRun),
-    })),
+    recentSessions: recent,
     escalations: escalationRows,
   };
 }
 
+/** The caller's own chats, across all their workspaces, and director sessions that aren't archived. */
+async function recentSessions(userId: string): Promise<PlatformOverview["recentSessions"]> {
+  const sessions = await listAccountSessions(userId, { limit: RECENT_SESSIONS_LIMIT });
+  return sessions.map(({ id, title, workspace, updatedAt, activeRun, lastRun }) => ({
+    id,
+    title,
+    workspace,
+    updatedAt,
+    status: sessionStatus(activeRun, lastRun),
+  }));
+}
+
 /** A session's landing-page state: its active run, or why its last one ended. */
 function sessionStatus(
-  activeRun: RunInfo | null,
-  lastRun: RunInfo | null
+  activeRun: RunInfo | null | undefined,
+  lastRun: RunInfo | null | undefined
 ): "idle" | "queued" | "running" | "failed" {
   const active: RunStatus | undefined = activeRun?.status;
   if (active === "running") return "running";

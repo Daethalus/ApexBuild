@@ -519,9 +519,8 @@ test("git settings and runner access", { timeout: 120_000 }, async (t) => {
   /** A running run of a new session, and a way to call the runner routes with its token. */
   async function runOf(workspaceSlug, cookie = authCookie) {
     const { data: sessionRes } = await api("/sessions", {
-      workspace: workspaceSlug,
       method: "POST",
-      body: { title: "Git runner test" },
+      body: { workspace: workspaceSlug, title: "Git runner test" },
       status: 201,
       cookie,
     });
@@ -954,7 +953,7 @@ test("git settings and runner access", { timeout: 120_000 }, async (t) => {
       assert.equal(stored.base_branch, "main");
       assert.equal(stored.pushed_sha, "abc1234");
 
-      const { data: detail } = await api(`/sessions/${run.sessionId}`, { workspace: aSlug });
+      const { data: detail } = await api(`/sessions/${run.sessionId}`);
       assert.equal(detail.session.repositories.length, 1);
       assert.equal(detail.session.repositories[0].name, "web");
       assert.equal(detail.session.repositories[0].branch, "apex/1a2b3c4d");

@@ -7,11 +7,10 @@ import { test } from "node:test";
 
 
 // Pinning keeps a session at the top of the sidebar, above the date groups:
-// `POST /api/workspaces/{slug}/sessions/:id/pin` pins it and
-// `DELETE .../:id/pin` unpins it. `GET .../sessions` lists pinned sessions
-// first (most recently pinned first) and then the rest by their last change.
-// Pinning doesn't touch runs, survives archiving and restoring, and only chats
-// can be pinned.
+// `PATCH /api/sessions/:id` with `pinned` pins and unpins it. The list says
+// when each was pinned and stays in the order of the last change; the web app
+// puts the pinned ones first. Pinning doesn't touch runs, survives archiving
+// and restoring, and only chats and director sessions can be pinned.
 //
 // Runs against the test server (see tests/workspaces.test.mjs):
 //
@@ -19,7 +18,7 @@ import { test } from "node:test";
 // contents are never edited.
 const { baseUrl } = await startTestServer();
 
-test("pinned sessions stay at the top of the sidebar", { timeout: 120_000 }, async (t) => {
+test("sessions are pinned and unpinned", { timeout: 120_000 }, async (t) => {
   const workspaceIds = [];
   let authCookie;
   let userId;
@@ -64,20 +63,19 @@ test("pinned sessions stay at the top of the sidebar", { timeout: 120_000 }, asy
 
   async function createSession(workspace, title) {
     const { data } = await api("/sessions", {
-      workspace,
       method: "POST",
-      body: { title: title ?? `Pin test ${randomUUID()}` },
+      body: { workspace, title: title ?? `Pin test ${randomUUID()}` },
       status: 201,
     });
     return data.session;
   }
 
   async function listSessions(workspace) {
-    return (await api("/sessions", { workspace })).data.sessions;
+    return (await api(`/sessions?workspace=${workspace}`)).data.sessions;
   }
 
-  async function getSession(workspace, id) {
-    return (await api(`/sessions/${id}`, { workspace })).data.session;
+  async function getSession(id) {
+    return (await api(`/sessions/${id}`)).data.session;
   }
 
   /** Give a session a fixed place in the date groups; creates never tie. */
@@ -90,7 +88,7 @@ test("pinned sessions stay at the top of the sidebar", { timeout: 120_000 }, asy
   try {
     const workspace = await createWorkspace(`Pin test ${randomUUID()}`);
 
-    await t.test("pinning moves a session above the date groups", async () => {
+    await t.test("the list says which sessions are pinned, and when", async () => {
       const first = await createSession(workspace, "First session");
       const second = await createSession(workspace, "Second session");
       const third = await createSession(workspace, "Third session");
@@ -105,56 +103,47 @@ test("pinned sessions stay at the top of the sidebar", { timeout: 120_000 }, asy
         "unpinned sessions are newest first"
       );
 
-      // Pinning the oldest puts it on top; the others keep their order.
-      await api(`/sessions/${first.id}/pin`, { workspace, method: "POST", status: 204 });
-      let sessions = await listSessions(workspace);
-      assert.deepEqual(sessions.map((s) => s.id), [first.id, third.id, second.id]);
-      assert.ok(sessions[0].pinnedAt, "the summary carries when the session was pinned");
-      assert.equal((await getSession(workspace, first.id)).pinnedAt, sessions[0].pinnedAt);
+      const newestFirst = [third.id, second.id, first.id];
+      const pins = async () => {
+        const sessions = await listSessions(workspace);
+        assert.deepEqual(sessions.map((s) => s.id), newestFirst, "pinning changes no order");
+        return Object.fromEntries(sessions.map((s) => [s.id, s.pinnedAt]));
+      };
 
-      // Pinning is a no-op the second time: it keeps the first time and order.
-      await api(`/sessions/${first.id}/pin`, { workspace, method: "POST", status: 204 });
-      const again = (await listSessions(workspace)).find((s) => s.id === first.id);
-      assert.equal(again.pinnedAt, sessions[0].pinnedAt);
+      await api(`/sessions/${first.id}`, { method: "PATCH", body: { pinned: true }, status: 204 });
+      const pinned = (await pins())[first.id];
+      assert.ok(pinned, "the summary carries when the session was pinned");
+      assert.equal((await getSession(first.id)).pinnedAt, pinned);
 
-      // A newer pin goes above an older one.
-      await api(`/sessions/${second.id}/pin`, { workspace, method: "POST", status: 204 });
-      assert.deepEqual(
-        (await listSessions(workspace)).map((s) => s.id),
-        [second.id, first.id, third.id]
-      );
+      // Pinning is a no-op the second time: it keeps the first time.
+      await api(`/sessions/${first.id}`, { method: "PATCH", body: { pinned: true }, status: 204 });
+      assert.equal((await pins())[first.id], pinned);
 
-      // Unpinning drops the session back into its date group.
-      await api(`/sessions/${first.id}/pin`, { workspace, method: "DELETE", status: 204 });
-      await api(`/sessions/${first.id}/pin`, { workspace, method: "DELETE", status: 204 });
-      sessions = await listSessions(workspace);
-      assert.deepEqual(sessions.map((s) => s.id), [second.id, third.id, first.id]);
-      assert.equal(sessions[2].pinnedAt, null);
+      // A newer pin is later than an older one, which puts it above.
+      await api(`/sessions/${second.id}`, { method: "PATCH", body: { pinned: true }, status: 204 });
+      const both = await pins();
+      assert.ok(both[second.id] > both[first.id]);
+      assert.equal(both[third.id], null);
 
-      // Creating a session doesn't push it above the pinned ones.
-      const fourth = await createSession(workspace, "Fourth session");
-      await setUpdatedAt(fourth.id, 0);
-      assert.deepEqual(
-        (await listSessions(workspace)).map((s) => s.id),
-        [second.id, fourth.id, third.id, first.id]
-      );
+      await api(`/sessions/${first.id}`, { method: "PATCH", body: { pinned: false }, status: 204 });
+      await api(`/sessions/${first.id}`, { method: "PATCH", body: { pinned: false }, status: 204 });
+      assert.deepEqual(await pins(), { [first.id]: null, [second.id]: both[second.id], [third.id]: null });
     });
 
     await t.test("archiving keeps the pin for when the session is restored", async () => {
       const session = await createSession(workspace, "Archived while pinned");
-      await api(`/sessions/${session.id}/pin`, { workspace, method: "POST", status: 204 });
-      const pinnedAt = (await getSession(workspace, session.id)).pinnedAt;
+      await api(`/sessions/${session.id}`, { method: "PATCH", body: { pinned: true }, status: 204 });
+      const pinnedAt = (await getSession(session.id)).pinnedAt;
       assert.ok(pinnedAt);
 
-      await api(`/sessions/${session.id}/archive`, { workspace, method: "POST", status: 204 });
-      assert.equal((await getSession(workspace, session.id)).pinnedAt, pinnedAt);
+      await api(`/sessions/${session.id}`, { method: "PATCH", body: { archived: true }, status: 204 });
+      assert.equal((await getSession(session.id)).pinnedAt, pinnedAt);
       assert.equal((await listSessions(workspace)).some((s) => s.id === session.id), false);
 
-      await api(`/sessions/${session.id}/archive`, { workspace, method: "DELETE", status: 204 });
+      await api(`/sessions/${session.id}`, { method: "PATCH", body: { archived: false }, status: 204 });
       const restored = (await listSessions(workspace)).filter((s) => s.id === session.id);
       assert.equal(restored.length, 1);
       assert.equal(restored[0].pinnedAt, pinnedAt);
-      assert.equal((await listSessions(workspace))[0].id, session.id, "it comes back pinned");
     });
 
     await t.test("only chats can be pinned", async () => {
@@ -165,15 +154,15 @@ test("pinned sessions stay at the top of the sidebar", { timeout: 120_000 }, asy
         from workspaces where slug = ${workspace}
         returning id
       `;
-      await api(`/sessions/${row.id}/pin`, { workspace, method: "POST", status: 409 });
-      await api(`/sessions/${row.id}/pin`, { workspace, method: "DELETE", status: 409 });
+      await api(`/sessions/${row.id}`, { method: "PATCH", body: { pinned: true }, status: 409 });
+      await api(`/sessions/${row.id}`, { method: "PATCH", body: { pinned: false }, status: 409 });
     });
 
     await t.test("unknown sessions are 404s", async () => {
       const missing = randomUUID();
-      await api(`/sessions/${missing}/pin`, { workspace, method: "POST", status: 404 });
-      await api(`/sessions/${missing}/pin`, { workspace, method: "DELETE", status: 404 });
-      await api("/sessions/not-a-uuid/pin", { workspace, method: "POST", status: 404 });
+      await api(`/sessions/${missing}`, { method: "PATCH", body: { pinned: true }, status: 404 });
+      await api(`/sessions/${missing}`, { method: "PATCH", body: { pinned: false }, status: 404 });
+      await api("/sessions/not-a-uuid", { method: "PATCH", body: { pinned: true }, status: 404 });
     });
   } finally {
     if (workspaceIds.length) {

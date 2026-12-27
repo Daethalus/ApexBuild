@@ -108,8 +108,8 @@ async function signalRunners(worker, signal) {
 
 let base;
 async function send(steps) {
-  const { session } = await api(`${base}/sessions`, { method: "POST", body: { title: "S" }, status: 201 });
-  await api(`${base}/sessions/${session.id}/runs`, {
+  const { session } = await api("/sessions", { method: "POST", body: { workspace: "w", title: "S" }, status: 201 });
+  await api(`/sessions/${session.id}/runs`, {
     method: "POST",
     body: { message: JSON.stringify(steps) },
     status: 202,
@@ -119,7 +119,7 @@ async function send(steps) {
 
 /** The session's reply so far, and its run when it is still going. */
 async function reply(id) {
-  const { session } = await api(`${base}/sessions/${id}`);
+  const { session } = await api(`/sessions/${id}`);
   const answers = session.messages.filter((message) => message.role === "assistant");
   return { text: answers.map((message) => message.versions.at(-1)).join("|"), run: session.activeRun ?? session.lastRun, session };
 }

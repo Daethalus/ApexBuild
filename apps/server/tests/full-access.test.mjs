@@ -189,9 +189,9 @@ test("server mode refuses it, hides it and ends it with the next edit", async ()
 
 /** Starts a session with the agent and leaves its run in the queue. */
 async function queue(agentId) {
-  const { session } = (await request(`${at}/sessions`, { ...browser, method: "POST", body: { title: "T" }, status: 201 })).data;
+  const { session } = (await request("/api/sessions", { ...browser, method: "POST", body: { workspace: workspace.slug, title: "T" }, status: 201 })).data;
   const { run } = (
-    await request(`${at}/sessions/${session.id}/runs`, { ...browser, method: "POST", body: { agentId, message: "Go" }, status: 202 })
+    await request(`/api/sessions/${session.id}/runs`, { ...browser, method: "POST", body: { agentId, message: "Go" }, status: 202 })
   ).data;
   return run.id;
 }
@@ -208,7 +208,7 @@ async function assignmentOf(runId, isolation = "none") {
   const claimed = runs.find((run) => run.runId === runId);
   assert.ok(claimed, "the run was claimed");
   const { assignment } = (await request(`/api/runner/runs/${runId}`, { key: claimed.token })).data;
-  await request(`${at}/runs/${runId}/cancel`, { ...browser, method: "POST", body: {}, status: 202 });
+  await request(`/api/runs/${runId}/cancel`, { ...browser, method: "POST", body: {}, status: 202 });
   return assignment;
 }
 

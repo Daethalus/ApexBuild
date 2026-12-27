@@ -72,13 +72,13 @@ const ann = await person("Ann");
 const ben = await person("Ben");
 
 async function queueRun(owner) {
-  const { session } = await api(`${owner.base}/sessions`, {
+  const { session } = await api("/sessions", {
     method: "POST",
-    body: { title: "S" },
+    body: { workspace: owner.workspaceId, title: "S" },
     headers: owner.headers,
     status: 201,
   });
-  const { run } = await api(`${owner.base}/sessions/${session.id}/runs`, {
+  const { run } = await api(`/sessions/${session.id}/runs`, {
     method: "POST",
     body: { message: "Hello." },
     headers: owner.headers,
@@ -394,7 +394,7 @@ test("a worker reaches nothing of another organization through the worker and ru
 
   // Its token is no account: the rest of the API stays closed.
   const headers = { Authorization: `Bearer ${bens.token}` };
-  for (const path of ["/organizations", "/workers", "/workspaces", `${ben.base}/tasks`, `${ben.base}/sessions`]) {
+  for (const path of ["/organizations", "/workers", "/workspaces", `${ben.base}/tasks`, "/sessions"]) {
     assert.equal((await call(path, { headers })).status, 401, path);
   }
 });

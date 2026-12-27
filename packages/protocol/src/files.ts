@@ -7,7 +7,7 @@
 //   Runner   GET  /api/runner/runs/:id/files/:fileId     the content of an `AssignedFile`
 //            POST /api/runner/runs/:id/files?name=<name> raw body → `UploadFileResponse` (201)
 
-/** A file attached to a message. Its content is served by `GET /api/files/:id` (`fileUrl`). */
+/** A file attached to a message. Its content is served by `GET /api/files/:id`. */
 export type FileAttachment = {
   /** UUID. */
   id: string;
@@ -49,20 +49,6 @@ export const ATTACHMENTS_DIR = "attachments";
 
 /** Longest file name kept; longer names are cut, keeping the extension. */
 export const MAX_FILE_NAME_CHARS = 200;
-
-/**
- * Browser URL of a file's content, under the workspace the session belongs
- * to. `download`: always a download, never shown inline.
- */
-export function fileUrl(
-  workspace: string,
-  id: string,
-  options?: { download?: boolean }
-): string {
-  return `/api/workspaces/${encodeURIComponent(workspace)}/files/${encodeURIComponent(id)}${
-    options?.download ? "?download=1" : ""
-  }`;
-}
 
 /** Raster images the browser shows inline and the chat previews. SVG is not one: it can run script. */
 const PREVIEW_IMAGE_TYPES = new Set([

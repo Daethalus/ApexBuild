@@ -6,6 +6,7 @@ import {
   ListTodoIcon,
   LoaderCircleIcon,
   MessageSquareIcon,
+  SparklesIcon,
   type LucideIcon,
 } from "lucide-react";
 import Link from "@/lib/link";
@@ -154,7 +155,7 @@ export function OverviewSections({ overview }: { overview: PlatformOverview }) {
 
       <section aria-labelledby="recent-heading" className="scroll-mt-20" id="recent">
         <SectionHeading
-          description="The sessions you touched last, across all your workspaces."
+          description="The sessions you touched last, across all your workspaces and the director's."
           id="recent-heading"
           title="Recent sessions"
         />
@@ -178,7 +179,14 @@ export function OverviewSections({ overview }: { overview: PlatformOverview }) {
                       <span className="flex items-center gap-2">
                         <span className="truncate font-medium text-sm">{session.title}</span>
                         <Badge className="ml-auto max-w-40 shrink-0 truncate" variant="outline">
-                          {session.workspace.name}
+                          {session.workspace ? (
+                            session.workspace.name
+                          ) : (
+                            <>
+                              <SparklesIcon aria-hidden />
+                              Director
+                            </>
+                          )}
                         </Badge>
                       </span>
                       <span className="mt-0.5 block text-muted-foreground text-xs">

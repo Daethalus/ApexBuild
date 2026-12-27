@@ -7,8 +7,8 @@ import { test } from "node:test";
 
 
 // Archiving hides a task from the board without deleting anything:
-// `PATCH /api/workspaces/{slug}/tasks/:id` with `archived: true` leaves the
-// task out of `GET .../tasks`, and `?archived=only` (or `include`) lists it.
+// `PATCH /api/tasks/:id` with `archived: true` leaves the task out of
+// `GET /api/workspaces/{slug}/tasks`, and `?archived=only` (or `include`) lists it.
 // `POST .../tasks/archive` does the same for many tasks at once, which is what
 // the board's per-column "Archive all" sends (the ids the column shows), and
 // `archived: false` puts them back.
@@ -73,8 +73,8 @@ test("tasks can be archived one at a time or a column at a time", { timeout: 120
   const listTasks = async (workspace, query = "") =>
     (await api(`/tasks${query}`, { workspace })).data.tasks;
 
-  const patchTask = async (workspace, id, body, status = 200) =>
-    (await api(`/tasks/${id}`, { workspace, method: "PATCH", body, status })).data;
+  const patchTask = async (id, body, status = 200) =>
+    (await api(`/tasks/${id}`, { method: "PATCH", body, status })).data;
 
   await signUpForTests();
 
@@ -85,7 +85,7 @@ test("tasks can be archived one at a time or a column at a time", { timeout: 120
       const task = await createTask(workspace, "Archive me");
       assert.equal(task.archivedAt, null);
 
-      const archived = await patchTask(workspace, task.id, { archived: true });
+      const archived = await patchTask(task.id, { archived: true });
       assert.ok(archived.task.archivedAt, "the task carries when it was archived");
       assert.equal(archived.task.status, task.status);
       // Archiving is organization, not an edit: the board's order doesn't move.
@@ -98,20 +98,19 @@ test("tasks can be archived one at a time or a column at a time", { timeout: 120
       assert.deepEqual(only.map((t) => t.id), [task.id]);
 
       // Re-archiving keeps the first time, so restoring is stable.
-      const again = await patchTask(workspace, task.id, { archived: true });
+      const again = await patchTask(task.id, { archived: true });
       assert.equal(again.task.archivedAt, archived.task.archivedAt);
 
       // The task page still reads it, and writing to it works.
-      const detail = (await api(`/tasks/${task.id}`, { workspace })).data;
+      const detail = (await api(`/tasks/${task.id}`)).data;
       assert.equal(detail.task.archivedAt, archived.task.archivedAt);
       await api(`/tasks/${task.id}/comments`, {
-        workspace,
         method: "POST",
         body: { body: "Still here." },
         status: 201,
       });
 
-      const restored = await patchTask(workspace, task.id, { archived: false });
+      const restored = await patchTask(task.id, { archived: false });
       assert.equal(restored.task.archivedAt, null);
       assert.ok((await listTasks(workspace)).some((t) => t.id === task.id));
       assert.equal((await listTasks(workspace, "?archived=only")).some((t) => t.id === task.id), false);
@@ -123,15 +122,13 @@ test("tasks can be archived one at a time or a column at a time", { timeout: 120
 
     await t.test("a bad archive request is a 400", async () => {
       const task = await createTask(workspace, "Validation");
-      await patchTask(workspace, task.id, { archived: "yes" }, 400);
+      await patchTask(task.id, { archived: "yes" }, 400);
       await api(`/tasks/${task.id}`, {
-        workspace,
         method: "PATCH",
         body: {},
         status: 400,
       });
       await api(`/tasks/${task.id}`, {
-        workspace,
         method: "PATCH",
         body: { archived: "yes" },
         status: 400,
@@ -210,9 +207,9 @@ test("tasks can be archived one at a time or a column at a time", { timeout: 120
 
     await t.test("deleting an archived task still deletes it for good", async () => {
       const task = await createTask(workspace, "Archived and deleted", "done");
-      await patchTask(workspace, task.id, { archived: true });
-      await api(`/tasks/${task.id}`, { workspace, method: "DELETE", status: 204 });
-      await api(`/tasks/${task.id}`, { workspace, status: 404 });
+      await patchTask(task.id, { archived: true });
+      await api(`/tasks/${task.id}`, { method: "DELETE", status: 204 });
+      await api(`/tasks/${task.id}`, { status: 404 });
       assert.equal((await listTasks(workspace, "?archived=only")).some((t) => t.id === task.id), false);
     });
   } finally {

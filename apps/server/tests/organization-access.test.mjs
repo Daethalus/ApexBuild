@@ -62,8 +62,8 @@ async function setUp() {
   const workspace = await createWorkspace(admin, organization.id);
   const base = `/workspaces/${workspace.slug}`;
   const { task } = await api(`${base}/tasks`, { as: admin, method: "POST", body: { title: "T" }, status: 201 });
-  const { session } = await api(`${base}/sessions`, { as: member, method: "POST", body: { title: "S" }, status: 201 });
-  const uploaded = await fetch(new URL(`/api${base}/sessions/${session.id}/files?name=a.txt`, baseUrl), {
+  const { session } = await api("/sessions", { as: member, method: "POST", body: { workspace: workspace.slug, title: "S" }, status: 201 });
+  const uploaded = await fetch(new URL(`/api/sessions/${session.id}/files?name=a.txt`, baseUrl), {
     method: "POST",
     headers: { "Content-Type": "text/plain", Cookie: member.cookie },
     body: "secret",
@@ -74,18 +74,19 @@ async function setUp() {
 }
 
 /** Requests about the workspace, each with what it says to someone who may make it. */
-const requestsFor = ({ base, task, session, file }) => [
+const requestsFor = ({ base, workspace, task, session, file }) => [
   [base, "PATCH", { description: "Mine" }],
   [`${base}/access`, "GET"],
   [`${base}/members`, "GET"],
   [`${base}/tasks`, "GET"],
-  [`${base}/tasks/${task.id}`, "GET"],
+  [`/tasks/${task.id}`, "GET"],
   [`${base}/tasks`, "POST", { title: "Mine" }],
-  [`${base}/sessions`, "GET"],
-  [`${base}/sessions/${session.id}`, "GET"],
-  [`${base}/sessions/${session.id}/events`, "GET"],
-  [`${base}/sessions/${session.id}/runs`, "POST", { message: "hello" }],
-  [`${base}/files/${file.id}`, "GET"],
+  [`/sessions?workspace=${workspace.slug}`, "GET"],
+  ["/sessions", "POST", { workspace: workspace.slug }],
+  [`/sessions/${session.id}`, "GET"],
+  [`/sessions/${session.id}/events`, "GET"],
+  [`/sessions/${session.id}/runs`, "POST", { message: "hello" }],
+  [`/files/${file.id}`, "GET"],
   [`${base}/knowledge`, "GET"],
   [`${base}/agents`, "GET"],
   [`${base}/repositories`, "GET"],
@@ -184,7 +185,7 @@ test("someone removed loses access at once, open event streams included", async 
     // Connectors, variables and so on are for members too; nothing is hidden from them.
     assert.notEqual(allowed.status, 404, path);
   }
-  const events = (as) => call(`${base}/sessions/${session.id}/events`, { as });
+  const events = (as) => call(`/sessions/${session.id}/events`, { as });
   const stream = follow(await events(member));
   const tool = await mcpClient(member);
   assert.ok(!(await tool("list_tasks", { workspace: team.workspace.slug })).isError);
@@ -200,7 +201,7 @@ test("someone removed loses access at once, open event streams included", async 
 
   // They get it all back when they are added again: their session is still theirs.
   await add(admin, organization, member);
-  await api(`${base}/sessions/${session.id}`, { as: member });
+  await api(`/sessions/${session.id}`, { as: member });
 
   // Moving the workspace away does the same, and a role change does not.
   const again = follow(await events(member));
@@ -293,7 +294,7 @@ test("two first requests of someone without an organization make one", async () 
 test("a deleted account's event streams end", async () => {
   const { admin, member, base, session } = await setUp();
   await sql`update users set server_admin = true where id = ${admin.id}`;
-  const stream = follow(await call(`${base}/sessions/${session.id}/events`, { as: member }));
+  const stream = follow(await call(`/sessions/${session.id}/events`, { as: member }));
   await api(`/users/${member.id}`, { as: admin, method: "DELETE" });
   assert.match(await within(stream.ended, 2_000, "Ending the stream"), /event: gone/);
 });

@@ -80,7 +80,7 @@ test("backend events fill the inbox of the user they concern", { timeout: 240_00
   }
 
   async function createSession(workspace, title) {
-    const { data } = await api("/sessions", { cookie: owner.cookie, workspace, method: "POST", body: { title }, status: 201 });
+    const { data } = await api("/sessions", { cookie: owner.cookie, method: "POST", body: { workspace, title }, status: 201 });
     return data.session;
   }
 
@@ -124,7 +124,6 @@ test("backend events fill the inbox of the user they concern", { timeout: 240_00
       const session = await createSession(workspace.slug, `Status move ${randomUUID()}`);
       await api(`/sessions/${session.id}/runs`, {
         cookie: owner.cookie,
-        workspace: workspace.slug,
         method: "POST",
         body: {
           agentId: manager.id,
@@ -162,7 +161,6 @@ test("backend events fill the inbox of the user they concern", { timeout: 240_00
     await t.test("the same move made by the user does not notify", async () => {
       await api(`/tasks/${task.id}`, {
         cookie: owner.cookie,
-        workspace: workspace.slug,
         method: "PATCH",
         body: { status: "done" },
       });
@@ -175,7 +173,6 @@ test("backend events fill the inbox of the user they concern", { timeout: 240_00
       const session = await createSession(workspace.slug, `Failing run ${randomUUID()}`);
       await api(`/sessions/${session.id}/runs`, {
         cookie: owner.cookie,
-        workspace: workspace.slug,
         method: "POST",
         body: {
           agentId: manager.id,
@@ -202,7 +199,6 @@ test("backend events fill the inbox of the user they concern", { timeout: 240_00
       const before = (await inbox(owner.cookie, workspace.slug)).items.length;
       await api(`/tasks/${task.id}/comments`, {
         cookie: owner.cookie,
-        workspace: workspace.slug,
         method: "POST",
         body: { body: "Ping @bob — @bob, please double-check. @nobody-else here." },
         status: 201,

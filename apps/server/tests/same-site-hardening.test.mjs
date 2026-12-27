@@ -43,7 +43,7 @@ test("Sec-Fetch-Site: only same-origin and none pass", () => {
       ["bogus", false],
     ]) {
       const verdict = checkCrossSite(
-        request(method, "/api/workspaces/acme/sessions", {
+        request(method, "/api/sessions", {
           "Sec-Fetch-Site": site,
           // Sec-Fetch-Site wins over a matching Origin.
           Origin: "https://apex.example.com",

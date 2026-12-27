@@ -131,12 +131,12 @@ test("a run is watched over SSE, resumes from a cursor, and the server lets go o
       status: 201,
     })
   ).data;
-  const { session } = (await api(`${at}/sessions`, { ...admin, method: "POST", body: { title: "SSE" }, status: 201 })).data;
+  const { session } = (await api("/api/sessions", { ...admin, method: "POST", body: { workspace: workspace.slug, title: "SSE" }, status: 201 })).data;
 
   /** Reads events until one matches; leaves the stream open. */
   async function listen(headers = {}) {
     const abort = new AbortController();
-    const response = await fetch(`${baseUrl}${at}/sessions/${session.id}/events`, {
+    const response = await fetch(`${baseUrl}/api/sessions/${session.id}/events`, {
       headers: { Cookie: admin.cookie, ...headers },
       signal: abort.signal,
     });
@@ -165,7 +165,7 @@ test("a run is watched over SSE, resumes from a cursor, and the server lets go o
   }
 
   const stream = await listen();
-  await api(`${at}/sessions/${session.id}/runs`, {
+  await api(`/api/sessions/${session.id}/runs`, {
     ...admin,
     method: "POST",
     body: { agentId: agent.id, message: JSON.stringify([{ sleep: 200 }, { reply: "Hello from the run." }]) },

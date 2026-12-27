@@ -1,4 +1,4 @@
-import { ApiError, requireUser, requireWorkspace, withApi } from "../../../../server/auth-guard.ts";
+import { ApiError, requireUser, withApi } from "../../../../server/auth-guard.ts";
 import { fileErrorResponse, serveFile } from "../../../../server/files/http.ts";
 import { fileForUser } from "../../../../server/files/store.ts";
 
@@ -9,13 +9,11 @@ import { fileForUser } from "../../../../server/files/store.ts";
  *
  * 404: no such file, or not one the user may read.
  */
-export const GET = withApi(async (request: Request, ctx: { params: Promise<{ id: string; workspace?: string }> }) => {
-  const { id, workspace } = await ctx.params;
-  // The old route names the workspace too.
-  const within = workspace === undefined ? undefined : (await requireWorkspace(workspace)).workspaceId;
+export const GET = withApi(async (request: Request, ctx: { params: Promise<{ id: string }> }) => {
+  const { id } = await ctx.params;
   const user = await requireUser();
   const file = await fileForUser(id, user.id);
-  if (!file || (within && file.workspaceId !== within)) throw new ApiError("File not found", 404);
+  if (!file) throw new ApiError("File not found", 404);
   const download = new URL(request.url).searchParams.get("download") === "1";
   try {
     return await serveFile(file, { download });

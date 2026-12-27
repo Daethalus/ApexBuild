@@ -268,7 +268,7 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
 
       // The node's conversation is a real session of kind "workflow", readable
       // by the member who started the run.
-      const session = (await api(`/sessions/${node.sessionId}`, { workspace: workspaceSlug })).data.session;
+      const session = (await api(`/sessions/${node.sessionId}`)).data.session;
       assert.equal(session.kind, "workflow");
       assert.ok(session.messages.some((message) => message.role === "user"));
       assert.ok(
@@ -279,7 +279,6 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
 
       // A workflow session is read-only from the chat API.
       const readOnly = await api(`/sessions/${node.sessionId}/runs`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: { message: "hello?" },
         status: 409,
@@ -424,7 +423,7 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
       );
 
       // The agent's conversation shows the prompt with the output filled in.
-      const session = (await api(`/sessions/${second.sessionId}`, { workspace: workspaceSlug })).data.session;
+      const session = (await api(`/sessions/${second.sessionId}`)).data.session;
       const user = session.messages.find((message) => message.role === "user");
       assert.equal(user.versions[0], scriptMessage([{ reply: `got ${token}` }]));
     });
@@ -663,7 +662,7 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
         assert.equal(session.agent_id, theirManager.id);
         authCookie = ownCookie;
         // Every member reads a workflow's node transcripts, whoever ran them.
-        const { data: read } = await api(`/sessions/${node.sessionId}`, { workspace: workspaceSlug });
+        const { data: read } = await api(`/sessions/${node.sessionId}`);
         assert.equal(read.session.id, node.sessionId);
       } finally {
         authCookie = ownCookie;
@@ -906,7 +905,6 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
         })
       ).data.task;
       await api(`/tasks/${task.id}`, {
-        workspace: workspaceSlug,
         method: "PATCH",
         body: { status: "in_review" },
       });
@@ -926,12 +924,10 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
         body: { active: true },
       });
       await api(`/tasks/${task.id}`, {
-        workspace: workspaceSlug,
         method: "PATCH",
         body: { status: "in_progress" },
       });
       await api(`/tasks/${task.id}`, {
-        workspace: workspaceSlug,
         method: "PATCH",
         body: { status: "in_review" },
       });
@@ -1217,7 +1213,6 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
 
       // Other changes don't fire it.
       await api(`/tasks/${task.id}`, {
-        workspace: workspaceSlug,
         method: "PATCH",
         body: { status: "in_progress" },
       });
@@ -1228,7 +1223,6 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
 
       // Moving it to in_review does.
       await api(`/tasks/${task.id}`, {
-        workspace: workspaceSlug,
         method: "PATCH",
         body: { status: "in_review" },
       });
@@ -1258,7 +1252,7 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
       // of the workspace can read it from the run screen.
       const reviewer = detail.nodes.find((node) => node.nodeId === "one");
       assert.ok(reviewer.sessionId);
-      const session = (await api(`/sessions/${reviewer.sessionId}`, { workspace: workspaceSlug })).data
+      const session = (await api(`/sessions/${reviewer.sessionId}`)).data
         .session;
       assert.equal(session.kind, "workflow");
       assert.ok(session.messages.some((message) => message.role === "assistant"));
@@ -1278,7 +1272,6 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
         },
       });
       await api(`/tasks/${task.id}/comments`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: { body: "Please take a look." },
         status: 201,
@@ -1321,7 +1314,7 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
       });
 
       const session = (
-        await api("/sessions", { workspace: workspaceSlug, method: "POST", body: {}, status: 201 })
+        await api("/sessions", { method: "POST", body: { workspace: workspaceSlug }, status: 201 })
       ).data.session;
 
       // Creating the session fires nothing: the trigger watches for archives.
@@ -1331,7 +1324,7 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
       );
 
       // Archiving it does.
-      await api(`/sessions/${session.id}/archive`, { workspace: workspaceSlug, method: "POST", status: 204 });
+      await api(`/sessions/${session.id}`, { method: "PATCH", body: { archived: true }, status: 204 });
       const runs = await waitFor("the archive-triggered run", async () => {
         const found = (await api(`/workflows/${workflow.id}/runs`, { workspace: workspaceSlug })).data.runs;
         return found.length ? found : null;
@@ -1367,15 +1360,13 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
       });
       const chat = (
         await api("/sessions", {
-          workspace: workspaceSlug,
           method: "POST",
-          body: { title: `Prompt me ${randomUUID()}` },
+          body: { workspace: workspaceSlug, title: `Prompt me ${randomUUID()}` },
           status: 201,
         })
       ).data.session;
       const message = scriptMessage([{ reply: "chat reply" }]);
       await api(`/sessions/${chat.id}/runs`, {
-        workspace: workspaceSlug,
         method: "POST",
         body: { message, agentId: manager.id },
         status: 202,
@@ -1408,7 +1399,7 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
           edges: [],
         },
       });
-      await api(`/sessions/${chat.id}`, { workspace: workspaceSlug, method: "DELETE", status: 204 });
+      await api(`/sessions/${chat.id}`, { method: "DELETE", status: 204 });
       const deleteRuns = await waitFor("the delete-triggered run", async () => {
         const found = (await api(`/workflows/${deleteWorkflow.id}/runs`, { workspace: workspaceSlug })).data.runs;
         return found.length ? found : null;
