@@ -1,0 +1,127 @@
+# Builds the desktop app's installers, each on its own system: only the agent
+# runtimes installed for the building machine go into the app. Nothing is signed
+# or published; the installers are artifacts of the run. Started by hand:
+# Actions → Desktop → Run workflow. See apps/desktop/README.md.
+name: Desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      system:
+        description: System to build for
+        type: choice
+        default: all
+        options: [all, windows, macos, linux]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(inputs.system == 'all' && '["windows","macos","linux"]' || format('["{0}"]', inputs.system)) }}
+    runs-on: ${{ fromJSON('{"windows":"windows-2025","macos":"macos-15","linux":"ubuntu-24.04"}')[matrix.system] }}
+    timeout-minutes: 60
+    env:
+      ARCH: ${{ matrix.system == 'macos' && 'arm64' || 'x64' }}
+      # Nothing is signed with a certificate (macOS is still signed ad hoc).
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      # Where failed app tests leave screenshots and the app's logs.
+      APEX_E2E_SHOTS: ${{ github.workspace }}/apps/desktop/release/test-output
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install Linux packages
+        if: matrix.system == 'linux'
+        # xz and ar are for the .deb; the rest is what Electron needs to open a window.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xz-utils binutils xvfb xauth \
+            libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 libnotify4 libsecret-1-0
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        id: build
+        run: |
+          npm run build
+          npm run build -w apps/desktop
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Package
+        id: package
+        run: npm run package -w apps/desktop -- --publish never
+
+      # Before any test, so that a failing test still leaves installers.
+      - name: Upload installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: ApexBuild-${{ matrix.system }}-${{ env.ARCH }}
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      - name: Prepare the tests
+        id: prepare
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: apps/desktop
+        # Electron for the tests that run from source; npm ci does not fetch it.
+        run: |
+          npx --no-install install-electron
+          # Ubuntu 24.04 denies unprivileged user namespaces, which Electron's sandbox needs.
+          if [ "$RUNNER_OS" = Linux ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
+
+      - name: Unit tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: apps/desktop
+        run: npm run test:unit
+
+      - name: App tests (fake server)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        working-directory: apps/desktop
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run test:e2e; else npm run test:e2e; fi
+
+      - name: Packaged app tests (real server)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.package.outcome == 'success' }}
+        working-directory: apps/desktop
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run test:packaged; else npm run test:packaged; fi
+
+      - name: Upload what the failure left
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-output-${{ matrix.system }}-${{ env.ARCH }}
+          path: |
+            apps/desktop/release/test-output
+            apps/desktop/release/builder-debug.yml
+            apps/desktop/release/builder-effective-config.yaml
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Summary
+        if: always()
+        run: node apps/desktop/scripts/summary.mjs >> "$GITHUB_STEP_SUMMARY"
