@@ -527,3 +527,31 @@ test("a list read before a session was archived doesn't bring it back", async ({
   await page.waitForTimeout(300);
   await expect(main.getByRole("listitem")).toHaveCount(5);
 });
+
+test("a first message goes out without taking a user who left along", async ({ page }) => {
+  await page.goto("/sessions");
+  await expect(select(page, "Lead")).toBeVisible();
+  await composer(page).fill("Read these notes");
+  await page.locator('input[type="file"]').first().setInputFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("notes"),
+  });
+  const release = await hold(page, `**/api/sessions/${newSessions.acme}/files**`);
+  const run = sentTo(page, `/api/sessions/${newSessions.acme}/runs`);
+  const uploading = page.waitForRequest(/\/files\?/);
+  await submit(page).click();
+  await uploading;
+  await page.getByRole("link", { name: "Knowledge", exact: true }).click();
+  await expect(page.getByText("Manager / worker knowledge")).toBeVisible();
+  release();
+  expect(await run).toMatchObject({ message: "Read these notes", attachments: ["file-notes.txt"] });
+  await page.waitForTimeout(300);
+  expect(pathOf(page)).toBe("/knowledge");
+
+  // The page it was written on is ready for the next one.
+  await page.getByRole("link", { name: "Sessions", exact: true }).click();
+  await expect(composer(page)).toHaveValue("");
+  await expect(page.getByRole("main").filter(visible)).not.toContainText("Read these notes");
+  await expect(page.getByText("notes.txt").filter(visible)).toHaveCount(0);
+});
