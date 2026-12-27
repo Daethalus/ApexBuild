@@ -154,6 +154,8 @@ start prints the reason to stderr and exits 1.
 ### 5.3 Local mode
 
 - The first start creates the owner account (a server admin). No password.
+  There is never a second one: registration and invites are refused, because
+  an API key could otherwise make an account with a browser session (§10.1).
 - `GET /api/auth/local?token=<APEX_LAUNCH_TOKEN>` sets the session cookie and
   redirects to `/`. A wrong or missing token is a 403. Without
   `APEX_LAUNCH_TOKEN` the route is a 404.
@@ -352,7 +354,8 @@ runtimes for the confinement `workdir`: no writes outside the working directory
 and the run's temp folder, no reads of the home directory or `APEX_DENY_READ`,
 no credentials in shell commands, no private network addresses. A runtime that
 can't keep that on a host works without a shell or refuses the run; it never
-runs commands unconfined. Shell commands reach the sites in
+runs commands unconfined. In `local` mode the user can lift all of this for one
+agent (§10.1). Shell commands reach the sites in
 `APEX_SHELL_ALLOWED_DOMAINS` (default: npm, PyPI and GitHub) and no others.
 
 | Host | Claude | Codex | Pi |
@@ -360,7 +363,7 @@ runs commands unconfined. Shell commands reach the sites in
 | macOS | files, shell ◇ | files, shell ◇ | files ◇ |
 | Linux that allows user namespaces | files, shell ✓ | files, shell ✓ | files |
 | Ubuntu 24.04 as installed | files ✓ | refuses ✓ | files |
-| Windows | files; shell only if Claude Code's sandbox is set up ◇ | refuses ◇ | files ◇ |
+| Windows | files, no shell ◇ | refuses ◇ | files ◇ |
 | Docker, default options | files; shell is offered but each command fails ✓ | refuses ✓ | files |
 | Docker, with the options below | files, shell ✓ | files, shell ✓ | files |
 
@@ -369,6 +372,11 @@ Docker 29. For Claude that was only whether a command runs; for Codex,
 `packages/agent-codex/tests/guarded.test.ts` tries to break each guarantee.
 ◇ from the documentation and source of Claude Code and Codex 0.179; not tried.
 Unmarked: Pi's checks are in our own code and tested without a real host.
+
+Claude on Windows: Claude Code's documentation says its sandbox isn't supported
+on native Windows. Version 2.1.354 contains one, but its own messages say it is
+behind a feature gate and needs an administrator to install it. The PowerShell
+tool is never offered to a guarded run.
 
 What a host needs:
 
@@ -415,3 +423,56 @@ reader and subagents all go through.
   read-only, so `git init` fails there. Repositories in folders below it work.
 - On Windows its sandboxes either can't deny reads, can't block loopback, or need
   an administrator to set them up.
+
+### 10.1 Full access
+
+In `local` mode the machine belongs to the one user, so each agent has a switch,
+"Full access to this computer" (`fullAccess`, off by default). Its runs get the
+confinement `sandbox`, in which runtimes offer every tool without approval,
+although nothing contains them. There is no global switch, no override per
+session and no list of folders.
+
+| Host | Claude | Codex | Pi |
+| --- | --- | --- | --- |
+| Linux | all tools, Bash ✓ | all tools, shell ✓ | all tools, bash ✓ |
+| macOS | all tools, Bash ◇ | all tools, shell ◇ | all tools, bash ◇ |
+| Windows | all tools; PowerShell, and Bash with Git for Windows ◇ | all tools, PowerShell ◇ | all tools; PowerShell, and bash if there is one ◇ |
+
+✓ the real runtime ran a command that wrote outside the working directory
+(`tests/full-access.test.ts` in each runtime's package; the model is fake).
+◇ from documentation and source, not tried.
+
+**Who gets it.** The server decides when a runner fetches its job. All of these
+must hold: `local` mode, isolation `none`, not a director, the agent had it when
+the run was queued, and the agent still has it. So turning it off reaches every
+run that hasn't started, and turning it on counts from the next run queued: a run
+already in the queue has instructions from before the user looked. A run that has
+started keeps what it got. The runner takes only `fullAccess: true`; anything
+else is guarded. Model checks and titles run no tools and don't change.
+
+**Who can turn it on.** Only a signed-in browser session. With an API key, an MCP
+client's token or a platform tool it is refused, and so is any other change to an
+agent that has it: whoever writes its instructions decides what it does. In
+`server` mode it is refused for everyone, reads as false, and a value left in the
+database ends with the agent's next edit.
+
+**What it doesn't stop.** Whoever may start the agent can use its access: a
+manager that delegates to it, the director, a workflow, an API key, an MCP client.
+ApexBuild itself hands merge conflicts to the user's oldest worker, with whatever
+access that one has. And an agent with full access can read and write ApexBuild's
+own database and keys, so it can give the same access to others.
+
+**The user's own setup.** None of it is loaded: Claude Code runs without setting
+sources, Codex with a private `CODEX_HOME`, and Pi with settings in memory, so
+settings, hooks, MCP servers, memory, instructions and skills stay out, also those
+in the working directory. What does reach a run:
+
+- the user's sign-in, when the workspace has no model secret for that provider;
+- an organization's managed Claude Code settings, which can't be turned off;
+- the shell's startup files, such as `~/.bashrc`: Claude and Codex read them
+  before a command, so what they export and alias is there;
+- the user's own git, SSH and cloud sign-ins, for any program that looks for them.
+
+**Credentials in its shell.** The model secrets the runner has, of every provider:
+guarded mode hides them, full access doesn't. The run token and the worker token
+are never in the environment.
