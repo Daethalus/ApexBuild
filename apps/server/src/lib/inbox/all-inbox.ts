@@ -1,5 +1,5 @@
 // The account landing page's inbox: every workspace's inbox in one place. Each item carries the workspace it came from, so the
-// UI can filter by workspace and link into `/{slug}/sessions/...`.
+// UI can filter by workspace and link into `/sessions/{id}`.
 import type { InboxItem } from "./types.ts";
 
 /** The workspace an all-inbox item belongs to. */

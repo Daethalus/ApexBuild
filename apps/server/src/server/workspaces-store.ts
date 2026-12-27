@@ -42,6 +42,7 @@ export const RESERVED_SLUGS: readonly string[] = [
   "api",
   "mcp",
   "assets",
+  "index.html",
   "favicon.ico",
   // Signing in.
   "login",

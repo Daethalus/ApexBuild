@@ -2,12 +2,12 @@
 // back with the `send_file` tool. No dependencies: safe to import from the
 // browser, the backend and the runner.
 //
-//   Browser  POST /api/workspaces/:workspace/sessions/:id/files?name=<name>  raw body → `UploadFileResponse` (201)
-//            GET  /api/workspaces/:workspace/files/:id[?download=1]         the content (or a redirect to it)
+//   Browser  POST /api/sessions/:id/files?name=<name>    raw body → `UploadFileResponse` (201)
+//            GET  /api/files/:id[?download=1]            the content (or a redirect to it)
 //   Runner   GET  /api/runner/runs/:id/files/:fileId     the content of an `AssignedFile`
 //            POST /api/runner/runs/:id/files?name=<name> raw body → `UploadFileResponse` (201)
 
-/** A file attached to a message. Its content is served by `GET /api/workspaces/:workspace/files/:id` (`fileUrl`). */
+/** A file attached to a message. Its content is served by `GET /api/files/:id` (`fileUrl`). */
 export type FileAttachment = {
   /** UUID. */
   id: string;
@@ -79,7 +79,7 @@ export function isPreviewableImage(contentType: string): boolean {
 }
 
 /**
- * Content types `GET /api/workspaces/:workspace/files/:id` may serve inline (`Content-Disposition:
+ * Content types `GET /api/files/:id` may serve inline (`Content-Disposition:
  * inline`). Everything else is sent as a download, so an uploaded HTML or SVG
  * file never runs in the app's origin.
  */

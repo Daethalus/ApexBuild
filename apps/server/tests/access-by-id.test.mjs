@@ -151,13 +151,20 @@ const KINDS = {
   workflow: (userId) => insertSession("workflow", { userId }),
 };
 
-/** A new session of the kind, with something for every route to work on. */
-async function newSession(kind, userId = team.owner.id) {
+/** A new session of the kind, with something for the route `key` to work on. */
+async function newSession(kind, { userId = team.owner.id, key = "" } = {}) {
   const id = await KINDS[kind](userId);
   const messageId = `msg-${randomUUID()}`;
-  await sql`insert into queued_messages (session_id, message_id, text) values (${id}, ${messageId}, 'Later')`;
+  const queue = key.includes(":messageId");
+  const runId = await insertRun(id, queue ? "running" : "completed");
+  if (queue) {
+    // Behind a working run: the server starts what waits in an idle session.
+    const run = { id: runId, status: "running", agentId: randomUUID(), trigger: "user" };
+    await sql`update sessions set active_run = ${sql.json(run)} where id = ${id}`;
+    await sql`insert into queued_messages (session_id, message_id, text) values (${id}, ${messageId}, 'Later')`;
+  }
   const child = kind === "chat" || kind === "task" ? (await insertSubagent(id)).id : randomUUID();
-  return { id, messageId, subId: child, runId: await insertRun(id), fileId: await insertFile(id) };
+  return { id, messageId, subId: child, runId, fileId: await insertFile(id) };
 }
 
 /** What a refused request must leave as it was. */
@@ -300,7 +307,7 @@ for (const [key, rule] of Object.entries(SESSION_ROUTES)) {
     }
 
     for (const kind of Object.keys(rule.owner)) {
-      const target = await newSession(kind);
+      const target = await newSession(kind, { key });
       const before = await stateOf(target);
       assert.equal((await ask(key, rule, target, null)).status, 401, `${kind}: signed out`);
       const hidden = [stranger, strangerKey, removed];
@@ -318,7 +325,7 @@ for (const [key, rule] of Object.entries(SESSION_ROUTES)) {
         assert.equal(await stateOf(target), before, `${kind}: a member who only reads changes nothing`);
       }
 
-      for (const [as, own] of [[owner, target], [ownerKey, await newSession(kind)]]) {
+      for (const [as, own] of [[owner, target], [ownerKey, await newSession(kind, { key })]]) {
         const unchanged = await stateOf(own);
         const answer = await ask(key, rule, own, as);
         assert.equal(answer.status, rule.owner[kind], `${kind}: ${as.name}: ${answer.text}`);
@@ -329,7 +336,7 @@ for (const [key, rule] of Object.entries(SESSION_ROUTES)) {
     // What someone made in a workspace they are no longer in is hidden from
     // them too. Their director sessions aren't.
     for (const kind of Object.keys(rule.owner)) {
-      const left = await newSession(kind, removed.id);
+      const left = await newSession(kind, { userId: removed.id, key });
       const answer = await ask(key, rule, left, removed);
       if (kind in directors()) assert.equal(answer.status, rule.owner[kind], `${kind}: ${answer.text}`);
       else assert.deepEqual(answer, { status: 404, text: missing }, `${kind} of someone removed`);

@@ -373,7 +373,8 @@ As in ApexAgent: an organization owns workspaces, people and workers.
   moves a workspace. Write transactions are serialized, so rules such as "the
   last admin stays" need no locks.
 - Someone who loses a workspace loses it at once: open event streams check
-  again (`access:<user>` signal) and end with `event: gone`.
+  again (`access:<user>` signal) and end with `event: gone`. Their director
+  sessions stay, without that workspace as anchor.
 - Moving a workspace takes an admin of both organizations.
 
 | Request | Response |
@@ -788,7 +789,19 @@ is never shown: `workspace` is null.
 | `PATCH`, `DELETE /api/tasks/:id`, `…/:id/{comments,comments/:commentId,session}` | as under a workspace before |
 
 - `POST …/:id/runs` in a director session answers like in a chat, but never
-  queues: while a run works it is a 409, as before.
+  queues: while a run works it is a 409, as before. A message with files is a
+  400.
+- What a session of this kind can't do is a 409 that says so: files, the queue,
+  pull requests and subagents of a director session; `autonomy` of a chat;
+  pinning, archiving or deleting a task's conversation or a transcript; writing
+  in a transcript.
+- Someone who may only read a session (a task's conversation of another member,
+  a workflow's transcript) gets the 404 for every change, except `runs` on a
+  task's conversation: 403, as before.
+- Archiving stops the session's run, a director's too. Pinned sessions are not
+  first in the list: `pinnedAt` says which they are.
+- `workspace` naming one the caller can't open is a 404; an unknown value of
+  `archived` is a 400. `GET /api/tasks` is ordered by last change.
 - These stay under `/api/workspaces/:workspace`: `chat/options`, `tasks` (list
   and create), `tasks/archive`, `tasks/labels/…`, and everything else.
   `/api/director` keeps the director's settings.
