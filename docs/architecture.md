@@ -1,0 +1,242 @@
+# ApexBuild architecture
+
+ApexBuild is the thin successor of ApexAgent. This document is the contract
+between everyone working on it. If the code has to differ from it, change this
+document in the same commit and say so.
+
+ApexAgent (the `apexagent` repository) is the reference for behavior and UI.
+It is read-only: copy from it, never edit it.
+
+## 1. Goals
+
+1. A desktop app that works with no server and no internet connection of its
+   own. API, database, worker and MCP server ship inside it.
+2. The same code also runs online as one server, used from a browser or from
+   the desktop app.
+3. Deploying the online version is one container and one volume. There is no
+   separate worker, database or MCP service to set up, and no required
+   environment variable.
+4. The UI looks and behaves exactly like ApexAgent's: same layout, styles,
+   components and texts. Only removed features disappear, and the product name
+   becomes ApexBuild.
+
+"No internet" is about the app itself. An agent still calls its model
+provider, and git still calls its remote.
+
+## 2. One process
+
+```text
+apps/desktop (Electron) ──starts──▶ apps/server ◀── browser
+        │                             │  Hono HTTP API, SSE
+        └── window on the server URL  │  SQLite file
+                                      │  static files of apps/web
+                                      │  MCP endpoint at /mcp
+                                      │  worker loop (in process)
+                                      └──▶ runner: one child process per run
+```
+
+The runner stays a child process that talks to `/api/runner/*` over HTTP with
+its run token, as in ApexAgent. The worker loop runs inside the server process
+and uses `/api/worker/*` over loopback with a token generated at each start.
+Keeping that protocol lets us add external workers or OCI sandboxes later.
+
+| Mode (`APEX_MODE`) | Used by | Listens on | Sign-in |
+| --- | --- | --- | --- |
+| `local` | the desktop app | `127.0.0.1` only | automatic, one owner account |
+| `server` (default) | the online version | `0.0.0.0` | accounts, as in ApexAgent |
+
+## 3. Repository layout
+
+npm workspaces: `packages/*` and `apps/*`. Node 24. ES modules. TypeScript
+source is run directly by Node in development (`exports` point at `./src`), so
+use only erasable syntax and `.ts` import extensions in Node packages.
+
+| Path | npm name | What |
+| --- | --- | --- |
+| `packages/protocol` | `@apex/protocol` | Wire types, trimmed of removed features |
+| `packages/agent`, `agent-claude-sdk`, `agent-codex`, `agent-pi` | `@apex/agent…` | Agent runtimes |
+| `packages/git` | `@apex/git` | Git helpers |
+| `packages/runner` | `@apex/runner` | Runs one agent turn |
+| `packages/provider`, `provider-local` | `@apex/provider…` | Sandbox contract and the local provider |
+| `packages/worker` | `@apex/worker` | Worker loop, as a library |
+| `packages/mcp` | `@apex/mcp` | MCP server: HTTP handler and stdio command |
+| `apps/server` | `@apex/server` | API, database, everything in one process |
+| `apps/web` | `@apex/web` | Vite + React single-page app |
+| `apps/desktop` | `@apex/desktop` | Electron app |
+
+## 4. Removed features
+
+Not ported, with their tables, routes, screens, tools, texts and tests:
+
+- Deployments: `deploys`, deploy gateway, tickets, branch deploys, deployed MCP
+  servers, `.apex/deploy.yaml`.
+- Artifacts: `builds`, `build_artifacts`, public build links, `.apex/build.yaml`.
+- Executor (executor.sh). **Connectors and environment variables stay.**
+- Sandbox images, session disks, and the Railway, Firecracker, BoxLite and
+  Podman providers.
+- Several workers: the Workers and Worker metrics pages, priority, drain,
+  dismissals, metrics history.
+- The per-agent "sandbox" choice and run routing by sandbox. Every run is
+  claimable by the built-in worker. A run must never wait for a sandbox.
+- S3 file storage. Files are stored in the data directory.
+- Data backfills from older ApexAgent versions.
+
+Protocol modules that go: `deploy-gateway`, `deploys`, `deploy-mcp`,
+`executor`, `builds`, `images`. `RepositoryBranchesResponse` moves from
+`deploys` to `git` if something still uses it. All other modules keep their
+type and field names, minus fields that only served a removed feature.
+
+Everything else stays: sessions and chat, subagents, tasks, agents, inbox,
+workflows, knowledge, director, repositories, git access, GitHub App, pull
+requests and merge queue, connectors, environment variables, model secrets and
+usage, members, API keys, MCP and its OAuth sign-in, notifications.
+
+## 5. Server contract
+
+### 5.1 Environment
+
+Every variable is optional.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `APEX_MODE` | `server` | `local` or `server` |
+| `APEX_DATA_DIR` | `./data` | Everything the server stores |
+| `APEX_HOST` | by mode (§2) | Address to listen on; ignored in `local` mode |
+| `APEX_PORT` | `3000` | `0` picks a free port |
+| `APEX_PUBLIC_URL` | none | The URL in a browser, when behind a proxy |
+| `APEX_WEB_DIR` | the built `apps/web/dist` | Static files to serve |
+| `APEX_LAUNCH_TOKEN` | none | `local` mode: secret for the automatic sign-in |
+| `APEX_WORKER_SLOTS` | `4` | Runs at once; `0` starts no worker |
+| `APEX_SECRETS_KEY` | generated | 32 bytes in base64; overrides `secrets.key` |
+
+Data directory: `apex.db`, `secrets.key` (generated on first start, mode
+0600), `files/`, `sandboxes/`.
+
+### 5.2 Start and stop
+
+When it is ready the server prints one line to stdout:
+
+```text
+APEX_READY {"url":"http://127.0.0.1:47800"}
+```
+
+If it was started with an IPC channel it also sends
+`{ "type": "ready", "url": "…" }`. It stops cleanly on SIGINT, on SIGTERM and
+on the IPC message `{ "type": "shutdown" }`: it ends its runs, closes the
+database and exits 0. A failed start prints the reason to stderr and exits 1.
+
+### 5.3 Local mode
+
+- The first start creates the owner account (a server admin). No password.
+- `GET /api/auth/local?token=<APEX_LAUNCH_TOKEN>` sets the session cookie and
+  redirects to `/`. A wrong or missing token is a 403. Without
+  `APEX_LAUNCH_TOKEN` the route is a 404.
+- Requests whose `Host` isn't `127.0.0.1:<port>` or `localhost:<port>` are
+  refused, against DNS rebinding. ApexAgent's cross-site check stays, in both
+  modes.
+
+Cookies are `Secure` with the `__Host-` prefix only when `APEX_PUBLIC_URL` is
+https.
+
+### 5.4 HTTP API
+
+Paths, bodies and responses are ApexAgent's. Route handlers keep the Web
+standard signature `(request, { params: Promise<…> }) => Response` and are
+mounted on Hono, so they can be ported almost unchanged. `next/headers` is
+replaced by a request context in `AsyncLocalStorage`.
+
+ApexAgent's pages loaded some data on the server. The web app gets it from
+these instead (new routes marked *new*):
+
+| Request | Response |
+| --- | --- |
+| `GET /api/auth/me` | as before; 401 when signed out |
+| `GET /api/auth/options?next=<path>` *new* | `{ mode, canRegister, providers }`: what `AuthScreen` takes. Public. |
+| `GET /api/overview` | as before |
+| `GET /api/knowledge` | as before |
+| `GET /api/knowledge/:slug` *new* | `{ article }`: a built-in article, as `knowledge/[slug]/page.tsx` loads it; 404 otherwise |
+| `GET /api/registration/invites/preview?token=` *new* | `{ preview }`, or `{ preview: null }` for a dead link. Public. |
+| `GET /api/oauth/authorize?<query>` *new* | `{ appName, params, target }`, or 400 `{ error }`. Public. |
+| `GET /api/workspaces/:workspace/access` *new* | `{ workspaceId, role }`; 404 when unknown or not a member |
+
+An unknown `/api/*` path is a JSON 404. Any other GET without a matching file
+returns `index.html`.
+
+### 5.5 Database
+
+SQLite through Node's built-in `node:sqlite` and Drizzle. No native module, so
+the same code runs in Node and in Electron. WAL mode, foreign keys on, busy
+timeout set.
+
+- `db()`, `Db` and `Tx` keep their names and stay asynchronous.
+- One process owns the file. All writes go through one connection behind an
+  in-process mutex; a transaction is `BEGIN IMMEDIATE` and holds the mutex
+  until it ends. Reads outside a transaction use a second connection, so they
+  never see uncommitted data.
+- Using `db()` to write inside a transaction would deadlock. It must fail with
+  a clear error instead.
+- Because write transactions are serialized, `FOR UPDATE`, `SKIP LOCKED` and
+  advisory locks are dropped. A transaction must not wait for the network.
+- `signal(tx, …)` and `watch(…)` keep their API. They are an in-process event
+  hub, and a signal is delivered only after its transaction commits.
+- Column types: uuid is text with an application default; timestamps are
+  integer milliseconds in `timestamp_ms` mode; enums are text with `enum`;
+  jsonb and arrays are text in `json` mode; booleans are integers.
+- Knowledge search uses FTS5.
+- Migrations are generated by drizzle-kit into `apps/server/drizzle`, start
+  from one new baseline, and are applied at startup.
+
+## 6. Web contract
+
+A static single-page app: Vite, React, React Router (history mode), Tailwind 4.
+Same origin as the API, so requests use relative URLs.
+
+- Components are copied from ApexAgent with their markup and classes unchanged.
+- `@/lib/navigation` and `@/lib/link` replace `next/navigation` and
+  `next/link` with the same API, so component code barely changes.
+- URLs are the same as ApexAgent's, including its redirects.
+- Nothing is loaded from another host: fonts, icons, syntax highlighting, math
+  and diagrams are bundled.
+- `vite dev` proxies `/api` and `/mcp` to the server on port 3000.
+
+## 7. Desktop contract
+
+- The main process starts the server as a child process in `local` mode, with
+  Electron's own binary as Node (`ELECTRON_RUN_AS_NODE=1`), its data directory
+  under Electron's `userData`, and a fresh launch token.
+- It uses the same port on every start (47800, or the next free one, which is
+  then remembered). The page's origin includes the port, and preferences and
+  MCP client settings depend on it.
+- The window opens `/api/auth/local?token=…` on that server.
+- The user can instead connect to an online ApexBuild server by URL. The window
+  then opens that server's own web app. The choice is remembered and can be
+  changed from the application menu.
+- Pages run with context isolation, sandbox and no Node integration. A remote
+  server's page gets no access to the machine through the preload script.
+- Links to other origins open in the system browser.
+- In the packaged app the server and the runner are bundled JavaScript, and
+  the agent runtimes' native binaries are outside the asar archive.
+- `ELECTRON_RUN_AS_NODE` must not reach the commands an agent runs.
+
+## 8. Online deployment
+
+```sh
+docker run -p 3000:3000 -v apexbuild:/data ghcr.io/…/apexbuild
+```
+
+The first account to register becomes the server admin, and registration then
+closes unless an admin opens it. Agents run in the same container in guarded
+mode until OCI sandboxes exist, so an online server is for people who trust
+each other.
+
+## 9. Plan
+
+| Wave | Work |
+| --- | --- |
+| 1 | In parallel: `packages/*`; the server's foundation and import of its modules; `apps/web`; `apps/desktop` |
+| 2 | Server areas finished and tested, in parallel, on the merged result |
+| 3 | End to end: a run in the packaged desktop app, the container, review against ApexAgent |
+
+In wave 1 each agent commits only inside its own directories. The packages
+agent alone owns the root files (`package.json`, `package-lock.json`,
+`tsconfig` base, `.gitignore`) and `packages/`.
