@@ -1,6 +1,6 @@
 // GitHub App tests. The GitHub API part runs against a
 // fake `fetch` and always runs; the route part runs against a local app
-// (`APEX_TEST_URL`) with its migrations applied. The route part gives its
+// (`APEX_TEST_URL`). The route part gives its
 // own account the server admin role (`users.server_admin`) while it runs.
 import "./helpers/env.ts";
 import { startTestServer } from "./helpers/server.mjs";

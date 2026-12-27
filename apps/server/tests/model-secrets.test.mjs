@@ -1,6 +1,6 @@
 // Model secrets: each user's own, the settings API
 // and the runner assignment, which carries the session user's secrets. Runs against a
-// local app (`APEX_TEST_URL`) with its migrations applied. Each test workspace
+// local app (`APEX_TEST_URL`). Each test workspace
 // is removed in finally; existing workspaces are never edited.
 import "./helpers/env.ts";
 import { startTestServer } from "./helpers/server.mjs";

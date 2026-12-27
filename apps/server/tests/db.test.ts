@@ -1,9 +1,9 @@
 // The database layer (docs/architecture.md §5.5): transactions, isolation, the
-// guard against waiting for oneself, after-commit signals, errors, migrations.
+// guard against waiting for oneself, after-commit signals, errors.
 import "./helpers/env.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, cpSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -11,7 +11,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { and, count, eq, lt, sql } from "drizzle-orm";
 
-import { assetDirectory } from "../src/server/assets.ts";
 import {
   ago,
   db,
@@ -24,9 +23,7 @@ import {
   openDatabase,
   type Tx,
 } from "../src/server/db/index.ts";
-import { Connection } from "../src/server/db/connection.ts";
 import { isReadQuery } from "../src/server/db/driver.ts";
-import { migrate } from "../src/server/db/migrate.ts";
 import {
   agents,
   knowledgeArticles,
@@ -410,8 +407,8 @@ test("the knowledge index follows the articles", async () => {
   assert.deepEqual(await hits("wombat*"), [], "also when the workspace takes it along");
 });
 
-test("the file survives reopening, and a newer or broken migration changes nothing", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "apexbuild-migrate-"));
+test("the file survives reopening", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "apexbuild-reopen-"));
   const file = path.join(dir, "nested", "apex.db");
   const first = openDatabase(file);
   const user = newUser();
@@ -429,23 +426,5 @@ test("the file survives reopening, and a newer or broken migration changes nothi
   assert.equal((await second.select().from(users)).length, 2);
   await second.close();
 
-  const folder = path.join(dir, "drizzle");
-  cpSync(assetDirectory("drizzle"), folder, { recursive: true });
-  const journalFile = path.join(folder, "meta", "_journal.json");
-  mkdirSync(path.dirname(journalFile), { recursive: true });
-  const journal = JSON.parse(await import("node:fs").then((fs) => fs.readFileSync(journalFile, "utf8")));
-  journal.entries.push({ tag: "9999_broken", when: Date.now() + 1e9 });
-  writeFileSync(journalFile, JSON.stringify(journal));
-  writeFileSync(path.join(folder, "9999_broken.sql"), "create table fresh (a);\n--> statement-breakpoint\nnot sql;");
-  const connection = new Connection(file);
-  assert.throws(() => migrate(connection, folder), /syntax error/);
-  assert.equal(connection.all("select name from sqlite_master where name = 'fresh'").length, 0);
-  writeFileSync(path.join(folder, "9999_broken.sql"), "create table fresh (a);");
-  migrate(connection, folder);
-  migrate(connection, folder);
-  assert.equal(connection.all("select name from sqlite_master where name = 'fresh'").length, 1);
-  assert.throws(() => migrate(connection, assetDirectory("drizzle")), /newer version of ApexBuild/);
-  assert.equal(connection.all("pragma foreign_keys")[0].foreign_keys, 1);
-  connection.close();
   rmSync(dir, { recursive: true, force: true });
 });

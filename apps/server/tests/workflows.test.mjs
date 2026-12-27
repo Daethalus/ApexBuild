@@ -7,8 +7,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
 
-// Run against the test server (`npm run dev:test`, test database migrated with
-// `npm run db:test`) with a worker of its own and the scripted runtime enabled
+// Run against the test server (`npm run dev:test`) with a worker of its own and the scripted runtime enabled
 // for both. The worker id keeps it apart from your development worker:
 //
 // Each test workspace is removed in finally; existing workspaces and their

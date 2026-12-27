@@ -1,5 +1,5 @@
 // Bundles the server into `dist/`: one `index.js` with its dependencies, and
-// the files it reads at run time next to it (`drizzle/`, `knowledge/`).
+// the files it reads at run time next to it (`database/`, `knowledge/`).
 // Run it with Node 24 or Electron's Node: `node dist/index.js`.
 import { cpSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -25,7 +25,7 @@ await build({
   // CommonJS dependencies call `require` for Node's own modules.
   banner: { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' },
 });
-for (const folder of ["drizzle", "knowledge"]) {
+for (const folder of ["database", "knowledge"]) {
   cpSync(path.join(root, folder), path.join(out, folder), { recursive: true });
 }
 // `dist/` can be copied anywhere, away from this package.json.

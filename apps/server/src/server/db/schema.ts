@@ -1,6 +1,6 @@
 // Database schema (Drizzle, SQLite). After changing it, run
-// `npm run db:generate -w apps/server` to write a migration to `drizzle/`; the
-// server applies it at its next start.
+// `npm run db:generate -w apps/server` to rewrite `database/schema.sql`, the
+// script that creates the database.
 //
 // - Ids are UUIDs as text, timestamps integer milliseconds, JSON and lists
 //   text. Defaults for ids and times come from the
@@ -28,8 +28,8 @@
 //   directory (`../files/`).
 // - `knowledge_articles` are a workspace's knowledge base articles. ApexBuild's
 //   own articles are files in `knowledge/`, never rows. The FTS5 table
-//   `knowledge_search` follows it through triggers (the migration
-//   `knowledge_search`); Drizzle doesn't know it.
+//   `knowledge_search` follows it through triggers (written by hand in
+//   `database/search.sql`); Drizzle doesn't know it.
 // - Director sessions are `sessions.kind = 'director'`; their `workspace_id` is
 //   only an optional anchor, and every director query filters by `user_id` and
 //   `kind`.
@@ -754,9 +754,9 @@ export const sessions = sqliteTable(
      */
     workspaceId: uuid("workspace_id").references(() => workspaces.id, { onDelete: "cascade" }),
     /**
-     * The user whose sessions these are. Nullable only for rows written before
-     * accounts existed; every new session (including subagent sessions) has
-     * one, and queries always filter by it.
+     * The user whose sessions these are. Nullable in the database, but every
+     * session (including subagent sessions) has one, and queries always filter
+     * by it.
      */
     userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
     title: text("title").notNull(),
@@ -765,8 +765,7 @@ export const sessions = sqliteTable(
     /**
      * Real last activity in the conversation: updated by `appendEvents` on
      * every event (message, tool call, streamed text), unlike `updatedAt`,
-     * which only moves on the turn's changes. Backfilled from `updated_at`
-     * for older sessions.
+     * which only moves on the turn's changes.
      */
     lastActivityAt: timestamptz("last_activity_at").notNull().$defaultFn(now),
     agent: jsonb("agent").$type<AgentSession>(),
@@ -822,8 +821,7 @@ export const sessions = sqliteTable(
   (t) => [
     index("sessions_parent_idx").on(t.parentSessionId),
     // A task has at most one session. Only task sessions set the column, so
-    // the index needs no `where` (one naming the new enum value couldn't be
-    // created in the migration that adds it).
+    // the index needs no `where`.
     uniqueIndex("sessions_task_idx").on(t.taskId),
     // The sidebar only lists chats; subagent transcripts are reached from them.
     index("sessions_updated_at_idx")
@@ -1525,9 +1523,8 @@ export const agents = sqliteTable(
     id: uuid("id").primaryKey().$defaultFn(randomUUID),
     workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
     /**
-     * The member who owns the agent. Nullable only so the column could be
-     * added to a live table: the migration gives every agent its workspace's
-     * owner, and every new agent has one.
+     * The member who owns the agent. Nullable in the database, but every
+     * agent has one.
      */
     userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),

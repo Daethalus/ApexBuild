@@ -230,7 +230,7 @@ export class Transaction extends SQLiteTransaction<"async", RunResult, NoSchema,
 }
 
 export class Database extends BaseSQLiteDatabase<"async", RunResult, NoSchema, NoTables> {
-  /** The connection that writes. Only for the migrator and the tests. */
+  /** The connection that writes. Only for creating the database and the tests. */
   readonly $writer: Connection;
   private readonly $reader: Connection;
   private readonly $file: string;

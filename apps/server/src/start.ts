@@ -132,7 +132,7 @@ export async function startServer(): Promise<RunningServer> {
   try {
     endDrain();
     ensureSecretsKey();
-    // Opens and migrates the database: a problem with it stops the start.
+    // Opens the database, creating a new one: a problem with it stops the start.
     db();
     opened = true;
     builtinArticles();

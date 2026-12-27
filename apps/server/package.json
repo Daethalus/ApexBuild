@@ -15,7 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=4 \"tests/**/*.test.{ts,mjs}\"",
     "routes": "node scripts/generate-routes.ts",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "node scripts/generate-database.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.10.0",

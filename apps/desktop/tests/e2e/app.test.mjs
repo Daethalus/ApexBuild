@@ -269,7 +269,7 @@ describe("desktop app", { timeout: 180_000 }, () => {
 
   it("shows why the server could not start", async () => {
     const user = profile();
-    const reason = "The database couldn't be upgraded to this version (migration 0001_test).";
+    const reason = "This database was made by another development version of ApexBuild, so this one can't open it.";
     const app = await launch(user, { FAKE_FAIL_START: reason });
     const page = await statusPage(app, "could not start");
     assert.equal(await page.locator("#message").textContent(), reason);

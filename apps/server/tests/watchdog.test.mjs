@@ -19,7 +19,7 @@ process.env.APEX_WATCHDOG_DIRECTOR_HANDOFF = "0";
 // on first use, never at import. The interval test below needs no rows.
 const watchdog = await import("../src/server/watchdog.ts");
 const store = await import("../src/server/escalations-store.ts");
-// Also proves the migrations have run: the table has to exist.
+// Also proves the database was created: the table has to exist.
 
 /** @type {typeof import("../src/server/db/index.ts")} */
 let dbModule;

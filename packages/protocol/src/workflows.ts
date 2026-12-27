@@ -539,9 +539,8 @@ function parseTriggerConfig(raw: Record<string, unknown>): WorkflowTriggerConfig
           return { kind: "task_event", on, by };
         }
         case "assigned": {
-          // `toAgentId` is the filter of graphs saved when agents owned tasks;
-          // the migration rewrote stored ones, so
-          // one arriving now names an agent no task can be assigned to.
+          // `toAgentId` was the filter when agents owned tasks: one arriving
+          // now names an agent no task can be assigned to.
           if (raw.toAgentId !== undefined && raw.toAgentId !== null) {
             return "Tasks are assigned to members now: filter the assignee with `toUserId`, a member of this workspace.";
           }

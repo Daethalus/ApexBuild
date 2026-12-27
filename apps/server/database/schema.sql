@@ -1,3 +1,6 @@
+-- Generated from src/server/db/schema.ts and database/search.sql by
+-- `npm run db:generate -w apps/server`. Don't edit it.
+
 CREATE TABLE `account_model_secrets` (
 	`user_id` text NOT NULL,
 	`name` text NOT NULL,
@@ -8,7 +11,7 @@ CREATE TABLE `account_model_secrets` (
 	PRIMARY KEY(`user_id`, `name`),
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
+
 CREATE TABLE `agents` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
@@ -19,14 +22,17 @@ CREATE TABLE `agents` (
 	`instructions` text NOT NULL,
 	`runtimes` text NOT NULL,
 	`is_default` integer DEFAULT false NOT NULL,
+	`full_access` integer DEFAULT false NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `agents_owner_name_idx` ON `agents` (`workspace_id`,`user_id`,lower("name"));--> statement-breakpoint
-CREATE UNIQUE INDEX `agents_owner_default_idx` ON `agents` (`workspace_id`,`user_id`) WHERE "agents"."is_default";--> statement-breakpoint
+
+CREATE UNIQUE INDEX `agents_owner_name_idx` ON `agents` (`workspace_id`,`user_id`,lower("name"));
+
+CREATE UNIQUE INDEX `agents_owner_default_idx` ON `agents` (`workspace_id`,`user_id`) WHERE "agents"."is_default";
+
 CREATE TABLE `api_keys` (
 	`id` text PRIMARY KEY NOT NULL,
 	`user_id` text NOT NULL,
@@ -38,9 +44,11 @@ CREATE TABLE `api_keys` (
 	`created_at` integer NOT NULL,
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `api_keys_token_idx` ON `api_keys` (`token_hash`);--> statement-breakpoint
-CREATE INDEX `api_keys_user_idx` ON `api_keys` (`user_id`,`created_at`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `api_keys_token_idx` ON `api_keys` (`token_hash`);
+
+CREATE INDEX `api_keys_user_idx` ON `api_keys` (`user_id`,`created_at`);
+
 CREATE TABLE `auth_sessions` (
 	`id` text PRIMARY KEY NOT NULL,
 	`user_id` text NOT NULL,
@@ -50,10 +58,13 @@ CREATE TABLE `auth_sessions` (
 	`last_used_at` integer NOT NULL,
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `auth_sessions_token_idx` ON `auth_sessions` (`token_hash`);--> statement-breakpoint
-CREATE INDEX `auth_sessions_user_idx` ON `auth_sessions` (`user_id`);--> statement-breakpoint
-CREATE INDEX `auth_sessions_expires_idx` ON `auth_sessions` (`expires_at`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `auth_sessions_token_idx` ON `auth_sessions` (`token_hash`);
+
+CREATE INDEX `auth_sessions_user_idx` ON `auth_sessions` (`user_id`);
+
+CREATE INDEX `auth_sessions_expires_idx` ON `auth_sessions` (`expires_at`);
+
 CREATE TABLE `connector_sessions` (
 	`connector_id` text NOT NULL,
 	`session_id` text NOT NULL,
@@ -64,7 +75,7 @@ CREATE TABLE `connector_sessions` (
 	FOREIGN KEY (`connector_id`) REFERENCES `connectors`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
+
 CREATE TABLE `connectors` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
@@ -100,15 +111,17 @@ CREATE TABLE `connectors` (
 	FOREIGN KEY (`connected_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `connectors_workspace_slug_idx` ON `connectors` (`workspace_id`,`slug`);--> statement-breakpoint
-CREATE UNIQUE INDEX `connectors_pending_state_idx` ON `connectors` (`pending_state_hash`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `connectors_workspace_slug_idx` ON `connectors` (`workspace_id`,`slug`);
+
+CREATE UNIQUE INDEX `connectors_pending_state_idx` ON `connectors` (`pending_state_hash`);
+
 CREATE TABLE `control_plane` (
 	`id` integer PRIMARY KEY DEFAULT 1 NOT NULL,
 	`swept_at` integer NOT NULL,
 	CONSTRAINT "control_plane_single_row" CHECK("control_plane"."id" = 1)
 );
---> statement-breakpoint
+
 CREATE TABLE `director_agents` (
 	`id` text PRIMARY KEY NOT NULL,
 	`user_id` text NOT NULL,
@@ -119,8 +132,9 @@ CREATE TABLE `director_agents` (
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `director_agents_user_idx` ON `director_agents` (`user_id`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `director_agents_user_idx` ON `director_agents` (`user_id`);
+
 CREATE TABLE `escalation_runs` (
 	`run_id` text PRIMARY KEY NOT NULL,
 	`escalation_id` text NOT NULL,
@@ -130,8 +144,9 @@ CREATE TABLE `escalation_runs` (
 	`at` integer NOT NULL,
 	FOREIGN KEY (`escalation_id`) REFERENCES `escalations`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE INDEX `escalation_runs_escalation_idx` ON `escalation_runs` (`escalation_id`,`at`);--> statement-breakpoint
+
+CREATE INDEX `escalation_runs_escalation_idx` ON `escalation_runs` (`escalation_id`,`at`);
+
 CREATE TABLE `escalations` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
@@ -150,10 +165,23 @@ CREATE TABLE `escalations` (
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE set null
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `escalations_source_idx` ON `escalations` (`source`,`source_key`);--> statement-breakpoint
-CREATE INDEX `escalations_open_idx` ON `escalations` (`workspace_id`,`status`,`created_at`);--> statement-breakpoint
-CREATE INDEX `escalations_group_idx` ON `escalations` (`workspace_id`,`group_key`,`updated_at`) WHERE "escalations"."group_key" is not null;--> statement-breakpoint
+
+CREATE UNIQUE INDEX `escalations_source_idx` ON `escalations` (`source`,`source_key`);
+
+CREATE INDEX `escalations_open_idx` ON `escalations` (`workspace_id`,`status`,`created_at`);
+
+CREATE INDEX `escalations_group_idx` ON `escalations` (`workspace_id`,`group_key`,`updated_at`) WHERE "escalations"."group_key" is not null;
+
+CREATE TABLE `external_workers` (
+	`id` text PRIMARY KEY NOT NULL,
+	`token_hash` text NOT NULL,
+	`organization_id` text,
+	`created_at` integer NOT NULL,
+	FOREIGN KEY (`organization_id`) REFERENCES `organizations`(`id`) ON UPDATE no action ON DELETE no action
+);
+
+CREATE UNIQUE INDEX `external_workers_token_hash_unique` ON `external_workers` (`token_hash`);
+
 CREATE TABLE `files` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
@@ -168,10 +196,13 @@ CREATE TABLE `files` (
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE INDEX `files_session_idx` ON `files` (`session_id`);--> statement-breakpoint
-CREATE INDEX `files_run_idx` ON `files` (`run_id`);--> statement-breakpoint
-CREATE INDEX `files_unattached_idx` ON `files` (`created_at`) WHERE "files"."message_id" is null;--> statement-breakpoint
+
+CREATE INDEX `files_session_idx` ON `files` (`session_id`);
+
+CREATE INDEX `files_run_idx` ON `files` (`run_id`);
+
+CREATE INDEX `files_unattached_idx` ON `files` (`created_at`) WHERE "files"."message_id" is null;
+
 CREATE TABLE `git_credentials` (
 	`id` text PRIMARY KEY NOT NULL,
 	`user_id` text,
@@ -188,9 +219,11 @@ CREATE TABLE `git_credentials` (
 	CONSTRAINT "git_credentials_kind_check" CHECK(("git_credentials"."kind" = 'token' and "git_credentials"."token_ciphertext" is not null and "git_credentials"."token_hint" is not null)
         or ("git_credentials"."kind" = 'github-app' and "git_credentials"."token_ciphertext" is null and "git_credentials"."token_hint" is null))
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `git_credentials_owner_name_idx` ON `git_credentials` (`user_id`,lower("name"));--> statement-breakpoint
-CREATE INDEX `git_credentials_owner_host_idx` ON `git_credentials` (`user_id`,`host`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `git_credentials_owner_name_idx` ON `git_credentials` (`user_id`,lower("name"));
+
+CREATE INDEX `git_credentials_owner_host_idx` ON `git_credentials` (`user_id`,`host`);
+
 CREATE TABLE `github_app` (
 	`id` integer PRIMARY KEY DEFAULT 1 NOT NULL,
 	`app_id` integer NOT NULL,
@@ -209,7 +242,7 @@ CREATE TABLE `github_app` (
 	FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null,
 	CONSTRAINT "github_app_singleton_check" CHECK("github_app"."id" = 1)
 );
---> statement-breakpoint
+
 CREATE TABLE `github_installations` (
 	`credential_id` text PRIMARY KEY NOT NULL,
 	`user_id` text,
@@ -226,9 +259,11 @@ CREATE TABLE `github_installations` (
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`connected_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `github_installations_owner_idx` ON `github_installations` (`user_id`,`installation_id`);--> statement-breakpoint
-CREATE INDEX `github_installations_installation_idx` ON `github_installations` (`installation_id`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `github_installations_owner_idx` ON `github_installations` (`user_id`,`installation_id`);
+
+CREATE INDEX `github_installations_installation_idx` ON `github_installations` (`installation_id`);
+
 CREATE TABLE `inbox_items` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
@@ -249,10 +284,13 @@ CREATE TABLE `inbox_items` (
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE set null
 );
---> statement-breakpoint
-CREATE INDEX `inbox_items_user_idx` ON `inbox_items` (`workspace_id`,`user_id`,`updated_at`);--> statement-breakpoint
-CREATE INDEX `inbox_items_archived_idx` ON `inbox_items` (`workspace_id`,`user_id`,`archived_at`) WHERE "inbox_items"."archived_at" is not null;--> statement-breakpoint
-CREATE INDEX `inbox_items_user_archived_idx` ON `inbox_items` (`user_id`,`archived_at`) WHERE "inbox_items"."archived_at" is not null;--> statement-breakpoint
+
+CREATE INDEX `inbox_items_user_idx` ON `inbox_items` (`workspace_id`,`user_id`,`updated_at`);
+
+CREATE INDEX `inbox_items_archived_idx` ON `inbox_items` (`workspace_id`,`user_id`,`archived_at`) WHERE "inbox_items"."archived_at" is not null;
+
+CREATE INDEX `inbox_items_user_archived_idx` ON `inbox_items` (`user_id`,`archived_at`) WHERE "inbox_items"."archived_at" is not null;
+
 CREATE TABLE `knowledge_articles` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
@@ -269,9 +307,11 @@ CREATE TABLE `knowledge_articles` (
 	FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`updated_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `knowledge_articles_slug_idx` ON `knowledge_articles` (`workspace_id`,`slug`);--> statement-breakpoint
-CREATE INDEX `knowledge_articles_updated_idx` ON `knowledge_articles` (`workspace_id`,`updated_at`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `knowledge_articles_slug_idx` ON `knowledge_articles` (`workspace_id`,`slug`);
+
+CREATE INDEX `knowledge_articles_updated_idx` ON `knowledge_articles` (`workspace_id`,`updated_at`);
+
 CREATE TABLE `mcp_oauth_clients` (
 	`id` text PRIMARY KEY NOT NULL,
 	`name` text NOT NULL,
@@ -279,7 +319,7 @@ CREATE TABLE `mcp_oauth_clients` (
 	`last_authorized_at` integer,
 	`created_at` integer NOT NULL
 );
---> statement-breakpoint
+
 CREATE TABLE `mcp_oauth_grants` (
 	`id` text PRIMARY KEY NOT NULL,
 	`user_id` text NOT NULL,
@@ -292,9 +332,11 @@ CREATE TABLE `mcp_oauth_grants` (
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`client_id`) REFERENCES `mcp_oauth_clients`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE INDEX `mcp_oauth_grants_user_idx` ON `mcp_oauth_grants` (`user_id`,`client_id`);--> statement-breakpoint
-CREATE INDEX `mcp_oauth_grants_client_idx` ON `mcp_oauth_grants` (`client_id`);--> statement-breakpoint
+
+CREATE INDEX `mcp_oauth_grants_user_idx` ON `mcp_oauth_grants` (`user_id`,`client_id`);
+
+CREATE INDEX `mcp_oauth_grants_client_idx` ON `mcp_oauth_grants` (`client_id`);
+
 CREATE TABLE `mcp_oauth_tokens` (
 	`id` text PRIMARY KEY NOT NULL,
 	`grant_id` text NOT NULL,
@@ -305,9 +347,11 @@ CREATE TABLE `mcp_oauth_tokens` (
 	`created_at` integer NOT NULL,
 	FOREIGN KEY (`grant_id`) REFERENCES `mcp_oauth_grants`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `mcp_oauth_tokens_hash_idx` ON `mcp_oauth_tokens` (`token_hash`);--> statement-breakpoint
-CREATE INDEX `mcp_oauth_tokens_grant_idx` ON `mcp_oauth_tokens` (`grant_id`,`kind`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `mcp_oauth_tokens_hash_idx` ON `mcp_oauth_tokens` (`token_hash`);
+
+CREATE INDEX `mcp_oauth_tokens_grant_idx` ON `mcp_oauth_tokens` (`grant_id`,`kind`);
+
 CREATE TABLE `messages` (
 	`session_id` text NOT NULL,
 	`id` text NOT NULL,
@@ -326,8 +370,9 @@ CREATE TABLE `messages` (
 	PRIMARY KEY(`session_id`, `id`),
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE INDEX `messages_session_position_idx` ON `messages` (`session_id`,`position`);--> statement-breakpoint
+
+CREATE INDEX `messages_session_position_idx` ON `messages` (`session_id`,`position`);
+
 CREATE TABLE `model_discoveries` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text,
@@ -346,11 +391,15 @@ CREATE TABLE `model_discoveries` (
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE INDEX `model_discoveries_workspace_idx` ON `model_discoveries` (`workspace_id`,`created_at`);--> statement-breakpoint
-CREATE INDEX `model_discoveries_user_idx` ON `model_discoveries` (`user_id`,`created_at`);--> statement-breakpoint
-CREATE INDEX `model_discoveries_active_lease_idx` ON `model_discoveries` (`lease_expires_at`) WHERE "model_discoveries"."status" in ('queued', 'running');--> statement-breakpoint
-CREATE INDEX `model_discoveries_queue_idx` ON `model_discoveries` (`created_at`) WHERE "model_discoveries"."status" = 'queued' and "model_discoveries"."worker_id" is null;--> statement-breakpoint
+
+CREATE INDEX `model_discoveries_workspace_idx` ON `model_discoveries` (`workspace_id`,`created_at`);
+
+CREATE INDEX `model_discoveries_user_idx` ON `model_discoveries` (`user_id`,`created_at`);
+
+CREATE INDEX `model_discoveries_active_lease_idx` ON `model_discoveries` (`lease_expires_at`) WHERE "model_discoveries"."status" in ('queued', 'running');
+
+CREATE INDEX `model_discoveries_queue_idx` ON `model_discoveries` (`created_at`) WHERE "model_discoveries"."status" = 'queued' and "model_discoveries"."worker_id" is null;
+
 CREATE TABLE `oauth_accounts` (
 	`id` text PRIMARY KEY NOT NULL,
 	`user_id` text NOT NULL,
@@ -359,9 +408,34 @@ CREATE TABLE `oauth_accounts` (
 	`created_at` integer NOT NULL,
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `oauth_accounts_provider_idx` ON `oauth_accounts` (`provider`,`provider_account_id`);--> statement-breakpoint
-CREATE INDEX `oauth_accounts_user_idx` ON `oauth_accounts` (`user_id`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `oauth_accounts_provider_idx` ON `oauth_accounts` (`provider`,`provider_account_id`);
+
+CREATE INDEX `oauth_accounts_user_idx` ON `oauth_accounts` (`user_id`);
+
+CREATE TABLE `organization_members` (
+	`organization_id` text NOT NULL,
+	`user_id` text NOT NULL,
+	`role` text DEFAULT 'member' NOT NULL,
+	`created_at` integer NOT NULL,
+	PRIMARY KEY(`organization_id`, `user_id`),
+	FOREIGN KEY (`organization_id`) REFERENCES `organizations`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
+);
+
+CREATE INDEX `organization_members_user_idx` ON `organization_members` (`user_id`);
+
+CREATE TABLE `organizations` (
+	`id` text PRIMARY KEY NOT NULL,
+	`name` text NOT NULL,
+	`personal_user_id` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	FOREIGN KEY (`personal_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
+);
+
+CREATE UNIQUE INDEX `organizations_personal_user_idx` ON `organizations` (`personal_user_id`);
+
 CREATE TABLE `queued_messages` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`session_id` text NOT NULL,
@@ -371,9 +445,11 @@ CREATE TABLE `queued_messages` (
 	`created_at` integer NOT NULL,
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `queued_messages_session_message_idx` ON `queued_messages` (`session_id`,`message_id`);--> statement-breakpoint
-CREATE INDEX `queued_messages_session_idx` ON `queued_messages` (`session_id`,`id`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `queued_messages_session_message_idx` ON `queued_messages` (`session_id`,`message_id`);
+
+CREATE INDEX `queued_messages_session_idx` ON `queued_messages` (`session_id`,`id`);
+
 CREATE TABLE `registration_invites` (
 	`id` text PRIMARY KEY NOT NULL,
 	`token_hash` text NOT NULL,
@@ -386,9 +462,11 @@ CREATE TABLE `registration_invites` (
 	FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`used_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `registration_invites_token_idx` ON `registration_invites` (`token_hash`);--> statement-breakpoint
-CREATE INDEX `registration_invites_created_idx` ON `registration_invites` (`created_at`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `registration_invites_token_idx` ON `registration_invites` (`token_hash`);
+
+CREATE INDEX `registration_invites_created_idx` ON `registration_invites` (`created_at`);
+
 CREATE TABLE `repositories` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
@@ -403,9 +481,11 @@ CREATE TABLE `repositories` (
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `repositories_name_idx` ON `repositories` (`workspace_id`,`name`);--> statement-breakpoint
-CREATE UNIQUE INDEX `repositories_url_idx` ON `repositories` (`workspace_id`,`url`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `repositories_name_idx` ON `repositories` (`workspace_id`,`name`);
+
+CREATE UNIQUE INDEX `repositories_url_idx` ON `repositories` (`workspace_id`,`url`);
+
 CREATE TABLE `repository_access` (
 	`repository_id` text NOT NULL,
 	`user_id` text NOT NULL,
@@ -417,9 +497,11 @@ CREATE TABLE `repository_access` (
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`credential_id`) REFERENCES `git_credentials`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE INDEX `repository_access_user_idx` ON `repository_access` (`user_id`);--> statement-breakpoint
-CREATE INDEX `repository_access_credential_idx` ON `repository_access` (`credential_id`);--> statement-breakpoint
+
+CREATE INDEX `repository_access_user_idx` ON `repository_access` (`user_id`);
+
+CREATE INDEX `repository_access_credential_idx` ON `repository_access` (`credential_id`);
+
 CREATE TABLE `run_issues` (
 	`id` text PRIMARY KEY NOT NULL,
 	`run_id` text NOT NULL,
@@ -434,10 +516,13 @@ CREATE TABLE `run_issues` (
 	`created_at` integer NOT NULL,
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE INDEX `run_issues_run_idx` ON `run_issues` (`run_id`,`created_at`);--> statement-breakpoint
-CREATE INDEX `run_issues_session_idx` ON `run_issues` (`session_id`,`created_at`);--> statement-breakpoint
-CREATE INDEX `run_issues_created_idx` ON `run_issues` (`created_at`);--> statement-breakpoint
+
+CREATE INDEX `run_issues_run_idx` ON `run_issues` (`run_id`,`created_at`);
+
+CREATE INDEX `run_issues_session_idx` ON `run_issues` (`session_id`,`created_at`);
+
+CREATE INDEX `run_issues_created_idx` ON `run_issues` (`created_at`);
+
 CREATE TABLE `run_tool_calls` (
 	`run_id` text NOT NULL,
 	`call_id` text NOT NULL,
@@ -448,7 +533,7 @@ CREATE TABLE `run_tool_calls` (
 	PRIMARY KEY(`run_id`, `call_id`),
 	FOREIGN KEY (`run_id`) REFERENCES `runs`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
+
 CREATE TABLE `run_transcripts` (
 	`run_id` text PRIMARY KEY NOT NULL,
 	`session_id` text NOT NULL,
@@ -461,8 +546,9 @@ CREATE TABLE `run_transcripts` (
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE INDEX `run_transcripts_session_idx` ON `run_transcripts` (`session_id`);--> statement-breakpoint
+
+CREATE INDEX `run_transcripts_session_idx` ON `run_transcripts` (`session_id`);
+
 CREATE TABLE `runs` (
 	`id` text PRIMARY KEY NOT NULL,
 	`session_id` text NOT NULL,
@@ -489,11 +575,15 @@ CREATE TABLE `runs` (
 	`runner_health` text,
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE INDEX `runs_session_idx` ON `runs` (`session_id`);--> statement-breakpoint
-CREATE UNIQUE INDEX `runs_one_active_per_session_idx` ON `runs` (`session_id`) WHERE "runs"."status" in ('queued', 'running');--> statement-breakpoint
-CREATE INDEX `runs_active_lease_idx` ON `runs` (`lease_expires_at`) WHERE "runs"."status" in ('queued', 'running');--> statement-breakpoint
-CREATE INDEX `runs_dispatch_queue_idx` ON `runs` (`created_at`) WHERE "runs"."status" = 'queued' and "runs"."worker_id" is null;--> statement-breakpoint
+
+CREATE INDEX `runs_session_idx` ON `runs` (`session_id`);
+
+CREATE UNIQUE INDEX `runs_one_active_per_session_idx` ON `runs` (`session_id`) WHERE "runs"."status" in ('queued', 'running');
+
+CREATE INDEX `runs_active_lease_idx` ON `runs` (`lease_expires_at`) WHERE "runs"."status" in ('queued', 'running');
+
+CREATE INDEX `runs_dispatch_queue_idx` ON `runs` (`created_at`) WHERE "runs"."status" = 'queued' and "runs"."worker_id" is null;
+
 CREATE TABLE `runtime_models` (
 	`run_id` text NOT NULL,
 	`runtime_id` text NOT NULL,
@@ -501,15 +591,16 @@ CREATE TABLE `runtime_models` (
 	`reported_at` integer NOT NULL,
 	PRIMARY KEY(`run_id`, `runtime_id`)
 );
---> statement-breakpoint
-CREATE INDEX `runtime_models_reported_at_idx` ON `runtime_models` (`reported_at`);--> statement-breakpoint
+
+CREATE INDEX `runtime_models_reported_at_idx` ON `runtime_models` (`reported_at`);
+
 CREATE TABLE `server_settings` (
 	`id` integer PRIMARY KEY DEFAULT 1 NOT NULL,
 	`registration_open` integer DEFAULT false NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT "server_settings_single_row" CHECK("server_settings"."id" = 1)
 );
---> statement-breakpoint
+
 CREATE TABLE `session_events` (
 	`session_id` text NOT NULL,
 	`seq` integer NOT NULL,
@@ -519,7 +610,7 @@ CREATE TABLE `session_events` (
 	PRIMARY KEY(`session_id`, `seq`),
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
+
 CREATE TABLE `session_repositories` (
 	`session_id` text NOT NULL,
 	`repository_id` text NOT NULL,
@@ -547,7 +638,7 @@ CREATE TABLE `session_repositories` (
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`repository_id`) REFERENCES `repositories`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
+
 CREATE TABLE `sessions` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text,
@@ -573,11 +664,15 @@ CREATE TABLE `sessions` (
 	FOREIGN KEY (`parent_session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`task_id`) REFERENCES `tasks`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE INDEX `sessions_parent_idx` ON `sessions` (`parent_session_id`);--> statement-breakpoint
-CREATE UNIQUE INDEX `sessions_task_idx` ON `sessions` (`task_id`);--> statement-breakpoint
-CREATE INDEX `sessions_updated_at_idx` ON `sessions` (`workspace_id`,`updated_at`) WHERE "sessions"."kind" = 'chat';--> statement-breakpoint
-CREATE INDEX `sessions_archived_idx` ON `sessions` (`workspace_id`,`user_id`,`archived_at`) WHERE "sessions"."kind" = 'chat' and "sessions"."archived_at" is not null;--> statement-breakpoint
+
+CREATE INDEX `sessions_parent_idx` ON `sessions` (`parent_session_id`);
+
+CREATE UNIQUE INDEX `sessions_task_idx` ON `sessions` (`task_id`);
+
+CREATE INDEX `sessions_updated_at_idx` ON `sessions` (`workspace_id`,`updated_at`) WHERE "sessions"."kind" = 'chat';
+
+CREATE INDEX `sessions_archived_idx` ON `sessions` (`workspace_id`,`user_id`,`archived_at`) WHERE "sessions"."kind" = 'chat' and "sessions"."archived_at" is not null;
+
 CREATE TABLE `subagents` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
@@ -610,13 +705,19 @@ CREATE TABLE `subagents` (
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`task_id`) REFERENCES `tasks`(`id`) ON UPDATE no action ON DELETE set null
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `subagents_session_id_unique` ON `subagents` (`session_id`);--> statement-breakpoint
-CREATE INDEX `subagents_parent_idx` ON `subagents` (`parent_session_id`,`created_at`);--> statement-breakpoint
-CREATE INDEX `subagents_batch_idx` ON `subagents` (`batch_id`);--> statement-breakpoint
-CREATE INDEX `subagents_run_idx` ON `subagents` (`run_id`);--> statement-breakpoint
-CREATE INDEX `subagents_pending_idx` ON `subagents` (`parent_session_id`) WHERE "subagents"."delivery" = 'pending';--> statement-breakpoint
-CREATE INDEX `subagents_task_idx` ON `subagents` (`task_id`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `subagents_session_id_unique` ON `subagents` (`session_id`);
+
+CREATE INDEX `subagents_parent_idx` ON `subagents` (`parent_session_id`,`created_at`);
+
+CREATE INDEX `subagents_batch_idx` ON `subagents` (`batch_id`);
+
+CREATE INDEX `subagents_run_idx` ON `subagents` (`run_id`);
+
+CREATE INDEX `subagents_pending_idx` ON `subagents` (`parent_session_id`) WHERE "subagents"."delivery" = 'pending';
+
+CREATE INDEX `subagents_task_idx` ON `subagents` (`task_id`);
+
 CREATE TABLE `task_activity` (
 	`id` text PRIMARY KEY NOT NULL,
 	`task_id` text NOT NULL,
@@ -626,8 +727,9 @@ CREATE TABLE `task_activity` (
 	`created_at` integer NOT NULL,
 	FOREIGN KEY (`task_id`) REFERENCES `tasks`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE INDEX `task_activity_task_idx` ON `task_activity` (`task_id`,`created_at`);--> statement-breakpoint
+
+CREATE INDEX `task_activity_task_idx` ON `task_activity` (`task_id`,`created_at`);
+
 CREATE TABLE `task_labels` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
@@ -638,8 +740,9 @@ CREATE TABLE `task_labels` (
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `task_labels_name_idx` ON `task_labels` (`workspace_id`,lower("name"));--> statement-breakpoint
+
+CREATE UNIQUE INDEX `task_labels_name_idx` ON `task_labels` (`workspace_id`,lower("name"));
+
 CREATE TABLE `tasks` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
@@ -657,11 +760,15 @@ CREATE TABLE `tasks` (
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`assignee_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
 );
---> statement-breakpoint
-CREATE INDEX `tasks_status_created_at_idx` ON `tasks` (`workspace_id`,`status`,`created_at`);--> statement-breakpoint
-CREATE UNIQUE INDEX `tasks_number_idx` ON `tasks` (`workspace_id`,`number`);--> statement-breakpoint
-CREATE INDEX `tasks_assignee_user_idx` ON `tasks` (`assignee_user_id`);--> statement-breakpoint
-CREATE INDEX `tasks_archived_idx` ON `tasks` (`workspace_id`,`archived_at`) WHERE "tasks"."archived_at" is not null;--> statement-breakpoint
+
+CREATE INDEX `tasks_status_created_at_idx` ON `tasks` (`workspace_id`,`status`,`created_at`);
+
+CREATE UNIQUE INDEX `tasks_number_idx` ON `tasks` (`workspace_id`,`number`);
+
+CREATE INDEX `tasks_assignee_user_idx` ON `tasks` (`assignee_user_id`);
+
+CREATE INDEX `tasks_archived_idx` ON `tasks` (`workspace_id`,`archived_at`) WHERE "tasks"."archived_at" is not null;
+
 CREATE TABLE `tool_confirmations` (
 	`id` text PRIMARY KEY NOT NULL,
 	`session_id` text NOT NULL,
@@ -680,8 +787,9 @@ CREATE TABLE `tool_confirmations` (
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `tool_confirmations_session_code_idx` ON `tool_confirmations` (`session_id`,`code`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `tool_confirmations_session_code_idx` ON `tool_confirmations` (`session_id`,`code`);
+
 CREATE TABLE `users` (
 	`id` text PRIMARY KEY NOT NULL,
 	`email` text NOT NULL,
@@ -694,15 +802,16 @@ CREATE TABLE `users` (
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `users_email_idx` ON `users` (`email`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `users_email_idx` ON `users` (`email`);
+
 CREATE TABLE `worker_instances` (
 	`worker_id` text NOT NULL,
 	`instance_id` text NOT NULL,
 	`first_seen_at` integer NOT NULL,
 	PRIMARY KEY(`worker_id`, `instance_id`)
 );
---> statement-breakpoint
+
 CREATE TABLE `workers` (
 	`id` text PRIMARY KEY NOT NULL,
 	`instance_id` text NOT NULL,
@@ -713,7 +822,7 @@ CREATE TABLE `workers` (
 	`started_at` integer NOT NULL,
 	`last_seen_at` integer NOT NULL
 );
---> statement-breakpoint
+
 CREATE TABLE `workflow_run_logs` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`workflow_run_id` text NOT NULL,
@@ -723,8 +832,9 @@ CREATE TABLE `workflow_run_logs` (
 	`created_at` integer NOT NULL,
 	FOREIGN KEY (`workflow_run_id`) REFERENCES `workflow_runs`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE INDEX `workflow_run_logs_run_idx` ON `workflow_run_logs` (`workflow_run_id`,`id`);--> statement-breakpoint
+
+CREATE INDEX `workflow_run_logs_run_idx` ON `workflow_run_logs` (`workflow_run_id`,`id`);
+
 CREATE TABLE `workflow_run_nodes` (
 	`workflow_run_id` text NOT NULL,
 	`node_id` text NOT NULL,
@@ -743,9 +853,11 @@ CREATE TABLE `workflow_run_nodes` (
 	PRIMARY KEY(`workflow_run_id`, `node_id`),
 	FOREIGN KEY (`workflow_run_id`) REFERENCES `workflow_runs`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE UNIQUE INDEX `workflow_run_nodes_run_idx` ON `workflow_run_nodes` (`run_id`);--> statement-breakpoint
-CREATE INDEX `workflow_run_nodes_run_row_idx` ON `workflow_run_nodes` (`workflow_run_id`);--> statement-breakpoint
+
+CREATE UNIQUE INDEX `workflow_run_nodes_run_idx` ON `workflow_run_nodes` (`run_id`);
+
+CREATE INDEX `workflow_run_nodes_run_row_idx` ON `workflow_run_nodes` (`workflow_run_id`);
+
 CREATE TABLE `workflow_runs` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workflow_id` text NOT NULL,
@@ -759,9 +871,11 @@ CREATE TABLE `workflow_runs` (
 	FOREIGN KEY (`workflow_id`) REFERENCES `workflows`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`started_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
 );
---> statement-breakpoint
-CREATE INDEX `workflow_runs_workflow_idx` ON `workflow_runs` (`workflow_id`,`created_at`);--> statement-breakpoint
-CREATE INDEX `workflow_runs_active_idx` ON `workflow_runs` (`id`) WHERE "workflow_runs"."status" = 'running';--> statement-breakpoint
+
+CREATE INDEX `workflow_runs_workflow_idx` ON `workflow_runs` (`workflow_id`,`created_at`);
+
+CREATE INDEX `workflow_runs_active_idx` ON `workflow_runs` (`id`) WHERE "workflow_runs"."status" = 'running';
+
 CREATE TABLE `workflows` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
@@ -783,9 +897,11 @@ CREATE TABLE `workflows` (
 	FOREIGN KEY (`executor_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`handover_to_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
 );
---> statement-breakpoint
-CREATE INDEX `workflows_workspace_idx` ON `workflows` (`workspace_id`);--> statement-breakpoint
-CREATE INDEX `workflows_next_run_idx` ON `workflows` (`next_run_at`) WHERE "workflows"."next_run_at" is not null;--> statement-breakpoint
+
+CREATE INDEX `workflows_workspace_idx` ON `workflows` (`workspace_id`);
+
+CREATE INDEX `workflows_next_run_idx` ON `workflows` (`next_run_at`) WHERE "workflows"."next_run_at" is not null;
+
 CREATE TABLE `workspace_environment_variables` (
 	`workspace_id` text NOT NULL,
 	`name` text NOT NULL,
@@ -799,7 +915,7 @@ CREATE TABLE `workspace_environment_variables` (
 	FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`updated_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
 );
---> statement-breakpoint
+
 CREATE TABLE `workspace_members` (
 	`workspace_id` text NOT NULL,
 	`user_id` text NOT NULL,
@@ -809,17 +925,43 @@ CREATE TABLE `workspace_members` (
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE INDEX `workspace_members_user_idx` ON `workspace_members` (`user_id`);--> statement-breakpoint
+
+CREATE INDEX `workspace_members_user_idx` ON `workspace_members` (`user_id`);
+
 CREATE TABLE `workspaces` (
 	`id` text PRIMARY KEY NOT NULL,
+	`organization_id` text NOT NULL,
 	`name` text NOT NULL,
 	`slug` text NOT NULL,
 	`description` text DEFAULT '' NOT NULL,
 	`next_task_number` integer DEFAULT 1 NOT NULL,
 	`auto_merge` integer DEFAULT false NOT NULL,
 	`created_at` integer NOT NULL,
-	`updated_at` integer NOT NULL
+	`updated_at` integer NOT NULL,
+	FOREIGN KEY (`organization_id`) REFERENCES `organizations`(`id`) ON UPDATE no action ON DELETE no action
 );
---> statement-breakpoint
+
 CREATE UNIQUE INDEX `workspaces_slug_unique` ON `workspaces` (`slug`);
+
+CREATE INDEX `workspaces_organization_idx` ON `workspaces` (`organization_id`);
+
+-- Full-text index of knowledge_articles, kept in step by triggers. Written by
+-- hand: Drizzle knows neither virtual tables nor triggers.
+CREATE VIRTUAL TABLE `knowledge_search` USING fts5(
+	`article_id` UNINDEXED,
+	`title`,
+	`summary`,
+	`body`,
+	tokenize = 'unicode61 remove_diacritics 0'
+);
+CREATE TRIGGER `knowledge_search_insert` AFTER INSERT ON `knowledge_articles` BEGIN
+	INSERT INTO `knowledge_search` (`article_id`, `title`, `summary`, `body`)
+	VALUES (new.`id`, new.`title`, new.`summary`, new.`body`);
+END;
+CREATE TRIGGER `knowledge_search_update` AFTER UPDATE OF `title`, `summary`, `body` ON `knowledge_articles` BEGIN
+	UPDATE `knowledge_search` SET `title` = new.`title`, `summary` = new.`summary`, `body` = new.`body`
+	WHERE `article_id` = new.`id`;
+END;
+CREATE TRIGGER `knowledge_search_delete` AFTER DELETE ON `knowledge_articles` BEGIN
+	DELETE FROM `knowledge_search` WHERE `article_id` = old.`id`;
+END;
