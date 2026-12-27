@@ -39,12 +39,15 @@ function formatAgo(at: number, now: number) {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-/** What starts the worker. Docker's own 10 s would cut the drain short. */
+/** What starts the worker: the command in docs/deploy.md. Docker's own 10 s would cut the drain short. */
 const dockerCommand = (serverUrl: string, token: string) =>
   [
-    "docker run -d --stop-timeout 30",
+    "docker run -d --name apexbuild-worker",
+    "--restart unless-stopped --stop-timeout 60",
+    "--cap-drop ALL --security-opt no-new-privileges",
     `-e APEX_SERVER_URL=${serverUrl}`,
     `-e APEX_WORKER_TOKEN=${token}`,
+    "-e APEX_LOCAL_SANDBOXED=true",
     `${IMAGE} worker`,
   ].join(" \\\n  ");
 
@@ -297,6 +300,15 @@ export function WorkersScreen() {
                 ? "Copied to the clipboard."
                 : "The machine must be able to reach the address in the command. Use each token for one worker only."}
             </p>
+            <div className="space-y-2 text-muted-foreground text-xs">
+              <p>The container is the agents&apos; sandbox, so mount nothing into it.</p>
+              <p>
+                Using the shipped <code className="font-mono">compose.yaml</code>? Put only the token in{" "}
+                <code className="font-mono">.env</code>, as{" "}
+                <code className="break-all font-mono">APEX_WORKER_TOKEN</code>, together with{" "}
+                <code className="break-all font-mono">COMPOSE_PROFILES=worker</code>.
+              </p>
+            </div>
             <DialogFooter>
               <DialogClose render={<Button />}>Done</DialogClose>
             </DialogFooter>

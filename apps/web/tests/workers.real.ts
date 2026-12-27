@@ -81,6 +81,11 @@ test("a server admin adds a worker, starts it with the shown command and removes
   const command = (await dialog.locator("pre").textContent())!;
   expect(command).toContain(`-e APEX_SERVER_URL=${url} `);
   expect(command).toMatch(/apexbuild worker$/);
+  expect(command).toContain("--restart unless-stopped --stop-timeout 60");
+  expect(command).toContain("--cap-drop ALL --security-opt no-new-privileges");
+  expect(command).toContain("-e APEX_LOCAL_SANDBOXED=true ");
+  await expect(dialog).toContainText("mount nothing into it");
+  await expect(dialog).toContainText("COMPOSE_PROFILES=worker");
   await dialog.getByRole("button", { name: "Copy the command" }).click();
   await expect(dialog).toContainText("Copied to the clipboard.");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command);
