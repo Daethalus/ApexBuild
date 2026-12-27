@@ -181,7 +181,7 @@ export function AllSessionsScreen() {
           {sessions !== null && sessions.length > 0 && (
             <WorkspaceSelect
               all="All sessions"
-              className="border"
+              className="border-border"
               create={false}
               director
               disabled={busy !== null}

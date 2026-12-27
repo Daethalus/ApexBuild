@@ -69,6 +69,8 @@ export function AppShell({
             "fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground transition-transform md:static md:translate-x-0",
             open ? "translate-x-0" : "-translate-x-full"
           )}
+          // A link to the page being shown doesn't navigate, but closes the drawer too.
+          onClick={(event) => (event.target as Element).closest("a") && close()}
         >
           <div className="flex h-14 shrink-0 items-center gap-1 border-b px-2.5">
             {header}

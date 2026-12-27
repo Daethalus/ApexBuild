@@ -23,6 +23,11 @@ import { CreateWorkspaceDialog } from "./create-workspace-dialog";
 import { WorkspaceTile } from "./workspace-tile";
 import { useWorkspaces } from "./workspaces-provider";
 
+/** As wide as a workspace's tile, so the names line up. */
+const RowIcon = ({ children }: { children: ReactNode }) => (
+  <span className="flex size-5 shrink-0 items-center justify-center">{children}</span>
+);
+
 /** The option of a list's filter that is everything (`all`). */
 export const ALL = "";
 
@@ -73,7 +78,7 @@ export function WorkspaceSelect({
       onSelect={() => pick(option)}
       value={`${label} ${option}`}
     >
-      {icon}
+      <RowIcon>{icon}</RowIcon>
       <div className="min-w-0 flex-1">
         <ModelSelectorName className="block">{label}</ModelSelectorName>
         {description && <p className="truncate text-muted-foreground text-xs">{description}</p>}
@@ -159,7 +164,9 @@ export function WorkspaceSelect({
                     }}
                     value="create workspace"
                   >
-                    <PlusIcon className="size-4 text-muted-foreground" />
+                    <RowIcon>
+                      <PlusIcon className="size-4 text-muted-foreground" />
+                    </RowIcon>
                     <ModelSelectorName>Create workspace</ModelSelectorName>
                   </ModelSelectorItem>
                 </ModelSelectorGroup>

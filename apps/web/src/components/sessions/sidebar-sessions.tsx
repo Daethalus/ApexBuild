@@ -269,17 +269,26 @@ function SessionRow({
     <li className="group/item relative">
       <Link
         className={cn(
-          "flex w-full items-center gap-2 rounded-md py-1.5 pr-8 pl-2 text-left text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
           active && "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
         )}
         href={sessionHref(chat.id)}
+        title={`${chat.title} — ${chat.workspace?.name ?? "Director"}`}
       >
         {state.icon}
         <span className="min-w-0 flex-1 truncate">{chat.title}</span>
         {chat.autonomy === "automatic" && chat.kind === "director" && (
           <AutonomyIcon value={chat.autonomy} />
         )}
-        <SessionOrigin session={chat} />
+        {/* The menu's button takes its place. */}
+        <span
+          className={cn(
+            "flex shrink-0 group-hover/item:opacity-0 group-has-[button:focus-visible]/item:opacity-0 group-has-data-popup-open/item:opacity-0",
+            busy && "opacity-0"
+          )}
+        >
+          <SessionOrigin session={chat} />
+        </span>
         {state.label && <span className="sr-only">{state.label}</span>}
       </Link>
       <DropdownMenu>
@@ -287,7 +296,8 @@ function SessionRow({
           aria-label={`Options for session "${chat.title}"`}
           className={cn(
             buttonVariants({ variant: "ghost", size: "icon-xs" }),
-            "-translate-y-1/2 absolute top-1/2 right-1 opacity-0 focus-visible:opacity-100 data-popup-open:opacity-100 group-hover/item:opacity-100"
+            "-translate-y-1/2 absolute top-1/2 right-1 opacity-0 focus-visible:opacity-100 data-popup-open:opacity-100 group-hover/item:opacity-100",
+            busy && "opacity-100"
           )}
           disabled={busy}
         >

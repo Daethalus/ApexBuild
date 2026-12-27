@@ -9,10 +9,12 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import Link from "@/lib/link";
+import { isPageHref } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import type { UIMessage } from "ai";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import type { ComponentProps, HTMLAttributes, ReactElement } from "react";
+import type { ComponentProps, ComponentType, HTMLAttributes, ReactElement } from "react";
 import {
   createContext,
   memo,
@@ -22,7 +24,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { Streamdown } from "streamdown";
+import { defaultComponents, Streamdown } from "streamdown";
 
 import { streamdownPlugins } from "./streamdown-plugins";
 
@@ -315,6 +317,24 @@ export const MessageBranchPage = ({
   );
 };
 
+const DefaultLink = defaultComponents.a as ComponentType<ComponentProps<"a">>;
+
+/** Links to the app's own pages open in it; the others ask before leaving. */
+const MessageLink = ({ node: _node, ...props }: ComponentProps<"a"> & { node?: unknown }) =>
+  props.href && isPageHref(props.href) ? (
+    <Link
+      className="wrap-anywhere font-medium text-primary underline"
+      data-streamdown="link"
+      href={props.href}
+    >
+      {props.children}
+    </Link>
+  ) : (
+    <DefaultLink {...props} />
+  );
+
+const messageComponents = { a: MessageLink };
+
 export type MessageResponseProps = ComponentProps<typeof Streamdown>;
 
 export const MessageResponse = memo(
@@ -324,6 +344,7 @@ export const MessageResponse = memo(
         "size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
         className
       )}
+      components={messageComponents}
       plugins={streamdownPlugins}
       {...props}
     />

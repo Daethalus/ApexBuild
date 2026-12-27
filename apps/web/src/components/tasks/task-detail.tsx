@@ -66,6 +66,8 @@ import { agentCompany } from "../agents/model-icon";
 import { useCurrentUser } from "../auth/current-user-provider";
 import { PageHeader } from "../page-header";
 import { useWorkspaceMembers } from "../workspaces/use-workspace-members";
+import { WorkspaceTile } from "../workspaces/workspace-tile";
+import { useWorkspaces } from "../workspaces/workspaces-provider";
 import { type TaskLabelsApi, useAgents, useHotkey, useTaskLabels } from "./hooks";
 import { TaskAgent } from "./task-agent";
 import { type TaskFailure, taskFailure, TaskUnavailable } from "./task-unavailable";
@@ -100,6 +102,7 @@ const REFRESH_DELAY_MS = 400;
 export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
   const taskId = initial.task.id;
   const workspace = useWorkspaceSlug();
+  const { workspace: home } = useWorkspaces();
   const router = useRouter();
   /** Your agents: the managers you start on tasks assigned to you. */
   const { agents } = useAgents();
@@ -269,7 +272,12 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
   };
 
   const title = (
-    <>
+    <span className="flex min-w-0 items-center">
+      {home && (
+        <span className="mr-2" title={home.name}>
+          <WorkspaceTile name={home.name} />
+        </span>
+      )}
       <Link
         className="text-muted-foreground hover:text-foreground"
         href={workspaceHref(workspace, "/tasks")}
@@ -278,8 +286,8 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
       </Link>
       <span className="mx-1.5 text-muted-foreground">/</span>
         <span className="font-mono text-muted-foreground">{taskKey(task)}</span>
-        <span className="ml-2">{task.title}</span>
-    </>
+        <span className="ml-2 truncate">{task.title}</span>
+    </span>
   );
 
   if (failure) return <TaskUnavailable failure={failure} />;
