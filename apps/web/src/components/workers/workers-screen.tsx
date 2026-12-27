@@ -222,13 +222,16 @@ export function WorkersScreen() {
             <label className="font-medium text-sm" htmlFor="worker-organization">
               Works for
             </label>
-            <OrganizationSelect
-              disabled={adding || !data}
-              id="worker-organization"
-              onChange={setOrganizationId}
-              organizations={data?.organizations ?? []}
-              value={organizationId}
-            />
+            {/* The select brings a hidden input, which would get the spacing too. */}
+            <div>
+              <OrganizationSelect
+                disabled={adding || !data}
+                id="worker-organization"
+                onChange={setOrganizationId}
+                organizations={data?.organizations ?? []}
+                value={organizationId}
+              />
+            </div>
           </div>
           <Button disabled={adding || !name.trim()} type="submit">
             {adding ? <Spinner /> : <PlusIcon />}
