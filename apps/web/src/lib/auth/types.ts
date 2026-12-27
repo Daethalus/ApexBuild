@@ -89,12 +89,12 @@ export type ServerUsersResponse = { users: ServerUser[] };
 export type UpdateServerUserRequest = { serverAdmin: boolean };
 export type UpdateServerUserResponse = { user: ServerUser };
 
-/** What deleting an account did to the workspaces it administered. */
+/** What deleting an account did to the organizations it administered. */
 export type DeleteServerUserResponse = {
-  /** Workspaces deleted because the account was their only member. */
+  /** Workspaces deleted because the account was alone in their organization. */
   deletedWorkspaces: string[];
-  /** Workspaces that got another member as admin, and who that is. */
-  promotedAdmins: { workspace: string; user: string }[];
+  /** Organizations that got another member as admin, and who that is. */
+  promotedAdmins: { organization: string; user: string }[];
 };
 
 /**

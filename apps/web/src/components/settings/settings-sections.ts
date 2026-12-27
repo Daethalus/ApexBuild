@@ -1,6 +1,7 @@
 import {
   ArchiveIcon,
   BellIcon,
+  Building2Icon,
   GitBranchIcon,
   KeyIcon,
   KeyRoundIcon,
@@ -51,7 +52,7 @@ type SettingsSectionDef = {
    * API lets members read them; editing stays with workspace admins.
    */
   members?: true;
-  /** Not in the desktop app, whose one account signs in by itself. */
+  /** Not in the desktop app, which has one account that signs in by itself. */
   serverModeOnly?: true;
 };
 
@@ -62,8 +63,9 @@ export const settingsSections = [
     label: "General",
     group: "Workspace",
     icon: SlidersHorizontalIcon,
-    description: "Manage the name, description, and details of your workspace.",
-    keywords: ["name", "description", "id", "workspace"],
+    description: "Manage the name, description, and organization of your workspace.",
+    localDescription: "Manage the name, description, and details of your workspace.",
+    keywords: ["name", "description", "id", "workspace", "organization", "move"],
   },
   {
     // Repositories are the workspace's; reaching them is each member's own
@@ -134,11 +136,12 @@ export const settingsSections = [
   {
     slug: "members",
     scope: "workspace",
+    serverModeOnly: true,
     label: "Members",
     group: "Workspace",
     icon: UsersIcon,
-    description: "Add people from this server and manage who can access this workspace.",
-    keywords: ["add", "search", "team", "people", "roles", "users"],
+    description: "The people of the workspace's organization, who can open this workspace.",
+    keywords: ["add", "search", "team", "people", "roles", "users", "organization"],
   },
   {
     slug: "registration",
@@ -183,6 +186,30 @@ export const settingsSections = [
     description: "Manage your profile, password, and connected accounts.",
     localDescription: "Your profile on this computer.",
     keywords: ["profile", "email", "password", "providers", "github", "google", "sign out"],
+  },
+  {
+    // Organizations own the workspaces; people and workers are added to them
+    // (docs/organizations.md).
+    slug: "organizations",
+    scope: "global",
+    serverModeOnly: true,
+    label: "Organizations",
+    group: "Personal",
+    icon: Building2Icon,
+    description:
+      "The organizations you belong to: their people, their workspaces and the workers that run their work.",
+    keywords: [
+      "organization",
+      "company",
+      "team",
+      "people",
+      "members",
+      "add",
+      "invite",
+      "roles",
+      "workspaces",
+      "workers",
+    ],
   },
   {
     // Model secrets are the user's own (docs/user-ownership.md): every run

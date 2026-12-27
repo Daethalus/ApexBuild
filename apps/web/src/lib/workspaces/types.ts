@@ -4,9 +4,10 @@ export const WORKSPACE_DESCRIPTION_LIMIT = 1_000;
 export const WORKSPACE_SLUG_LIMIT = 40;
 
 /**
- * Admins can change workspace settings, manage members and edit workflows.
- * Members can use everything else: sessions and tasks, and each
- * member has their own agents (docs/user-ownership.md).
+ * A member's role in the workspace's organization.
+ * Admins can change workspace settings, manage the organization's members and
+ * edit workflows. Members can use everything else: sessions and tasks, and
+ * each member has their own agents.
  */
 export const WORKSPACE_ROLES = ["admin", "member"] as const;
 
@@ -20,6 +21,8 @@ export const isWorkspaceAdmin = (role: WorkspaceRole) => role === "admin";
 
 export type Workspace = {
   id: string;
+  /** The organization that owns it. */
+  organizationId: string;
   name: string;
   /** The workspace's path segment: `/{slug}/...` and `/api/workspaces/{slug}/...`.
    * Set once from the name when the workspace is created; never changes. */
@@ -34,15 +37,24 @@ export type Workspace = {
   updatedAt: string;
 };
 
-export type WorkspaceMembership = Workspace & { role: WorkspaceRole };
+export type WorkspaceMembership = Workspace & {
+  role: WorkspaceRole;
+  organization: { id: string; name: string };
+};
 
-export type WorkspaceInput = Pick<Workspace, "name" | "description">;
-/** A `PATCH /api/workspaces/:id` body: any of the editable fields. */
+export type WorkspaceInput = Pick<Workspace, "name" | "description"> & {
+  /** Default: the creator's own organization. */
+  organizationId?: string;
+};
+/**
+ * A `PATCH /api/workspaces/:id` body: any of the editable fields.
+ * `organizationId` moves it to another organization the user administers.
+ */
 export type WorkspacePatch = Partial<
-  Pick<Workspace, "name" | "description" | "autoMerge">
+  Pick<Workspace, "name" | "description" | "autoMerge"> & { organizationId: string }
 >;
 
-/** One person who can open a workspace. */
+/** One person who can open a workspace: a member of its organization. */
 export type WorkspaceMember = {
   userId: string;
   name: string;
@@ -52,18 +64,7 @@ export type WorkspaceMember = {
   joinedAt: string;
 };
 
-/** An account on this server that a workspace admin can add to the workspace. */
-export type WorkspaceUser = {
-  id: string;
-  name: string;
-  email: string;
-  avatarUrl: string | null;
-};
-
 export type WorkspacesResponse = {
   workspaces: WorkspaceMembership[];
 };
 export type WorkspaceMembersResponse = { members: WorkspaceMember[] };
-export type WorkspaceUsersResponse = { users: WorkspaceUser[] };
-export type AddWorkspaceMemberRequest = { userId: string; role?: WorkspaceRole };
-export type AddWorkspaceMemberResponse = { member: WorkspaceMember };

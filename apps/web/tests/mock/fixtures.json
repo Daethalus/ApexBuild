@@ -268,7 +268,12 @@
     "autoMerge": false,
     "createdAt": "2026-12-27T15:24:49.506Z",
     "updatedAt": "2026-12-27T15:24:49.506Z",
-    "role": "admin"
+    "role": "admin",
+    "organizationId": "0c5f9a52-6f5e-4a0e-9a5e-3c1b8f1f7a10",
+    "organization": {
+     "id": "0c5f9a52-6f5e-4a0e-9a5e-3c1b8f1f7a10",
+     "name": "Acme Inc"
+    }
    },
    {
     "id": "55e39b1d-8f83-43b5-87b4-d91614a5cf92",
@@ -279,7 +284,12 @@
     "autoMerge": false,
     "createdAt": "2026-12-27T15:24:49.514Z",
     "updatedAt": "2026-12-27T15:24:49.514Z",
-    "role": "admin"
+    "role": "admin",
+    "organizationId": "b7d1c0de-2a44-4d0f-8a43-51f4f1f0c921",
+    "organization": {
+     "id": "b7d1c0de-2a44-4d0f-8a43-51f4f1f0c921",
+     "name": "Ada Lovelace"
+    }
    }
   ]
  },
@@ -2113,6 +2123,112 @@
     "deleteBranchAfterMerge": false,
     "createdAt": "2026-12-27T15:24:50.114Z",
     "updatedAt": "2026-12-27T15:24:50.114Z"
+   }
+  ]
+ },
+ "/api/organizations": {
+  "organizations": [
+   {
+    "id": "b7d1c0de-2a44-4d0f-8a43-51f4f1f0c921",
+    "name": "Ada Lovelace",
+    "createdAt": "2026-12-27T15:24:49.506Z",
+    "updatedAt": "2026-12-27T15:24:49.506Z",
+    "role": "admin",
+    "personal": true,
+    "members": 1,
+    "workspaces": 1,
+    "workers": 0
+   },
+   {
+    "id": "0c5f9a52-6f5e-4a0e-9a5e-3c1b8f1f7a10",
+    "name": "Acme Inc",
+    "createdAt": "2026-12-27T15:24:49.506Z",
+    "updatedAt": "2026-12-27T15:24:49.506Z",
+    "role": "admin",
+    "personal": false,
+    "members": 2,
+    "workspaces": 1,
+    "workers": 0
+   }
+  ]
+ },
+ "/api/organizations/0c5f9a52-6f5e-4a0e-9a5e-3c1b8f1f7a10": {
+  "organization": {
+   "id": "0c5f9a52-6f5e-4a0e-9a5e-3c1b8f1f7a10",
+   "name": "Acme Inc",
+   "createdAt": "2026-12-27T15:24:49.506Z",
+   "updatedAt": "2026-12-27T15:24:49.506Z",
+   "role": "admin",
+   "personal": false,
+   "members": 2,
+   "workspaces": 1,
+   "workers": 0
+  },
+  "members": [
+   {
+    "userId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "name": "Ada Lovelace",
+    "email": "ada@example.com",
+    "avatarUrl": null,
+    "role": "admin",
+    "joinedAt": "2026-12-27T15:24:49.506Z"
+   },
+   {
+    "userId": "c40691f2-bc64-454f-8657-41f39f5d4771",
+    "name": "Grace Hopper",
+    "email": "grace@example.com",
+    "avatarUrl": null,
+    "role": "member",
+    "joinedAt": "2026-12-27T15:24:49.571Z"
+   }
+  ],
+  "workspaces": [
+   {
+    "id": "d32eb671-048f-4d6e-84ae-42ea72729c00",
+    "name": "Acme",
+    "slug": "acme"
+   }
+  ],
+  "workers": []
+ },
+ "/api/organizations/b7d1c0de-2a44-4d0f-8a43-51f4f1f0c921": {
+  "organization": {
+   "id": "b7d1c0de-2a44-4d0f-8a43-51f4f1f0c921",
+   "name": "Ada Lovelace",
+   "createdAt": "2026-12-27T15:24:49.506Z",
+   "updatedAt": "2026-12-27T15:24:49.506Z",
+   "role": "admin",
+   "personal": true,
+   "members": 1,
+   "workspaces": 1,
+   "workers": 0
+  },
+  "members": [
+   {
+    "userId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "name": "Ada Lovelace",
+    "email": "ada@example.com",
+    "avatarUrl": null,
+    "role": "admin",
+    "joinedAt": "2026-12-27T15:24:49.506Z"
+   }
+  ],
+  "workspaces": [
+   {
+    "id": "55e39b1d-8f83-43b5-87b4-d91614a5cf92",
+    "name": "Research lab",
+    "slug": "research-lab"
+   }
+  ],
+  "workers": []
+ },
+ "/api/organizations/0c5f9a52-6f5e-4a0e-9a5e-3c1b8f1f7a10/users?query=linus": {
+  "users": [
+   {
+    "id": "5f8f8b8e-2f55-4f0f-b0a5-93e0dbf6f8f2",
+    "name": "Linus Torvalds",
+    "email": "linus@example.com",
+    "avatarUrl": null
    }
   ]
  }

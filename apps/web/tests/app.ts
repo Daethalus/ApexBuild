@@ -57,6 +57,7 @@ const session = (title: string) =>
 const workflow = idOf("/api/workspaces/acme/workflows/", () => true);
 
 export const ids = {
+  organization: "0c5f9a52-6f5e-4a0e-9a5e-3c1b8f1f7a10",
   chat: session("Retry"),
   subagents: session("Audit"),
   failed: session("Plan"),
