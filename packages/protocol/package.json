@@ -1,0 +1,38 @@
+{
+  "name": "@apex/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Wire types shared by the server, the web app, the worker and the runner.",
+  "type": "module",
+  "exports": {
+    "./agents": "./src/agents.ts",
+    "./access": "./src/access.ts",
+    "./director": "./src/director.ts",
+    "./sessions": "./src/sessions.ts",
+    "./tasks": "./src/tasks.ts",
+    "./workspaces": "./src/workspaces.ts",
+    "./runner": "./src/runner.ts",
+    "./dispatch": "./src/dispatch.ts",
+    "./connectors": "./src/connectors.ts",
+    "./workers": "./src/workers.ts",
+    "./tools": "./src/tools.ts",
+    "./git": "./src/git.ts",
+    "./model-secrets": "./src/model-secrets.ts",
+    "./model-usage": "./src/model-usage.ts",
+    "./files": "./src/files.ts",
+    "./workflows": "./src/workflows.ts",
+    "./run-issues": "./src/run-issues.ts",
+    "./knowledge": "./src/knowledge.ts",
+    "./version": "./src/version.ts",
+    "./env-vars": "./src/env-vars.ts",
+    "./mcp-oauth": "./src/mcp-oauth.ts"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^7.0.2"
+  }
+}

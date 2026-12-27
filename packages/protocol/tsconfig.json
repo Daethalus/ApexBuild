@@ -1,0 +1,7 @@
+{
+  // The web app bundles it too, so the source uses nothing of Node: `types`
+  // is empty and `dom` gives it `URL`, which both sides have.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "lib": ["esnext", "dom"], "types": [] },
+  "include": ["src"]
+}

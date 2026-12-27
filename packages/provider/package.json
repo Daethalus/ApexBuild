@@ -1,0 +1,21 @@
+{
+  "name": "@apex/provider",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The contract between the worker and the sandbox providers it can run.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@apex/protocol": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^7.0.2"
+  }
+}
