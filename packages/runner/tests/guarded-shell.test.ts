@@ -302,18 +302,21 @@ for (const runtime of Object.keys(RUNTIMES) as (keyof typeof RUNTIMES)[]) {
     const foreign = await mkdtemp("/tmp/apex-foreign-");
     try {
       await writeFile(path.join(foreign, "file"), "foreign-secret");
-      // From a script, where only the sandbox can stop it.
-      const script = `ls -A /tmp; cat ${foreign}/file; echo "rc=$?"`;
-      const own =
-        "echo 'cat > \"$1\"' > own.sh && f=$(mktemp) && echo own-file | bash own.sh \"$f\" && cat \"$f\" && node -p 'fs.mkdtempSync(os.tmpdir() + \"/x-\")'";
-      const [, seen, kept] = await run(runtime, false, `apex/${runtime}-temp`, [
-        `cat > look.sh <<'END'\n${script}\nEND`,
+      // A script, where only the sandbox can stop it.
+      const look = [
+        "ls -A /tmp",
+        `cat ${foreign}/file`,
+        'echo "rc=$?"',
+        "file=$(mktemp) && echo own-file > $file && cat $file",
+        "node -p 'fs.mkdtempSync(os.tmpdir() + \"/x-\")'",
+      ];
+      const [, seen] = await run(runtime, false, `apex/${runtime}-temp`, [
+        `cat > look.sh <<'END'\n${look.join("\n")}\nEND`,
         "bash look.sh",
-        own,
       ]);
       assert.match(seen, /rc=[1-9]/);
       assert.ok(!seen.includes("foreign-secret") && !seen.split("\n").includes(path.basename(foreign)), seen);
-      assert.match(kept, /own-file\n\/.*\/x-/);
+      assert.match(seen, /own-file\n\/.*\/x-/);
     } finally {
       await rm(foreign, { recursive: true, force: true });
     }
