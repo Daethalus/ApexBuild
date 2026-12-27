@@ -24,7 +24,7 @@ import { serverEnv, userPath } from "./env.ts";
 import { redact, RotatingLog } from "./log.ts";
 import { buildMenu } from "./menu.ts";
 import { decideNavigation } from "./navigation.ts";
-import { bundledPaths } from "./paths.ts";
+import { agentEnv, bundledPaths } from "./paths.ts";
 import { choosePort } from "./port.ts";
 import { ServerProcess } from "./server.ts";
 import { addRecent, loadSettings, saveSettings, type Settings } from "./settings.ts";
@@ -245,7 +245,9 @@ async function startLocal(retried = false): Promise<void> {
     execPath: process.execPath,
     entry: paths.serverEntry,
     env: serverEnv(process.env, { path: searchPath, dataDir: DATA_DIR, port, token, webDir: paths.webDir, // Without a built runner (development) the server finds its own.
-      runnerEntry: existsSync(paths.runnerEntry) ? paths.runnerEntry : undefined }),
+      runnerEntry: existsSync(paths.runnerEntry) ? paths.runnerEntry : undefined,
+      // From source the runner finds them in `node_modules`.
+      agentEnv: app.isPackaged ? agentEnv(path.dirname(paths.runnerEntry)) : undefined }),
     cwd: DATA_DIR,
     port,
     log: (line) => serverLog.write(line),

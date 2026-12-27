@@ -10,8 +10,9 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "npm run dev --workspaces --if-present",
-    "build": "npm run build --workspaces --if-present",
+    "dev": "node scripts/root.mjs dev",
+    "dev:desktop": "npm run build && npm run dev -w apps/desktop",
+    "build": "node scripts/root.mjs build",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm test --workspaces --if-present",
     "mcp": "npm start -w @apex/mcp --"

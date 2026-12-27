@@ -1,7 +1,7 @@
 // Unsigned builds for macOS, Windows and Linux. No auto-update.
 //
 // The server, the web app and the runner go to `resources/` as plain files: the
-// server and runner are run by a Node child process, and the agent SDKs' native
+// server and runner are run by a Node child process, and the agent runtimes' native
 // binaries must be real files to be executed. APEX_SERVER_DIST, APEX_WEB_DIST
 // and APEX_RUNNER_DIST replace the sources (used to package the fake server).
 const { existsSync } = require("node:fs");
@@ -19,8 +19,8 @@ const modulePackages = ["server", "runner"]
   .filter((name) => !existsSync(path.join(source(name), "package.json")))
   .map((name) => ({ from: "resources/module-package.json", to: `${BUNDLE[name].to}/package.json` }));
 
-// Packages the runner loads at run time instead of bundling them; electron-builder
-// only copies a `node_modules` directory that is named as a source.
+// The files the runner loads at run time instead of bundling them (scripts/stage.mjs);
+// electron-builder only copies a `node_modules` directory that is named as a source.
 const natives = [
   path.join(source("runner"), "node_modules"),
   path.join(__dirname, "stage/node_modules"),

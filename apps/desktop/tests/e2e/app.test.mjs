@@ -4,7 +4,7 @@
 //   APEX_E2E_SHOTS        directory to write screenshots to
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -161,6 +161,11 @@ describe("desktop app", { timeout: 180_000 }, () => {
     assert.equal(state.env.APEX_DATA_DIR, path.join(user.userData, "data"));
     assert.ok(state.electron, "the server runs on Electron's Node");
     assert.equal(state.tokenLength, 43);
+    // Only a packaged app says where the agent runtimes' files are (docs/architecture.md §7).
+    for (const name of ["APEX_CLAUDE_PATH", "APEX_CODEX_PATH", "PI_PACKAGE_DIR"]) {
+      if (packaged) assert.ok(existsSync(state.env[name]) && state.env[name].startsWith(path.dirname(packaged)), `${name}: ${state.env[name]}`);
+      else assert.equal(state.env[name], process.env[name]);
+    }
     assert.equal(await page.evaluate(() => typeof window.apexDesktop), "undefined");
     assert.equal(await page.evaluate(() => typeof window.require + typeof window.process), "undefinedundefined");
     // The launch URL is not in the history.
