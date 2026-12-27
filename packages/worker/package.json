@@ -1,0 +1,27 @@
+{
+  "name": "@apex/worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The worker loop, as a library: claims queued runs and starts a runner for each.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@apex/protocol": "*",
+    "@apex/provider": "*",
+    "@apex/provider-local": "*"
+  },
+  "devDependencies": {
+    "@apex/runner": "*",
+    "@types/node": "^24.19.2",
+    "typescript": "^7.0.2"
+  }
+}
