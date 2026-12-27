@@ -82,9 +82,16 @@ Not ported, with their tables, routes, screens, tools, texts and tests:
 - Data backfills from older ApexAgent versions.
 
 Protocol modules that go: `deploy-gateway`, `deploys`, `deploy-mcp`,
-`executor`, `builds`, `images`. `RepositoryBranchesResponse` moves from
-`deploys` to `git` if something still uses it. All other modules keep their
-type and field names, minus fields that only served a removed feature.
+`executor`, `builds`, `images`, and `configs`, which only read their YAML
+files. `RepositoryBranchesResponse` goes too: only the deploy and build dialogs
+listed branches. `workers` keeps only `RuntimeAvailability`. The runner no
+longer reports the state of its working directory at the end of a run, which
+only served session disks. All other modules keep their type and field names,
+minus fields that only served a removed feature.
+
+The MCP tools `list_workers` and `dismiss_worker` go with the Workers page. The
+standalone MCP HTTP service goes too: the server mounts the handler at `/mcp`,
+and at `/.well-known/oauth-protected-resource` for the OAuth metadata.
 
 Everything else stays: sessions and chat, subagents, tasks, agents, inbox,
 workflows, knowledge, director, repositories, git access, GitHub App, pull
@@ -109,8 +116,13 @@ Every variable is optional.
 | `APEX_WORKER_SLOTS` | `4` | Runs at once; `0` starts no worker |
 | `APEX_SECRETS_KEY` | generated | 32 bytes in base64; overrides `secrets.key` |
 
+The server's environment also reaches the agent runtimes, through the allowlist
+in `packages/provider-local/src/env.ts`: model credentials, proxy settings, and
+`APEX_CLAUDE_PATH`, `APEX_CODEX_PATH` and `PI_PACKAGE_DIR` (§7).
+
 Data directory: `apex.db`, `secrets.key` (generated on first start, mode
-0600), `files/`, `sandboxes/`.
+0600), `files/`, `sandboxes/`. A run's temp directory is in the system's temp
+folder instead, because Claude Code's sandbox needs a short path.
 
 ### 5.2 Start and stop
 
@@ -215,7 +227,9 @@ Same origin as the API, so requests use relative URLs.
   server's page gets no access to the machine through the preload script.
 - Links to other origins open in the system browser.
 - In the packaged app the server and the runner are bundled JavaScript, and
-  the agent runtimes' native binaries are outside the asar archive.
+  the agent runtimes' native binaries are outside the asar archive. The app sets
+  `APEX_CLAUDE_PATH` and `APEX_CODEX_PATH` to those binaries, and
+  `PI_PACKAGE_DIR` to Pi's package folder, in the server's environment.
 - `ELECTRON_RUN_AS_NODE` must not reach the commands an agent runs.
 
 ## 8. Online deployment
