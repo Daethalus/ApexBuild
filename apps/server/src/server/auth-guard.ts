@@ -5,7 +5,6 @@
 // and every workspace route names its workspace in the URL and goes through
 // `requireWorkspace` or `requireWorkspaceAdmin`. Nothing is stored: there is no
 // "current workspace" anywhere, frontend or backend.
-import { connection } from "next/server";
 
 import type { AuthUser } from "../lib/auth/types.ts";
 import { isWorkspaceAdmin, type Workspace, type WorkspaceRole } from "../lib/workspaces/types.ts";
@@ -29,8 +28,6 @@ export class ApiError extends Error {
 
 /** The signed-in user, or a 401. Accepts the browser session, an API key or an MCP client's access token. */
 export async function requireUser(): Promise<AuthUser> {
-  // Read the database at request time, never at build time.
-  await connection();
   const user = await getRequestUser();
   if (!user) throw new ApiError("Sign in to continue", 401);
   return user;
@@ -42,7 +39,6 @@ export async function requireUser(): Promise<AuthUser> {
  * or token can't change the password or create further ones to keep access.
  */
 export async function requireBrowserUser(): Promise<AuthUser> {
-  await connection();
   const user = await getAuthUser();
   if (!user) throw new ApiError("Sign in to continue", 401);
   return user;

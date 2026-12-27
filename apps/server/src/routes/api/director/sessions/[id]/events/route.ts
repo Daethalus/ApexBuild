@@ -7,6 +7,7 @@ import { requireUser, withApi } from "../../../../../../server/auth-guard.ts";
 import { subscribe } from "../../../../../../server/event-log.ts";
 import { drainingResponse, isDraining, onDrain } from "../../../../../../server/lifecycle.ts";
 import type { SessionEventEnvelope } from "@apex/protocol/sessions";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 const HEARTBEAT_MS = 15_000;
 const RETRY_MS = 2_000;

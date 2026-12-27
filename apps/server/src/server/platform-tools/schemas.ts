@@ -9,7 +9,6 @@
 import { z } from "zod";
 
 import { AGENT_LIMITS } from "@apex/protocol/agents";
-import { MAX_SCRIPT_BYTES } from "@apex/protocol/images";
 
 // The workspace limits (`lib/workspaces/types.ts`), kept literal here so this
 // module round-trips under plain `node --test` (no `@/` alias).
@@ -159,61 +158,6 @@ export const toolSchemas = {
     confirmation: z.string().min(1).max(32).optional(),
   }),
 
-  // MCP servers of deployed apps. `server` is a
-  // deploy id, session id, preview/MCP URL or repository@branch; the handler
-  // resolves it. `arguments` is whatever the app's tool takes: an object of
-  // any shape, passed on as it is.
-  list_deployed_mcp_servers: z.object({}),
-  list_deployed_mcp_tools: z.object({ server: z.string().min(1).max(500) }),
-  call_deployed_mcp_tool: z.object({
-    server: z.string().min(1).max(500),
-    tool: z.string().min(1).max(200),
-    arguments: z.looseObject({}).optional(),
-  }),
-
-  // Executor's tools, forwarded to Executor as they
-  // are. Executor's own schemas take more than these (a `call` may be one
-  // object, `skills` has `accounts`) and vary with the grant's approval mode,
-  // so each is the portable core of it, and loose: whatever else the model
-  // sends goes along for Executor to check, as its schemas allow.
-  executor_skills: z.looseObject({
-    app: z.string().min(1).max(100).optional(),
-    name: z.string().min(1).max(200).optional(),
-    file: z.string().min(1).max(500).optional(),
-    version: z.string().min(1).max(200).optional(),
-    revision: z.string().min(1).max(200).optional(),
-  }),
-  executor_search: z.looseObject({
-    query: z.string().max(500).optional(),
-    namespace: z.string().max(200).optional(),
-    limit: z.number().int().min(1).max(100).optional(),
-    offset: z.number().int().min(0).max(1_000_000).optional(),
-  }),
-  executor_describe: z.looseObject({
-    paths: z.array(z.string().min(1).max(500)).min(1).max(20),
-  }),
-  executor_call: z.looseObject({
-    calls: z
-      .array(
-        z.looseObject({
-          path: z.string().min(1).max(500),
-          input: z.looseObject({}).optional(),
-        })
-      )
-      .min(1)
-      .max(20),
-  }),
-  executor_execute: z.looseObject({ code: z.string().min(1).max(65_536) }),
-  executor_resume: z.looseObject({
-    requestId: z.string().min(1).max(200),
-    response: z
-      .looseObject({
-        action: z.enum(["accept", "decline", "cancel"]),
-        content: z.looseObject({}).optional(),
-      })
-      .optional(),
-  }),
-
   // Workspace connectors: any enabled tool of a
   // connector, by the server's own name, with its arguments as they are.
   list_connector_tools: z.object({
@@ -299,7 +243,6 @@ export const toolSchemas = {
     instructions: z.string().max(AGENT_LIMITS.instructions).optional(),
     runtimes: z.array(runtimeChoice).min(1).max(AGENT_LIMITS.runtimes),
     isDefault: z.boolean().optional(),
-    sandbox: z.boolean().optional(),
   }),
   update_workspace_agent: z.object({
     workspace: workspaceRef,
@@ -309,7 +252,6 @@ export const toolSchemas = {
     instructions: z.string().max(AGENT_LIMITS.instructions).optional(),
     runtimes: z.array(runtimeChoice).min(1).max(AGENT_LIMITS.runtimes).optional(),
     isDefault: z.boolean().optional(),
-    sandbox: z.boolean().optional(),
   }),
   delete_workspace_agent: z.object({
     workspace: workspaceRef,
@@ -428,43 +370,6 @@ export const toolSchemas = {
     body: z.looseObject({}).optional(),
     account: z.string().min(1).max(39).optional(),
     accept: z.string().min(1).max(100).optional(),
-    confirmation: z.string().min(1).max(32).optional(),
-  }),
-
-  // Sandbox images.
-  // Recipe fields are intentionally loose: the handler fills omitted fields
-  // from the current recipe and reports `validateRecipe`'s errors verbatim.
-  // Mutations carry the user's confirmation code in Ask first sessions.
-  get_sandbox_images: z.object({}),
-  save_sandbox_image_recipe: z.object({
-    distro: z.string().max(64).optional(),
-    packages: z.array(z.string().max(10_000)).max(10_000).optional(),
-    script: z.string().max(MAX_SCRIPT_BYTES * 4 + 4).optional(),
-    diskMib: z.number().optional(),
-    confirmation: z.string().min(1).max(32).optional(),
-  }),
-  rebuild_sandbox_image: z.object({
-    confirmation: z.string().min(1).max(32).optional(),
-  }),
-  get_sandbox_image_build: z.object({
-    build: z.string().min(1).max(64),
-    workspace: workspaceRef.optional(),
-  }),
-  get_workspace_sandbox_image: z.object({ workspace: workspaceRef }),
-  set_workspace_sandbox_image: z.object({
-    workspace: workspaceRef,
-    distro: z.string().max(64).optional(),
-    packages: z.array(z.string().max(10_000)).max(10_000).optional(),
-    script: z.string().max(MAX_SCRIPT_BYTES * 4 + 4).optional(),
-    diskMib: z.number().optional(),
-    confirmation: z.string().min(1).max(32).optional(),
-  }),
-  rebuild_workspace_sandbox_image: z.object({
-    workspace: workspaceRef,
-    confirmation: z.string().min(1).max(32).optional(),
-  }),
-  delete_workspace_sandbox_image: z.object({
-    workspace: workspaceRef,
     confirmation: z.string().min(1).max(32).optional(),
   }),
 } as const;

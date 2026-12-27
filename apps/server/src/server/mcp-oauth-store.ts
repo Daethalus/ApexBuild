@@ -17,6 +17,7 @@ import type { AuthUser } from "../lib/auth/types.ts";
 import type { ConnectedApp } from "../lib/mcp-oauth/types.ts";
 
 import { providerRows, toAuthUser } from "./auth-store.ts";
+import { publicUrl } from "./config.ts";
 import { ago, db, isUuid, type Tx } from "./db/index.ts";
 import {
   mcpOauthClients,
@@ -71,7 +72,6 @@ const LAST_USED_UPDATE_MS = MINUTE;
 const PREFIXES = { code: "apexac_", access: MCP_ACCESS_TOKEN_PREFIX, refresh: "apexrt_" } as const;
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
-const ago = (ms: number) => new Date(Date.now() - ms);
 
 async function mint(tx: Tx, grantId: string, kind: keyof typeof PREFIXES, ttlMs: number): Promise<string> {
   const token = `${PREFIXES[kind]}${randomBytes(32).toString("base64url")}`;
@@ -279,8 +279,10 @@ export async function revokeToken(token: string | undefined, clientId: string | 
 
 /** The grant and user of an access token that expired at most `graceMs` ago. */
 async function accessToken(token: string, graceMs: number) {
-  const resource = mcpResource();
-  if (!resource || !token.startsWith(PREFIXES.access)) return null;
+  if (!token.startsWith(PREFIXES.access)) return null;
+  // The address can only change under a configured one: without it, the
+  // built-in MCP endpoint calls the API at another address than its clients'.
+  const resource = publicUrl() ? mcpResource() : null;
   const [row] = await db()
     .select({ grant: mcpOauthGrants, user: users })
     .from(mcpOauthTokens)
@@ -291,7 +293,7 @@ async function accessToken(token: string, graceMs: number) {
         eq(mcpOauthTokens.tokenHash, hash(token)),
         eq(mcpOauthTokens.kind, "access"),
         gt(mcpOauthTokens.expiresAt, ago(graceMs)),
-        eq(mcpOauthGrants.resource, resource)
+        resource ? eq(mcpOauthGrants.resource, resource) : undefined
       )
     );
   return row ?? null;

@@ -1,6 +1,7 @@
 import { requireBrowserUser, withApi } from "../../../../server/auth-guard.ts";
 import { isUuid } from "../../../../server/db/index.ts";
 import { disconnectApp } from "../../../../server/mcp-oauth-store.ts";
+import type { RouteContext } from "../../../../http/route.ts";
 
 /** Disconnect an app from this account: its tokens stop working at once. */
 export const DELETE = withApi(async (_request: Request, ctx: RouteContext<"/api/connected-apps/[id]">) => {

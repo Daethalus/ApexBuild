@@ -4,6 +4,7 @@ import {
   updateGitCredential,
 } from "../../../../../server/git-store.ts";
 import { requireUser, withApi } from "../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /**
  * Change one of the user's own tokens (name, user name, token) or GitHub

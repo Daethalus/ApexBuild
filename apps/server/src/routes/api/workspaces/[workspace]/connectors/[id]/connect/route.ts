@@ -4,6 +4,7 @@ import { requireWorkspaceAdmin, withApi } from "../../../../../../../server/auth
 import { beginConnectorSignIn } from "../../../../../../../server/connectors.ts";
 import { connectorErrorResponse } from "../../../../../../../server/connectors-http.ts";
 import { appOrigin } from "../../../../../../../server/oauth.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * Start signing an OAuth connector in: answers

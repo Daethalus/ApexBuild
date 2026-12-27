@@ -5,8 +5,7 @@
 // ever use their agents, with their model secrets. Every query here filters
 // by both the workspace and the owner.
 //
-// Writes take one advisory lock per owner, so one member's writes run one at
-// a time. That keeps the default-manager invariant simple: whenever a member
+// Writes run in a transaction, so one at a time. That keeps the default-manager invariant simple: whenever a member
 // has at least one manager, exactly one of theirs is the default
 // (`ensureDefaultManager` runs at the end of every write). Agents are only
 // read by runs, which never lock them.
@@ -19,7 +18,6 @@ import {
   type RuntimeInfo,
 } from "@apex/protocol/agents";
 import type { AssignedAgent } from "@apex/protocol/runner";
-import { sandboxesDisabled, sandboxesRequired } from "@apex/protocol/dispatch";
 
 import { db, isUniqueViolation, isUuid, type Tx } from "./db/index.ts";
 import { type AgentRow, agents } from "./db/schema.ts";
@@ -58,11 +56,6 @@ const toDefinition = (row: AgentRow, catalog: RuntimeInfo[]): AgentDefinition =>
   instructions: row.instructions,
   runtimes: row.runtimes,
   isDefault: row.isDefault,
-  // With APEX_DISABLE_SANDBOXES=1 or APEX_REQUIRE_SANDBOXES=1 every agent
-  // reports what actually happens: its runs execute beside a local worker, or
-  // in a machine of their own. The row keeps its stored value, for when the
-  // flag comes off; `assign()` decides the same for runs.
-  sandbox: effectiveSandbox(row.sandbox),
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
   issues: resolveChain(row.runtimes, catalog).issues,
@@ -229,12 +222,6 @@ export function assign(row: AgentRow, catalog: RuntimeInfo[]): AssignedAgent | n
     name: row.name,
     instructions: row.instructions,
     runtimes,
-    // Where the run executes: a machine of its own,
-    // or beside a shared worker. `queueRun` copies it to the run row. With
-    // APEX_DISABLE_SANDBOXES=1 every run is local and with
-    // APEX_REQUIRE_SANDBOXES=1 every run gets a machine, whatever the row
-    // says (a row saved before the flag keeps its stored value).
-    sandbox: effectiveSandbox(row.sandbox),
   };
 }
 
@@ -350,7 +337,7 @@ function workerAgentFor(ref: unknown, workers: AgentRow[], catalog: RuntimeInfo[
 }
 
 /**
- * Run `write` with the owner's agents write lock held, then restore the
+ * Run `write` in a transaction, then restore the
  * default manager invariant. `write` returns the id of the agent to read back
  * (the default may have moved to it), or `null`.
  */
@@ -361,9 +348,6 @@ async function writeAgents(
 ): Promise<AgentDefinition | null> {
   try {
     return await db().transaction(async (tx) => {
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtext(${`apex.agents.${owner.workspaceId}.${owner.userId}`}))`
-      );
       const id = await write(tx);
       await ensureDefaultManager(tx, owner);
       if (!id) return null;
@@ -401,22 +385,12 @@ async function ensureDefaultManager(tx: Tx, owner: AgentOwner) {
 
 type AgentInput = Pick<
   AgentRow,
-  "name" | "description" | "role" | "instructions" | "runtimes" | "isDefault" | "sandbox"
+  "name" | "description" | "role" | "instructions" | "runtimes" | "isDefault"
 >;
 
 const fail = (message: string): never => {
   throw new AgentError(message, 400);
 };
-
-/**
- * Whether an agent's runs get a machine of their own: what its row says,
- * unless the deployment decides for every agent. APEX_REQUIRE_SANDBOXES=1 wins over APEX_DISABLE_SANDBOXES=1.
- */
-function effectiveSandbox(stored: boolean): boolean {
-  if (sandboxesRequired()) return true;
-  if (sandboxesDisabled()) return false;
-  return stored;
-}
 
 /**
  * Validate a create (`current` is `null`) or update body. Updates may leave
@@ -457,15 +431,7 @@ function parseInput(body: unknown, current: AgentRow | null, catalog: RuntimeInf
   // A default manager that becomes a worker hands the default on (see `ensureDefaultManager`).
   const isDefault = role === "manager" && (wantsDefault ?? current?.isDefault ?? false);
 
-  if (has("sandbox") && typeof b.sandbox !== "boolean") fail("`sandbox` must be a boolean.");
-  // A local-only deployment (APEX_DISABLE_SANDBOXES=1) has no sandbox machines
-  // to ask for, so the checkbox is hidden and `true` is stored as `false`; a
-  // sandbox-only one (APEX_REQUIRE_SANDBOXES=1) locks it on and stores `true`.
-  const sandbox = effectiveSandbox(
-    (b.sandbox as boolean | undefined) ?? current?.sandbox ?? true
-  );
-
-  return { name, description, role, instructions, runtimes, isDefault, sandbox };
+  return { name, description, role, instructions, runtimes, isDefault };
 }
 
 /** A single-line text field: whitespace collapsed, trimmed. */

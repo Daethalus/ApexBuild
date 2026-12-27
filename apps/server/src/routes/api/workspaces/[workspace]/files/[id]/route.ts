@@ -1,11 +1,12 @@
 import { requireWorkspace, withApi } from "../../../../../../server/auth-guard.ts";
 import { fileErrorResponse, serveFile } from "../../../../../../server/files/http.ts";
 import { fileForUser } from "../../../../../../server/files/store.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * A file's content, for the user whose session it is in. Images, PDFs and
  * plain text open in the browser; everything else (and `?download=1`)
- * downloads. With a bucket, this redirects to a short-lived presigned URL.
+ * downloads.
  *
  * 404: no such file, not the user's, or another workspace's.
  */

@@ -2,18 +2,10 @@
 // runners send. The wire types live in `@apex/protocol/runner`, shared with
 // the runner itself.
 import type { RuntimeThinking } from "@apex/protocol/agents";
-import { isDeployMcpPath } from "@apex/protocol/deploy-mcp";
 import { isBranchName, type GitAccessRequest, type GitStateReport } from "@apex/protocol/git";
 import type { AgentSession, ChatSource, ChatTool } from "@apex/protocol/sessions";
 import {
-  MAX_DEPLOY_ERROR_CHARS,
-  MAX_DEPLOY_LOG_CHARS,
   MAX_SESSION_TITLE_CHARS,
-  MAX_WORKSPACE_DIRT,
-  type RunWorkspaceState,
-  type RunWorkspaceDirtKind,
-  type BuildStatusReport,
-  type DeployStatusReport,
   type RuntimeModelsReport,
   type RunnerEvent,
 } from "@apex/protocol/runner";
@@ -43,28 +35,6 @@ const TOOL_STATES = new Set<ChatTool["state"]>([
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
-const DIRT_KINDS = new Set<RunWorkspaceDirtKind>([
-  "uncommitted", "untracked", "unpushed", "stash", "outside", "error",
-]);
-
-// PostgreSQL jsonb rejects NUL and unpaired surrogates. A bad optional
-// report must never take the run's final batch down with it.
-function validText(value: unknown, max: number): value is string {
-  return typeof value === "string" && value.length <= max && !value.includes("\0") && value.isWellFormed();
-}
-
-function isWorkspaceState(value: unknown): value is RunWorkspaceState {
-  if (!isObject(value) || typeof value.clean !== "boolean" ||
-      Object.keys(value).some((k) => k !== "clean" && k !== "dirty")) return false;
-  if (value.dirty === undefined) return true;
-  return !value.clean && Array.isArray(value.dirty) && value.dirty.length <= MAX_WORKSPACE_DIRT &&
-    value.dirty.every((d) =>
-      isObject(d) && Object.keys(d).every((k) => ["path", "kind", "detail"].includes(k)) &&
-      validText(d.path, 4096) && d.path.length > 0 && DIRT_KINDS.has(d.kind as RunWorkspaceDirtKind) &&
-      (d.detail === undefined || validText(d.detail, 200))
-    );
-}
-
 const isId = (v: unknown): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= MAX_ID_LENGTH;
 const isOptionalString = (v: unknown) => v === undefined || typeof v === "string";
@@ -116,96 +86,6 @@ export function parseGitStateReport(raw: unknown): GitStateReport | null {
     });
   }
   return { repositories };
-}
-
-/**
- * `POST /api/runner/runs/:id/build`: `building`,
- * `succeeded` with the built commit and an output tail, or `failed` with
- * a one-line error, an exit code and an output tail. Unknown keys are
- * rejected, like every other runner report.
- */
-export function parseBuildStatusReport(raw: unknown): BuildStatusReport | null {
-  if (!isObject(raw)) return null;
-  const only = (...keys: string[]) => Object.keys(raw).every((key) => keys.includes(key));
-  const logsOk = raw.logs === undefined || (typeof raw.logs === "string" && raw.logs.length <= MAX_DEPLOY_LOG_CHARS);
-  switch (raw.type) {
-    case "building":
-      return only("type") ? { type: "building" } : null;
-    case "succeeded":
-      if (!isSha(raw.sha) || !logsOk || !only("type", "sha", "logs")) return null;
-      return { type: "succeeded", sha: raw.sha, ...(raw.logs !== undefined && { logs: raw.logs as string }) };
-    case "failed":
-      if (typeof raw.error !== "string" || raw.error.length === 0 || raw.error.length > MAX_DEPLOY_ERROR_CHARS) {
-        return null;
-      }
-      if (raw.exitCode !== undefined && !Number.isSafeInteger(raw.exitCode)) return null;
-      if (!logsOk || !only("type", "error", "exitCode", "logs")) return null;
-      return {
-        type: "failed",
-        error: raw.error,
-        ...(raw.exitCode !== undefined && { exitCode: raw.exitCode as number }),
-        ...(raw.logs !== undefined && { logs: raw.logs as string }),
-      };
-    default:
-      return null;
-  }
-}
-
-/**
- * Checks the body of `POST /api/runner/runs/:id/deploy`: where the deploy is.
- * Unknown keys are rejected, like every other runner report.
- */
-export function parseDeployStatusReport(raw: unknown): DeployStatusReport | null {
-  if (!isObject(raw)) return null;
-  switch (raw.type) {
-    case "building":
-      if (!Object.keys(raw).every((key) => key === "type")) return null;
-      return { type: "building" };
-    case "running":
-      if (!isSha(raw.sha)) return null;
-      if (!Object.keys(raw).every((key) => key === "type" || key === "sha" || key === "mcpPath")) {
-        return null;
-      }
-      if (raw.mcpPath !== undefined && typeof raw.mcpPath !== "string") return null;
-      // A path the rule refuses is dropped, not the report: the app still
-      // serves, only without its MCP endpoint.
-      if (raw.mcpPath !== undefined && !isDeployMcpPath(raw.mcpPath)) {
-        console.warn(`[deploys] Ignoring an invalid MCP path in a running report: ${JSON.stringify(raw.mcpPath).slice(0, 220)}`);
-      }
-      return {
-        type: "running",
-        sha: raw.sha,
-        ...(isDeployMcpPath(raw.mcpPath) && { mcpPath: raw.mcpPath }),
-      };
-    case "failed": {
-      if (
-        typeof raw.error !== "string" ||
-        raw.error.length === 0 ||
-        raw.error.length > MAX_DEPLOY_ERROR_CHARS
-      ) {
-        return null;
-      }
-      if (raw.exitCode !== undefined && !Number.isSafeInteger(raw.exitCode)) return null;
-      if (raw.logs !== undefined) {
-        if (typeof raw.logs !== "string" || raw.logs.length > MAX_DEPLOY_LOG_CHARS) return null;
-      }
-      if (
-        !Object.keys(raw).every(
-          (key) => key === "type" || key === "error" || key === "exitCode" || key === "logs"
-        )
-      ) {
-        return null;
-      }
-      return {
-        type: "failed",
-        error: raw.error,
-        ...(raw.exitCode !== undefined && { exitCode: raw.exitCode as number }),
-        ...(raw.logs !== undefined && { logs: raw.logs as string }),
-      };
-    }
-    default:
-      return null;
-  }
 }
 
 function isTool(v: unknown): v is ChatTool {
@@ -358,7 +238,6 @@ export function parseRunnerEvent(raw: unknown): RunnerEvent | null {
         type: e.type,
         seq: e.seq,
         status: e.status as "completed" | "cancelled" | "failed",
-        ...(isWorkspaceState(e.workspace) && { workspace: e.workspace }),
         ...(typeof e.error === "string" && { error: e.error }),
       };
     default:

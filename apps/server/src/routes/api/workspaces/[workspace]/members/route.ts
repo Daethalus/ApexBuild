@@ -8,6 +8,7 @@ import type {
   AddWorkspaceMemberResponse,
   WorkspaceMembersResponse,
 } from "../../../../../lib/workspaces/types.ts";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /** Everyone who can open the workspace. Any member can see the list. */
 export const GET = withApi(async (_request: Request, ctx: RouteContext<"/api/workspaces/[workspace]/members">) => {

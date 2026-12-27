@@ -1,5 +1,6 @@
 import { GitStoreError, listCredentialRepositories } from "../../../../../../server/git-store.ts";
 import { requireUser, withApi } from "../../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * The repositories one of the user's tokens or connections can see on its

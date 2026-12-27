@@ -8,6 +8,7 @@ import {
   ServerUserError,
   updateServerAdmin,
 } from "../../../../server/users-store.ts";
+import type { RouteContext } from "../../../../http/route.ts";
 
 /** Make an account a server admin, or take that away. Server admins only. */
 export const PATCH = withApi(async (

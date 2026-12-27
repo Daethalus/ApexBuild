@@ -1,6 +1,7 @@
 import { createTaskLabel, listTaskLabels, TaskError } from "../../../../../../server/tasks-store.ts";
 import { requireWorkspace, withApi } from "../../../../../../server/auth-guard.ts";
 import type { TaskLabel, TaskLabelsResponse } from "@apex/protocol/tasks";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /** The workspace's task labels, by name: `TaskLabelsResponse`. */
 export const GET = withApi(

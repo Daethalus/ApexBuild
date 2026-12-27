@@ -1,5 +1,6 @@
 import { withdrawQueuedTurn } from "../../../../../../../../server/runs.ts";
 import { requireWorkspace, withApi } from "../../../../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../../../../http/route.ts";
 
 /**
  * Take a message back out of the session's queue before its turn starts: it leaves the queue and its files are deleted.

@@ -217,8 +217,7 @@ export async function uploadRunFile(run: RunRow, upload: UploadRequest): Promise
     { workspaceId: session.workspaceId, sessionId: run.sessionId, runId: run.id },
     async (row) => {
       await db().transaction(async (tx) => {
-        // Counted again under a lock, for uploads that ran in parallel.
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`files:${run.id}`}))`);
+        // Counted again inside the transaction, for uploads that ran in parallel.
         if ((await countRunFiles(tx, run.id)) >= MAX_FILES_PER_RUN) throw limitReached;
         await tx.insert(files).values(row);
       });

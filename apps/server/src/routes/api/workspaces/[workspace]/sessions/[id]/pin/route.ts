@@ -1,5 +1,6 @@
 import { pinSession, unpinSession } from "../../../../../../../server/sessions-store.ts";
 import { requireWorkspace, withApi } from "../../../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * Pin a session to the top of the sidebar, above the "Recent" group. Pinning

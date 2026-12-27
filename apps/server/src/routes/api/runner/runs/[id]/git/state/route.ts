@@ -1,6 +1,7 @@
 import { recordGitState } from "../../../../../../../server/git-store.ts";
 import { parseGitStateReport, readRunToken } from "../../../../../../../server/runner-protocol.ts";
 import { authorize, isActive } from "../../../../../../../server/runs.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * Runner API: remember the repositories and branches a session works on, so

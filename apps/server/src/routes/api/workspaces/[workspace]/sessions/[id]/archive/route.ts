@@ -1,5 +1,6 @@
 import { archiveSession, unarchiveSession } from "../../../../../../../server/sessions-store.ts";
 import { requireWorkspace, withApi } from "../../../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * Archive a session: it leaves the sidebar and waits under Settings →

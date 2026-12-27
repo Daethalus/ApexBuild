@@ -29,7 +29,6 @@ import {
 } from "@apex/protocol/sessions";
 
 import { db, isUuid, type Tx } from "./db/index.ts";
-import { deploysFor } from "./deploys.ts";
 import {
   ACTIVE_RUN_STATUSES,
   files,
@@ -65,7 +64,7 @@ const TRIM_EVERY = 500;
 /** Longest merged delta. */
 const MAX_COALESCED_CHARS = 8_192;
 
-/** Session ids are UUIDs. Anything else can't exist, and Postgres would reject it. */
+/** Session ids are UUIDs. Anything else can't exist. */
 export const isSessionId = (id: string) => isUuid(id);
 
 /** The session's anchor workspace, or its absence for an account-level session. */
@@ -273,8 +272,6 @@ export async function getSession(
         messages: await loadMessages(tx, id),
         queued: isManagerSessionKind(s.kind) ? await loadQueuedMessages(tx, id) : [],
         repositories: workspaceId ? await sessionRepositoriesFor(tx, id, workspaceId) : [],
-        deploys: await deploysFor(tx, id),
-        previewPublic: s.previewPublic,
         autonomy: s.autonomy,
         agent: s.agent,
         activeRun: s.activeRun,
@@ -283,7 +280,7 @@ export async function getSession(
       };
     },
     // One snapshot for both reads, so the messages match `cursor`.
-    { isolationLevel: "repeatable read", accessMode: "read only" }
+    { accessMode: "read only" }
   );
 }
 
@@ -370,10 +367,8 @@ export async function archiveSession(
   if (!isSessionId(id)) return "not-found";
 
   const result = await db().transaction(async (tx) => {
-    // The session lock puts a concurrent `startRun` in order: it either queued
-    // its run before this commits (and the run is cancelled below) or sees
-    // `activeRun` and refuses. No run locks are taken here, keeping the lock
-    // order runs-before-sessions intact for everyone else.
+    // A concurrent `startRun` either queued its run before this transaction
+    // (and the run is cancelled below) or sees the session archived.
     const session = await lockSession(tx, id);
     if (!session || session.workspaceId !== workspaceId || session.userId !== userId) {
       return "not-found" as const;
@@ -621,17 +616,11 @@ async function removeSession(id: string, workspaceId: string | null): Promise<"d
   }
 
   let fileKeys: string[] = [];
-  // A child finishing at the same time can deadlock with the delete; retry once.
-  for (let attempt = 0; ; attempt++) {
-    try {
       const result = await db().transaction(async (tx) => {
-        // Runs before the session row: the lock order every run update uses,
-        // and the lock a finishing tool call can pass (see `runs.ts`).
         const active = await tx
           .select({ id: runs.id })
           .from(runs)
           .where(and(eq(runs.sessionId, id), inArray(runs.status, ACTIVE_RUN_STATUSES)));
-        // Locked first, so no upload lands between reading the keys and the delete.
         const target = await lockSession(tx, id);
         // Storage doesn't cascade: read the keys of its files (and its
         // subagents' files) now, delete them once the rows are gone.
@@ -662,11 +651,6 @@ async function removeSession(id: string, workspaceId: string | null): Promise<"d
       });
       if (result === "deleted") await deleteStoredFiles(fileKeys);
       return result;
-    } catch (err) {
-      if (attempt === 0 && pgErrorCode(err) === "40P01") continue;
-      throw err;
-    }
-  }
 }
 
 /** Lock the session row for the rest of `tx`; `null` if it doesn't exist. */

@@ -5,6 +5,7 @@ import { oauthNextCookie, oauthStateCookie } from "../../../../../lib/auth/const
 import { isOAuthProvider, safeNextPath } from "../../../../../lib/auth/types.ts";
 import { clearCookie, cookieAttributes } from "../../../../../server/auth-cookies.ts";
 import { authorizeUrl, oauthConfigured, providerLabel } from "../../../../../server/oauth.ts";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 const STATE_TTL_SECONDS = 600;
 

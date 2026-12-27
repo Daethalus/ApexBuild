@@ -5,6 +5,7 @@ import {
   WorkflowError,
 } from "../../../../../../../server/workflow-runs.ts";
 import type { WorkflowRunsResponse, WorkflowRunStartResponse } from "@apex/protocol/workflows";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 const fail = (err: unknown) =>
   err instanceof WorkflowError

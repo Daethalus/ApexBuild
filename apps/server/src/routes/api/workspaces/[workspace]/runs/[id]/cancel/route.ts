@@ -1,5 +1,6 @@
 import { cancelRun } from "../../../../../../../server/runs.ts";
 import { requireWorkspace, withApi } from "../../../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * Ask a run to stop. Idempotent; returns the run's current state (202). The

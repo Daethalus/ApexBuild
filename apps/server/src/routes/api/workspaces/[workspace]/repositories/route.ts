@@ -4,6 +4,7 @@ import {
   listRepositories,
 } from "../../../../../server/git-store.ts";
 import { requireWorkspace, requireWorkspaceAdmin, withApi } from "../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /**
  * The workspace's repositories, without any token, each with the caller's

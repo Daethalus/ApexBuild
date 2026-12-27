@@ -45,7 +45,7 @@ import {
 } from "./mcp-http.ts";
 
 /** What ApexBuild calls itself, to the servers and in their logs. */
-const CLIENT_INFO = { name: "apexagent", version: "1.0.0" };
+const CLIENT_INFO = { name: "apexbuild", version: "1.0.0" };
 const USER_AGENT = "ApexBuild-Connectors/1.0";
 /** OAuth and discovery requests: short, they only move tokens around. */
 const OAUTH_TIMEOUT_MS = 15_000;
@@ -65,7 +65,7 @@ export const MAX_LISTED_TOOLS = 500;
  */
 export class ConnectorError extends Error {
   readonly status: number;
-  readonly signIn: string;
+  readonly signIn: boolean;
   
   constructor(
     message: string,

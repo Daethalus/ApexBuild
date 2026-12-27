@@ -1,4 +1,4 @@
-import { and, asc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, asc, eq, or, sql } from "drizzle-orm";
 
 import {
   isWorkspaceAdmin,
@@ -15,7 +15,7 @@ import {
   type WorkspaceUser,
 } from "../lib/workspaces/types.ts";
 
-import { db, isUniqueViolation, isUuid, type Tx } from "./db/index.ts";
+import { db, ilike, isUniqueViolation, isUuid, type Tx } from "./db/index.ts";
 import { users, workspaceMembers, workspaces, workflows } from "./db/schema.ts";
 
 export class WorkspaceError extends Error {
@@ -74,13 +74,7 @@ async function uniqueSlug(tx: Tx, name: string): Promise<string> {
   }
 }
 
-// The commit author columns stay for the release still running; it is each
-// user's now, so a workspace no longer shows one.
-const toWorkspace = ({
-  gitAuthorName: _name,
-  gitAuthorEmail: _email,
-  ...row
-}: typeof workspaces.$inferSelect): Workspace => ({
+const toWorkspace = (row: typeof workspaces.$inferSelect): Workspace => ({
   ...row,
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
@@ -246,13 +240,6 @@ export function parseWorkspaceInput(body: unknown): WorkspaceInput {
 /** The fields a `PATCH` sets; the ones it leaves out keep their values. */
 export function parseWorkspacePatch(body: unknown): WorkspacePatch {
   const raw = bodyObject(body);
-  if (raw.gitAuthorName !== undefined || raw.gitAuthorEmail !== undefined) {
-    // An older client: saying so beats dropping the change silently.
-    throw new WorkspaceError(
-      "The commit author is each person's own now, in every workspace: Settings → Git access (PUT /api/account/git-author).",
-      400
-    );
-  }
   const patch: WorkspacePatch = {};
   if (raw.name !== undefined) patch.name = parseName(raw.name);
   if (raw.description !== undefined) patch.description = parseDescription(raw.description);
@@ -307,14 +294,6 @@ export async function updateWorkspace(
   return row ? { ...toWorkspace(row), role } : null;
 }
 
-/**
- * Serialize changes to a workspace's members. Role changes, removals and
- * account deletions take it, so two of them can't leave the workspace without
- * an admin.
- */
-export const lockWorkspaceMembers = (tx: Tx, workspaceId: string) =>
-  tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`apex.workspace_members.${workspaceId}`}))`);
-
 function parseMemberRole(value: unknown): WorkspaceRole {
   if (!isWorkspaceRole(value)) {
     throw new WorkspaceError('Role must be "admin" or "member".', 400);
@@ -355,7 +334,6 @@ export async function updateWorkspaceMemberRole(
 ): Promise<WorkspaceMember> {
   const role = parseMemberRole(bodyObject(body).role);
   return db().transaction(async (tx) => {
-    await lockWorkspaceMembers(tx, workspaceId);
     const [current] = await tx
       .select({ role: workspaceMembers.role })
       .from(workspaceMembers)
@@ -408,7 +386,6 @@ export async function addWorkspaceMember(
   }
   const role = raw.role === undefined ? "member" : parseMemberRole(raw.role);
   return db().transaction(async (tx) => {
-    await lockWorkspaceMembers(tx, workspaceId);
     const [account] = await tx
       .select({ id: users.id })
       .from(users)
@@ -440,7 +417,6 @@ export async function removeWorkspaceMember(
   memberId: string
 ): Promise<boolean> {
   return db().transaction(async (tx) => {
-    await lockWorkspaceMembers(tx, workspaceId);
     const [current] = await tx
       .select({ role: workspaceMembers.role })
       .from(workspaceMembers)

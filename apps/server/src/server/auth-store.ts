@@ -3,10 +3,10 @@
 // Passwords use Node's scrypt with a per-password salt. Browser sessions use a
 // random token in an httpOnly cookie; only the token's SHA-256 is stored.
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+import { userInfo } from "node:os";
 import { promisify } from "node:util";
 
 import { and, asc, eq, lt, ne } from "drizzle-orm";
-import { cookies } from "next/headers";
 
 import {
   type AuthUser,
@@ -15,6 +15,7 @@ import {
 } from "../lib/auth/types.ts";
 import { authCookie } from "../lib/auth/constants.ts";
 
+import { currentRequest, requestCookie } from "../http/context.ts";
 import { db, isUniqueViolation, type Tx } from "./db/index.ts";
 import {
   authSessions,
@@ -131,7 +132,7 @@ export async function userByEmail(email: string): Promise<UserRow | null> {
 
 /** The token in the request's cookie, if any. */
 export async function authToken(): Promise<string | null> {
-  return (await cookies()).get(authCookie())?.value ?? null;
+  return requestCookie(currentRequest(), authCookie());
 }
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -303,6 +304,41 @@ export async function ensureAdminAccount(): Promise<"created" | "exists" | "unse
     // Another instance created it first.
     if (isUniqueViolation(error)) return "exists";
     throw error;
+  }
+}
+
+/** The address of `local` mode's owner: nobody signs in or gets mail with it. */
+const LOCAL_OWNER_EMAIL = "owner@apexbuild.local";
+
+/**
+ * `local` mode's owner, created on the first start: a server admin without a
+ * password. On a data directory that already has accounts (one that ran in
+ * `server` mode) it is the oldest server admin. Returns the account's id.
+ */
+export async function ensureLocalOwner(): Promise<string> {
+  await ensureServerAdminExists();
+  return db().transaction(async (tx) => {
+    const [owner] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.serverAdmin, true))
+      .orderBy(asc(users.createdAt), asc(users.id))
+      .limit(1);
+    if (owner) return owner.id;
+    const row = await createUserRow(
+      { email: LOCAL_OWNER_EMAIL, name: localUserName(), passwordHash: null, serverAdmin: true },
+      tx
+    );
+    return row.id;
+  });
+}
+
+/** The computer account's name, for the owner to change later. */
+function localUserName(): string {
+  try {
+    return userInfo().username.slice(0, NAME_LIMIT) || "Owner";
+  } catch {
+    return "Owner";
   }
 }
 

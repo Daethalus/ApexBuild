@@ -3,7 +3,6 @@ import {
   GitStoreError,
   listGitCredentials,
 } from "../../../../server/git-store.ts";
-import { usingDevelopmentKey } from "../../../../server/secrets.ts";
 import { requireUser, withApi } from "../../../../server/auth-guard.ts";
 
 /**
@@ -16,7 +15,7 @@ export const GET = withApi(async () => {
   try {
     return Response.json({
       credentials: await listGitCredentials(user.id),
-      developmentKey: usingDevelopmentKey(),
+      developmentKey: false,
     });
   } catch (error) {
     return errorResponse(error);

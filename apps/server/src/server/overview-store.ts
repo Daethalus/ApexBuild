@@ -159,14 +159,8 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
       .orderBy(desc(sessions.updatedAt), desc(sessions.id))
       .limit(RECENT_SESSIONS_LIMIT),
     // Watchdog escalations: problems in the caller's workspaces that nobody has
-    // resolved or dismissed yet. An old database without the table (the
-    // directors migration hasn't run yet during a deploy) reports none.
-    // During a rolling deploy the previous release's database may not have
-    // the directors migration yet; then there is nothing to report.
-    escalationsForOverview(userId, OPEN_ESCALATIONS_LIMIT).catch((error) => {
-      if (pgErrorCode(error) === "42P01") return [];
-      throw error;
-    }),
+    // resolved or dismissed yet.
+    escalationsForOverview(userId, OPEN_ESCALATIONS_LIMIT),
     // Workers are server-wide: the count names no workspace and carries no
     // workspace data. A worker is online while its lease is fresh.
     db()

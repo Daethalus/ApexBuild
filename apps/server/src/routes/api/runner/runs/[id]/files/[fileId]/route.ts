@@ -2,6 +2,7 @@ import { fileErrorResponse, serveFile } from "../../../../../../../server/files/
 import { fileForRun } from "../../../../../../../server/files/store.ts";
 import { readRunToken } from "../../../../../../../server/runner-protocol.ts";
 import { authorize, isActive } from "../../../../../../../server/runs.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * Runner API: the content of one of the run's `assignment.files`, streamed or

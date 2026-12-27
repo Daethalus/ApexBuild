@@ -4,6 +4,7 @@ import { requireWorkspaceAdmin, withApi } from "../../../../../../../server/auth
 import { checkConnector, connectorInfo } from "../../../../../../../server/connectors.ts";
 import { connectorErrorResponse } from "../../../../../../../server/connectors-http.ts";
 import { appOrigin } from "../../../../../../../server/oauth.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * Check a connector: list its tools again (renewing a token if it must) and

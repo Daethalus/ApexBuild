@@ -8,6 +8,7 @@ import {
   mergeSessionPullRequest,
   PullRequestError,
 } from "../../../../../../../../server/pull-requests.ts";
+import type { RouteContext } from "../../../../../../../../http/route.ts";
 
 /**
  * Merge the session's pull request through the GitHub API. When the branches conflict, a subagent of this

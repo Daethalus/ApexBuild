@@ -39,7 +39,6 @@ import { parseRepositoryUrl, webLinks } from "@apex/git/url";
 
 import { db, isUniqueViolation, isUuid, type Tx } from "./db/index.ts";
 import {
-  branchDeploys,
   gitCredentials,
   type GitCredentialRow,
   githubInstallations,
@@ -1131,24 +1130,6 @@ export async function deleteRepository(
 ): Promise<boolean> {
   if (!isUuid(repositoryId)) return false;
   return db().transaction(async (tx) => {
-    // The repository's branch deploys go with it:
-    // their sessions exist only for them. Their deploys cascade from the
-    // sessions; the next heartbeat destroys the sandboxes.
-    await tx
-      .delete(sessions)
-      .where(
-        and(
-          eq(sessions.workspaceId, workspaceId),
-          eq(sessions.kind, "deploy"),
-          inArray(
-            sessions.id,
-            tx
-              .select({ id: branchDeploys.sessionId })
-              .from(branchDeploys)
-              .where(eq(branchDeploys.repositoryId, repositoryId))
-          )
-        )
-      );
     const rows = await tx
       .delete(repositories)
       .where(

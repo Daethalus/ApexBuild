@@ -1,6 +1,7 @@
 import { latestDiscovery, requestDiscovery } from "../../../../../../server/discoveries.ts";
 import { requireWorkspace, withApi } from "../../../../../../server/auth-guard.ts";
 import type { ModelDiscoveryResponse } from "@apex/protocol/agents";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /** The signed-in member's latest model check (they run with their own model secrets). */
 export const GET = withApi(

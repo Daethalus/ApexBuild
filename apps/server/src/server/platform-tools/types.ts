@@ -46,7 +46,7 @@ export type ToolOutcome = {
 };
 
 export type PlatformTool<S extends ZodObject<ZodRawShape> = ZodObject<ZodRawShape>> = {
-  /** A registered tool, or a connector's tool (`<slug>__<tool>`, docs/connectors.md §6.1). */
+  /** A registered tool, or a connector's tool (`<slug>__<tool>`). */
   name: PlatformToolName | `${string}__${string}`;
   description: string;
   input: S;
@@ -56,9 +56,8 @@ export type PlatformTool<S extends ZodObject<ZodRawShape> = ZodObject<ZodRawShap
   /** The most characters of the result the model reads. Default `MAX_TOOL_RESULT_CHARS`. */
   maxResultChars?: number;
   /**
-   * The handler calls another server (a deployed app's MCP endpoint,
-   * docs/deploy-mcp.md §6.3). It runs outside a transaction (its `tx` is
-   * the pool, so it must not rely on rolling back), a retry of the same call
+   * The handler calls another server (a connector's, GitHub). It runs outside a transaction (its `tx` is
+   * `db()`, so it must not rely on rolling back), a retry of the same call
    * waits for the first one instead of running again, and its result, error
    * or not, is stored, so the other server is called once per call.
    */
@@ -66,9 +65,9 @@ export type PlatformTool<S extends ZodObject<ZodRawShape> = ZodObject<ZodRawShap
   /**
    * The tool belongs to a connection the workspace makes in its settings: `toolSpecsFor` leaves
    * it out, and only the runs of a connected workspace get its spec
-   * (`executorToolSpecsFor`, `connectorToolSpecsFor`).
+   * (`connectorToolSpecsFor`).
    */
-  connection?: "executor" | "connectors";
+  connection?: "connectors";
   /** Returns the text the model reads; JSON for data, one line for acks. */
   handler(ctx: ToolContext, input: never, tx: Tx, callId: string): Promise<string | ToolOutcome>;
 };

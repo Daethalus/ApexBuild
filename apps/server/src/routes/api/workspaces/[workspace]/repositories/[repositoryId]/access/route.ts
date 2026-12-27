@@ -2,6 +2,7 @@ import type { Repository } from "@apex/protocol/git";
 
 import { requireWorkspace, withApi } from "../../../../../../../server/auth-guard.ts";
 import { GitStoreError, removeRepositoryAccess, setRepositoryAccess } from "../../../../../../../server/git-store.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 type Context = RouteContext<"/api/workspaces/[workspace]/repositories/[repositoryId]/access">;
 

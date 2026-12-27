@@ -357,7 +357,7 @@ export async function countOpenEscalations(userId: string): Promise<number> {
   return openEscalationCount(userId);
 }
 
-/** A run's agent, built from the director row: it never gets a sandbox machine. */
+/** A run's agent, built from the director row. */
 function assignDirector(row: DirectorAgentRow, catalog: RuntimeInfo[]): AssignedAgent | null {
   const { runtimes } = resolveChain(row.runtimes, catalog);
   if (!runtimes.length) return null;
@@ -366,7 +366,6 @@ function assignDirector(row: DirectorAgentRow, catalog: RuntimeInfo[]): Assigned
     name: row.name,
     instructions: row.instructions,
     runtimes,
-    sandbox: false,
   };
 }
 
@@ -374,7 +373,7 @@ const CLIENT_MESSAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
  * Record the user's turn in a director session, then queue its run: role
- * `director`, `sandbox: false`, the director environment and the director
+ * `director`, the director environment and the director
  * platform tools. The run is claimed by a worker like any other. Files are
  * refused: a director has no filesystem.
  */

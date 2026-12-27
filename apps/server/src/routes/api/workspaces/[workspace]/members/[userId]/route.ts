@@ -4,6 +4,7 @@ import {
   updateWorkspaceMemberRole,
   WorkspaceError,
 } from "../../../../../../server/workspaces-store.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /** Change a member's role. Admins only; the last admin can't be demoted. */
 export const PATCH = withApi(async (

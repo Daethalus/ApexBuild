@@ -24,10 +24,8 @@ import {
   workspaceMembers,
   workspaces,
 } from "./db/schema.ts";
-import { workspaceArtifactKeys } from "./builds.ts";
 import { deleteStoredFiles } from "./files/store.ts";
 import { transcriptStorageKeys } from "./transcripts.ts";
-import { lockWorkspaceMembers } from "./workspaces-store.ts";
 
 export class ServerUserError extends Error {
   readonly status: number;
@@ -245,9 +243,6 @@ export async function deleteServerUser(
       .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
       .where(and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.role, "admin")))
       .orderBy(asc(workspaces.id));
-    // Take every workspace's member lock in a stable order before changing
-    // roles or deleting, like the workspace member routes do.
-    for (const workspace of administered) await lockWorkspaceMembers(tx, workspace.id);
 
     for (const workspace of administered) {
       const members = await workspaceMembersOf(tx, workspace.id);
@@ -275,8 +270,7 @@ export async function deleteServerUser(
 
     // A task's conversation belongs to the task, not to the member who
     // started its manager: keep it, and its
-    // subagents' transcripts, with nobody to notify. A branch deploy belongs
-    // to the workspace the same way.
+    // subagents' transcripts, with nobody to notify.
     await tx
       .update(sessions)
       .set({ userId: null })
@@ -285,7 +279,6 @@ export async function deleteServerUser(
           eq(sessions.userId, userId),
           or(
             eq(sessions.kind, "task"),
-            eq(sessions.kind, "deploy"),
             and(
               eq(sessions.kind, "subagent"),
               sql`exists (select 1 from ${sessions} parent where parent.id = ${sessions.parentSessionId} and parent.kind = 'task')`
@@ -317,11 +310,6 @@ export async function deleteServerUser(
             )
         : [];
 
-    // Builds outlive their sessions, not their workspace.
-    const artifactKeys = await workspaceArtifactKeys(
-      tx,
-      deletedWorkspaces.map((workspace) => workspace.id)
-    );
     const transcriptKeys = await transcriptStorageKeys(tx, {
       sessionIds: ownSessions.map((session) => session.id),
       workspaceIds: deletedWorkspaces.map((workspace) => workspace.id),
@@ -333,7 +321,7 @@ export async function deleteServerUser(
     return {
       deletedWorkspaces: deletedWorkspaces.map((workspace) => workspace.name),
       promotedAdmins,
-      fileKeys: [...fileKeys.map((file) => file.key), ...transcriptKeys, ...artifactKeys],
+      fileKeys: [...fileKeys.map((file) => file.key), ...transcriptKeys],
     };
   });
 

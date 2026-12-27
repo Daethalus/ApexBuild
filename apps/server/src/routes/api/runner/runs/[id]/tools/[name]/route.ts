@@ -1,5 +1,6 @@
 import { callPlatformTool, toolResponse } from "../../../../../../../server/platform-tools/index.ts";
 import { readRunToken } from "../../../../../../../server/runner-protocol.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * Runner API: call one of the run's platform tools. The body is

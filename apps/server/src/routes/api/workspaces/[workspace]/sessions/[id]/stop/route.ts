@@ -1,5 +1,6 @@
 import { stopSession } from "../../../../../../../server/subagents.ts";
 import { requireWorkspace, withApi } from "../../../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * "Stop all": cancel the session's active run and every active subagent, and

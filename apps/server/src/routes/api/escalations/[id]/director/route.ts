@@ -3,7 +3,7 @@ import type { Escalation } from "@apex/protocol/director";
 import { requireUser, withApi } from "../../../../../server/auth-guard.ts";
 import { handOffEscalation } from "../../../../../server/escalation-handoff.ts";
 import { escalationBrief, getEscalation } from "../../../../../server/escalations-store.ts";
-import { compareWorkers } from "../../../../../server/worker-comparison.ts";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /**
  * Hand one escalation to the signed-in user's director:
@@ -24,10 +24,7 @@ export const POST = withApi(
     try {
       const handoff = await handOffEscalation(user.id, {
         escalationId: escalation.id,
-        brief: escalationBrief(
-          escalation,
-          await compareWorkers(user.id, new Date(escalation.updatedAt))
-        ),
+        brief: escalationBrief(escalation),
         directorSessionId: escalation.directorSessionId,
       });
       const updated = (await getEscalation(user.id, id)) ?? escalation;

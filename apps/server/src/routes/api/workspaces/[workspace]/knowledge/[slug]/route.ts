@@ -13,6 +13,7 @@ import {
   updateKnowledgeArticle,
   viewerLevel,
 } from "../../../../../../server/knowledge/store.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 type Context = RouteContext<"/api/workspaces/[workspace]/knowledge/[slug]">;
 

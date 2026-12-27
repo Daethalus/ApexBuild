@@ -163,11 +163,18 @@ const toDetail = (
 async function lastRuns(workflowIds: string[]): Promise<Map<string, WorkflowRunSummary>> {
   if (!workflowIds.length) return new Map();
   const rows = await db()
-    .selectDistinctOn([workflowRuns.workflowId])
+    .select()
     .from(workflowRuns)
-    .where(inArray(workflowRuns.workflowId, workflowIds))
-    // DISTINCT ON wants the distinct columns first; the id breaks timestamp ties.
-    .orderBy(workflowRuns.workflowId, desc(workflowRuns.createdAt), desc(workflowRuns.id));
+    .where(
+      and(
+        inArray(workflowRuns.workflowId, workflowIds),
+        sql`${workflowRuns.id} = (
+          select latest.id from ${workflowRuns} latest
+          where latest.workflow_id = ${workflowRuns.workflowId}
+          order by latest.created_at desc, latest.id desc limit 1
+        )`
+      )
+    );
   return new Map(rows.map((row) => [row.workflowId, toWorkflowRunSummary(row)]));
 }
 

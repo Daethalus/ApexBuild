@@ -2,6 +2,7 @@ import { requireWorkspace, withApi } from "../../../../../../../server/auth-guar
 import { fileErrorResponse } from "../../../../../../../server/files/http.ts";
 import { uploadRequest, uploadUserFile } from "../../../../../../../server/files/store.ts";
 import type { UploadFileResponse } from "@apex/protocol/files";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * Upload a file to a chat session: the raw body is the content,

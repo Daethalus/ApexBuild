@@ -17,7 +17,7 @@ import {
 export const GET = withApi(async () => {
   await requireServerAdmin();
   return Response.json({
-    registrationOpen: registrationOpen(),
+    registrationOpen: await registrationOpen(),
     invites: await listRegistrationInvites(),
   } satisfies RegistrationInvitesResponse);
 });

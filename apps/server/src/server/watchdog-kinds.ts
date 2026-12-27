@@ -73,3 +73,6 @@ export function byTelling(a: string, b: string): number {
   };
   return rank(a) - rank(b) || a.localeCompare(b);
 }
+
+/** A run cut off because the server itself stopped. It has an issue, but is never escalated. */
+export const SERVER_STOPPED_ISSUE = "server_stopped";

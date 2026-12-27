@@ -5,6 +5,7 @@ import {
 } from "../../../../../../../server/workflow-triggers.ts";
 import { WorkflowError } from "../../../../../../../server/workflow-store.ts";
 import type { WorkflowWebhookSecretResponse } from "@apex/protocol/workflows";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 const notFound = () => Response.json({ error: "Workflow not found" }, { status: 404 });
 

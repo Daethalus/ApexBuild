@@ -5,6 +5,7 @@ import {
   MAX_PROGRESS_LIMIT,
   SessionProgressQueryError,
 } from "../../../../../../../server/session-progress.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * A session's lightweight progress view: run status, real last activity and

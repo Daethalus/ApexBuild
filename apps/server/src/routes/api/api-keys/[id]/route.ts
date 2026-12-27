@@ -1,6 +1,7 @@
 import { deleteApiKey } from "../../../../server/api-keys-store.ts";
 import { requireBrowserUser, withApi } from "../../../../server/auth-guard.ts";
 import { isUuid } from "../../../../server/db/index.ts";
+import type { RouteContext } from "../../../../http/route.ts";
 
 /**
  * Revoke a key for good. The token stops authenticating immediately; a key

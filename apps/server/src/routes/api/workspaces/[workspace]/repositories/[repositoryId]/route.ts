@@ -4,6 +4,7 @@ import {
   updateRepository,
 } from "../../../../../../server/git-store.ts";
 import { requireWorkspaceAdmin, withApi } from "../../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * Change a repository's name, description, default branch or branch cleanup.

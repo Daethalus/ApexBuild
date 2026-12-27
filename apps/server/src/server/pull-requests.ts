@@ -249,7 +249,6 @@ async function storePullRequest(
   pr: GitHubPullRequest
 ): Promise<SessionRepository> {
   return db().transaction(async (tx) => {
-    // Session before session_repositories, like every writer (runs.ts).
     const session = await lockSession(tx, target.session.id);
     if (!session) {
       throw new PullRequestError("Session not found", 404);
@@ -553,11 +552,6 @@ async function startConflictFix(
   options: { automatic?: boolean } = {}
 ): Promise<ConflictFixOutcome> {
   return db().transaction(async (tx) => {
-    // One create, merge or conflict fix per session at a time.
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${`pull_request:${target.session.id}`}, 0))`
-    );
-    // Session before session_repositories, like every writer (runs.ts).
     await lockSession(tx, target.session.id);
     const [row] = await tx
       .select({
@@ -1010,7 +1004,7 @@ const targetHeld = sql`exists (
   where h.repository_id = ${sessionRepositories.repositoryId}
     and h.auto_merge_into = ${sessionRepositories.autoMergeInto}
     and h.merge_claim_session_id is not null
-    and h.merge_claim_at > now() - (${MERGE_CLAIM_STALE_MS} * interval '1 millisecond')
+    and h.merge_claim_at > now() - ${MERGE_CLAIM_STALE_MS}
 )`;
 
 /** The next pending repository, claimed so no other backend takes it too. */

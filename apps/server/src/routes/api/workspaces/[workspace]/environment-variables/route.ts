@@ -3,6 +3,7 @@ import type { EnvironmentVariablesInfo } from "@apex/protocol/env-vars";
 import { requireWorkspace, withApi } from "../../../../../server/auth-guard.ts";
 import { envVarErrorResponse } from "../../../../../server/env-vars-http.ts";
 import { environmentVariablesInfo } from "../../../../../server/env-vars-store.ts";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /**
  * The workspace's environment variables:

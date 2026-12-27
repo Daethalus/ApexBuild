@@ -2,6 +2,7 @@ import { createTask, listTasks, TaskError } from "../../../../../server/tasks-st
 import { startOnAssignment, taskSessionsFor } from "../../../../../server/task-sessions.ts";
 import { requireWorkspace, withApi } from "../../../../../server/auth-guard.ts";
 import type { CreateTaskResponse, TasksResponse } from "@apex/protocol/tasks";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /**
  * List the workspace's tasks, by number, with the sessions of those a manager

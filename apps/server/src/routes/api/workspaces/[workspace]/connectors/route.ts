@@ -4,6 +4,7 @@ import { requireWorkspaceAdmin, withApi } from "../../../../../server/auth-guard
 import { connectorsInfo, createConnector } from "../../../../../server/connectors.ts";
 import { connectorBody, connectorErrorResponse } from "../../../../../server/connectors-http.ts";
 import { appOrigin } from "../../../../../server/oauth.ts";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /** The workspace's connectors. Admins only. */
 export const GET = withApi(async (request: Request, ctx: RouteContext<"/api/workspaces/[workspace]/connectors">) => {

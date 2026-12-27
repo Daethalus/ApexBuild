@@ -1,4 +1,4 @@
-// Health check for deployments (Railway's, a load balancer's): the server
+// Health check for deployments (a container's, a load balancer's): the server
 // answers and the database takes a query. No auth, no data.
 //
 // While the process drains (SIGTERM), it answers 503: the proxy stops sending
@@ -9,7 +9,6 @@ import { db } from "../../../server/db/index.ts";
 import { isDraining } from "../../../server/lifecycle.ts";
 
 export async function GET() {
-  // Never prerendered: the answer is about this instance, now.
   if (isDraining()) {
     return Response.json(
       { ok: false, error: "The server is shutting down." },
@@ -17,7 +16,7 @@ export async function GET() {
     );
   }
   try {
-    await db().execute(sql`select 1`);
+    await db().all(sql`select 1`);
     return Response.json({ ok: true });
   } catch {
     return Response.json({ ok: false, error: "The database is unavailable." }, { status: 503 });

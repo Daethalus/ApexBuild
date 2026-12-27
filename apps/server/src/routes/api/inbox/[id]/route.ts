@@ -4,6 +4,7 @@ import {
 } from "../../../../server/inbox-store.ts";
 import { requireUser, withApi } from "../../../../server/auth-guard.ts";
 import type { AllInboxItemPatchRequest } from "../../../../lib/inbox/all-inbox.ts";
+import type { RouteContext } from "../../../../http/route.ts";
 
 /**
  * Mark one of the caller's inbox items read or unread, in any workspace.

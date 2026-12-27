@@ -9,7 +9,7 @@ import type { RegisterResponse } from "../../../../lib/auth/types.ts";
  * Create an account with an email and a password and sign it in. The browser
  * then sends the user to `/onboarding` to set up a model secret, their
  * director's runtime and model, and git access.
- * When sign-up is closed (APEX_ALLOW_REGISTRATION=0) it needs a live `invite`
+ * When sign-up is closed it needs a live `invite`
  * token, unless this is the server's first account; otherwise 403.
  */
 export const POST = withApi(async (request: Request) => {

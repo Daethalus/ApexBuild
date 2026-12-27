@@ -1,5 +1,6 @@
 import { requireUser, withApi } from "../../../../../../server/auth-guard.ts";
 import { stopDirectorRun } from "../../../../../../server/director-store.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * "Stop all" for a director session: cancel its active run and anything the

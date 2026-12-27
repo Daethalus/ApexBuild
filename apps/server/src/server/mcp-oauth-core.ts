@@ -6,6 +6,9 @@ import { createHash } from "node:crypto";
 
 import { MCP_OAUTH_SCOPE, normalizeMcpResource } from "@apex/protocol/mcp-oauth";
 
+import { currentRequest } from "../http/context.ts";
+import { publicUrl } from "./config.ts";
+
 /** An OAuth error response: `code` is the RFC's, `message` its description. */
 export class McpOAuthError extends Error {
   readonly code: string;
@@ -26,25 +29,21 @@ export class McpOAuthError extends Error {
 export const REGISTRATION_LIMITS = { redirectUris: 10, redirectUri: 500, name: 100 } as const;
 
 /**
- * The MCP endpoint clients may sign in to, from `APEX_MCP_PUBLIC_URL`, or null
- * when OAuth is off. Tokens are only ever issued for this one: a request
+ * The MCP endpoint clients may sign in to: `/mcp` on this server, at the
+ * address the request came to (`APEX_PUBLIC_URL` when set). Null outside a
+ * request without one. Tokens are only ever issued for this one: a request
  * naming another endpoint is a foreign MCP server using ApexBuild's sign-in to
  * be handed a token for the user's account.
  */
-export function mcpResource(env: NodeJS.ProcessEnv = process.env): string | null {
-  const raw = env.APEX_MCP_PUBLIC_URL?.trim();
-  return raw ? normalizeMcpResource(raw) : null;
+export function mcpResource(): string | null {
+  const request = currentRequest();
+  const origin = publicUrl() ?? (request && new URL(request.url).origin);
+  return origin ? normalizeMcpResource(`${origin}/mcp`) : null;
 }
 
 export function requireMcpResource(): string {
   const resource = mcpResource();
-  if (!resource) {
-    throw new McpOAuthError(
-      "temporarily_unavailable",
-      "Signing in from MCP clients isn't set up on this server (APEX_MCP_PUBLIC_URL). Use an API key.",
-      404
-    );
-  }
+  if (!resource) throw new McpOAuthError("temporarily_unavailable", "This server doesn't know its own address.", 503);
   return resource;
 }
 

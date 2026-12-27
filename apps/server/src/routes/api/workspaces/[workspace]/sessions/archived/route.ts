@@ -1,5 +1,6 @@
 import { requireWorkspace, withApi } from "../../../../../../server/auth-guard.ts";
 import { listArchivedSessions } from "../../../../../../server/sessions-store.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * This user's archived sessions in the workspace, most recently archived

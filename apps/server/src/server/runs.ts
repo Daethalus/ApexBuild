@@ -15,25 +15,14 @@
 //   stays busy: it stays queued, and its session says why it waits
 //   (`RunInfo.waiting`), until a worker claims it or someone cancels it.
 //
-// Lock order, in every transaction:
-//   1. a run row before any session row;
-//   2. a subagent session before its parent session;
-//   3. session rows before `subagents` rows and `session_repositories` rows;
-//   4. never lock an existing run while holding a session lock (rows created
-//      in the same transaction are exempt, since nobody else can see them).
-// Tool calls authenticate without locking the calling run, which is what lets
-// `cancel_subagent` lock a child run safely. Storing their result still takes
-// a key-share lock on that run (the foreign key of `run_tool_calls`), after the
-// session the tool locked. So whoever locks a run and then its session uses
-// `for no key update`: just as exclusive between writers, but it lets a
-// key share through. `for update` there deadlocks with a finishing tool call.
+// Everything that writes runs in `db().transaction()`, which holds the
+// database's only write lock: a row read in it can't change before it ends,
+// and no lock order is needed.
 import { createHash, timingSafeEqual } from "node:crypto";
 
-import { and, asc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 
-import { ACTIVE_BUILD_STATUSES } from "@apex/protocol/builds";
 import {
-  ACTIVE_DEPLOY_STATUSES,
   type ChatMessage,
   type ChatRequest,
   type ChatTool,
@@ -55,16 +44,13 @@ import type {
   RunnerCommand,
   RunnerEvent,
   RunnerEventsResponse,
-  RunWorkspaceState,
 } from "@apex/protocol/runner";
 import { isSandboxIsolation, type SandboxIsolation } from "@apex/protocol/dispatch";
 
-import { db, fromNow, isUniqueViolation, isUuid, type Tx } from "./db/index.ts";
+import { ago, db, fromNow, isUniqueViolation, isUuid, type Tx } from "./db/index.ts";
 import {
   ACTIVE_RUN_STATUSES,
   controlPlane,
-  builds,
-  deploys,
   messages,
   modelDiscoveries,
   queuedMessages,
@@ -81,7 +67,6 @@ import { managerForRun } from "./agents-store.ts";
 import {
   filesEnvironment,
   isolationEnvironment,
-  deployedMcpEnvironment,
   knowledgeEnvironment,
   MAX_LISTED_ARTICLES,
   directorIsolationEnvironment,
@@ -133,13 +118,7 @@ import { resumeForRun } from "./transcripts.ts";
 import { saveRuntimeModels } from "./runtimes.ts";
 import { MAX_DISPATCH_ATTEMPTS, QUEUE_CHECK_MS, WORKER_LEASE_MS, sweepLostWorkers } from "./dispatch.ts";
 import { sweepDiscoveries } from "./discoveries.ts";
-import { sweepDeploys } from "./deploys.ts";
-import { listDeployedMcpServers, MAX_ENVIRONMENT_SERVERS } from "./deploy-mcp.ts";
 import { connectorToolSpecsFor, loadConnectorsEnvironment } from "./connectors.ts";
-import { executorToolSpecsFor, loadExecutorEnvironment } from "./executor.ts";
-import { pruneWorkerMetrics } from "./worker-metrics.ts";
-import { imageQueueExpiryMessage } from "./sandbox-images-worker.ts";
-import { acceptsClaims, noWorkerOnline, workersFor } from "./run-routing.ts";
 import {
   leaseExpiryHint,
   pruneRunIssues,
@@ -147,6 +126,7 @@ import {
   recordRunIssue,
   runIssueContext,
 } from "./run-issues.ts";
+import { SERVER_STOPPED_ISSUE } from "./watchdog-kinds.ts";
 import type { RunIssueReport, RunIssueSource, RunnerHealth } from "@apex/protocol/run-issues";
 
 const envMs = (name: string, fallback: number) => {
@@ -166,14 +146,7 @@ export const LEASE_MS = envMs("APEX_RUN_LEASE_MS", 60_000);
 const CANCEL_GRACE_MS = 5_000;
 /** How often the sweeper looks for expired leases. */
 const SWEEP_INTERVAL_MS = 1_000;
-/**
- * Longest app or database outage a live run rides out. A runner gives up after
- * this long without a backend, so leases measured across a longer gap are not
- * shifted. Same variable name on both sides, so they agree. The sweeper's
- * ticks are a second apart.
- */
-export const OUTAGE_WINDOW_MS = envMs("APEX_RUNNER_OUTAGE_MS", 300_000);
-/** A silence longer than this means no backend instance was sweeping. */
+/** A silence longer than this means the process was suspended (a laptop asleep). */
 const GAP_THRESHOLD_MS = 5_000;
 
 const CLIENT_MESSAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -217,7 +190,7 @@ const info = (run: Pick<RunRow, "id" | "status" | "error" | "trigger">): RunInfo
 
 export const isActive = (status: RunStatus) => !isTerminalRunStatus(status);
 
-/** `ms` from now on the database clock, which every backend instance shares. */
+/** The time `ms` from now. */
 export const leaseFor = (ms: number) => fromNow(ms);
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest();
@@ -280,13 +253,8 @@ export async function queueRun(
       (opts.role === "manager" ? await managerEnvironmentFor(tx, opts.session) : ""),
     tools: [
       ...(opts.tools ?? toolSpecsFor(opts.role)),
-      // Every agent of a workspace connected to Executor gets its tools, a
-      // workflow node too. An account-level session
-      // with no workspace anchor has none.
-      ...((opts.session.workspaceId
-        ? await executorToolSpecsFor(tx, opts.session.workspaceId, opts.role)
-        : []) as PlatformToolSpec[]),
-      // And the workspace's connectors, the same way.
+      // The workspace's connectors are tools for every agent, a workflow
+      // node too. An account-level session with no workspace has none.
       ...(opts.session.workspaceId ? await connectorToolSpecsFor(tx, opts.session.workspaceId, opts.role) : []),
     ],
     ...(opts.generateTitle && { generateTitle: true }),
@@ -310,9 +278,6 @@ export async function queueRun(
     tokenHash: null,
     assignment,
     environmentVariablesCiphertext,
-    // Where the run may execute: only a worker that creates a sandbox per
-    // run (sandbox) or only one that runs beside itself.
-    sandbox: opts.agent.sandbox,
     // Not a deadline: when it passes unclaimed, the sweeper says why the run
     // waits and checks again (`announceQueueNotice`).
     leaseExpiresAt: leaseFor(QUEUE_CHECK_MS),
@@ -682,7 +647,7 @@ export async function withdrawQueuedTurn(
  * Start the next queued message of every session that has one and no run. The sweeper's safety net: `finishRun` starts the
  * next message in the run's own transaction, so this only finds what that
  * could not: a session nothing is running in whose queue is still full, e.g.
- * because no manager could answer then. Safe in every backend instance.
+ * because no manager could answer then.
  */
 export async function reconcileQueuedMessages() {
   const rows = await db()
@@ -694,7 +659,6 @@ export async function reconcileQueuedMessages() {
   for (const { id } of rows) {
     await db()
       .transaction(async (tx) => {
-        // `skip locked`: another instance is already starting its next message.
         const [session] = await tx
           .select()
           .from(sessions)
@@ -735,7 +699,6 @@ export async function requeueRunInTx(
       sandboxId: null,
       isolation: null,
       tokenHash: null,
-      imageVersionId: null,
       leaseExpiresAt: leaseFor(QUEUE_CHECK_MS),
     })
     .where(eq(runs.id, run.id));
@@ -751,42 +714,17 @@ const queuedInfo = (run: RunRow, waiting?: string): RunInfo => ({
 
 /**
  * Why a run no worker has claimed still waits, in words for its session.
- * Never a reason to fail it. The image comes first, as an image-capable
- * worker without it ready would otherwise look like a free slot.
+ * Never a reason to fail it.
  */
-async function queueNotice(tx: Tx, run: RunRow, workspaceId: string | null): Promise<string> {
-  const onlineSince = new Date(Date.now() - WORKER_LEASE_MS);
-  const imageWait = workspaceId
-    ? await imageQueueExpiryMessage(tx, workspaceId, onlineSince, { waiting: true })
-    : null;
-  if (imageWait) return imageWait;
-
-  const online = await tx
-    .select({
-      slots: workers.slots,
-      active: workers.active,
-      isolation: workers.isolation,
-      sandbox: workers.sandbox,
-      draining: workers.draining,
-      drainRequested: workers.drainRequested,
-    })
+async function queueNotice(tx: Tx, run: RunRow): Promise<string> {
+  const [worker] = await tx
+    .select({ slots: workers.slots, active: workers.active })
     .from(workers)
-    .where(gt(workers.lastSeenAt, onlineSince));
-  // The claim's routing (run-routing.ts): a worker without isolation takes
-  // anything, the rest only runs of their own kind, and a director's run
-  // reaches sandbox workers while no shared one is open.
-  const routed = { sandbox: run.sandbox, role: run.assignment.role };
-  const fitting = workersFor(online, routed);
-  const open = fitting.filter(acceptsClaims);
-  if (!open.length) {
-    if (fitting.length) {
-      return "Every worker that can run this is draining or restarting. It's queued and starts as soon as one is back.";
-    }
-    return `${noWorkerOnline(routed)}. It's queued and starts as soon as one connects.`;
-  }
+    .where(gt(workers.lastSeenAt, ago(WORKER_LEASE_MS)))
+    .orderBy(desc(workers.lastSeenAt))
+    .limit(1);
+  if (!worker) return "The worker isn't running. It's queued and starts as soon as the worker is up.";
 
-  const slots = open.reduce((sum, worker) => sum + worker.slots, 0);
-  const busy = open.reduce((sum, worker) => sum + Math.min(worker.active, worker.slots), 0);
   const [{ ahead } = { ahead: 0 }] = await tx
     .select({ ahead: sql<number>`count(*)` })
     .from(runs)
@@ -795,17 +733,17 @@ async function queueNotice(tx: Tx, run: RunRow, workspaceId: string | null): Pro
         eq(runs.status, "queued"),
         isNull(runs.workerId),
         eq(runs.cancelRequested, false),
-        eq(runs.sandbox, run.sandbox),
         lt(runs.createdAt, run.createdAt)
       )
     );
+  const { slots, active } = worker;
   const queue = ahead ? `, ${ahead} ${ahead === 1 ? "run is" : "runs are"} ahead of it` : "";
-  if (busy >= slots) {
+  if (active >= slots) {
     return `All ${slots} worker ${slots === 1 ? "slot is" : "slots are"} in use${queue}. It's queued and starts as soon as one frees up.`;
   }
   return ahead
     ? `Waiting for a free worker slot: ${ahead} ${ahead === 1 ? "run is" : "runs are"} ahead of it.`
-    : "Waiting for a worker to pick it up.";
+    : "Waiting for the worker to pick it up.";
 }
 
 /**
@@ -815,10 +753,10 @@ async function queueNotice(tx: Tx, run: RunRow, workspaceId: string | null): Pro
  */
 async function announceQueueNotice(tx: Tx, run: RunRow): Promise<void> {
   const [session] = await tx
-    .select({ workspaceId: sessions.workspaceId, activeRun: sessions.activeRun })
+    .select({ activeRun: sessions.activeRun })
     .from(sessions)
     .where(eq(sessions.id, run.sessionId));
-  const waiting = await queueNotice(tx, run, session?.workspaceId ?? null);
+  const waiting = await queueNotice(tx, run);
   if (session?.activeRun?.id === run.id && session.activeRun.waiting !== waiting) {
     await appendEvents(tx, run.sessionId, [{ type: "run-updated", run: queuedInfo(run, waiting) }], run.id);
   }
@@ -851,8 +789,7 @@ export async function cancelRun(
 }
 
 /**
- * `cancelRun` as part of `tx`. It locks the run first, so the caller must not
- * hold a session lock yet (see the lock order at the top). `workspaceId` is
+ * `cancelRun` as part of `tx`.  `workspaceId` is
  * null for an account-level session with no workspace anchor.
  */
 export async function cancelRunInTx(
@@ -952,26 +889,6 @@ export async function getAssignment(
       session && run.assignment.tools?.some((tool) => tool.name === "search_knowledge")
         ? await loadKnowledgeEnvironment(tx, session.workspaceId, run.assignment.role)
         : null;
-    // The deployed MCP servers the session's user may use, fresh for every
-    // run that has the tools.
-    const deployedMcp =
-      session &&
-      session.workspaceId &&
-      run.assignment.tools?.some((tool) => tool.name === "list_deployed_mcp_servers")
-        ? await loadDeployedMcpEnvironment(tx, session.workspaceId, session.userId, run.assignment.role)
-        : null;
-    // Executor's section, for the runs that have its tools.
-    const executorTools = (run.assignment.tools ?? [])
-      .map((tool) => tool.name)
-      .filter((name) => name.startsWith("executor_"));
-    const executor =
-      session && session.workspaceId && executorTools.length
-        ? await loadExecutorEnvironment(tx, session.workspaceId, {
-            tools: executorTools,
-            role: run.assignment.role ?? "manager",
-            workflow: run.trigger === "workflow",
-          })
-        : null;
     // The connectors section, for the runs that have their tools.
     const connectorTools = (run.assignment.tools ?? []).map((tool) => tool.name);
     const connectorsText =
@@ -1002,8 +919,6 @@ export async function getAssignment(
           merges,
           knowledge,
           mergesText,
-          deployedMcp,
-          executor,
           connectorsText
         ),
       },
@@ -1041,25 +956,10 @@ async function loadKnowledgeEnvironment(
   });
 }
 
-/** The deployed MCP servers section of a run's environment. */
-async function loadDeployedMcpEnvironment(
-  tx: Tx,
-  workspaceId: string,
-  userId: string | null,
-  role: StoredRunAssignment["role"]
-): Promise<string> {
-  const servers = await listDeployedMcpServers(workspaceId, userId, tx);
-  return deployedMcpEnvironment({
-    servers: servers.slice(0, MAX_ENVIRONMENT_SERVERS),
-    total: servers.length,
-    role: role ?? "manager",
-  });
-}
-
 /**
  * The stored environment text plus what this attempt's isolation allows, the
- * repositories, the knowledge base, the deployed MCP servers, Executor, the
- * workspace's connectors, and the files the runner restores.
+ * repositories, the knowledge base, the workspace's
+ * connectors, and the files the runner restores.
  */
 function withEnvironment(
   assignment: StoredRunAssignment,
@@ -1069,20 +969,16 @@ function withEnvironment(
   merges: Parameters<typeof repositoriesEnvironment>[2],
   knowledge: string | null = null,
   mergesText: string | null = null,
-  deployedMcp: string | null = null,
-  executor: string | null = null,
   connectorsText: string | null = null
 ): string {
   const director = assignment.role === "director";
   const parts = [
     assignment.environment.trim(),
-    director ? directorIsolationEnvironment(isolation) : isolationEnvironment(isolation),
+    director ? directorIsolationEnvironment() : isolationEnvironment(isolation),
   ];
   if (git) parts.push(repositoriesEnvironment(repositories, git, merges));
   if (mergesText) parts.push(mergesText);
   if (knowledge) parts.push(knowledge);
-  if (deployedMcp) parts.push(deployedMcp);
-  if (executor) parts.push(executor);
   if (connectorsText) parts.push(connectorsText);
   // A director has no files, no git and no shell: the files section would
   // promise tools it doesn't have.
@@ -1177,18 +1073,6 @@ function redactRunnerEvent(event: RunnerEvent, secrets: Record<string, string>):
       return {
         ...event,
         ...(event.error !== undefined && { error: redactSecrets(event.error, secrets)! }),
-        ...(event.workspace && {
-          workspace: {
-            ...event.workspace,
-            ...(event.workspace.dirty && {
-              dirty: event.workspace.dirty.map((dirt) => ({
-                ...dirt,
-                path: redactSecrets(dirt.path, secrets)!,
-                ...(dirt.detail !== undefined && { detail: redactSecrets(dirt.detail, secrets)! }),
-              })),
-            }),
-          },
-        }),
       };
     default:
       return event;
@@ -1249,7 +1133,7 @@ export async function ingestEvents(
 
     let status = run.status;
     let workerSeq = run.workerSeq;
-    let finish: { status: FinalStatus; error?: string; workspace?: RunWorkspaceState } | undefined;
+    let finish: { status: FinalStatus; error?: string } | undefined;
     /** What the parent's panel should hear about, once the child session is locked. */
     let subagentStarted = false;
     let lastAgent: AgentSession | undefined;
@@ -1352,7 +1236,6 @@ export async function ingestEvents(
 
         case "run-finished":
           finish = {
-            workspace: event.workspace,
             // A runner that was asked to cancel reports "cancelled"; trust only that.
             status: event.status === "cancelled" && !run.cancelRequested ? "failed" : event.status,
             ...(event.error && { error: event.error }),
@@ -1375,7 +1258,6 @@ export async function ingestEvents(
       .set({
         status,
         workerSeq,
-        workspaceState: finish?.workspace,
         attached: true,
         lastContactAt: sql`now()`,
         ...(health && { runnerHealth: health }),
@@ -1404,7 +1286,7 @@ export async function ingestEvents(
 
 /**
  * `GET /api/runner/runs/:id/commands`: deliver commands to the runner as they
- * happen, from any backend instance. A cancel requested earlier is delivered
+ * happen. A cancel requested earlier is delivered
  * before this returns. Returns the unsubscribe function.
  */
 export async function subscribeCommands(
@@ -1414,20 +1296,6 @@ export async function subscribeCommands(
 ): Promise<RunnerAccess<() => void>> {
   let authorized = false;
 
-  // The run's current state, for when signals may have been missed.
-  const resync = async () => {
-    try {
-      const [run] = await db()
-        .select({ status: runs.status, cancelRequested: runs.cancelRequested })
-        .from(runs)
-        .where(eq(runs.id, runId));
-      if (!run || !isActive(run.status)) listener.onClose();
-      else if (run.cancelRequested) listener.onCommand({ type: "cancel" });
-    } catch (err) {
-      console.error(`[runs] Resyncing commands for ${runId} failed:`, err);
-    }
-  };
-
   // Watch first, then read, so a cancel or close that lands in between is
   // seen by the read. Signals before the token is checked are dropped.
   const unwatch = await watch(`run:${runId}`, {
@@ -1435,9 +1303,6 @@ export async function subscribeCommands(
       if (!authorized) return;
       if (type === "cancel") listener.onCommand({ type: "cancel" });
       else listener.onClose();
-    },
-    onResync: () => {
-      if (authorized) void resync();
     },
   });
   let run: RunRow | null;
@@ -1461,97 +1326,110 @@ export async function subscribeCommands(
 }
 
 /**
- * Record this tick on the control plane and, if no backend instance has swept
- * for longer than `GAP_THRESHOLD_MS` (the app or the database was away), shift
- * every lease measured across the gap by the gap. Without the shift the first
- * tick after an outage would close live runs as "the runner stopped
- * responding", requeue claims of workers that couldn't reach us, and declare
- * those workers offline.
+ * Record this tick and, if the last one is longer ago than
+ * `GAP_THRESHOLD_MS` (the computer was asleep),
+ * extend every lease by the gap: the runners and the worker were suspended
+ * with us. Without it the first tick after a sleep would close live runs as
+ * "the runner stopped responding". Returns `null` on the first tick ever.
  *
- * The gap is measured on the database clock only (`now() - swept_at`), so the
- * instances' clocks don't matter. The control-plane row is locked, so two
- * instances take turns, and the shift happens in the same transaction as the
- * bookkeeping: either every lease moves or none does.
- *
- * A gap over `OUTAGE_WINDOW_MS` shifts nothing: the runners gave up by then,
- * and the sweeper closes their runs as usual. Returns `null` on the first
- * start (no row yet).
+ * `settleRuns` ends every claimed run when the server stops and before it
+ * starts, and starts the clock again.
  */
 export async function shiftLeasesForGap(): Promise<{ gapMs: number; runs: number } | null> {
   const shifted = await db().transaction(async (tx) => {
-    const [previous] = await tx
-      .select({
-        // `extract` gives a numeric, which postgres.js returns as a string;
-        // cast so the gap arrives as a JS number.
-        gapMs: sql<number>`(extract(epoch from (now() - ${controlPlane.sweptAt})) * 1000)`,
-      })
-      .from(controlPlane)
-      .where(eq(controlPlane.id, 1));
-    if (!previous) {
-      // First start: begin the clock and shift nothing. `on conflict` only
-      // matters when two instances start together.
-      await tx.insert(controlPlane).values({ id: 1, sweptAt: sql`now()` }).onConflictDoNothing();
-      return null;
-    }
-    await tx.update(controlPlane).set({ sweptAt: sql`now()` }).where(eq(controlPlane.id, 1));
+    const now = new Date();
+    const [previous] = await tx.select().from(controlPlane).where(eq(controlPlane.id, 1));
+    await tx
+      .insert(controlPlane)
+      .values({ id: 1, sweptAt: now })
+      .onConflictDoUpdate({ target: controlPlane.id, set: { sweptAt: now } });
+    if (!previous) return null;
 
-    const gapMs = Number(previous.gapMs);
-    if (!(gapMs > GAP_THRESHOLD_MS) || gapMs > OUTAGE_WINDOW_MS) return { gapMs, runs: 0 };
+    const gapMs = now.getTime() - previous.sweptAt.getTime();
+    if (!(gapMs > GAP_THRESHOLD_MS)) return { gapMs, runs: 0 };
 
-    const gapSeconds = gapMs / 1000;
     const shiftedRuns = await tx
       .update(runs)
       .set({
-        leaseExpiresAt: sql`${runs.leaseExpiresAt} + make_interval(secs => ${gapSeconds})`,
-        // A claim made just before the outage looks stale to `heartbeat()`
+        leaseExpiresAt: sql`${runs.leaseExpiresAt} + ${gapMs}`,
+        // A claim made just before the gap looks stale to `heartbeat()`
         // (CLAIM_ACK_MS) and to `sweepLostWorkers`; moving `claimed_at` gives
-        // the worker the same time to attach that it had before the gap.
-        claimedAt: sql`case when not ${runs.attached} then ${runs.claimedAt} + make_interval(secs => ${gapSeconds}) else ${runs.claimedAt} end`,
+        // the worker the time to attach that it had before.
+        claimedAt: sql`case when not ${runs.attached} then ${runs.claimedAt} + ${gapMs} else ${runs.claimedAt} end`,
       })
       .where(inArray(runs.status, ACTIVE_RUN_STATUSES))
       .returning({ id: runs.id });
     await tx
       .update(modelDiscoveries)
       .set({
-        leaseExpiresAt: sql`${modelDiscoveries.leaseExpiresAt} + make_interval(secs => ${gapSeconds})`,
-        claimedAt: sql`${modelDiscoveries.claimedAt} + make_interval(secs => ${gapSeconds})`,
+        leaseExpiresAt: sql`${modelDiscoveries.leaseExpiresAt} + ${gapMs}`,
+        claimedAt: sql`${modelDiscoveries.claimedAt} + ${gapMs}`,
       })
       .where(inArray(modelDiscoveries.status, ACTIVE_RUN_STATUSES));
-    await tx
-      .update(deploys)
-      .set({
-        leaseExpiresAt: sql`${deploys.leaseExpiresAt} + make_interval(secs => ${gapSeconds})`,
-        claimedAt: sql`${deploys.claimedAt} + make_interval(secs => ${gapSeconds})`,
-        // Not `expires_at`: that is the deploy's hard lifetime.
-      })
-      .where(inArray(deploys.status, [...ACTIVE_DEPLOY_STATUSES]));
-    await tx
-      .update(builds)
-      .set({
-        leaseExpiresAt: sql`${builds.leaseExpiresAt} + make_interval(secs => ${gapSeconds})`,
-        claimedAt: sql`${builds.claimedAt} + make_interval(secs => ${gapSeconds})`,
-        // And the deadline: the outage wasn't the build's time.
-        deadlineAt: sql`${builds.deadlineAt} + make_interval(secs => ${gapSeconds})`,
-      })
-      .where(inArray(builds.status, [...ACTIVE_BUILD_STATUSES]));
-    await tx
-      .update(workers)
-      .set({ lastSeenAt: sql`${workers.lastSeenAt} + make_interval(secs => ${gapSeconds})` });
+    await tx.update(workers).set({ lastSeenAt: sql`${workers.lastSeenAt} + ${gapMs}` });
     return { gapMs, runs: shiftedRuns.length };
   });
 
-  if (shifted && shifted.gapMs > GAP_THRESHOLD_MS && shifted.gapMs <= OUTAGE_WINDOW_MS) {
+  if (shifted && shifted.gapMs > GAP_THRESHOLD_MS) {
     console.log(
-      `[runs] No sweep for ${Math.round(shifted.gapMs / 1000)} s (backend or database away); ` +
-        `extended ${shifted.runs} leases.`
+      `[runs] No sweep for ${Math.round(shifted.gapMs / 1000)} s; extended ${shifted.runs} leases.`
     );
   }
   return shifted;
 }
 
 /**
+ * Settle the runs the worker held, when the server stops and again before it
+ * serves (after a crash). The worker and its runners go with the server's
+ * process, so none of them is alive any more: a run whose runner had started
+ * fails with `reason` (its reply is cut off), one that was only claimed goes
+ * back in the queue, and a cancelled one is closed.
+ */
+export async function settleRuns(reason: string): Promise<{ failed: number; requeued: number }> {
+  const result = { failed: 0, requeued: 0 };
+  const held = await db()
+    .select({ id: runs.id })
+    .from(runs)
+    .where(and(inArray(runs.status, ACTIVE_RUN_STATUSES), isNotNull(runs.workerId)));
+  for (const { id } of held) {
+    await db().transaction(async (tx) => {
+      const run = await lockRun(tx, id);
+      if (!run || !isActive(run.status) || !run.workerId) return;
+      if (run.cancelRequested) {
+        await finishRun(tx, run, "cancelled");
+      } else if (run.attached) {
+        result.failed++;
+        await finishRun(tx, run, "failed", reason, {
+          kind: SERVER_STOPPED_ISSUE,
+        });
+      } else {
+        result.requeued++;
+        // Not the run's fault, so it costs no attempt.
+        const [reset] = await tx
+          .update(runs)
+          .set({ dispatchAttempts: Math.max(0, run.dispatchAttempts - 1) })
+          .where(eq(runs.id, id))
+          .returning();
+        await requeueRunInTx(tx, reset!, { reason: "The server stopped before its runner started." });
+      }
+    });
+  }
+  await db().transaction(async (tx) => {
+    await tx.delete(workers);
+    await tx
+      .update(modelDiscoveries)
+      .set({ status: "failed", error: "The server was stopped during the check.", finishedAt: new Date() })
+      .where(
+        and(inArray(modelDiscoveries.status, ACTIVE_RUN_STATUSES), isNotNull(modelDiscoveries.workerId))
+      );
+    await tx.delete(controlPlane);
+  });
+  return result;
+}
+
+/**
  * Close runs whose lease expired every `SWEEP_INTERVAL_MS`, in this process.
- * Safe to run in every backend instance at once. Idempotent.
+ * Idempotent.
  */
 export function startRunSweeper() {
   const g = globalThis as unknown as { __apexRunSweeper?: ReturnType<typeof setInterval> };
@@ -1572,9 +1450,6 @@ export function startRunSweeper() {
       await sweepWorkflowRuns();
       const { sweepScheduledWorkflows } = await import("./workflow-triggers.ts");
       await sweepScheduledWorkflows();
-      await sweepDeploys();
-      const { sweepBuilds } = await import("./builds.ts");
-      await sweepBuilds();
       const { sweepAutoMerges } = await import("./pull-requests.ts");
       // Not awaited: a slow GitHub call must not hold up the lease checks.
       void sweepAutoMerges().catch((err) =>
@@ -1589,9 +1464,6 @@ export function startRunSweeper() {
       void pruneRunIssues().catch((err) =>
         console.error("[run-issue] Pruning old issues failed:", err)
       );
-      void pruneWorkerMetrics().catch((err) =>
-        console.error("[worker-metrics] Pruning old samples failed:", err)
-      );
       if (failing) console.log("[runs] Lease sweeper recovered.");
       failing = false;
     } catch (err) {
@@ -1605,12 +1477,7 @@ export function startRunSweeper() {
   g.__apexRunSweeper.unref();
 }
 
-/**
- * Stop this instance's sweeper: a draining process does (it is registered as
- * the first drain closer), and the new container sweeps from its first tick.
- * If no instance is left, `shiftLeasesForGap` makes up the gap (§5). Safe to
- * call when the sweeper was never started.
- */
+/** Stop the sweeper. Safe to call when it was never started. */
 export function stopRunSweeper() {
   const g = globalThis as unknown as { __apexRunSweeper?: ReturnType<typeof setInterval> };
   if (!g.__apexRunSweeper) return;
@@ -1634,7 +1501,6 @@ export async function sweepExpiredLeases() {
   for (const { id } of expired) {
     await db().transaction(async (tx) => {
       // Check again under the lock: the runner may have renewed it meanwhile.
-      // A run locked by a runner request is busy, so skip it.
       const [run] = await tx
         .select()
         .from(runs)
@@ -1662,9 +1528,8 @@ export async function sweepExpiredLeases() {
         }
         await finishRun(tx, run, "cancelled");
       } else if (!run.workerId) {
-        // Nothing has claimed it yet: every slot is busy, no worker is online
-        // or the image isn't ready. Never a failure; the session says why it
-        // waits (the image reason included, §4.3) and the run stays queued.
+        // Nothing has claimed it yet: every slot is busy or the worker isn't
+        // up. Never a failure; the session says why it waits.
         await announceQueueNotice(tx, run);
       } else if (!run.attached) {
         // A worker claimed it but the runner never fetched its assignment.
@@ -1765,7 +1630,7 @@ export async function finishRun(
     await notifyRunFailedInTx(tx, run, error);
   }
   // A finished chat (or task) turn's pushed branches can land on the default
-  // branch by themselves (Settings → Repositories, docs/auto-merge.md).
+  // branch by themselves (Settings → Repositories).
   if (
     status === "completed" &&
     sessionRow &&
@@ -1816,8 +1681,7 @@ export async function reportRunnerIssue(
 }
 
 /**
- * Lock the run's row for the rest of `tx`. `no key update`, so a tool call
- * storing its result doesn't wait for it (see the lock order at the top).
+ * The run's row, inside `tx`: nothing else can change it until `tx` ends.
  */
 export async function lockRun(tx: Tx, runId: string): Promise<RunRow | null> {
   const [run] = await tx.select().from(runs).where(eq(runs.id, runId));

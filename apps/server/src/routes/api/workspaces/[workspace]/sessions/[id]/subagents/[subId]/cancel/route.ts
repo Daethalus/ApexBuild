@@ -1,5 +1,6 @@
 import { cancelSubagent } from "../../../../../../../../../server/subagents.ts";
 import { requireWorkspace, withApi } from "../../../../../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../../../../../http/route.ts";
 
 /** Ask one of a session's subagents to stop. The batch still wakes the manager. */
 export const POST = withApi(async (

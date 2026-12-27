@@ -220,13 +220,10 @@ function summarizeEvent(event: SessionEvent): string | null {
       return `File attached: ${event.attachment.name}`;
     case "subagent-updated":
       return `Subagent "${event.subagent.title}" ${event.subagent.status}${event.subagent.step ? `: ${event.subagent.step}` : ""}`;
-    case "deploy-updated":
-      return `Deploy ${event.deploy.status}`;
     case "queue-updated":
       return event.queued.length ? `Queue: ${event.queued.length} waiting` : "Queue empty";
     // Agent steps change frequently and are already the session's `activity`.
     case "agent-updated":
-    case "preview-updated":
     case "autonomy-updated":
     case "repository-updated":
       return null;

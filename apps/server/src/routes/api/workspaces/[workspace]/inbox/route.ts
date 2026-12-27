@@ -6,6 +6,7 @@ import {
 } from "../../../../../server/inbox-store.ts";
 import { requireWorkspace, withApi } from "../../../../../server/auth-guard.ts";
 import type { ArchivedInboxResponse, InboxResponse } from "../../../../../lib/inbox/types.ts";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /** This user's inbox in the workspace the URL names, plus their unread count.
  *  With `?archived=true`, the items archiving moved out of the inbox instead. */

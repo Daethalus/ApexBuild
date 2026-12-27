@@ -3,6 +3,7 @@ import { uploadRequest } from "../../../../../../server/files/store.ts";
 import { readRunToken } from "../../../../../../server/runner-protocol.ts";
 import { authorize, isActive } from "../../../../../../server/runs.ts";
 import { saveRunTranscript, serveRunTranscript } from "../../../../../../server/transcripts.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * Runner API: the runtime transcript the run continues (its assignment's

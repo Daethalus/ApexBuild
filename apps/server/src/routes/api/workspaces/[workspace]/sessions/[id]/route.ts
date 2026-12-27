@@ -1,5 +1,6 @@
 import { deleteSession, getSession } from "../../../../../../server/sessions-store.ts";
 import { requireWorkspace, withApi } from "../../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /** Fetch one session with its messages, agent details and subagents. */
 export const GET = withApi(async (_request: Request, ctx: RouteContext<"/api/workspaces/[workspace]/sessions/[id]">) => {

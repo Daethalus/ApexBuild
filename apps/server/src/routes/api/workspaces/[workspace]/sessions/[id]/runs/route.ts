@@ -1,6 +1,7 @@
 import { RunError, startRun } from "../../../../../../../server/runs.ts";
 import { requireWorkspace, withApi } from "../../../../../../../server/auth-guard.ts";
 import type { ChatRequest, StartRunResponse } from "@apex/protocol/sessions";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * Send a message (or regenerate the last reply). Records the user's turn,

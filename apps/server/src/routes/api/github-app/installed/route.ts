@@ -15,7 +15,7 @@ import { appOrigin } from "../../../../server/oauth.ts";
 export async function GET(request: Request) {
   const origin = appOrigin(request);
   const user = await getAuthUser();
-  const connecting = requestCookie(request, GITHUB_CONNECT_COOKIE).split(".")[0] ?? "";
+  const connecting = requestCookie(request, GITHUB_CONNECT_COOKIE)?.split(".")[0];
 
   if (user && connecting === user.id) {
     return ApiResponse.redirect(new URL("/api/account/github/connect", origin));

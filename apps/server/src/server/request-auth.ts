@@ -7,7 +7,7 @@
 // module, so a token can't open a browser page; and the account's own security
 // routes use `requireBrowserUser`, so a token can't change the password, mint
 // new keys or connect another app.
-import { headers } from "next/headers";
+import { currentRequest } from "../http/context.ts";
 
 import type { AuthUser } from "../lib/auth/types.ts";
 
@@ -17,16 +17,10 @@ import { accessTokenUser } from "./mcp-oauth-store.ts";
 
 /** The bearer token of this request, if it has one. */
 export async function bearerToken(): Promise<string | null> {
-  let value: string | null = null;
-  try {
-    value = (await headers()).get("authorization");
-  } catch {
-    // No request scope (e.g. a build-time render): there is no header to read.
-    return null;
-  }
+  const value = currentRequest()?.headers.get("authorization");
   if (!value) return null;
   const match = /^Bearer\s+(\S+)\s*$/i.exec(value);
-  return match ? match[1] : null;
+  return match?.[1] ?? null;
 }
 
 /** The signed-in user of this request, by browser cookie, API key or OAuth access token. */

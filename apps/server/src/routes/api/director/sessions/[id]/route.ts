@@ -7,6 +7,7 @@ import {
   getDirectorSession,
   updateDirectorSession,
 } from "../../../../../server/director-store.ts";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /**
  * One director session with its messages and cursor, resolved by owner and

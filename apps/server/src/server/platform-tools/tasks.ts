@@ -4,7 +4,7 @@
 // role creates tasks (people and directors do); labels are named, not referred
 // to by id: agents see and pass the workspace's label names. Assignees are members, named by id, email or name:
 // agents never own tasks.
-import { and, desc, eq, ilike, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import type { Task, TaskLabel, TaskPriority, TaskStatus } from "@apex/protocol/tasks";
 
@@ -20,7 +20,7 @@ import {
   updateTaskInTx,
 } from "../tasks-store.ts";
 import { ToolError, type ToolContext } from "./types.ts";
-import type { Tx } from "../db/index.ts";
+import { ilike, jsonIncludes, type Tx } from "../db/index.ts";
 
 type Names = Map<string, string>;
 
@@ -132,7 +132,7 @@ export const taskTools = {
     const workspaceLabels = await listTaskLabels(ctx.workspaceId, tx);
     if (input.label !== undefined) {
       const [label] = await resolveLabelRefs(tx, [input.label], ctx.workspaceId);
-      filters.push(sql`${label.id} = any(${tasks.labelIds})`);
+      filters.push(jsonIncludes(tasks.labelIds, label.id));
     }
     const where = and(...filters);
     const limit = input.limit ?? 50;

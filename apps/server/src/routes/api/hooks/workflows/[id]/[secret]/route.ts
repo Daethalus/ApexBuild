@@ -1,4 +1,5 @@
 import { handleWorkflowWebhook } from "../../../../../../server/workflow-triggers.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * Public webhook endpoint: `POST /api/hooks/workflows/:id/:secret`.

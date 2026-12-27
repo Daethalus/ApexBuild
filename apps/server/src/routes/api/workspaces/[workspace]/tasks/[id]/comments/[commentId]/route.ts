@@ -1,5 +1,6 @@
 import { deleteComment } from "../../../../../../../../server/tasks-store.ts";
 import { requireWorkspace, withApi } from "../../../../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../../../../http/route.ts";
 
 /** Delete a comment from a task's activity. */
 export const DELETE = withApi(async (

@@ -1,6 +1,7 @@
 import { requireUser, withApi } from "../../../../server/auth-guard.ts";
 import { getEscalation, resolveEscalation } from "../../../../server/escalations-store.ts";
 import type { Escalation } from "@apex/protocol/director";
+import type { RouteContext } from "../../../../http/route.ts";
 
 /**
  * Resolve or dismiss one escalation with a note. The

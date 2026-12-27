@@ -1,11 +1,12 @@
-// Who may create an account. APEX_ALLOW_REGISTRATION=0 closes sign-up, for
-// email/password and OAuth alike. New accounts then need a live registration
-// invite a server admin creates in Settings → Registration — except the first
-// account on an empty server: someone has to create the first workspace.
+// Who may create an account. The first account on an empty server always may:
+// it owns the server, and registration is closed from then on, for
+// email/password and OAuth alike, unless a server admin opens it
+// (`PATCH /api/registration`). While it is closed, a new account needs a live
+// registration invite a server admin creates in Settings → Registration.
 import { ne } from "drizzle-orm";
 
 import { db, type Tx } from "./db/index.ts";
-import { users } from "./db/schema.ts";
+import { serverSettings, users } from "./db/schema.ts";
 import {
   claimRegistrationInvite,
   registrationInvitePreview,
@@ -14,14 +15,23 @@ import {
 export const REGISTRATION_CLOSED_MESSAGE =
   "Registration is closed on this server. Ask a server admin for an invite link.";
 
-/** Whether anyone may sign up (APEX_ALLOW_REGISTRATION, open unless `0`). */
-export function registrationOpen(): boolean {
-  return process.env.APEX_ALLOW_REGISTRATION?.trim() !== "0";
+/** Whether anyone may sign up: the server admins' setting, closed by default. */
+export async function registrationOpen(tx?: Tx): Promise<boolean> {
+  const [row] = await (tx ?? db()).select({ open: serverSettings.registrationOpen }).from(serverSettings);
+  return row?.open ?? false;
+}
+
+/** Open or close sign-up. */
+export async function setRegistrationOpen(open: boolean): Promise<void> {
+  await db()
+    .insert(serverSettings)
+    .values({ id: 1, registrationOpen: open })
+    .onConflictDoUpdate({ target: serverSettings.id, set: { registrationOpen: open, updatedAt: new Date() } });
 }
 
 /** Whether a new account may be created, given the invite token it came with. */
 export async function canRegister(inviteToken?: string | null): Promise<boolean> {
-  if (registrationOpen()) return true;
+  if (await registrationOpen()) return true;
   if (inviteToken && (await registrationInvitePreview(inviteToken))) return true;
   const [row] = await db().select({ id: users.id }).from(users).limit(1);
   return !row;
@@ -40,7 +50,7 @@ export async function claimRegistrationAccess(
   userId: string
 ): Promise<boolean> {
   if (inviteToken && (await claimRegistrationInvite(tx, inviteToken, userId))) return true;
-  if (registrationOpen()) return true;
+  if (await registrationOpen(tx)) return true;
   const [other] = await tx
     .select({ id: users.id })
     .from(users)

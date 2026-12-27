@@ -1,14 +1,12 @@
 // ApexBuild's own knowledge base articles: one
-// Markdown file per article in `app/knowledge/`, named by its slug. They are
-// read once per process and never stored in the database: search passes them
-// to Postgres as a parameter (`search.ts`), so each app container searches
-// exactly the articles it ships.
+// Markdown file per article in `apps/server/knowledge/`, named by its slug.
+// They are read once per process and never stored in the database.
 //
 // A file starts with a front matter of two `key: value` lines:
 //
 //   ---
-//   title: Deploying a session's app (.apex/deploy.yaml)
-//   summary: How Deploy to sandbox builds and serves a session's repository.
+//   title: Merging branches
+//   summary: How ApexBuild merges branches, and how to claim and finish a merge.
 //   ---
 //
 // The format is fixed, so it is parsed by hand (no YAML dependency).
@@ -23,6 +21,8 @@ import {
   type KnowledgeLevel,
 } from "@apex/protocol/knowledge";
 
+import { assetDirectory } from "../assets.ts";
+
 export type BuiltinArticle = {
   slug: string;
   title: string;
@@ -35,16 +35,16 @@ export type BuiltinArticle = {
   loadedAt: Date;
 };
 
-/** All built-in articles together stay under this, because search sends them as a parameter. */
+/** All built-in articles together stay under this: search reads them for every query. */
 export const MAX_BUILTIN_BYTES = 200 * 1024;
 
-/** The folder the app ships its articles in: `/repo/app/knowledge` in the image, `app/knowledge` in development. */
-export const BUILTIN_DIR = path.join(process.cwd(), "knowledge");
+/** The folder the server ships its articles in. */
+export const builtinDirectory = () => assetDirectory("knowledge");
 
-/** A file in `app/knowledge/` that breaks the format or a limit. */
+/** A file in `knowledge/` that breaks the format or a limit. */
 export class BuiltinArticleError extends Error {
   constructor(file: string, problem: string) {
-    super(`app/knowledge/${file}: ${problem}`);
+    super(`knowledge/${file}: ${problem}`);
     this.name = "BuiltinArticleError";
   }
 }
@@ -114,9 +114,9 @@ export function parseBuiltinArticle(
 }
 
 /**
- * Every article in `dir`, by title. `strict` (development and tests) throws
+ * Every article in `dir`, by title. `strict` (the tests) throws
  * on the first bad file and when the set is over `MAX_BUILTIN_BYTES`;
- * otherwise (production) a bad file is logged and skipped, so one broken
+ * otherwise (the server) a bad file is logged and skipped, so one broken
  * article can't take the app down.
  */
 export function loadBuiltinArticles(
@@ -148,37 +148,25 @@ export function loadBuiltinArticles(
     }
   }
   if (bytes > MAX_BUILTIN_BYTES) {
-    const problem = `The built-in articles take ${bytes} bytes, more than ${MAX_BUILTIN_BYTES}: search sends them with every query.`;
+    const problem = `The built-in articles take ${bytes} bytes, more than ${MAX_BUILTIN_BYTES}.`;
     if (options.strict) throw new Error(problem);
     log(problem);
   }
   return articles.sort((a, b) => a.title.localeCompare(b.title) || a.slug.localeCompare(b.slug));
 }
 
-type Loaded = { articles: BuiltinArticle[]; bySlug: Map<string, BuiltinArticle>; json: string };
+type Loaded = { articles: BuiltinArticle[]; bySlug: Map<string, BuiltinArticle> };
 
-// Kept on globalThis so the module instances Next.js creates per route share one copy.
 const globalKnowledge = globalThis as unknown as { __apexBuiltinKnowledge?: Loaded };
 
 function loaded(): Loaded {
   if (globalKnowledge.__apexBuiltinKnowledge) return globalKnowledge.__apexBuiltinKnowledge;
-  const articles = loadBuiltinArticles(BUILTIN_DIR, {
-    strict: process.env.NODE_ENV !== "production",
+  const articles = loadBuiltinArticles(builtinDirectory(), {
+    strict: false,
   });
   const value: Loaded = {
     articles,
     bySlug: new Map(articles.map((a) => [a.slug, a])),
-    // What search sends as its `jsonb` parameter (search.ts).
-    json: JSON.stringify(
-      articles.map((a) => ({
-        article: a.slug,
-        title: a.title,
-        summary: a.summary,
-        level: a.level,
-        body: a.body,
-        updated_at: a.loadedAt.toISOString(),
-      }))
-    ),
   };
   globalKnowledge.__apexBuiltinKnowledge = value;
   return value;
@@ -190,6 +178,3 @@ export const builtinArticles = (): BuiltinArticle[] => loaded().articles;
 /** The built-in article `slug`, if the app ships one. */
 export const builtinArticle = (slug: string): BuiltinArticle | undefined =>
   loaded().bySlug.get(slug);
-
-/** The built-in articles as search's `jsonb` parameter. */
-export const builtinArticlesJson = (): string => loaded().json;

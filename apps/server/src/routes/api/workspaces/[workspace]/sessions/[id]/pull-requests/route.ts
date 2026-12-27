@@ -5,6 +5,7 @@ import {
   createSessionPullRequest,
   PullRequestError,
 } from "../../../../../../../server/pull-requests.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * Open the session's pull request on GitHub: its branch into its base branch,

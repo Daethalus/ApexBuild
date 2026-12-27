@@ -1,5 +1,6 @@
 import { requireServerAdmin, withApi } from "../../../../../server/auth-guard.ts";
 import { revokeRegistrationInvite } from "../../../../../server/registration-invites-store.ts";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /** Revoke a registration invite link. Server admins only. */
 export const DELETE = withApi(async (

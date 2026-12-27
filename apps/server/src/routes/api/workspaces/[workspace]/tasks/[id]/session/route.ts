@@ -1,6 +1,7 @@
 import { startTaskSession, TaskSessionError } from "../../../../../../../server/task-sessions.ts";
 import { requireWorkspace, withApi } from "../../../../../../../server/auth-guard.ts";
 import type { StartTaskSessionRequest, StartTaskSessionResponse } from "@apex/protocol/tasks";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * Start one of your managers on the task: the task's

@@ -1,6 +1,7 @@
 import { requireWorkspace, withApi } from "../../../../../../../../../server/auth-guard.ts";
 import { cancelWorkflowRun, WorkflowError } from "../../../../../../../../../server/workflow-runs.ts";
 import type { WorkflowRunStartResponse } from "@apex/protocol/workflows";
+import type { RouteContext } from "../../../../../../../../../http/route.ts";
 
 /** Cancel a run. Members can cancel. Idempotent: returns the run as it now is. */
 export const POST = withApi(

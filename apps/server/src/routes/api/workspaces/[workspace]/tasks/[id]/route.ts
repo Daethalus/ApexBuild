@@ -2,6 +2,7 @@ import { deleteTask, getTask, TaskError, updateTask } from "../../../../../../se
 import { startOnAssignment, taskSessionOf } from "../../../../../../server/task-sessions.ts";
 import { requireWorkspace, withApi } from "../../../../../../server/auth-guard.ts";
 import type { TaskDetailResponse, UpdateTaskResponse } from "@apex/protocol/tasks";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /** A task, its activity log and its session: `TaskDetailResponse`. */
 export const GET = withApi(async (_request: Request, ctx: RouteContext<"/api/workspaces/[workspace]/tasks/[id]">) => {

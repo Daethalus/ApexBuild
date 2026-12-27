@@ -40,7 +40,7 @@ import {
 } from "@apex/protocol/tasks";
 import type { TaskEvent } from "@apex/protocol/workflows";
 
-import { db, isUuid, type Tx } from "./db/index.ts";
+import { db, isUuid, jsonIncludes, type Tx } from "./db/index.ts";
 import {
   sessions,
   type TaskActivityRow,
@@ -854,8 +854,6 @@ export async function updateTaskLabel(
 export async function deleteTaskLabel(id: string, workspaceId: string): Promise<number | null> {
   if (!isUuid(id)) return null;
   return db().transaction(async (tx) => {
-    // Deleting the row first waits for any task taking the label (which
-    // holds it `for share`), so the update below sees that task's new labels.
     const deleted = await tx
       .delete(taskLabels)
       .where(and(eq(taskLabels.id, id), eq(taskLabels.workspaceId, workspaceId)))
@@ -863,8 +861,8 @@ export async function deleteTaskLabel(id: string, workspaceId: string): Promise<
     if (!deleted.length) return null;
     const changed = await tx
       .update(tasks)
-      .set({ labelIds: sql`array_remove(${tasks.labelIds}, ${id})` })
-      .where(and(eq(tasks.workspaceId, workspaceId), sql`${id} = any(${tasks.labelIds})`))
+      .set({ labelIds: sql`(select json_group_array(value) from json_each(${tasks.labelIds}) where value <> ${id})` })
+      .where(and(eq(tasks.workspaceId, workspaceId), jsonIncludes(tasks.labelIds, id)))
       .returning({ id: tasks.id });
     return changed.length;
   });

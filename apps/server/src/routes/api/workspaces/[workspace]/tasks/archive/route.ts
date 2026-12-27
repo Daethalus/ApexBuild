@@ -1,6 +1,7 @@
 import { setTasksArchived, TaskError } from "../../../../../../server/tasks-store.ts";
 import { requireWorkspace, withApi } from "../../../../../../server/auth-guard.ts";
 import type { ArchiveTasksResponse } from "@apex/protocol/tasks";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * Archive (or restore) many tasks at once: the board's per-column "Archive

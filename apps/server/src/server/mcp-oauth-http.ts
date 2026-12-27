@@ -2,7 +2,6 @@
 // OAuth's own error shape instead of the API's `{ error: message }`, and CORS
 // for clients that run in a browser. None of them reads a cookie, so any
 // origin may call them; the consent page's own route is not one of them.
-import { connection } from "next/server";
 
 import { McpOAuthError } from "./mcp-oauth-core.ts";
 
@@ -27,9 +26,6 @@ export function oauthPreflight() {
 /** Wrap an OAuth endpoint: its result as JSON, `McpOAuthError` as RFC 6749 §5.2. */
 export function oauthEndpoint(handler: (request: Request) => Promise<unknown>, status = 200) {
   return async (request: Request) => {
-    // Answer at request time: these depend on the server's environment, and a
-    // build has none, so a prerendered answer would say OAuth is off.
-    await connection();
     try {
       return Response.json(await handler(request), { status, headers: HEADERS });
     } catch (error) {

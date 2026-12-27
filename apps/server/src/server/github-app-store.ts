@@ -118,7 +118,7 @@ function rethrow(err: unknown): never {
 export const newState = () => randomBytes(24).toString("base64url");
 
 /** Compare a cookie with what it should hold, in constant time. */
-export function cookieMatches(cookie: string | undefined, expected: string): boolean {
+export function cookieMatches(cookie: string | null, expected: string): boolean {
   if (!cookie) return false;
   const a = Buffer.from(cookie);
   const b = Buffer.from(expected);
@@ -388,7 +388,7 @@ export function sealInstallationIds(userId: string, ids: number[]): string {
 }
 
 /** The ids from the chooser's cookie, or null when it is missing, expired, or not this user's. */
-export function openInstallationIds(userId: string, cookie: string | undefined): number[] | null {
+export function openInstallationIds(userId: string, cookie: string | null): number[] | null {
   if (!cookie) return null;
   try {
     const value = JSON.parse(decryptSecret(cookie, installationsContext(userId))) as {

@@ -1,5 +1,6 @@
 import { addComment, TaskError } from "../../../../../../../server/tasks-store.ts";
 import { requireWorkspace, withApi } from "../../../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /** Comment on a task. Body: `CreateTaskCommentRequest`; returns `{ comment }`. */
 export const POST = withApi(async (request: Request, ctx: RouteContext<"/api/workspaces/[workspace]/tasks/[id]/comments">) => {

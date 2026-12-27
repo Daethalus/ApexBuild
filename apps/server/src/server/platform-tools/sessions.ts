@@ -10,7 +10,7 @@ import type {
   SearchSessionsInput,
 } from "@apex/protocol/tools";
 
-import { isUuid, type Tx } from "../db/index.ts";
+import { ilike, isUuid, jsonSomeIlike, type Tx } from "../db/index.ts";
 import { messages, type MessageRow, sessions } from "../db/schema.ts";
 import { listRunIssues, tail } from "../run-issues.ts";
 import { ToolError, type ToolContext } from "./types.ts";
@@ -32,22 +32,11 @@ const DEFAULT_READ_LIMIT = 50;
 
 const json = (value: unknown) => JSON.stringify(value);
 
-/** `value` matched literally by LIKE/ILIKE (backslash is Postgres's default escape). */
+/** `value` matched literally by LIKE/ILIKE (backslash is `ilike`'s escape character). */
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, "\\$&");
 
-/** Postgres text can't hold NUL; strip it before it reaches a query. */
+/** NUL ends a text in SQLite's functions; strip it before it reaches a query. */
 const noNul = (value: string) => value.replaceAll("\0", "");
-
-/**
- * `true` when one of the message's versions matches ILIKE `${like}`. `versions`
- * is a jsonb array of strings, so the match sees the plain text of each version
- * (jsonb's escaped rendering would be wrong).
- */
-function versionMatches(column: typeof messages.versions, like: string): SQL {
-  return sql`exists (
-    select 1 from jsonb_array_elements_text(${column}) as v(text) where v.text ilike ${like}
-  )`;
-}
 
 export const sessionTools = {
   /**
@@ -69,10 +58,10 @@ export const sessionTools = {
       // own table, so the version match below reads that row's versions.
       const matches =
         or(
-          sql`${sessions.title} ilike ${like}`,
+          ilike(sessions.title, like),
           sql`exists (
             select 1 from ${messages}
-            where ${messages.sessionId} = ${sessions.id} and ${versionMatches(messages.versions, like)}
+            where ${messages.sessionId} = ${sessions.id} and ${jsonSomeIlike(messages.versions, like)}
           )`
         )!;
       filters.push(matches);
@@ -116,7 +105,7 @@ export const sessionTools = {
               versions: messages.versions,
             })
             .from(messages)
-            .where(and(inArray(messages.sessionId, ids), versionMatches(messages.versions, like)))
+            .where(and(inArray(messages.sessionId, ids), jsonSomeIlike(messages.versions, like)))
             .orderBy(asc(messages.position))
             .limit(MAX_EXCERPT_ROWS)
         : Promise.resolve([]),

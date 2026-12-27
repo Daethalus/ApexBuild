@@ -1,6 +1,7 @@
 import { requireWorkspace, withApi } from "../../../../../../../../server/auth-guard.ts";
 import { getWorkflowRun, WorkflowError } from "../../../../../../../../server/workflow-runs.ts";
 import type { WorkflowRunResponse } from "@apex/protocol/workflows";
+import type { RouteContext } from "../../../../../../../../http/route.ts";
 
 /** `?afterLog=<id>`: only return log lines newer than that id (a whole number). */
 function parseAfterLog(value: string | null): number | null | "invalid" {

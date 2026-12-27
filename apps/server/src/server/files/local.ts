@@ -1,6 +1,4 @@
-// The `local` file storage: a folder on disk (`APEX_FILES_DIR`). For
-// development and single-machine installs; in a container, keep the folder on
-// a persistent volume.
+// File storage in a folder on disk.
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -11,7 +9,6 @@ import type { FileStorage } from "./storage.ts";
 const isMissing = (err: unknown) => (err as NodeJS.ErrnoException)?.code === "ENOENT";
 
 export class LocalStorage implements FileStorage {
-  readonly kind = "local" as const;
   /** Absolute path of the folder. */
   readonly dir: string;
 
@@ -58,10 +55,6 @@ export class LocalStorage implements FileStorage {
       await handle.close();
       throw err;
     }
-  }
-
-  async presign(): Promise<string | null> {
-    return null;
   }
 
   async delete(keys: string[]): Promise<void> {

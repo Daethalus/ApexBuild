@@ -2,6 +2,7 @@ import type { ChatRequest, RunInfo } from "@apex/protocol/sessions";
 
 import { requireUser, withApi } from "../../../../../../server/auth-guard.ts";
 import { DirectorError, startDirectorRun } from "../../../../../../server/director-store.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * Send a message (or regenerate the last reply) in a director session.

@@ -114,7 +114,6 @@ export async function subscribe(
     // signalled, one committed before it is in what the read returns.
     unwatch = await watch(`session:${sessionId}`, {
       onSignal: (type) => (type === "deleted" ? end("gone") : void read()),
-      onResync: () => void read(),
     });
   } catch (err) {
     console.error("[event-log] Listening for session events failed:", err);

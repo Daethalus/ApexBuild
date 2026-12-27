@@ -496,8 +496,6 @@ export async function createConnector(opts: {
   const values = normalize(opts.input, null);
   const id = randomUUID();
   await db().transaction(async (tx) => {
-    // Serializes creates in the workspace: the count and the slug stay right.
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`connectors:${opts.workspaceId}`}))`);
     const [{ count }] = await tx
       .select({ count: sql<number>`count(*)` })
       .from(connectors)

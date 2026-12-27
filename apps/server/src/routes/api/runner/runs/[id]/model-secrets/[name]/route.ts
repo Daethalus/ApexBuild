@@ -7,6 +7,7 @@ import { sessions } from "../../../../../../../server/db/schema.ts";
 import { ModelSecretsError, setUserModelSecret } from "../../../../../../../server/model-secrets-store.ts";
 import { authorize } from "../../../../../../../server/runs.ts";
 import { readRunToken } from "../../../../../../../server/runner-protocol.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * Runner API: a runtime refreshed a model secret and the worker sends the

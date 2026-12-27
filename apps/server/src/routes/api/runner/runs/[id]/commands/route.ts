@@ -2,6 +2,7 @@ import { drainingResponse, isDraining, onDrain } from "../../../../../../server/
 import { subscribeCommands } from "../../../../../../server/runs.ts";
 import { readRunToken } from "../../../../../../server/runner-protocol.ts";
 import type { RunnerCommand } from "@apex/protocol/runner";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 const HEARTBEAT_MS = 15_000;
 

@@ -16,6 +16,7 @@ import {
   viewerLevel,
 } from "../../../../../server/knowledge/store.ts";
 import { db } from "../../../../../server/db/index.ts";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /**
  * The knowledge base. Without `query`: every

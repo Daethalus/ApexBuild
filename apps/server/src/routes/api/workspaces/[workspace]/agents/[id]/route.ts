@@ -1,6 +1,7 @@
 import { AgentError, deleteAgent, getAgent, updateAgent } from "../../../../../../server/agents-store.ts";
 import { requireWorkspace, withApi } from "../../../../../../server/auth-guard.ts";
 import type { AgentResponse } from "@apex/protocol/agents";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 // One of the signed-in member's agents. Another
 // member's agent is "not found": nobody reads or changes agents they don't own.

@@ -13,11 +13,10 @@
 // - An outage the runner recovered from is no problem at all: it stays in the
 //   run's issues and is never escalated (`RECOVERED_ISSUE_KINDS`).
 //
-// Sweeps can overlap, also between backend instances: an advisory lock per
-// group makes them take turns, and `(source, source_key)` stays unique. A
-// resolved or dismissed escalation keeps its runs quiet for
+// `(source, source_key)` is unique, and every write is a transaction, so
+// overlapping sweeps can't escalate a problem twice. A resolved or dismissed escalation keeps its runs quiet for
 // `ESCALATION_COOLDOWN_MS`; a problem that comes back after that reopens the
-// same row, which is how `docs/directors.md` §8 words the cooldown.
+// same row.
 //
 // Nothing here throws into the interval: a failed sweep is logged, the timer
 // keeps ticking, and the next one tries again.
@@ -51,10 +50,10 @@ import {
   byTelling,
   CRITICAL_ISSUE_KINDS,
   RECOVERED_ISSUE_KINDS,
+  SERVER_STOPPED_ISSUE,
   type WorkerCause,
   workerCause,
 } from "./watchdog-kinds.ts";
-import { compareWorkers } from "./worker-comparison.ts";
 
 export { CRITICAL_ISSUE_KINDS };
 
@@ -63,11 +62,10 @@ const DEFAULT_INTERVAL_MS = 60_000;
 const MIN_INTERVAL_MS = 10_000;
 /** How far back a sweep looks for problems. */
 export const WATCHDOG_WINDOW_MS = 24 * 60 * 60_000;
-const WINDOW_SECONDS = WATCHDOG_WINDOW_MS / 1_000;
 /** At most this many problems per sweep, newest first; the rest waits a tick. */
 const MAX_CANDIDATES = 200;
-/** A run leaves a few kinds of issue; read enough rows for all of them. */
-const MAX_ISSUE_GROUPS = MAX_CANDIDATES * 5;
+/** Issues read per sweep, newest first: enough for every run that needs one. */
+const MAX_ISSUES = 5_000;
 /** A run joins its group's open escalation while that one is this recent. */
 const GROUP_OPEN_MS = 6 * 60 * 60_000;
 /**
@@ -118,6 +116,7 @@ const KIND_LABELS: Record<string, string> = {
   runner_signaled: "The runner was killed",
   runner_stopped: "The runner stopped",
   runtime_failed: "A runtime failed",
+  server_stopped: "The server was stopped",
   sandbox_create_failed: "The sandbox couldn't be created",
   sandbox_destroyed: "The sandbox was destroyed",
   sandbox_exited: "The sandbox stopped",
@@ -341,13 +340,6 @@ function parseGroupKey(groupKey: string): { cause: WorkerCause; workerId: string
   return { cause: cause as WorkerCause, workerId: worker.join("|") };
 }
 
-/** One sweep at a time per problem, for the rest of `tx`. */
-async function lockProblem(tx: Tx, workspaceId: string, key: string) {
-  await tx.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended(${`watchdog:${workspaceId}:${key}`}, 0))`
-  );
-}
-
 /** Write a unit's runs: into their group's escalation when it has one, else a new one. */
 async function escalate(
   unit: Unit,
@@ -356,7 +348,6 @@ async function escalate(
 ): Promise<{ row: EscalationRow; isNew: boolean; raised: boolean; joined: number } | null> {
   const workspaceId = context.workspace.id;
   return db().transaction(async (tx) => {
-    await lockProblem(tx, workspaceId, unit.groupKey ?? unit.candidates[0]!.runId);
     // Another sweep may have had them while this one waited: it notified.
     const taken = new Set(
       (
@@ -458,7 +449,6 @@ async function raise(
   context: WorkspaceContext
 ): Promise<EscalationRow | null> {
   return db().transaction(async (tx) => {
-    await lockProblem(tx, known.workspaceId, known.groupKey ?? candidate.runId);
     await coverRuns(tx, known.id, [candidate]);
     const content = await describeEscalation(tx, known, "critical", context, candidate);
     const [row] = await tx
@@ -544,35 +534,55 @@ async function notify(
  * nothing to escalate into.
  */
 async function recentRunProblems(): Promise<Candidate[]> {
-  const groups = await db()
+  const rows = await db()
     .select({
       runId: runIssues.runId,
       kind: runIssues.kind,
-      workspaceId: sql<
-        string | null
-      >`(array_agg(${runIssues.workspaceId}) filter (where ${runIssues.workspaceId} is not null))[1]`,
-      sessionId: sql<
-        string | null
-      >`(array_agg(${runIssues.sessionId}) filter (where ${runIssues.sessionId} is not null))[1]`,
-      workerId: sql<
-        string | null
-      >`(array_agg(${runIssues.workerId} order by ${runIssues.createdAt} desc) filter (where ${runIssues.workerId} is not null))[1]`,
-      message: sql<string>`(array_agg(${runIssues.message} order by ${runIssues.createdAt} desc))[1]`,
-      issues: sql<number>`count(*)`,
-      firstAt: sql<string>`to_json(min(${runIssues.createdAt})) #>> '{}'`,
-      lastAt: sql<string>`to_json(max(${runIssues.createdAt})) #>> '{}'`,
+      workspaceId: runIssues.workspaceId,
+      sessionId: runIssues.sessionId,
+      workerId: runIssues.workerId,
+      message: runIssues.message,
+      createdAt: runIssues.createdAt,
     })
     .from(runIssues)
     .where(
       and(
-        gte(runIssues.createdAt, sql`now() - make_interval(secs => ${WINDOW_SECONDS})`),
+        gte(runIssues.createdAt, ago(WATCHDOG_WINDOW_MS)),
         isNotNull(runIssues.workspaceId),
-        notInArray(runIssues.kind, [...RECOVERED_ISSUE_KINDS])
+        // Someone stopped the server: that run's end is no news.
+        notInArray(runIssues.kind, [...RECOVERED_ISSUE_KINDS, SERVER_STOPPED_ISSUE])
       )
     )
-    .groupBy(runIssues.runId, runIssues.kind)
-    .orderBy(desc(sql`max(${runIssues.createdAt})`))
-    .limit(MAX_ISSUE_GROUPS);
+    .orderBy(desc(runIssues.createdAt), desc(runIssues.id))
+    .limit(MAX_ISSUES);
+
+  // One group per run and kind, newest issue first: it gives the message.
+  type Group = {
+    runId: string;
+    kind: string;
+    workspaceId: string | null;
+    sessionId: string | null;
+    workerId: string | null;
+    message: string;
+    issues: number;
+    firstAt: string;
+    lastAt: string;
+  };
+  const byKind = new Map<string, Group>();
+  for (const { createdAt, ...row } of rows) {
+    const key = rowKey(row.runId, row.kind);
+    const at = createdAt.toISOString();
+    const group = byKind.get(key);
+    if (!group) {
+      byKind.set(key, { ...row, issues: 1, firstAt: at, lastAt: at });
+      continue;
+    }
+    group.issues += 1;
+    group.firstAt = at;
+    group.sessionId ??= row.sessionId;
+    group.workerId ??= row.workerId;
+  }
+  const groups = [...byKind.values()];
 
   const byRun = new Map<string, typeof groups>();
   for (const group of groups) {
@@ -617,14 +627,15 @@ async function failedRunsWithoutIssues(): Promise<Candidate[]> {
       sessionId: runs.sessionId,
       workspaceId: sessions.workspaceId,
       workerId: runs.workerId,
-      at: sql<string>`to_json(coalesce(${runs.finishedAt}, ${runs.createdAt})) #>> '{}'`,
+      finishedAt: runs.finishedAt,
+      createdAt: runs.createdAt,
     })
     .from(runs)
     .innerJoin(sessions, eq(sessions.id, runs.sessionId))
     .where(
       and(
         eq(runs.status, "failed"),
-        sql`coalesce(${runs.finishedAt}, ${runs.createdAt}) > now() - make_interval(secs => ${WINDOW_SECONDS})`,
+        sql`coalesce(${runs.finishedAt}, ${runs.createdAt}) > ${ago(WATCHDOG_WINDOW_MS)}`,
         notExists(
           db()
             .select({ one: sql`1` })
@@ -655,8 +666,8 @@ async function failedRunsWithoutIssues(): Promise<Candidate[]> {
           kinds: [],
           message: run.error?.trim() || "The run ended with a failure.",
           issues: 0,
-          firstAt: run.at,
-          lastAt: run.at,
+          firstAt: (run.finishedAt ?? run.createdAt).toISOString(),
+          lastAt: (run.finishedAt ?? run.createdAt).toISOString(),
         }]
       : []
   );
@@ -748,7 +759,7 @@ function recipientsFor(context: WorkspaceContext, sessionId: string | null): str
 /**
  * Queue a director session for a critical escalation. Best effort: the
  * escalation and its inbox item already exist, so a failure to start the
- * director (no runnable chain, no shared worker yet) is logged and the user
+ * director (no runnable chain) is logged and the user
  * can still act on it from the landing page.
  */
 async function handOffCritical(
@@ -772,7 +783,7 @@ async function handOffCritical(
   try {
     const handoff = await handOffEscalation(userId, {
       escalationId: escalation.id,
-      brief: escalationBrief(escalation, await compareWorkers(userId, row.updatedAt)),
+      brief: escalationBrief(escalation),
       directorSessionId: escalation.directorSessionId,
     });
     return handoff !== null;

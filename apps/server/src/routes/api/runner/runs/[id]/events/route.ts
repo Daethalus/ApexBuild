@@ -6,6 +6,7 @@ import {
   type RunnerEvent,
   type RunnerEventsResponse,
 } from "@apex/protocol/runner";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * Runner API: report progress. Body: `{ events: RunnerEvent[] }`, in seq

@@ -4,6 +4,7 @@ import {
   sandboxExited,
   WorkerError,
 } from "../../../../../../server/dispatch.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * Worker API: one of the worker's sandboxes stopped, or the provider couldn't

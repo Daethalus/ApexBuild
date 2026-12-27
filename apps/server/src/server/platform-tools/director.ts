@@ -7,7 +7,7 @@
 // The target workspace always comes from the tool input (a director works
 // across workspaces); `ToolContext.workspaceId` is only the director session's
 // optional anchor (empty when it has none) and is never trusted for access.
-import { and, desc, eq, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 
 import type {
   AddWorkspaceMemberInput,
@@ -64,7 +64,7 @@ import {
   managerForRun,
   updateAgent,
 } from "../agents-store.ts";
-import { db, isUuid, type Tx } from "../db/index.ts";
+import { ago, db, ilike, isUuid, jsonSomeIlike, type Tx } from "../db/index.ts";
 import {
   escalations,
   inboxItems,
@@ -244,10 +244,7 @@ function versionMatches(like: string): SQL {
   return sql`exists (
     select 1 from ${messages}
     where ${messages.sessionId} = ${sessions.id}
-      and exists (
-        select 1 from jsonb_array_elements_text(${messages.versions}) as v(text)
-        where v.text ilike ${like}
-      )
+      and ${jsonSomeIlike(messages.versions, like)}
   )`;
 }
 
@@ -627,7 +624,6 @@ export const directorTools = {
         role: agent.role,
         runtimes: agent.runtimes,
         isDefault: agent.isDefault,
-        sandbox: agent.sandbox,
         available: !agent.issues.some((issue) => issue.level === "error"),
         issues: agent.issues,
         createdAt: agent.createdAt,
@@ -649,7 +645,6 @@ export const directorTools = {
           instructions: input.instructions,
           runtimes: input.runtimes,
           ...(input.isDefault !== undefined && { isDefault: input.isDefault }),
-          ...(input.sandbox !== undefined && { sandbox: input.sandbox }),
         },
         { workspaceId: workspace.id, userId: actor(ctx) }
       );
@@ -671,7 +666,6 @@ export const directorTools = {
           ...(input.instructions !== undefined && { instructions: input.instructions }),
           ...(input.runtimes !== undefined && { runtimes: input.runtimes }),
           ...(input.isDefault !== undefined && { isDefault: input.isDefault }),
-          ...(input.sandbox !== undefined && { sandbox: input.sandbox }),
         },
         { workspaceId: workspace.id, userId: actor(ctx) }
       );
@@ -1246,7 +1240,7 @@ export const directorTools = {
       tx
         .select({
           active: sql<number>`count(*) filter (where ${runs.status} in ('queued', 'running'))`,
-          failed: sql<number>`count(*) filter (where ${runs.status} = 'failed' and coalesce(${runs.finishedAt}, ${runs.createdAt}) >= now() - interval '24 hours')`,
+          failed: sql<number>`count(*) filter (where ${runs.status} = 'failed' and coalesce(${runs.finishedAt}, ${runs.createdAt}) >= ${ago(24 * 60 * 60_000)})`,
         })
         .from(runs)
         .innerJoin(sessions, eq(sessions.id, runs.sessionId))

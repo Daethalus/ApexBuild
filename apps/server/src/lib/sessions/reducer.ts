@@ -6,7 +6,6 @@ import {
   type ChatBlock,
   type ChatMessage,
   type ChatTool,
-  type DeployInfo,
   isTerminalRunStatus,
   type QueuedMessage,
   type RunInfo,
@@ -26,13 +25,6 @@ export type SessionState = {
   agentId: string | null;
   /** Subagents spawned in this session, oldest first. */
   subagents: Subagent[];
-  /**
-   * Deploys of this session's branch, newest first. Absent in the partial
-   * state the server applies events with: deploys live in their own table,
-   * and the server never materializes them on the session (the events carry
-   * the whole `DeployInfo`, so both sides converge without it).
-   */
-  deploys?: DeployInfo[];
   /**
    * Whether the session's preview URL is public (`SessionDetail.previewPublic`).
    * Absent on the server, like `deploys`: the column is the source of truth.
@@ -144,24 +136,8 @@ export function applySessionEvent(
       };
     }
 
-    case "deploy-updated": {
-      const deploys = state.deploys ?? [];
-      const exists = deploys.some((d) => d.id === event.deploy.id);
-      return {
-        ...state,
-        updatedAt: event.at,
-        deploys: exists
-          ? deploys.map((d) => (d.id === event.deploy.id ? event.deploy : d))
-          // Newest first, like the snapshot lists them.
-          : [event.deploy, ...deploys],
-      };
-    }
-
     case "queue-updated":
       return { ...state, updatedAt: event.at, queued: event.queued };
-
-    case "preview-updated":
-      return { ...state, updatedAt: event.at, previewPublic: event.public };
 
     case "autonomy-updated":
       return { ...state, updatedAt: event.at, autonomy: event.autonomy };

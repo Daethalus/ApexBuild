@@ -19,7 +19,7 @@ import {
   type WorkspaceEnvironmentVariableRow,
   workspaceEnvironmentVariables,
 } from "./db/schema.ts";
-import { decryptSecret, encryptSecret, SecretError, usingDevelopmentKey } from "./secrets.ts";
+import { decryptSecret, encryptSecret, SecretError } from "./secrets.ts";
 
 export class EnvVarError extends Error {
   readonly status: number;
@@ -86,7 +86,7 @@ export async function listWorkspaceEnvVars(
 export async function environmentVariablesInfo(workspaceId: string): Promise<EnvironmentVariablesInfo> {
   return {
     variables: await listWorkspaceEnvVars(workspaceId),
-    developmentKey: usingDevelopmentKey(),
+    developmentKey: false,
     maxVariables: ENV_VAR_LIMITS.maxVariables,
   };
 }

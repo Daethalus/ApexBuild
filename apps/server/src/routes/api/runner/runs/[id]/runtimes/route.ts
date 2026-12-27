@@ -1,6 +1,7 @@
 import { isDiscoveryId, reportDiscoveryModels } from "../../../../../../server/discoveries.ts";
 import { reportRuntimeModels } from "../../../../../../server/runs.ts";
 import { parseRuntimeModelsReport, readRunToken } from "../../../../../../server/runner-protocol.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * Runner API: report the models each runtime offers. A run's runner calls it

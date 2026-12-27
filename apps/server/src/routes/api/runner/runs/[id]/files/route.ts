@@ -3,6 +3,7 @@ import { uploadRequest, uploadRunFile } from "../../../../../../server/files/sto
 import { readRunToken } from "../../../../../../server/runner-protocol.ts";
 import { authorize, isActive } from "../../../../../../server/runs.ts";
 import type { UploadFileResponse } from "@apex/protocol/files";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * Runner API: upload a file the agent sends (`send_file`) into the run's

@@ -1,5 +1,6 @@
 import { unarchiveInboxItem } from "../../../../../../../server/inbox-store.ts";
 import { requireWorkspace, withApi } from "../../../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /** Put one of this user's archived inbox items back in the inbox. */
 export const POST = withApi(

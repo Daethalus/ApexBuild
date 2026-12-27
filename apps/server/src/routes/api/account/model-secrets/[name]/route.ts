@@ -5,6 +5,7 @@ import {
   ModelSecretsError,
   setUserModelSecret,
 } from "../../../../../server/model-secrets-store.ts";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /**
  * Add or replace one of the signed-in user's model secrets: `{ value }`. The

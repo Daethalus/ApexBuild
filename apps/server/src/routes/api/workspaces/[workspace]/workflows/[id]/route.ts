@@ -2,6 +2,7 @@ import { requireWorkspace, requireWorkspaceAdmin, withApi } from "../../../../..
 import { deleteWorkflow, getWorkflow, updateWorkflow, WorkflowError } from "../../../../../../server/workflow-store.ts";
 import { isWorkspaceAdmin } from "../../../../../../lib/workspaces/types.ts";
 import type { WorkflowResponse } from "@apex/protocol/workflows";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 const notFound = () => Response.json({ error: "Workflow not found" }, { status: 404 });
 

@@ -1,6 +1,7 @@
 import { requireWorkspace, requireWorkspaceAdmin, withApi } from "../../../../../server/auth-guard.ts";
 import { createWorkflow, listWorkflows, WorkflowError } from "../../../../../server/workflow-store.ts";
 import type { WorkflowResponse, WorkflowsResponse } from "@apex/protocol/workflows";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /** List the workspace's workflows, most recently edited first, with the last run. */
 export const GET = withApi(

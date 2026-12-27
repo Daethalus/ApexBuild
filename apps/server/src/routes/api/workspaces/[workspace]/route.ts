@@ -1,5 +1,6 @@
 import { updateWorkspace, WorkspaceError } from "../../../../server/workspaces-store.ts";
 import { requireWorkspaceAdmin, withApi } from "../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../http/route.ts";
 
 /** Change workspace settings. Admins only. The URL names the workspace by slug or id. */
 export const PATCH = withApi(async (request: Request, ctx: RouteContext<"/api/workspaces/[workspace]">) => {

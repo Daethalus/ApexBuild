@@ -1,6 +1,4 @@
-// What every remote MCP server the backend calls for agents shares
-// (Executor, docs/executor.md §5, and workspace connectors,
-// docs/connectors.md §5): the private-network guard every request goes
+// What every remote MCP server the backend calls for agents shares: the private-network guard every request goes
 // through, the SDK's OAuth client interface over plain values, and how a tool
 // result becomes the text a model reads. No database, no product names: each
 // caller passes its own label and error type.
@@ -91,7 +89,7 @@ export type GuardOptions = {
   /** Let private addresses and plain `http://` through (the operator's choice). */
   allowPrivate: boolean;
   userAgent: string;
-  /** Who sends ApexBuild somewhere: "Executor", "The MCP server". */
+  /** Who sends ApexBuild somewhere: "The MCP server". */
   label: string;
   error: (message: string) => Error;
   /**
@@ -301,7 +299,7 @@ export type PendingOAuthSignIn = {
 
 /** Who the OAuth messages name, and the error they are thrown as. */
 export type OAuthContext = {
-  /** "Executor", or a connector's name. */
+  /** A connector's name. */
   label: string;
   /** Whether plain `http://` sign-in pages are allowed (private servers). */
   allowHttp: boolean;

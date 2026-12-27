@@ -4,6 +4,7 @@ import {
   sandboxIssue,
   WorkerError,
 } from "../../../../../../server/dispatch.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * Worker API: something the worker noticed about one of its sandboxes, kept

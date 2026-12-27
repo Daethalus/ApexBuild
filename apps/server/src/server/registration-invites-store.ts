@@ -1,6 +1,6 @@
 // Invite links for the server itself (Settings → Registration).
 //
-// With public registration closed (`APEX_ALLOW_REGISTRATION=0`), a new account
+// While public registration is closed, a new account
 // needs a live invite link. These links only prove that a server admin invited
 // the person, so the new account continues to the welcome setup like any other
 // new account.

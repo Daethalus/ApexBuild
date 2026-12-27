@@ -2,7 +2,6 @@ import type { ModelSecretList } from "@apex/protocol/model-secrets";
 
 import { requireUser, withApi } from "../../../../server/auth-guard.ts";
 import { listUserModelSecrets, ModelSecretsError } from "../../../../server/model-secrets-store.ts";
-import { usingDevelopmentKey } from "../../../../server/secrets.ts";
 
 /**
  * The signed-in user's model secrets (Settings → Model secrets,
@@ -14,7 +13,7 @@ export const GET = withApi(async () => {
   try {
     return Response.json({
       secrets: await listUserModelSecrets(user.id),
-      developmentKey: usingDevelopmentKey(),
+      developmentKey: false,
     } satisfies ModelSecretList);
   } catch (error) {
     if (error instanceof ModelSecretsError) {

@@ -4,6 +4,7 @@ import { requireWorkspaceAdmin, withApi } from "../../../../../../server/auth-gu
 import { envVarBody, envVarErrorResponse } from "../../../../../../server/env-vars-http.ts";
 import { deleteWorkspaceEnvVar, setWorkspaceEnvVar } from "../../../../../../server/env-vars-store.ts";
 import type { SetEnvironmentVariableRequest } from "@apex/protocol/env-vars";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 type Context = RouteContext<"/api/workspaces/[workspace]/environment-variables/[name]">;
 

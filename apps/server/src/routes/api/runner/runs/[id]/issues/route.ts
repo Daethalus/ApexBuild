@@ -1,6 +1,7 @@
 import { reportRunnerIssue } from "../../../../../../server/runs.ts";
 import { readRunToken } from "../../../../../../server/runner-protocol.ts";
 import { parseRunIssueReport } from "../../../../../../server/run-issues.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * Runner API: something the runner noticed that the backend can't see, kept

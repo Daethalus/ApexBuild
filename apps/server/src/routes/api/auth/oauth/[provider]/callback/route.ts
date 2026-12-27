@@ -3,7 +3,6 @@ import { ApiResponse } from "../../../../../../http/response.ts";
 
 import { oauthNextCookie, oauthStateCookie } from "../../../../../../lib/auth/constants.ts";
 import { inviteTokenFromPath, isOAuthProvider, safeNextPath } from "../../../../../../lib/auth/types.ts";
-import { signedInDestination } from "../../../../../../server/auth-page.ts";
 import { AuthError, createAuthSession, findOrCreateOAuthUser } from "../../../../../../server/auth-store.ts";
 import { clearCookie, setAuthCookie } from "../../../../../../server/auth-cookies.ts";
 import {
@@ -13,6 +12,7 @@ import {
   oauthRedirectUri,
   providerLabel,
 } from "../../../../../../server/oauth.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * OAuth callback. Verifies the state cookie, exchanges the code, then signs in
@@ -67,7 +67,7 @@ export async function GET(
       ? next
       : created
         ? "/onboarding"
-        : await signedInDestination();
+        : "/";
     const response = ApiResponse.redirect(new URL(destination, origin));
     setAuthCookie(response, session.token, session.expiresAt);
     clearCookie(response, oauthStateCookie());

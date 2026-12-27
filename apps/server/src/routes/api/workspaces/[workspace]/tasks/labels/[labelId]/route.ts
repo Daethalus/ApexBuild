@@ -1,6 +1,7 @@
 import { deleteTaskLabel, TaskError, updateTaskLabel } from "../../../../../../../server/tasks-store.ts";
 import { requireWorkspace, withApi } from "../../../../../../../server/auth-guard.ts";
 import type { DeleteTaskLabelResponse } from "@apex/protocol/tasks";
+import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
  * Rename, recolor or describe a label. Body: `UpdateTaskLabelRequest`;

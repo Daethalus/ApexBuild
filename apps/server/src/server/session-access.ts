@@ -38,7 +38,7 @@ export const taskAssigneeOf = sql<string | null>`(
 
 /**
  * The sessions a member may act in (send a message, stop a run, attach a
- * file, open a pull request, deploy): their own, and the sessions of the
+ * file, open a pull request): their own, and the sessions of the
  * tasks assigned to them. Everyone can read a task session; only its task's
  * assignee writes in it. Callers still check the
  * kind: subagent and workflow transcripts stay read-only.
@@ -58,18 +58,3 @@ export const canWrite = (
   session: Pick<SessionRow, "userId" | "kind"> & { taskAssigneeId?: string | null },
   userId: string
 ) => (session.kind === "task" ? session.taskAssigneeId === userId : session.userId === userId);
-
-/**
- * The sessions whose deploys a member may start, stop and open, and whose
- * preview link they may make public: their own, every task session's (a
- * task's deploys belong to the workspace, whoever is assigned), and every
- * branch deploy of the workspace (kind `deploy`, docs/branch-deploys.md).
- * Only the deploy routes use this: nobody writes in a `deploy` session.
- */
-export function deployableBy(userId: string): SQL {
-  return or(eq(sessions.userId, userId), eq(sessions.kind, "task"), eq(sessions.kind, "deploy"))!;
-}
-
-/** `deployableBy` for a row already read. */
-export const canDeploy = (session: Pick<SessionRow, "userId" | "kind">, userId: string) =>
-  session.userId === userId || session.kind === "task" || session.kind === "deploy";

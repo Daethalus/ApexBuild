@@ -3,6 +3,7 @@ import {
   setInboxItemRead,
 } from "../../../../../../server/inbox-store.ts";
 import { requireWorkspace, withApi } from "../../../../../../server/auth-guard.ts";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /** Mark one of this user's inbox items read or unread. Body: `{ unread: boolean }`. */
 export const PATCH = withApi(async (request: Request, ctx: RouteContext<"/api/workspaces/[workspace]/inbox/[id]">) => {

@@ -1,6 +1,7 @@
 import { requireWorkspace, withApi } from "../../../../../server/auth-guard.ts";
 import { createSession, listSessions } from "../../../../../server/sessions-store.ts";
 import type { CreateSessionRequest } from "@apex/protocol/sessions";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /** List sessions, most recently updated first. */
 export const GET = withApi(

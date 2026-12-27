@@ -4,6 +4,7 @@ import { AgentError, createAgent, listAgents } from "../../../../../server/agent
 import { isUuid } from "../../../../../server/db/index.ts";
 import { workspaceRole } from "../../../../../server/workspaces-store.ts";
 import type { AgentResponse, AgentsResponse, WorkspaceAgentRole } from "@apex/protocol/agents";
+import type { RouteContext } from "../../../../../http/route.ts";
 
 /**
  * List the signed-in member's agents. `?role=manager|worker`

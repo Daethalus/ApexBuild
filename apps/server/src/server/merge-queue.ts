@@ -341,12 +341,6 @@ export async function claimMerge(tx: Tx, ctx: ToolContext, input: ClaimMergeInpu
   if (blocked) throw new ToolError(blocked);
   const note = noteOrNull(input.note, "note");
   const into = targetOf(found);
-  // Everything under this key is serialized: two claims into one branch, and
-  // the sweeper's own claim of the same target.
-  await tx.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended(${`merge:${repository.id}:${into}`}, 0))`
-  );
-  // Session before session_repositories, like every writer (runs.ts).
   const owner = await lockSession(tx, found.sessionId);
   if (!owner || !owner.workspaceId) throw new ToolError("That merge's session is gone.");
   const [row] = await tx

@@ -142,7 +142,6 @@ export async function runIssueContext(tx: Tx, run: RunRow): Promise<Record<strin
     workerId: run.workerId,
     sandboxId: run.sandboxId,
     isolation: run.isolation,
-    imageVersionId: run.imageVersionId,
     lastSeq: run.workerSeq,
     createdAt: run.createdAt.toISOString(),
     runAgeS: ago(run.createdAt),
@@ -167,8 +166,6 @@ export async function runIssueContext(tx: Tx, run: RunRow): Promise<Record<strin
           build: worker.build,
           slots: worker.slots,
           active: worker.active,
-          draining: worker.draining,
-          drainRequested: worker.drainRequested,
           startedAt: worker.startedAt.toISOString(),
           lastSeenAt: worker.lastSeenAt.toISOString(),
           lastSeenAgoS: ago(worker.lastSeenAt),
@@ -370,8 +367,7 @@ export function tail(text: string, max: number): string {
 }
 
 /**
- * `details` within `MAX_RUN_ISSUE_DETAILS_BYTES`: NULs stripped (Postgres
- * jsonb can't hold them), `output` cut to its limit, then the largest values
+ * `details` within `MAX_RUN_ISSUE_DETAILS_BYTES`: NULs stripped, `output` cut to its limit, then the largest values
  * replaced until it fits.
  */
 export function boundDetails(details: Record<string, unknown>): Record<string, unknown> {

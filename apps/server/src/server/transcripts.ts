@@ -27,7 +27,6 @@ import type { RunStatus } from "@apex/protocol/sessions";
 
 import { db, type Tx } from "./db/index.ts";
 import { messages, type RunRow, runs, runTranscripts, sessions } from "./db/schema.ts";
-import { PRESIGNED_URL_SECONDS } from "./files/config.ts";
 import { fileStorage, storageKey } from "./files/storage.ts";
 import { deleteStoredFiles, FileError, receive, type UploadRequest } from "./files/store.ts";
 
@@ -101,7 +100,7 @@ export async function resumeForRun(
       runtime: runTranscripts.runtime,
       status: runs.status,
       error: runs.error,
-      historyIds: sql<string[]>`coalesce(jsonb_path_query_array(${runs.assignment} -> 'history', '$[*].id'), '[]'::jsonb)`,
+      historyIds: sql<string>`(select json_group_array(json_extract(value, '$.id')) from json_each(${runs.assignment}, '$.history'))`,
     })
     .from(runTranscripts)
     .innerJoin(runs, eq(runs.id, runTranscripts.runId))
@@ -125,6 +124,7 @@ export async function resumeForRun(
   return chooseResume(
     rows.map((row) => ({
       ...row,
+      historyIds: JSON.parse(row.historyIds) as string[],
       replyIds: replies.filter((reply) => reply.runId === row.runId).map((reply) => reply.id),
     })),
     historyIds
@@ -212,7 +212,7 @@ export async function saveRunTranscript(
 
 /**
  * `GET /api/runner/runs/:id/transcript`: the transcript the run's assignment
- * continues, streamed or redirected to a presigned URL. 404 when it has none.
+ * continues, streamed. 404 when it has none.
  */
 export async function serveRunTranscript(run: RunRow): Promise<Response> {
   const resume = run.assignment.resume;
@@ -224,12 +224,6 @@ export async function serveRunTranscript(run: RunRow): Promise<Response> {
     : [];
   if (!row) return Response.json({ error: "The run continues no transcript." }, { status: 404 });
   const storage = await fileStorage();
-  const url = await storage.presign(row.storageKey, {
-    contentType: "application/gzip",
-    disposition: "attachment",
-    expiresIn: PRESIGNED_URL_SECONDS,
-  });
-  if (url) return new Response(null, { status: 302, headers: { Location: url } });
   const content = await storage.get(row.storageKey);
   if (!content) return Response.json({ error: "The transcript's content is missing." }, { status: 404 });
   return new Response(content.body, {
@@ -248,13 +242,6 @@ export async function transcriptStorageKeys(
   const sessionIds = scope.sessionIds ?? [];
   const workspaceIds = scope.workspaceIds ?? [];
   if (!sessionIds.length && !workspaceIds.length) return [];
-  // Account deletion: serialize with first saves (FK key-share locks)
-  // before taking the snapshot of objects to remove.
-  await tx
-    .select({ id: sessions.id })
-    .from(sessions)
-    .where(or(inArray(sessions.id, sessionIds), inArray(sessions.workspaceId, workspaceIds)))
-    .orderBy(sessions.id);
   const rows = await tx
     .select({ key: runTranscripts.storageKey })
     .from(runTranscripts)

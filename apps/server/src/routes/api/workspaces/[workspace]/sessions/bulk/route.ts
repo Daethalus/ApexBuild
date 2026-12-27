@@ -1,6 +1,7 @@
 import { requireWorkspace, withApi } from "../../../../../../server/auth-guard.ts";
 import { archiveSessions, deleteSessions } from "../../../../../../server/sessions-store.ts";
 import type { BulkSessionsRequest, BulkSessionsResponse } from "@apex/protocol/sessions";
+import type { RouteContext } from "../../../../../../http/route.ts";
 
 /** The most sessions one request may change; the client sends selections in chunks. */
 const MAX_BULK_SESSIONS = 500;

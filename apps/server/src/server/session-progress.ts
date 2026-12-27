@@ -150,6 +150,6 @@ export async function getSessionProgress(
         ...(more && { more: true }),
       };
     },
-    { isolationLevel: "repeatable read", accessMode: "read only" }
+    { accessMode: "read only" }
   );
 }
