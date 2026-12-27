@@ -311,6 +311,25 @@ test("guarded: no private address, directly or through the proxy", guarded, asyn
   assert.equal(reached, 0);
 });
 
+test("guarded: no Unix socket of a program outside", guardedLinux, async () => {
+  // Programs outside that listen on one, such as the user's D-Bus, would run
+  // anything they are asked to. Mounting it read-only doesn't stop a connection.
+  const socket = path.join(dir, "socket");
+  let connections = 0;
+  const server = createServer((_req, res) => res.end("outside")).on("connection", () => connections++);
+  await new Promise<void>((resolve) => server.listen(socket, resolve));
+  try {
+    const attempt = `test -S '${socket}' && echo visible; curl -sS -m 5 --unix-socket '${socket}' http://localhost/; echo "rc=$?"`;
+    await writeFile(path.join(workdir, "socket.sh"), `${attempt}\n`);
+    const { outputs } = await run("workdir", { ANTHROPIC_API_KEY: "canary" }, ["bash socket.sh"]);
+    assert.match(outputs[0], /visible/);
+    assert.match(outputs[0], /rc=[1-9]/);
+    assert.equal(connections, 0);
+  } finally {
+    server.close();
+  }
+});
+
 for (const [name, value, header] of CREDENTIALS) {
   test(`full access with ${name}: what a command can find`, full, async () => {
     const { outputs, signedIn } = await run("sandbox", { [name]: value }, [

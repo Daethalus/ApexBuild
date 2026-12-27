@@ -339,6 +339,26 @@ test("no private addresses, directly or through the proxy", real, async () => {
   }
 });
 
+test("no Unix socket of a program outside", {
+  skip: problem || (process.platform !== "linux" && "tried on Linux only"),
+}, async () => {
+  // Programs outside that listen on one, such as the user's D-Bus, would run
+  // anything they are asked to. Mounting it read-only doesn't stop a connection.
+  const folder = await mkdtemp(path.join(tmpdir(), "apex-guarded-socket-"));
+  const socket = path.join(folder, "socket");
+  let connections = 0;
+  const server = createServer((_request, response) => response.end("outside")).on("connection", () => connections++);
+  await new Promise<void>((resolve) => server.listen(socket, resolve));
+  try {
+    const result = await output(`test -S '${socket}' && echo visible; curl -sS -m 5 --unix-socket '${socket}' http://localhost/; echo "rc=$?"`);
+    assert.match(result, /rc=[1-9]/);
+    assert.equal(connections, 0);
+  } finally {
+    server.close();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
 test("platform tools still run", real, async () => {
   let calls = 0;
   const tool: AgentTool = {

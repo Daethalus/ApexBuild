@@ -574,6 +574,8 @@ kind of credential:
   gone with the command: nothing reaches the disk, but the model may think so.
 - Commands have a process list of their own, so there is no `/proc` entry of
   Claude Code, the runner or the server, nor any of their descriptors.
+- A Unix socket of a program outside, such as the user's D-Bus, may be visible
+  but can't be connected to. The same holds for Codex.
 - Direct connections fail, and the sandbox's proxy answers 403 for a
   loopback address.
 

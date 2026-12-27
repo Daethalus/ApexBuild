@@ -192,7 +192,8 @@ test("guarded, the same command writes nothing outside", options, async () => {
   const { outcome, results } = await run("workdir", [`echo x > '${outside}'`]);
   assert.deepEqual(outcome, { status: "completed" });
   assert.equal(results.length, 1);
-  assert.equal(results[0].isError, true);
+  // Not whether it says so: in the sandbox a denied folder is an empty one of
+  // its own, where a write works and is gone with the command.
   await assert.rejects(readFile(outside), { code: "ENOENT" });
 });
 
