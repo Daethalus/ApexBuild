@@ -1,6 +1,5 @@
 import {
   BookOpenIcon,
-  BotIcon,
   LayoutDashboardIcon,
   ListTodoIcon,
   SparklesIcon,
@@ -14,22 +13,18 @@ import { SidebarSessions } from "@/components/sessions/sidebar-sessions";
 import { WorkspaceTile } from "@/components/workspaces/workspace-tile";
 import { useWorkspaces } from "@/components/workspaces/workspaces-provider";
 import Link from "@/lib/link";
-import { usePathname } from "@/lib/navigation";
-import { sessionsHref, tasksHref, workspaceHome } from "@/lib/workspaces/links";
+import { tasksHref, workspaceHome } from "@/lib/workspaces/links";
 
 import { SidebarNav, type SidebarNavItem, UnreadCount } from "./sidebar-nav";
 
 const navItems: SidebarNavItem[] = [
   { href: "/", label: "Overview", icon: LayoutDashboardIcon },
-  { href: sessionsHref, label: "Sessions", icon: BotIcon },
   { href: tasksHref, label: "Tasks", icon: ListTodoIcon },
   { href: "/knowledge", label: "Knowledge", icon: BookOpenIcon },
 ];
 
 /** The shell of the account's own pages (docs/architecture.md §11.1). */
 export function AccountShell({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
-  const inSessions = pathname === sessionsHref || pathname.startsWith(`${sessionsHref}/`);
   return (
     <AppShell
       header={
@@ -46,7 +41,7 @@ export function AccountShell({ children }: { children: ReactNode }) {
       nav={<SidebarNav items={navItems} label="Account" />}
       sidebar={
         <>
-          {inSessions && <SidebarSessions />}
+          <SidebarSessions />
           <SidebarWorkspaces />
         </>
       }
