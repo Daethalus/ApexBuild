@@ -163,15 +163,15 @@ test("someone outside gets a 404 for everything in the organization", async () =
   // An MCP client acts as its user.
   const tool = await mcpClient(outsider);
   assert.ok(!(await tool("list_workspaces", {})).text.includes(team.workspace.id));
-  for (const [name, input] of [
+  for (const [name, input, message = /Workspace not found/] of [
     ["list_tasks", {}],
     ["list_sessions", {}],
-    ["get_task", { task: team.task.id }],
-    ["get_session", { session_id: team.session.id }],
+    ["get_task", { task: team.task.id }, /Task not found/],
+    ["get_session", { session_id: team.session.id }, /Session not found/],
   ]) {
     const answer = await tool(name, { workspace: team.workspace.slug, ...input });
     assert.ok(answer.isError, `${name}: ${answer.text}`);
-    assert.match(answer.text, /Workspace not found/, name);
+    assert.match(answer.text, message, name);
   }
 });
 

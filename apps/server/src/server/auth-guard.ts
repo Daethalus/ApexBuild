@@ -118,33 +118,29 @@ export type SessionAccess = {
 const workspaceRef = { id: workspaces.id, name: workspaces.name, slug: workspaces.slug };
 
 /**
- * The session `id` names, for someone who may read it now: a member of its
- * workspace whom `readableBy` lets in, or the owner of a director session,
- * whatever became of its anchor workspace. Anything else is the 404 of an id
- * that doesn't exist. Who may write is still up to the stores (`writableBy`).
+ * The session `id` names if the user may read it now, else null: a member of
+ * its workspace whom `readableBy` lets in, or the owner of a director session,
+ * whatever became of its anchor workspace.
  */
-export async function requireSession(id: string): Promise<SessionAccess> {
-  const user = await requireUser();
-  const [row] = isUuid(id)
-    ? await db()
-        .select({
-          id: sessions.id,
-          kind: sessions.kind,
-          workspaceId: sessions.workspaceId,
-          workspace: workspaceRef,
-          role: workspaceMembers.role,
-        })
-        .from(sessions)
-        .leftJoin(workspaces, eq(workspaces.id, sessions.workspaceId))
-        .leftJoin(
-          workspaceMembers,
-          and(eq(workspaceMembers.workspaceId, sessions.workspaceId), eq(workspaceMembers.userId, user.id))
-        )
-        .where(and(eq(sessions.id, id), readableBy(user.id)))
-    : [];
-  if (!row || (row.kind !== "director" && !row.role)) throw new ApiError("Session not found", 404);
+export async function readableSession(userId: string, id: string): Promise<Omit<SessionAccess, "user"> | null> {
+  if (!isUuid(id)) return null;
+  const [row] = await db()
+    .select({
+      id: sessions.id,
+      kind: sessions.kind,
+      workspaceId: sessions.workspaceId,
+      workspace: workspaceRef,
+      role: workspaceMembers.role,
+    })
+    .from(sessions)
+    .leftJoin(workspaces, eq(workspaces.id, sessions.workspaceId))
+    .leftJoin(
+      workspaceMembers,
+      and(eq(workspaceMembers.workspaceId, sessions.workspaceId), eq(workspaceMembers.userId, userId))
+    )
+    .where(and(eq(sessions.id, id), readableBy(userId)));
+  if (!row || (row.kind !== "director" && !row.role)) return null;
   return {
-    user,
     id: row.id,
     kind: row.kind,
     workspace: row.kind === "director" ? null : row.workspace,
@@ -152,16 +148,24 @@ export async function requireSession(id: string): Promise<SessionAccess> {
   };
 }
 
+/**
+ * The session `id` names, for someone who may read it now, or the 404 of an id
+ * that doesn't exist. Who may write is still up to the stores (`writableBy`).
+ */
+export async function requireSession(id: string): Promise<SessionAccess> {
+  const user = await requireUser();
+  const session = await readableSession(user.id, id);
+  if (!session) throw new ApiError("Session not found", 404);
+  return { user, ...session };
+}
+
 /** The session of the run `id` names, by the rules of `requireSession`. */
 export async function requireRunSession(id: string): Promise<SessionAccess> {
-  await requireUser();
+  const user = await requireUser();
   const [run] = await db().select({ sessionId: runs.sessionId }).from(runs).where(eq(runs.id, id));
-  try {
-    return await requireSession(run?.sessionId ?? "");
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) throw new ApiError("Run not found", 404);
-    throw error;
-  }
+  const session = run && (await readableSession(user.id, run.sessionId));
+  if (!session) throw new ApiError("Run not found", 404);
+  return { user, ...session };
 }
 
 /** What the task guard hands back. */

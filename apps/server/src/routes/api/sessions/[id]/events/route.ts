@@ -1,10 +1,9 @@
 import type { SessionEventEnvelope } from "@apex/protocol/sessions";
 
-import { withSession } from "../../../../../server/auth-guard.ts";
+import { readableSession, withSession } from "../../../../../server/auth-guard.ts";
 import { subscribe } from "../../../../../server/event-log.ts";
 import { drainingResponse, isDraining, onDrain } from "../../../../../server/lifecycle.ts";
 import { watch } from "../../../../../server/signals.ts";
-import { workspaceRole } from "../../../../../server/workspaces-store.ts";
 
 const HEARTBEAT_MS = 15_000;
 const RETRY_MS = 2_000;
@@ -21,15 +20,12 @@ function parseSeq(value: string | null) {
  * `EventSource` on reconnect) or `?after=<cursor>` (from the session
  * snapshot), then streams new events as they are published.
  *
- * Someone removed from the session's workspace gets `gone` at once. A director
- * session belongs to its owner alone, so nothing takes it from them.
- *
  * Named control events: `reset` (cursor no longer available — reload the
  * snapshot) and `gone` (session deleted, or the user can no longer open its
  * workspace). Both end the stream. If reading
  * the log fails, the stream just ends and `EventSource` reconnects.
  */
-export const GET = withSession(async ({ id, kind, user, workspaceId }, request) => {
+export const GET = withSession(async ({ id, user }, request) => {
   // Draining: close the stream now and let the browser reconnect to the new
   // container with `Last-Event-ID` once the proxy has moved it.
   if (isDraining()) return drainingResponse();
@@ -87,8 +83,7 @@ export const GET = withSession(async ({ id, kind, user, workspaceId }, request) 
       // Someone removed from the workspace reads no further. Watched before the
       // check, so a removal since `requireSession` isn't missed.
       const checkAccess = async () => {
-        if (!open || kind === "director") return;
-        if (!workspaceId || !(await workspaceRole(user.id, workspaceId))) end("gone");
+        if (open && !(await readableSession(user.id, id))) end("gone");
       };
       const follow = async () => {
         unwatchAccess = await watch(`access:${user.id}`, {
