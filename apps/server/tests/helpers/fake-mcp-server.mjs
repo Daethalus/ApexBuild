@@ -1,4 +1,4 @@
-// A fake remote MCP server for the connector tests (docs/connectors.md §10):
+// A fake remote MCP server for the connector tests:
 // Streamable HTTP at /mcp (with sessions), the older HTTP+SSE transport at
 // /sse and /messages, an authentication check of the test's choosing, an
 // OAuth token endpoint for the client credentials grant with its discovery

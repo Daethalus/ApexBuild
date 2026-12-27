@@ -1,14 +1,9 @@
-// Messages written while a session's run is still working
-// (docs/queued-messages.md): they wait in the session's queue instead of being
+// Messages written while a session's run is still working: they wait in the session's queue instead of being
 // refused, join the conversation and start a run of their own when the run
 // before them ends, and can be taken back until then. "Stop all" withdraws
 // them too. The backend's own functions run against the test database, with no
 // worker: a run is finished the way its runner's last event would.
 //
-//   npm run db:test -w app
-//   npm run test:session-queue -w app
-//
-// Skipped when the test database can't be reached. Each test workspace is
 // removed in finally; existing workspaces and their contents are never edited.
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";

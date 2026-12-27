@@ -1,4 +1,4 @@
-// Pull requests through the GitHub API (docs/pull-requests.md). Everything
+// Pull requests through the GitHub API. Everything
 // here runs against a fake `fetch`: the functions take a token, and these
 // tests pin the requests they make and how GitHub's answers are read.
 import "./helpers/env.ts";

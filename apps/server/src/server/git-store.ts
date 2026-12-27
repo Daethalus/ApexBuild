@@ -93,7 +93,7 @@ const MAX_SINGLE_CHECKS = 50;
 /** Where people manage their own git access. */
 export const GIT_ACCESS_SETTINGS = "Settings → Git access";
 
-/** Postgres text can't store NUL; the API strips it like the rest of the app. */
+/** The API strips NUL characters like the rest of the app. */
 const clean = (value: string) => value.replaceAll("\u0000", "");
 
 /**
@@ -1530,7 +1530,7 @@ export async function gitAccessForRun(
  * The credential for one git operation on a repository of the workspace, by
  * name, on a person's behalf: what `gitAccessForRun` hands a run (its
  * session's person), and what a deploy's or build's clone gets (whoever
- * asked for it, docs/builds.md). A repository the person can't reach is
+ * asked for it). A repository the person can't reach is
  * refused like an unknown one, naming why.
  */
 export async function gitAccessInWorkspace(

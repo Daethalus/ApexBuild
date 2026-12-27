@@ -1,7 +1,7 @@
 // The server's GitHub App and people's connections to its installations:
 // creating the app through the manifest flow, proving which installations a
 // user may connect to their git access, and minting
-// the tokens git and the settings page use. See docs/github-app.md. Keys and
+// the tokens git and the settings page use. Keys and
 // secrets are encrypted before they reach the database and never leave the
 // backend.
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";

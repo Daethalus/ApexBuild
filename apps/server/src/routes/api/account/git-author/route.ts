@@ -5,7 +5,7 @@ import { getGitAuthor, GitStoreError, setGitAuthor } from "../../../../server/gi
 
 /**
  * The identity of the commits the signed-in user's runs make, in every
- * workspace (Settings → Git access, docs/user-git-access.md). Empty fields
+ * workspace (Settings → Git access). Empty fields
  * fall back to each agent's own name and the placeholder email.
  */
 export const GET = withApi(async () => {

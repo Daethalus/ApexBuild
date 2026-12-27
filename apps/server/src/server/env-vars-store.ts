@@ -1,5 +1,5 @@
-// Workspace environment variables (Settings → Environment variables,
-// docs/environment-variables.md): name/value pairs a workspace admin sets,
+// Workspace environment variables (Settings → Environment variables):
+// name/value pairs a workspace admin sets,
 // encrypted at rest with the same encryption as connector credentials and
 // model secrets, and injected into every agent run's sandbox environment.
 // Values are write-only: the API and settings UI only ever get names.

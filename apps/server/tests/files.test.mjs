@@ -16,12 +16,6 @@ import { test } from "node:test";
 // the test server with a scripted-runtime worker of its own, and it needs the
 // small upload limit so the size cap can be exercised cheaply:
 //
-//   npm run db:test -w app
-//   APEX_FILES_MAX_MB=1 npm run dev:test -w app
-//   APEX_BACKEND_URL=http://localhost:3001 APEX_WORKER_ID=test-worker \
-//     APEX_ENABLE_SCRIPTED_RUNTIME=1 npm run dev -w worker
-//   APEX_TEST_URL=http://localhost:3001 npm run test:files -w app
-//
 // Both storage drivers are covered: no bucket variables set (a local folder,
 // APEX_FILES_DIR) and MinIO behind the S3 variables. Each test workspace is
 // removed in finally; existing workspaces and their contents are never edited.

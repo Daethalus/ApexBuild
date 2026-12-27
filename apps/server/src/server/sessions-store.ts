@@ -1,4 +1,4 @@
-// Session store backed by Postgres (tables in `./db/schema.ts`).
+// Session store (tables in `./db/schema.ts`).
 //
 // Every change to a session goes through `appendEvents`: in one transaction
 // the events are applied to the stored state with the shared reducer and
@@ -616,41 +616,41 @@ async function removeSession(id: string, workspaceId: string | null): Promise<"d
   }
 
   let fileKeys: string[] = [];
-      const result = await db().transaction(async (tx) => {
-        const active = await tx
-          .select({ id: runs.id })
-          .from(runs)
-          .where(and(eq(runs.sessionId, id), inArray(runs.status, ACTIVE_RUN_STATUSES)));
-        const target = await lockSession(tx, id);
-        // Storage doesn't cascade: read the keys of its files (and its
-        // subagents' files) now, delete them once the rows are gone.
-        fileKeys = await sessionStorageKeys(tx, id);
-        const deleted = await tx
-          .delete(sessions)
-          .where(and(eq(sessions.id, id), inWorkspace(workspaceId)))
-          .returning({ id: sessions.id });
-        if (!deleted.length) return "not-found" as const;
-        // The payload shows the session in its last state — for a delete, that
-        // is the row as it was. Workflow transcripts aren't chats, so the
-        // dispatcher never fires for this workflow's own runs anyway. A
-        // director session with no anchor has no workspace to dispatch in.
-        if (target && workspaceId) {
-          const { dispatchSessionEvents } = await import("./workflow-triggers.ts");
-          await dispatchSessionEvents(tx, {
-            workspaceId,
-            session: target,
-            event: { on: "deleted" },
-          });
-        }
-        for (const run of active) {
-          await signal(tx, { topic: `run:${run.id}`, type: "cancel" });
-          await signal(tx, { topic: `run:${run.id}`, type: "closed" });
-        }
-        await signal(tx, { topic: `session:${id}`, type: "deleted" });
-        return "deleted" as const;
+  const result = await db().transaction(async (tx) => {
+    const active = await tx
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(eq(runs.sessionId, id), inArray(runs.status, ACTIVE_RUN_STATUSES)));
+    const target = await lockSession(tx, id);
+    // Storage doesn't cascade: read the keys of its files (and its
+    // subagents' files) now, delete them once the rows are gone.
+    fileKeys = await sessionStorageKeys(tx, id);
+    const deleted = await tx
+      .delete(sessions)
+      .where(and(eq(sessions.id, id), inWorkspace(workspaceId)))
+      .returning({ id: sessions.id });
+    if (!deleted.length) return "not-found" as const;
+    // The payload shows the session in its last state — for a delete, that
+    // is the row as it was. Workflow transcripts aren't chats, so the
+    // dispatcher never fires for this workflow's own runs anyway. A
+    // director session with no anchor has no workspace to dispatch in.
+    if (target && workspaceId) {
+      const { dispatchSessionEvents } = await import("./workflow-triggers.ts");
+      await dispatchSessionEvents(tx, {
+        workspaceId,
+        session: target,
+        event: { on: "deleted" },
       });
-      if (result === "deleted") await deleteStoredFiles(fileKeys);
-      return result;
+    }
+    for (const run of active) {
+      await signal(tx, { topic: `run:${run.id}`, type: "cancel" });
+      await signal(tx, { topic: `run:${run.id}`, type: "closed" });
+    }
+    await signal(tx, { topic: `session:${id}`, type: "deleted" });
+    return "deleted" as const;
+  });
+  if (result === "deleted") await deleteStoredFiles(fileKeys);
+  return result;
 }
 
 /** Lock the session row for the rest of `tx`; `null` if it doesn't exist. */
@@ -1085,7 +1085,7 @@ function coalesce(events: SessionEvent[]): SessionEvent[] {
 }
 
 /**
- * Postgres can't store U+0000 in text or jsonb, and model output or tool
+ * U+0000 is dropped from what is stored, and model output or tool
  * results (e.g. a fetched binary file) may contain it. Drop it.
  */
 export function stripNul<T>(value: T): T {

@@ -380,7 +380,7 @@ test("smart HTTP errors are user-facing", async () => {
   });
 });
 
-// Branches: `git ls-remote --heads` over HTTP (docs/branch-deploys.md §3).
+// Branches: `git ls-remote --heads` over HTTP.
 
 const SHA_MAIN = "1".repeat(40);
 const SHA_FEATURE = "2".repeat(40);
@@ -442,7 +442,7 @@ test("branches come from ls-refs when the host speaks git protocol v2", async ()
   assert.equal(command.init.headers["Content-Type"], "application/x-git-upload-pack-request");
   assert.equal(
     posted,
-    pkt("command=ls-refs\n") + pkt("agent=git/apexagent\n") + "0001" + pkt("ref-prefix refs/heads/\n") + "0000"
+    pkt("command=ls-refs\n") + pkt("agent=git/apexbuild\n") + "0001" + pkt("ref-prefix refs/heads/\n") + "0000"
   );
 
   // One branch: a narrower prefix, and only the exact name comes back.

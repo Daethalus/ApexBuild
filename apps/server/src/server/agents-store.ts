@@ -452,7 +452,7 @@ function parseRole(value: unknown): WorkspaceAgentRole {
 /** Optional: empty means the agent has none, and runs get only the environment text. */
 function parseInstructions(value: unknown): string {
   if (typeof value !== "string") return fail("`instructions` must be a string.");
-  // Postgres text can't hold U+0000.
+  // No U+0000 in stored text.
   const text = value.replaceAll("\u0000", "").trim();
   if (text.length > AGENT_LIMITS.instructions) {
     fail(`\`instructions\` is too long (at most ${AGENT_LIMITS.instructions} characters).`);

@@ -1,12 +1,8 @@
-// The workspace watchdog (docs/directors.md §8): severe run issues and failed
+// The workspace watchdog: severe run issues and failed
 // runs become deduplicated escalations, and the session's owner (or the
 // workspace's admins) gets one inbox item per new escalation. Runs the
 // backend's own functions against the test database; no server is needed.
 //
-//   npm run db:test -w app
-//   npm run test:watchdog -w app
-//
-// Skipped when the test database can't be reached. All rows are removed in
 // `after()`. Assertions are scoped to this file's workspaces: the sweep itself
 // looks at every workspace, which is the point of it.
 import "./helpers/env.ts";
@@ -438,7 +434,7 @@ test("the interval defaults to a minute and the critical kinds are the severe on
   assert.ok(!watchdog.CRITICAL_ISSUE_KINDS.has("backend_unreachable"));
 });
 
-// One problem, one alert (docs/directors.md §8). On 2026-12-27 one worker with a
+// One problem, one alert. On 2026-12-27 one worker with a
 // bad connection lost 36 runs in three hours; every run left up to four issues,
 // and each issue was an escalation, an inbox item and a director session.
 

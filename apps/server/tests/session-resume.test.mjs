@@ -10,17 +10,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 
-// Runs continue the runtime transcript an earlier run of the session saved
-// (docs/session-resume.md): the next turn, a regenerate, and a retry of a
+// Runs continue the runtime transcript an earlier run of the session saved: the next turn, a regenerate, and a retry of a
 // failed reply. Run against the test server with a worker of its own and the
 // scripted runtime, whose transcript is the list of prompts it was given.
 // Use the local provider (no shared workdir or keep-sandboxes) and share
 // APEX_LOCAL_SANDBOX_ROOT and APEX_FILES_DIR with this test if overridden:
-//
-//   npm run dev:test -w app
-//   APEX_BACKEND_URL=http://localhost:3001 APEX_WORKER_ID=test-worker \
-//   APEX_ENABLE_SCRIPTED_RUNTIME=1 npm run dev -w worker
-//   APEX_TEST_URL=http://localhost:3001 npm run test:session-resume -w app
 const { baseUrl, workerToken } = await startTestServer();
 startFakeWorker({ baseUrl, workerToken });
 
@@ -175,8 +169,7 @@ test("runs continue the session's saved transcript", { timeout: 300_000 }, async
       await t.test(`deleting the ${target} deletes the task conversation's transcript`, async () => {
         const { task } = await api("/tasks", {
           workspace: slug, method: "POST", status: 201,
-          // The owner assigns themselves, which starts their manager
-          // (docs/user-ownership.md §4).
+          // The owner assigns themselves, which starts their manager.
           body: {
             title: "Transient",
             description: JSON.stringify([{ reply: "Done." }]),

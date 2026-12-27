@@ -1,4 +1,4 @@
-// What a route module looks like: the shape ApexAgent's Next.js routes have,
+// What a route module looks like: the shape of a Next.js route,
 // so a module only exports a function per method.
 
 type Params<Path extends string> = Path extends `${string}[${infer Name}]${infer Rest}`

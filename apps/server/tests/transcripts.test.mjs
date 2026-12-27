@@ -1,4 +1,4 @@
-// Which saved runtime transcript a new run continues (docs/session-resume.md).
+// Which saved runtime transcript a new run continues.
 // Pure: candidates as `resumeForRun` reads them, newest first.
 import "./helpers/env.ts";
 import assert from "node:assert/strict";

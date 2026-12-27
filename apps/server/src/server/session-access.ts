@@ -8,7 +8,7 @@ import { type SessionRow, sessions } from "./db/schema.ts";
 /**
  * The sessions a member of the workspace may read: their own; workflow node
  * transcripts, which belong to their workflow (they run as its executor,
- * docs/user-ownership.md, whoever started the run); task sessions, which
+ * their owner's, whoever started the run); task sessions, which
  * belong to their task rather than to whoever started them; and the transcripts of the subagents a task
  * session started.
  */

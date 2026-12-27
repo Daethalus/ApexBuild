@@ -24,8 +24,6 @@ import {
 } from "@apex/protocol/workflows";
 
 // The graph validator and prompt variables, without a server:
-//
-//   npm run test:workflow-graph -w app
 
 const AGENT = "00000000-0000-4000-8000-000000000001";
 /** A member of the workspace: who tasks are assigned to. */
@@ -279,7 +277,7 @@ test("task event triggers normalize their filter and reject bad values", () => {
     { on: "status_changed", to: "shipped" },
     { on: "comment_added", by: "robot" },
     { on: "assigned", toUserId: "someone" },
-    // Tasks are assigned to members now (docs/user-ownership.md §4).
+    // Tasks are assigned to members now.
     { on: "assigned", toAgentId: MEMBER },
     { on: "priority_changed", to: "asap" },
     { on: "label_added", labelId: "bug" },

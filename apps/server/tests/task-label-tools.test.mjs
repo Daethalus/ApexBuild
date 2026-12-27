@@ -1,4 +1,4 @@
-// Task labels in the agents' platform tools (docs/task-labels.md): list_tasks
+// Task labels in the agents' platform tools: list_tasks
 // shows each task's labels and the workspace's set and filters by a label,
 // update_task takes label names, an unknown name is a tool error naming the
 // workspace's labels, and a subagent may label its own task only. Also the
@@ -6,10 +6,6 @@
 //
 // The handlers run against the test database directly (no server needed):
 //
-//   npm run db:test -w app
-//   npm run test:task-label-tools -w app
-//
-// Needs `tsx` (the modules use the app's `@/` imports). Skipped when the test
 // database can't be reached; every row created here is removed in after().
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";

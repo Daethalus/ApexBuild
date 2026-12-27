@@ -1,12 +1,8 @@
-// Director platform tools (docs/directors.md §5, §11): the role/level boundary
+// Director platform tools: the role/level boundary
 // in the registry and the access checks every handler performs for the
 // signed-in user. The database parts are skipped when the test database can't
 // be reached; the registry tests run everywhere.
 //
-//   npm run db:test -w app
-//   npm run test:director-tools -w app
-//
-// Needs `tsx` (the modules use the app's `@/` imports). Every row created here
 // is removed in after().
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";
@@ -14,7 +10,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
-/** Every director tool name in `@apex/protocol/tools` (docs/directors.md §5). */
+/** Every director tool name in `@apex/protocol/tools`. */
 const DIRECTOR_TOOLS = [
   "list_workspaces",
   "get_workspace",
@@ -53,7 +49,7 @@ const DIRECTOR_TOOLS = [
   "list_run_issues",
 ];
 
-/** The director's GitHub tools (docs/github-app.md §8), in platform-tools/github.ts. */
+/** The director's GitHub tools, in platform-tools/github.ts. */
 const DIRECTOR_GITHUB_TOOLS = ["list_github_connections", "github_api"];
 
 /** The director's read-only knowledge tools are shared with workspace agents. */
@@ -343,7 +339,7 @@ test("a member cannot mutate a workspace or its people", async (t) => {
   }
   const after = await sql`select name, description from workspaces where id = ${workspaceA.id}`;
   assert.deepEqual(after[0], before[0], "nothing was changed");
-  // Agents are each member's own (docs/user-ownership.md §3): a member's
+  // Agents are each member's own: a member's
   // director creates theirs, checked like any other agent.
   assert.equal(
     await errorOf(() =>
@@ -678,7 +674,7 @@ test("list_workspace_tasks covers the caller's workspaces, one workspace or a st
     title: "Bea's review",
     status: "in_review",
   });
-  // A task session, linked from the task as `sessionId` (docs/task-sessions.md).
+  // A task session, linked from the task as `sessionId`.
   const taskSession = await insertSession({
     workspaceId: workspaceA.id,
     title: "Task work",
@@ -780,7 +776,7 @@ test("create_workspace_task creates a task as a member, with labels and an assig
     insert into task_labels (workspace_id, name, color)
     values (${workspaceA.id}, ${`bug-${suffix}`}, 'red')
     returning id, name`;
-  // Tasks are assigned to members (docs/user-ownership.md §4).
+  // Tasks are assigned to members.
   const assignee = await member(`worker-${suffix}`, workspaceA);
   const title = `Director-created ${suffix}`;
   t.after(async () => {
@@ -869,7 +865,7 @@ test("get_workspace_task reads description, names, session and activity", async 
     insert into task_labels (workspace_id, name, color)
     values (${workspaceA.id}, ${`read-${suffix}`}, 'blue')
     returning id, name`;
-  // Tasks are assigned to members (docs/user-ownership.md §4).
+  // Tasks are assigned to members.
   const assignee = await member(`reader-${suffix}`, workspaceA);
   const ctx = ctxFor(userB.id, workspaceA);
   const created = JSON.parse(
@@ -968,7 +964,7 @@ test("update_workspace_task edits every field, archives, restores and reports ch
     insert into task_labels (workspace_id, name, color)
     values (${workspaceA.id}, ${`other-${suffix}`}, 'green')
     returning id, name`;
-  // Tasks are assigned to members (docs/user-ownership.md §4).
+  // Tasks are assigned to members.
   const assignee = await member(`editor-${suffix}`, workspaceA);
   const task = await insertTask({
     workspaceId: workspaceA.id,

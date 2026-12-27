@@ -1,4 +1,4 @@
-// GitHub App tests (docs/github-app.md). The GitHub API part runs against a
+// GitHub App tests. The GitHub API part runs against a
 // fake `fetch` and always runs; the route part runs against a local app
 // (`APEX_TEST_URL`) with its migrations applied. The route part gives its
 // own account the server admin role (`users.server_admin`) while it runs.

@@ -1,9 +1,7 @@
-// The connectors' network side (docs/connectors.md §10) against fake MCP
+// The connectors' network side against fake MCP
 // servers: every way to authenticate, credentials kept to the server's own
 // origin, Streamable HTTP and SSE (and finding out which), MCP session reuse
 // and recovery, client credentials, budgets and the URL checks. No database.
-//
-//   npm run test:connectors-client -w app
 import "./helpers/env.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";

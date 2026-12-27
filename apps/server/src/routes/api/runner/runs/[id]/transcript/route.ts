@@ -7,8 +7,7 @@ import type { RouteContext } from "../../../../../../http/route.ts";
 
 /**
  * Runner API: the runtime transcript the run continues (its assignment's
- * `resume`, gzip), streamed or redirected to a presigned URL like the run's
- * files.
+ * `resume`, gzip), streamed like the run's files.
  *
  * 404: unknown run, wrong token, or no transcript to continue. 410: the run
  * already ended.

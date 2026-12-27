@@ -15,12 +15,6 @@ import { test } from "node:test";
 // test server with the scripted runtime enabled (the same setup as
 // tests/subagents.test.mjs):
 //
-//   npm run db:test -w app
-//   npm run dev:test -w app
-//   APEX_BACKEND_URL=http://localhost:3001 APEX_WORKER_ID=test-worker \
-//   APEX_ENABLE_SCRIPTED_RUNTIME=1 npm run dev -w worker
-//   APEX_TEST_URL=http://localhost:3001 npm run test:session-status -w app
-//
 // Each test workspace is removed in finally; existing workspaces and their
 // contents are never edited.
 const { baseUrl, workerToken } = await startTestServer();

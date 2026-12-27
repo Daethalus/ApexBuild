@@ -1,12 +1,7 @@
 // Heartbeats carry the worker's drain state, protocol and build, and the
-// backend answers with the operator's drain request
-// (docs/zero-downtime-deploys.md §7, §8.3). The dispatch functions run
+// backend answers with the operator's drain request. The dispatch functions run
 // against the test database, without a server.
 //
-//   npm run db:test -w app
-//   npm run test:heartbeat -w app
-//
-// Needs `tsx` (the modules use the app's `@/` imports). Skipped when the test
 // database can't be reached. Every row created here is removed in after().
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";

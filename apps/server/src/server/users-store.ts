@@ -207,7 +207,6 @@ export async function deleteServerUser(
   if (!isUuid(userId)) throw new ServerUserError("Account not found", 404);
 
   const result = await db().transaction(async (tx) => {
-    // Same lock order as updateServerAdmin: admins, then the account.
     await tx
       .select({ id: users.id })
       .from(users)

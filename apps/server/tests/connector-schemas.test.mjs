@@ -1,8 +1,6 @@
-// Connector tools' names and schemas (docs/connectors.md §6.1–6.2): every
+// Connector tools' names and schemas: every
 // tool gets a stable, provider-safe name, and a schema only when it is one
 // every runtime takes. No database.
-//
-//   npm run test:connector-schemas -w app
 import "./helpers/env.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";

@@ -1,7 +1,6 @@
 // GitHub's API for the server's GitHub App: the manifest flow that creates
 // it, the JWT it signs, its installations and the tokens git uses, and the
-// user authorization that proves which installations a user may connect. See
-// docs/github-app.md.
+// user authorization that proves which installations a user may connect.
 //
 // No database and no `@/` imports: tests load this file with plain Node and a
 // fake `fetch`. Tokens and keys only ever go to api.github.com.

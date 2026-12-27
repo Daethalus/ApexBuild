@@ -172,9 +172,6 @@ export async function saveRunTranscript(
         // manager lock a first checkpoint can land after that collection
         // and cascade away, leaving its object behind.
         if (session.parentId) {
-          // The child before its parent, like every writer (see the lock order
-          // in `runs.ts`). Left to the insert, the child came second and
-          // deadlocked with the subagent's own events.
           await tx
             .select({ id: sessions.id })
             .from(sessions)

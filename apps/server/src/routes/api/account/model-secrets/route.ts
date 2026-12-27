@@ -5,7 +5,7 @@ import { listUserModelSecrets, ModelSecretsError } from "../../../../server/mode
 
 /**
  * The signed-in user's model secrets (Settings → Model secrets,
- * docs/user-ownership.md), without their values. A user only ever reads their
+ * model secrets), without their values. A user only ever reads their
  * own. Values are encrypted with the user and variable as context.
  */
 export const GET = withApi(async () => {

@@ -24,7 +24,7 @@ const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const GITHUB_NAME = /^[A-Za-z0-9._-]+$/;
 const UPLOAD_PACK_ADVERTISEMENT = "application/x-git-upload-pack-advertisement";
 /** Hosts tell git clients from browsers by a `git/` user agent. */
-const GIT_USER_AGENT = "git/apexagent";
+const GIT_USER_AGENT = "git/apexbuild";
 /**
  * The service line and the first ref take well under 1 KB; anything longer
  * before them isn't a ref advertisement.

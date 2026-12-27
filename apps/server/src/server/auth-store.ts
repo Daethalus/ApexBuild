@@ -301,7 +301,7 @@ export async function ensureAdminAccount(): Promise<"created" | "exists" | "unse
     await createUserRow({ email, name, passwordHash: await hashPassword(password), serverAdmin: true });
     return "created";
   } catch (error) {
-    // Another instance created it first.
+    // It was created meanwhile.
     if (isUniqueViolation(error)) return "exists";
     throw error;
   }

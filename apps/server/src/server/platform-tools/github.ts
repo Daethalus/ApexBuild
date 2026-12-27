@@ -1,6 +1,6 @@
 // The director's GitHub tools: `github_api` makes any
 // GitHub API call through one of its user's own GitHub App connections
-// (Settings → Git access, docs/user-git-access.md), as the app, with every
+// (Settings → Git access), as the app, with every
 // permission its installation granted; `list_github_connections` shows what
 // that reaches. The token never leaves the backend.
 //

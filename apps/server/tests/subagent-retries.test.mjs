@@ -1,13 +1,9 @@
-// Failed subagents (docs/manager-tools-and-subagents.md §7.9): a failure is
+// Failed subagents: a failure is
 // escalated to the manager at once, without waiting for the rest of its
 // batch, and the manager decides whether to run it again (`retry_subagent`)
 // or to give up on it. The backend's own functions run against the test
 // database; no worker is involved.
 //
-//   npm run db:test -w app
-//   npm run test:subagent-retries -w app
-//
-// Needs `tsx` (the modules use the app's `@/` imports). Skipped when the test
 // database can't be reached. Each test workspace is removed in finally.
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";

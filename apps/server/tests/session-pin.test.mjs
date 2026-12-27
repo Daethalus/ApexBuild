@@ -15,10 +15,6 @@ import { test } from "node:test";
 //
 // Runs against the test server (see tests/workspaces.test.mjs):
 //
-//   npm run db:test -w app
-//   npm run dev:test -w app
-//   APEX_TEST_URL=http://localhost:3001 npm run test:session-pin -w app
-//
 // Each test workspace is removed in finally; existing workspaces and their
 // contents are never edited.
 const { baseUrl } = await startTestServer();

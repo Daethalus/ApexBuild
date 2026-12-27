@@ -1,12 +1,8 @@
-// The director's GitHub tools (docs/github-app.md §8), end to end against the
+// The director's GitHub tools, end to end against the
 // test database with GitHub faked at `fetch`: which workspace and connection
 // a call goes through, the repositories and permissions its token asks for
 // by the caller's role, and the user's confirmation of a destructive call.
-// Skipped when the test database can't be reached, or when it already has a
 // GitHub App (the row is a singleton this test must not replace).
-//
-//   npm run db:test -w app
-//   npm run test:director-github -w app
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";
 import assert from "node:assert/strict";

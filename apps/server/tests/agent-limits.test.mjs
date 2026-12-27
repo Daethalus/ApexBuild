@@ -2,8 +2,6 @@
 // which of a provider's windows apply to an agent's model, the `limited` flag
 // and its note, and the bounded wait for the usage read. No database and no
 // network: the catalog and the usage are handed in.
-//
-//   npm run test:agent-limits -w app
 import "./helpers/env.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";

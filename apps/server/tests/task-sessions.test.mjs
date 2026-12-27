@@ -7,16 +7,10 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
 
-// Task sessions (docs/task-sessions.md): a task's assignee, a member, starts one
-// of their managers on it in a conversation that belongs to the task
-// (docs/user-ownership.md §4). Run against the test server
+// Task sessions: a task's assignee, a member, starts one
+// of their managers on it in a conversation that belongs to the task. Run against the test server
 // with a worker of its own and the scripted runtime enabled for both, like
 // the subagents suite:
-//
-//   npm run dev:test -w app
-//   APEX_BACKEND_URL=http://localhost:3001 APEX_WORKER_ID=test-worker \
-//   APEX_ENABLE_SCRIPTED_RUNTIME=1 npm run dev -w worker
-//   APEX_TEST_URL=http://localhost:3001 npm run test:task-sessions -w app
 //
 // The scripted runtime reads its script from the brief's <task> block, so a
 // task's description is what its manager does.
@@ -94,7 +88,7 @@ test("task sessions", { timeout: 300_000 }, async (t) => {
     const { runtimes } = await api("/runtimes", { cookie: alice.cookie });
     const runtime = runtimes.find((item) => item.id === "scripted");
     assert.ok(runtime, "The scripted runtime must be enabled for these tests");
-    // Agents are each member's own (docs/user-ownership.md §3): Alice and Bob
+    // Agents are each member's own: Alice and Bob
     // each set up a manager and a worker.
     const createAgent = async (member, name, role) =>
       (

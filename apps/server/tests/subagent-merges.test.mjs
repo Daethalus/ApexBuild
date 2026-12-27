@@ -1,14 +1,10 @@
-// Subagent branches merged into their manager's branch (docs/auto-merge.md §7).
+// Subagent branches merged into their manager's branch.
 // The backend's own functions run against the test database, with GitHub
 // replaced by a fake `fetch`: queueing on completion, the sweeper's merge,
 // creating a manager branch that was never pushed, waiting for a busy
 // manager, the conflict fixer, the held wake and its report, and that the
 // default branch only moves with the workspace's setting on.
 //
-//   npm run db:test -w app
-//   npm run test:subagent-merges -w app
-//
-// Needs `tsx` (the modules use the app's `@/` imports). Skipped when the test
 // database can't be reached. Each test workspace is removed in finally.
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";
@@ -333,7 +329,7 @@ test("a conflict starts a fixer of the manager's session, then the merge is retr
   const managerRow = await repoRow(env.sessionId, env.repositoryId);
   assert.equal(managerRow.auto_merge_state, "pending");
   assert.equal(managerRow.auto_merge_into, "main");
-  // Not this file's subject (docs/auto-merge.md §2): keep later sweeps off it.
+  // Not this file's subject: keep later sweeps off it.
   await sql`update session_repositories set auto_merge_state = null
     where session_id = ${env.sessionId}`;
 });

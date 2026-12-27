@@ -190,6 +190,10 @@ class Runner {
         const { covered, retry = null } = job.resume ?? {};
         await this.text(`RESUME ${JSON.stringify(job.resume ? { covered, retry, prompts: this.resumed } : null)}`);
       }
+      if (step.tool && step.tool !== "send_file" && !job.tools?.some((tool) => tool.name === step.tool)) {
+        await this.emit(agent("failed", "Run failed"));
+        return { status: "failed", error: `The scripted agent has no tool "${step.tool}".` };
+      }
       if (step.tool) {
         const tool = { id: `scripted-${randomUUID()}`, name: step.tool, input: step.input ?? {} };
         await this.write({ type: "tool-updated", tool: { ...tool, state: "input-available" } });

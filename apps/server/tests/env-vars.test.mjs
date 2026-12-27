@@ -1,11 +1,8 @@
-// Workspace environment variables (docs/environment-variables.md): the store
+// Workspace environment variables: the store
 // (encryption, validation, names only), run assignment snapshots (managers,
 // subagents and workflow nodes get them; directors don't; edits apply to new
 // runs only), and masking in events, tool results and run issues. Runs
 // against the test database; no server is needed.
-//
-//   npm run db:test -w app
-//   npm run test:env-vars -w app
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";
 import assert from "node:assert/strict";

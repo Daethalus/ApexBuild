@@ -5,9 +5,8 @@ import { authorize, isActive } from "../../../../../../../server/runs.ts";
 import type { RouteContext } from "../../../../../../../http/route.ts";
 
 /**
- * Runner API: the content of one of the run's `assignment.files`, streamed or
- * redirected to a presigned URL like the browser route. Sandboxes need no
- * bucket credentials.
+ * Runner API: the content of one of the run's `assignment.files`, streamed
+ * like the browser route.
  *
  * 404: unknown run, wrong token, or a file the run wasn't given. 410: the run
  * already ended.

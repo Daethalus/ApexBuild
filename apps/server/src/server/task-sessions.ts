@@ -187,7 +187,7 @@ async function startInTx(
   input: StartTaskSessionInput & { note: string }
 ): Promise<Exclude<TaskSessionStart, { status: "failed" }>> {
   const { taskId, workspaceId, userId } = input;
-  // The session first, then the task (see the lock order above).
+  // The session first, then the task.
   const [found] = await tx
     .select({ id: sessions.id })
     .from(sessions)

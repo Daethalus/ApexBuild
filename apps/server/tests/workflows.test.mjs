@@ -11,11 +11,6 @@ import { test } from "node:test";
 // `npm run db:test`) with a worker of its own and the scripted runtime enabled
 // for both. The worker id keeps it apart from your development worker:
 //
-//   npm run dev:test -w app
-//   APEX_BACKEND_URL=http://localhost:3001 APEX_WORKER_ID=test-worker \
-//   APEX_ENABLE_SCRIPTED_RUNTIME=1 npm run dev -w worker
-//   APEX_TEST_URL=http://localhost:3001 npm run test:workflows -w app
-//
 // Each test workspace is removed in finally; existing workspaces and their
 // contents are never edited.
 const { baseUrl, workerToken } = await startTestServer();
@@ -606,7 +601,7 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
     });
 
     await t.test("a workflow runs as its executor, and an admin can take it over", async () => {
-      // The creator is the executor (docs/user-ownership.md §5).
+      // The creator is the executor.
       const workflow = await createWorkflow(workspaceSlug, {
         name: `Executor ${randomUUID()}`,
         graph: agentGraph(manager, scriptMessage([{ reply: "As the creator." }])),

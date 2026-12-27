@@ -9,11 +9,6 @@ import { test } from "node:test";
 // Model check integration tests: queueing rules, dispatch through the worker
 // API, the runner's job and report, and failures. Run against the test server
 // *without* a worker, with the dispatch timeouts shortened:
-//
-//   APEX_WORKER_TOKEN=test-token APEX_QUEUE_TIMEOUT_MS=3000 \
-//   APEX_CLAIM_ACK_MS=1000 APEX_WORKER_LEASE_MS=2000 APEX_CLAIM_WAIT_MS=1000 \
-//   npm run dev:test -w app
-//   APEX_TEST_URL=http://localhost:3001 APEX_WORKER_TOKEN=test-token \
 //   node --test tests/discoveries.test.mjs
 //
 // It clears `runtime_models` in the test database, so the catalog starts out
@@ -95,7 +90,7 @@ test("model checks", { timeout: 180_000 }, async (t) => {
 
   /**
    * A new user and their workspace. Model checks are each user's own (they
-   * run with the user's model secrets, docs/user-ownership.md §3), so every
+   * run with the user's model secrets), so every
    * test starts from an account with no check yet.
    */
   async function workspace() {

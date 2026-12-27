@@ -1,12 +1,8 @@
-// A director session's autonomy level (docs/directors.md §7.1): Ask first by
+// A director session's autonomy level: Ask first by
 // default, Automatic approval when chosen, stored on the session and
 // announced as an `autonomy-updated` event. Runs against the test database;
 // no server is needed.
 //
-//   npm run db:test -w app
-//   npm run test:director-autonomy -w app
-//
-// Skipped when the test database can't be reached. Every row created here is
 // removed in after().
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";

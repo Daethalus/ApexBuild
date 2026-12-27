@@ -68,7 +68,7 @@ export type EscalationFilter = {
 
 /**
  * Insert one escalation, deduplicated by `(source, source_key)`: the unique
- * index means a second sweep — or another instance's sweep — does nothing.
+ * index means a second sweep does nothing.
  * Returns the row when it was inserted, null when it already existed.
  */
 export async function recordEscalation(

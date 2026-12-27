@@ -3,8 +3,6 @@
 // Claude's 5-hour window is used up before it hands work to a Claude agent.
 // Runs against the test database (`npm run db:test -w app`) with the provider
 // reads answered by a fake `fetch`; nothing reaches the network.
-//
-//   npm run test:list-agents-limits -w app
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";
 import assert from "node:assert/strict";
@@ -20,7 +18,7 @@ const userIds = [];
 
 /**
  * A workspace with a member who has two worker agents and nothing else.
- * Agents and model secrets are the member's (docs/user-ownership.md).
+ * Agents and model secrets are the member's.
  */
 async function workspaceWithAgents() {
   const [workspace] = await sql`

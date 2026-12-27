@@ -149,7 +149,7 @@ export async function listWorkspaceMembers(workspaceId: string): Promise<Workspa
   return rows.map((row) => ({ ...row, joinedAt: row.joinedAt.toISOString() }));
 }
 
-/** `value` matched literally by LIKE/ILIKE (backslash is Postgres's default escape). */
+/** `value` matched literally by LIKE/ILIKE (`ilike` escapes with a backslash). */
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, "\\$&");
 
 const USER_SEARCH_LIMIT = 10;

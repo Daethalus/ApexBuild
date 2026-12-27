@@ -1,4 +1,4 @@
-// Workflows store backed by Postgres (tables in `./db/schema.ts`).
+// Workflows store (tables in `./db/schema.ts`).
 //
 // A workflow is a validated node graph (see `@apex/protocol/workflows`). The
 // graph is checked on every write with `parseWorkflowGraph`, the single

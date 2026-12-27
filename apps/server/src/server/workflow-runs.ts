@@ -947,7 +947,7 @@ export async function onAgentRunFinished(
  * Cancel a running workflow. Workflow state is committed first; the agent
  * runs behind its nodes are cancelled afterwards, each in its own
  * transaction, because a cancel locks the run row and run rows are never
- * locked together with workflow rows (see the lock order above). A run that
+ * locked together with workflow rows. A run that
  * finishes first is left as it is: its hook sees the node already cancelled.
  */
 export async function cancelWorkflowRun(

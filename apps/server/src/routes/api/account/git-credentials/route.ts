@@ -7,7 +7,7 @@ import { requireUser, withApi } from "../../../../server/auth-guard.ts";
 
 /**
  * The signed-in user's access tokens and GitHub connections (Settings → Git
- * access, docs/user-git-access.md), without their tokens. A user only ever
+ * access), without their tokens. A user only ever
  * reads their own.
  */
 export const GET = withApi(async () => {

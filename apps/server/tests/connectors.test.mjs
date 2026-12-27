@@ -1,13 +1,9 @@
-// Workspace connectors end to end (docs/connectors.md §10): the test
+// Workspace connectors end to end: the test
 // database, fake MCP servers (every kind of authentication, SSE, OAuth through
 // a fake OAuth server, client credentials), what an admin writes in Settings,
 // and agents calling connector tools through the platform-tool endpoint
 // (`callPlatformTool`) exactly as a runner does.
 //
-//   npm run db:test -w app
-//   npm run test:connectors -w app
-//
-// Needs `tsx`. Skipped when the test database can't be reached. Every row
 // created here is removed in after().
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";

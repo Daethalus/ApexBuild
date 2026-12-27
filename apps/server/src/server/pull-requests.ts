@@ -386,7 +386,7 @@ async function mergeWithFallback(
 
 /**
  * Delete a branch whose work just merged, when the repository asks for it
- * (Settings → Repositories, docs/branch-cleanup.md). Nothing is lost: the
+ * (Settings → Repositories). Nothing is lost: the
  * commits are in the branch it merged into, and the session's next push
  * recreates the branch when it has new work.
  *
@@ -694,7 +694,7 @@ async function startConflictFixForPerson(
 }
 
 // ---------------------------------------------------------------------------
-// Automatic merge (Settings → Repositories, docs/auto-merge.md)
+// Automatic merge (Settings → Repositories)
 
 /** How many conflict fixers one pushed commit may start before auto-merge gives up. */
 export const MAX_AUTO_MERGE_ATTEMPTS = 3;
@@ -716,7 +716,7 @@ export const MERGE_CLAIM_STALE_MS = 30 * 60_000;
  * - A chat session (a manager's run finished): into the default branch, only
  *   when the workspace has automatic merge on.
  * - A delegated subagent's session (it completed): into its manager's branch,
- *   always (§7 of docs/auto-merge.md).
+ *   always.
  *
  * Nothing happens when the last result is still current or while a conflict
  * fixer runs.
@@ -898,7 +898,7 @@ async function managerBranchFor(
 
 /**
  * Merge the repositories whose runs finished, one at a time, every second.
- * Safe in every backend instance: a row is claimed with a conditional update,
+ * Safe to overlap: a row is claimed with a conditional update,
  * and the merge calls GitHub outside any transaction.
  */
 export async function sweepAutoMerges(): Promise<void> {

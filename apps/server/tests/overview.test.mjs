@@ -1,12 +1,8 @@
-// The account landing page's overview (docs/directors.md §7): every number is
+// The account landing page's overview: every number is
 // scoped to the caller's workspaces, and the recent-session list is the
 // caller's own chats only. Runs the store against the test database; no server
 // is needed.
 //
-//   npm run db:test -w app
-//   npm run test:overview -w app
-//
-// Skipped when the test database can't be reached. Every row created here is
 // removed in after().
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";

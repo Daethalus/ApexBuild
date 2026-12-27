@@ -121,8 +121,8 @@ export const users = sqliteTable("users", {
   serverAdmin: boolean("server_admin").notNull().default(false),
   /**
    * The identity of the commits the user's runs make, in every workspace
-   * (Settings → Git access, docs/user-git-access.md). Empty: "<agent name>
-   * (ApexAgent)" and `DEFAULT_GIT_AUTHOR_EMAIL`.
+   * (Settings → Git access). Empty: "<agent name>
+   * (ApexBuild)" and `DEFAULT_GIT_AUTHOR_EMAIL`.
    */
   gitAuthorName: text("git_author_name").notNull().default(""),
   gitAuthorEmail: text("git_author_email").notNull().default(""),
@@ -155,7 +155,7 @@ export const directorAgents = sqliteTable(
 );
 
 /**
- * A user's model credentials (Settings → Model secrets, docs/user-ownership.md):
+ * A user's model credentials (Settings → Model secrets):
  * every run of a session the user owns gets them (chats, the task sessions
  * they start, subagents, the workflows they execute, their director), and
  * their model checks run with them. Values are encrypted and never returned
@@ -256,7 +256,7 @@ export const apiKeys = sqliteTable(
 
 /**
  * MCP clients that registered themselves to sign people in with OAuth
- * (RFC 7591, docs/mcp.md §7): Claude, Cursor, … Anyone can register one, so a
+ * (RFC 7591): Claude, Cursor, … Anyone can register one, so a
  * row says nothing about who is behind it; the consent page does the asking.
  * All are public clients: there is no client secret, PKCE protects the code.
  */
@@ -352,7 +352,7 @@ export const workspaces = sqliteTable("workspaces", {
   nextTaskNumber: integer("next_task_number").notNull().default(1),
   /**
    * Merge a session's finished work into its repository's default branch
-   * (Settings → Repositories, docs/auto-merge.md). Off unless an admin opts in.
+   * (Settings → Repositories). Off unless an admin opts in.
    */
   autoMerge: boolean("auto_merge").notNull().default(false),
   createdAt: timestamptz("created_at").notNull().$defaultFn(now),
@@ -388,7 +388,7 @@ export const registrationInvites = sqliteTable(
 
 /**
  * How a user reaches git hosts (Settings → Git access,
- * docs/user-git-access.md): access tokens they paste (`token`), or their
+ * git access): access tokens they paste (`token`), or their
  * connections to installations of the server's GitHub App (`github-app`, with
  * the installation in `github_installations`). One credential serves any
  * number of repositories, in every workspace of its user; `repository_access`
@@ -515,7 +515,7 @@ export const repositories = sqliteTable(
     public: boolean("public").notNull().default(false),
     /**
      * Read-only in this workspace: members may still clone it when they have
-     * access (or it is public), but no run can push to it, and ApexAgent
+     * access (or it is public), but no run can push to it, and ApexBuild
      * won't open or merge pull requests, auto-merge or delete its branches.
      * Admins set it in Settings → Repositories.
      */
@@ -566,8 +566,8 @@ export const repositoryAccess = sqliteTable(
 );
 
 /**
- * A workspace's environment variables (Settings → Environment variables,
- * docs/environment-variables.md): name/value pairs a workspace admin sets,
+ * A workspace's environment variables (Settings → Environment
+ * variables): name/value pairs a workspace admin sets,
  * encrypted at rest and injected into every agent run's sandbox environment.
  * Values are write-only: the API and UI never return them, only names.
  * Ciphertext is bound to the workspace and variable name
@@ -590,7 +590,7 @@ export const workspaceEnvironmentVariables = sqliteTable(
   (t) => [primaryKey({ columns: [t.workspaceId, t.name] })]
 );
 
-/** One of a connector's tools as ApexAgent caches it from `tools/list`. */
+/** One of a connector's tools as ApexBuild caches it from `tools/list`. */
 export type ConnectorCachedTool = {
   name: string;
   title?: string;
@@ -665,7 +665,7 @@ export const connectors = sqliteTable(
 
 /**
  * The MCP session each conversation talks to a connector in (Streamable HTTP
- * only; docs/connectors.md §5.3), so a stateful server keeps its state across
+ * only), so a stateful server keeps its state across
  * a conversation's calls. `session_id` is a manager's session: its subagents
  * share it. Cleared when the connector's URL or credentials change.
  */
@@ -1111,7 +1111,7 @@ export const runs = sqliteTable(
     assignment: jsonb("assignment").$type<StoredRunAssignment>().notNull(),
     /**
      * The workspace's environment variables as they were when the run was
-     * queued, encrypted JSON bound to the run (`docs/environment-variables.md`).
+     * queued, encrypted JSON bound to the run.
      * An empty string marks a run queued with no variables; null is a run
      * from before the feature (snapshotted on its first assignment fetch).
      * Never stored in `assignment`, so a queued run keeps its values even

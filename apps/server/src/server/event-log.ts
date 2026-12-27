@@ -1,5 +1,5 @@
 // Live tail of a session's event log, for the SSE endpoint: replays the events
-// after a cursor from Postgres, then follows new ones as they are committed.
+// after a cursor from the database, then follows new ones as they are committed.
 // `session:<id>` signals (see `./signals`) say when to read again; the events
 // themselves always come from the `session_events` table, in seq order.
 import { and, asc, eq, gt } from "drizzle-orm";

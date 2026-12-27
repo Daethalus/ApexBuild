@@ -1,4 +1,4 @@
-// Tasks store backed by Postgres (tables in `./db/schema.ts`).
+// Tasks store (tables in `./db/schema.ts`).
 //
 // Every change to a task and the activity entries it produces are written in
 // one transaction, so the activity log never disagrees with the task. A

@@ -1,11 +1,7 @@
-// Run issues (docs/run-issues.md): what goes wrong around a run is recorded
+// Run issues: what goes wrong around a run is recorded
 // with the context to tell why. Runs the backend's own functions against the
 // test database; no server or worker is needed.
 //
-//   npm run db:test -w app
-//   npm run test:run-issues -w app
-//
-// Skipped when the test database can't be reached. All rows are removed in
 // `after()`.
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";

@@ -271,7 +271,7 @@ export async function handleWorkflowWebhook(
 
 /**
  * Start every scheduled workflow whose `next_run_at` has passed. Called once
- * per second by the run sweeper, in every backend instance: each workflow is
+ * per second by the run sweeper: each workflow is
  * locked with `skipLocked`, so several instances can sweep at the same time.
  *
  * A due workflow whose previous run is still going is left due; it starts as
@@ -404,7 +404,7 @@ function describeTaskEvent(event: TaskEvent): string {
 
 /**
  * The task as a trigger payload shows it, with the names of its assignee (a
- * member, docs/user-ownership.md) and labels.
+ * member) and labels.
  */
 async function taskPayload(tx: Tx, task: TaskRow): Promise<WorkflowTaskPayload> {
   let assignee: { id: string; name: string } | null = null;

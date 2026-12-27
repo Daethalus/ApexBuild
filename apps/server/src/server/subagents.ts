@@ -656,7 +656,7 @@ export async function mirrorSubagentProgress(tx: Tx, run: { id: string; trigger:
   // locking the parent session for them would hold up the manager's run.
   const [found] = await tx.select().from(subagents).where(eq(subagents.runId, run.id));
   if (!found || !mirrorPatch(found, update, now)) return;
-  // Parent session before the subagents row (see the lock order above).
+  // Parent session before the subagents row.
   await lockSession(tx, found.parentSessionId);
   const [row] = await tx
     .select()
@@ -705,7 +705,7 @@ export async function finishSubagentRun(
   if (run.trigger !== "subagent") return;
   const [found] = await tx.select().from(subagents).where(eq(subagents.runId, run.id));
   if (!found) return;
-  // Parent session before the subagents row (see the lock order above).
+  // Parent session before the subagents row.
   await lockSession(tx, found.parentSessionId);
   const [row] = await tx
     .select()
@@ -818,7 +818,7 @@ async function adoptConflictFixPush(tx: Tx, row: SubagentRow) {
       )
     );
   const pushed = child?.branch === target.branch ? child.pushedSha : null;
-  // A merger that finished the merge itself (finish_merge, docs/merge-queue.md)
+  // A merger that finished the merge itself (finish_merge)
   // already wrote the result: its claim ends, nothing is queued again.
   const finished = target.state === "merged" || target.state === "blocked";
 
@@ -1049,7 +1049,7 @@ export async function prepareReportDelivery(tx: Tx, session: SessionRow) {
 /** Wake a session whose finished batches are still pending. Safe to race. */
 export async function wakeSession(parentSessionId: string): Promise<void> {
   await db().transaction(async (tx) => {
-    // `skip locked`: another instance is already waking this session.
+    // Another wake may be on its way.
     const [session] = await tx
       .select()
       .from(sessions)
@@ -1166,7 +1166,7 @@ export async function findSubagent(
   sessionId: string,
   subagentId: string
 ): Promise<SubagentRow | null> {
-  // Models often pass a title instead of the id; Postgres would reject it.
+  // Models often pass a title instead of the id.
   if (!isUuid(subagentId)) return null;
   const [row] = await tx
     .select()

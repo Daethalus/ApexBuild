@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
 
-// Task labels (docs/task-labels.md): the workspace's set at
+// Task labels: the workspace's set at
 // `/api/workspaces/{slug}/tasks/labels`, a task's `labelIds` set on create
 // and changed with `labelIds` / `addLabelIds` / `removeLabelIds`, the
 // `labels` activity entries, deleting a label taking it off every task, and
@@ -14,10 +14,6 @@ import { test } from "node:test";
 //
 // Runs against the test server (the same setup as tests/task-archive.test.mjs);
 // no worker is needed, since nothing here starts an agent:
-//
-//   npm run db:test -w app
-//   npm run dev:test -w app
-//   APEX_TEST_URL=http://localhost:3001 npm run test:task-labels -w app
 //
 // Each test workspace is removed in finally; existing workspaces and their
 // contents are never edited.

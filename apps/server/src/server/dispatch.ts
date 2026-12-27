@@ -90,7 +90,7 @@ const isSlots = (value: unknown): value is number =>
 const isProtocol = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 1_000;
 
-/** A wrong or missing bearer token, or a worker id held by another instance. */
+/** A wrong or missing bearer token, or a worker id held by another process. */
 export class WorkerError extends Error {
   readonly status: number;
   

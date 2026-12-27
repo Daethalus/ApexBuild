@@ -16,10 +16,6 @@ import { test } from "node:test";
 // Runs against the test server (the same setup as tests/session-archive.test.mjs);
 // no worker is needed, since nothing here starts an agent:
 //
-//   npm run db:test -w app
-//   npm run dev:test -w app
-//   APEX_TEST_URL=http://localhost:3001 npm run test:task-archive -w app
-//
 // Each test workspace is removed in finally; existing workspaces and their
 // contents are never edited.
 const { baseUrl } = await startTestServer();

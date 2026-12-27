@@ -103,7 +103,7 @@ const json = (value: unknown) => JSON.stringify(value);
 /** The assignee value that means "nobody". */
 const isNone = (value: string) => value.trim().toLowerCase() === "none";
 
-/** `value` matched literally by LIKE/ILIKE (backslash is Postgres's default escape). */
+/** `value` matched literally by LIKE/ILIKE (`ilike` escapes with a backslash). */
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, "\\$&");
 
 /** Reject a subagent touching a task other than its own assignment. */

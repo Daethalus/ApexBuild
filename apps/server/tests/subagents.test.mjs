@@ -11,11 +11,6 @@ import { test } from "node:test";
 // `npm run db:test`) with a worker of its own and the scripted runtime enabled
 // for both. The worker id keeps it apart from your development worker:
 //
-//   npm run dev:test -w app
-//   APEX_BACKEND_URL=http://localhost:3001 APEX_WORKER_ID=test-worker \
-//   APEX_ENABLE_SCRIPTED_RUNTIME=1 npm run dev -w worker
-//   APEX_TEST_URL=http://localhost:3001 npm run test:subagents -w app
-//
 // Each test workspace is removed in finally; existing workspaces and their
 // contents are never edited.
 const { baseUrl, workerToken } = await startTestServer();
@@ -175,7 +170,7 @@ test("platform tools and async subagents", { timeout: 240_000 }, async (t) => {
       const tasks = (await api("/tasks", { workspace: workspaceSlug })).data.tasks;
       const extra = tasks.find((task) => task.id === extraCreated.task.id);
       assert.ok(extra);
-      // Tasks are assigned to people (docs/user-ownership.md §4).
+      // Tasks are assigned to people.
       assert.equal(extra.assigneeId, userId);
       assert.equal(extra.title, "Created by a person");
     });

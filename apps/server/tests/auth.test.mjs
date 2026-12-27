@@ -114,7 +114,7 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       assert.deepEqual((await api("/sessions", { cookie: bob.cookie, workspace: workspaceSlug })).data.sessions, []);
       assert.equal((await api("/members", { cookie: bob.cookie, workspace: workspaceSlug })).data.members.length, 2);
       await api("/users?query=Alice", { cookie: bob.cookie, workspace: workspaceSlug, status: 403 });
-      // Agents are each member's own (docs/user-ownership.md §3): a member
+      // Agents are each member's own: a member
       // creates theirs (an empty body only fails validation) and sees none of
       // Alice's.
       await api("/agents", { cookie: bob.cookie, workspace: workspaceSlug, method: "POST", body: {}, status: 400 });

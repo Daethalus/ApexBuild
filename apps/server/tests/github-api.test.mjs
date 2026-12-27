@@ -1,8 +1,6 @@
-// The director's generic GitHub API call (docs/github-app.md §8): paths, the
+// The director's generic GitHub API call: paths, the
 // calls that wait for the user's confirmation, the token's permissions and
 // the request itself, against a fake `fetch`. No database, no network.
-//
-//   npm run test:github-api -w app
 import "./helpers/env.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";

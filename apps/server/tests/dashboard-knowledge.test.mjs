@@ -1,12 +1,8 @@
-// The account dashboard's knowledge directory (docs/knowledge-base.md §6.3):
+// The account dashboard's knowledge directory:
 // every article the caller may see, split into director knowledge and
 // manager / worker knowledge, scoped to the caller's workspaces. Runs against
 // the test database; no server is needed:
 //
-//   npm run db:test -w app
-//   npm run test:dashboard-knowledge -w app
-//
-// Skipped when the test database can't be reached. Every row created here is
 // removed in after().
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";

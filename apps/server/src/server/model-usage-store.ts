@@ -1,5 +1,5 @@
 // A user's model usage for the sidebar: each provider is read with the user's
-// model secrets (`model-usage.ts`, docs/user-ownership.md), and the answers
+// model secrets (`model-usage.ts`), and the answers
 // are kept for a few minutes so every open tab's polling doesn't become
 // provider requests.
 // Claude's header probe is a real (one-token) Messages request, so its answers

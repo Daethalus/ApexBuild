@@ -246,7 +246,7 @@ test("workspace persistence, slugs and isolation", { timeout: 120_000 }, async (
     });
 
     await t.test("only assigns tasks to members of the same workspace", async () => {
-      // Tasks are assigned to people (docs/user-ownership.md §4): never to an
+      // Tasks are assigned to people: never to an
       // agent, nor to someone who can't open the workspace.
       await api(`/tasks/${task.id}`, { as: "main", workspace: a, method: "PATCH", body: { assigneeId: managerA.id }, status: 400 });
       await api(`/tasks/${task.id}`, { as: "main", workspace: a, method: "PATCH", body: { assigneeId: outsiderUserId }, status: 400 });

@@ -1,12 +1,8 @@
-// The knowledge base (docs/knowledge-base.md §11): the built-in loader, search
+// The knowledge base: the built-in loader, search
 // and the store against the test database, the two platform tools' handlers,
 // and the environment section, both as text and in a real run assignment. No
 // server is needed:
 //
-//   npm run db:test -w app
-//   npm run test:knowledge -w app
-//
-// Needs `tsx` (the modules use the app's `@/` imports). The database parts are
 // skipped when the test database can't be reached. Every row created here is
 // removed in after().
 import "./helpers/env.ts";

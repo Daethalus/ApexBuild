@@ -163,7 +163,7 @@ function parseDirectorInput(body: unknown, catalog: RuntimeInfo[]): DirectorInpu
     if (typeof b.instructions !== "string") {
       throw new DirectorError("`instructions` must be a string", 400);
     }
-    // Postgres text can't hold U+0000.
+    // No U+0000 in stored text.
     const instructions = b.instructions.replaceAll("\u0000", "").trim();
     if (!instructions) throw new DirectorError("`instructions` can't be empty", 400);
     if (instructions.length > AGENT_LIMITS.instructions) {

@@ -6,14 +6,10 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
 
-// The knowledge base's API (docs/knowledge-base.md §6.1), over HTTP: members
+// The knowledge base's API, over HTTP: members
 // write, read, edit and delete the workspace's articles; ApexBuild's can be
 // read but not changed; edits name their version; the limits answer 400; and
 // nobody outside the workspace sees anything. Runs against the test server:
-//
-//   npm run db:test -w app
-//   npm run dev:test -w app
-//   APEX_TEST_URL=http://localhost:3001 npm run test:knowledge-http -w app
 //
 // Each test workspace is removed in finally; nothing else is edited.
 const { baseUrl } = await startTestServer();

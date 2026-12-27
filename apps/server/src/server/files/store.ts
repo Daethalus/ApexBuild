@@ -1,7 +1,6 @@
 // Files in sessions: uploads, access checks, attaching files to messages, the
 // files a run restores, and cleanup. The content is in the file storage
 // (`./storage`); the `files` table holds what the app needs to find it.
-// Design: docs/files.md.
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import fs from "node:fs/promises";

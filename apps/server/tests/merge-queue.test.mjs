@@ -1,13 +1,9 @@
-// The merge queue's agent-facing tools (docs/merge-queue.md): claiming a
+// The merge queue's agent-facing tools: claiming a
 // queued merge, finishing it as merged or ready, releasing it, the target
 // branch's exclusivity, the sweeper staying off a claimed row, and a claim
 // ending with its run. The backend's own functions run against the test
 // database, with GitHub replaced by a fake `fetch`.
 //
-//   npm run db:test -w app
-//   npm run test:merge-queue -w app
-//
-// Needs `tsx` (the modules use the app's `@/` imports). Skipped when the test
 // database can't be reached. Each test workspace is removed in finally.
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";

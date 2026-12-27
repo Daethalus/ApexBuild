@@ -2,10 +2,6 @@
 // created without them, and an update can clear them. Skipped when the test
 // database can't be reached.
 //
-//   npm run db:test -w app
-//   npm run test:agent-instructions -w app
-//
-// Needs `tsx` (the modules use the app's `@/` imports). Every row created here
 // is removed in after().
 import "./helpers/env.ts";
 import { sql } from "./helpers/sql.mjs";

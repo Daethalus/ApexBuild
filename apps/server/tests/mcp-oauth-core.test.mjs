@@ -1,8 +1,6 @@
-// The rules of OAuth for MCP clients (docs/mcp.md §7): which redirect URIs can
+// The rules of OAuth for MCP clients: which redirect URIs can
 // be registered and used, what a registration keeps, and which authorization
 // requests are turned away. Pure units, no server:
-//
-//   npm run test:mcp-oauth-core -w app
 import "./helpers/env.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";

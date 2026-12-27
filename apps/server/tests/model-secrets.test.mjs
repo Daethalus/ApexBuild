@@ -1,4 +1,4 @@
-// Model secrets: each user's own (docs/user-ownership.md §2), the settings API
+// Model secrets: each user's own, the settings API
 // and the runner assignment, which carries the session user's secrets. Runs against a
 // local app (`APEX_TEST_URL`) with its migrations applied. Each test workspace
 // is removed in finally; existing workspaces are never edited.
@@ -112,7 +112,7 @@ test("model secrets settings and runner assignment", { timeout: 120_000 }, async
     });
 
     await t.test("the workspace model secrets API is gone", async () => {
-      // Secrets are personal now (docs/user-ownership.md §2).
+      // Secrets are personal now.
       for (const [method, path] of [
         ["GET", `/api/workspaces/${a}/model-secrets`],
         ["PUT", `/api/workspaces/${a}/model-secrets/ANTHROPIC_API_KEY`],
