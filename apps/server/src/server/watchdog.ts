@@ -18,9 +18,13 @@
 // `ESCALATION_COOLDOWN_MS`; a problem that comes back after that reopens the
 // same row.
 //
+// A director's runs are left out: its session is in no workspace, whose admins
+// would read about it. Its user sees the failure in the session and on the
+// overview.
+//
 // Nothing here throws into the interval: a failed sweep is logged, the timer
 // keeps ticking, and the next one tries again.
-import { and, desc, eq, gt, gte, inArray, isNotNull, notExists, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNotNull, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 
 import type { Escalation, EscalationSeverity, EscalationSource } from "@apex/protocol/director";
 
@@ -531,8 +535,8 @@ async function notify(
 /**
  * The runs of the last 24 hours that left an issue somebody should know about,
  * newest first: one candidate per run, told by its most telling kind. Issues
- * without a workspace (the row couldn't be attributed) are skipped: there is
- * nothing to escalate into.
+ * without a workspace (a director's, or the row couldn't be attributed) are
+ * skipped: there is nothing to escalate into.
  */
 async function recentRunProblems(): Promise<Candidate[]> {
   const rows = await db()
@@ -636,6 +640,7 @@ async function failedRunsWithoutIssues(): Promise<Candidate[]> {
     .where(
       and(
         eq(runs.status, "failed"),
+        ne(sessions.kind, "director"),
         sql`coalesce(${runs.finishedAt}, ${runs.createdAt}) > ${ago(WATCHDOG_WINDOW_MS)}`,
         notExists(
           db()

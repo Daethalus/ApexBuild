@@ -1,7 +1,8 @@
 // The account landing page's dashboard. Every query is
 // scoped to the workspaces the caller belongs to: `workspace_members` is the
 // only way in, exactly like every workspace route. Only the caller's director
-// sessions need no workspace.
+// sessions need no workspace: their runs count in the totals, in no workspace,
+// and nobody else's do.
 //
 // The per-workspace numbers are aggregates of data the workspace's members can
 // already see. `recentSessions` and `unreadInbox` are the caller's own, and the
@@ -26,6 +27,7 @@ import {
   workspaces,
 } from "./db/schema.ts";
 import { escalationsForOverview } from "./escalations-store.ts";
+import { countedFor, countedWorkspace } from "./session-access.ts";
 import { listAccountSessions } from "./sessions-store.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
 import { servesUser } from "./worker-organizations.ts";
@@ -49,8 +51,7 @@ type Membership = {
 
 /**
  * The landing page's aggregates over every workspace the user is a member of.
- * An account with no workspace gets zeroes and empty lists, except for its
- * director sessions, which need none.
+ * An account with no workspace still has its director sessions, which need none.
  */
 export async function getPlatformOverview(userId: string): Promise<PlatformOverview> {
   const memberships: Membership[] = await db()
@@ -64,8 +65,6 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
     .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
     .where(eq(workspaceMembers.userId, userId))
     .orderBy(asc(workspaces.createdAt), asc(workspaces.id));
-
-  if (memberships.length === 0) return { ...emptyOverview(), recentSessions: await recentSessions(userId) };
 
   const workspaceIds = memberships.map((workspace) => workspace.id);
   const failedSince = new Date(Date.now() - FAILED_RUN_WINDOW_MS);
@@ -95,30 +94,30 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
       )
       .groupBy(sessions.workspaceId),
     // Runs that are queued or running, joined to the workspace through their
-    // session.
+    // session. The caller's director's are in no workspace.
     db()
-      .select({ workspaceId: sessions.workspaceId, status: runs.status, total: countRows })
+      .select({ workspaceId: countedWorkspace, status: runs.status, total: countRows })
       .from(runs)
       .innerJoin(sessions, eq(sessions.id, runs.sessionId))
       .where(
         and(
-          inArray(sessions.workspaceId, workspaceIds),
+          countedFor(userId, workspaceIds),
           inArray(runs.status, [...ACTIVE_RUN_STATUSES])
         )
       )
-      .groupBy(sessions.workspaceId, runs.status),
+      .groupBy(countedWorkspace, runs.status),
     db()
-      .select({ workspaceId: sessions.workspaceId, total: countRows })
+      .select({ workspaceId: countedWorkspace, total: countRows })
       .from(runs)
       .innerJoin(sessions, eq(sessions.id, runs.sessionId))
       .where(
         and(
-          inArray(sessions.workspaceId, workspaceIds),
+          countedFor(userId, workspaceIds),
           eq(runs.status, "failed"),
           gte(runs.finishedAt, failedSince)
         )
       )
-      .groupBy(sessions.workspaceId),
+      .groupBy(countedWorkspace),
     // Tasks that aren't archived, by status.
     db()
       .select({ workspaceId: tasks.workspaceId, status: tasks.status, total: countRows })
@@ -156,10 +155,10 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
   const sessionCounts = byWorkspace(sessionCountRows);
   const failedRunCounts = byWorkspace(failedRunRows);
   const unreadCounts = byWorkspace(unreadRows);
-  const queuedRunCounts = new Map<string, number>();
-  const runningRunCounts = new Map<string, number>();
+  /** By workspace; the caller's director's under null. */
+  const queuedRunCounts = new Map<string | null, number>();
+  const runningRunCounts = new Map<string | null, number>();
   for (const row of activeRunRows) {
-    if (!row.workspaceId) continue;
     const target = row.status === "queued" ? queuedRunCounts : runningRunCounts;
     target.set(row.workspaceId, (target.get(row.workspaceId) ?? 0) + row.total);
   }
@@ -187,6 +186,7 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
     };
   });
 
+  const directorQueued = queuedRunCounts.get(null) ?? 0;
   const totals = overviewWorkspaces.reduce(
     (sum, workspace) => ({
       workspaces: sum.workspaces + 1,
@@ -199,9 +199,9 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
     }),
     {
       workspaces: 0,
-      activeRuns: 0,
-      queuedRuns: 0,
-      failedRuns24h: 0,
+      activeRuns: directorQueued + (runningRunCounts.get(null) ?? 0),
+      queuedRuns: directorQueued,
+      failedRuns24h: failedRunRows.find((row) => row.workspaceId === null)?.total ?? 0,
       unreadInbox: 0,
       tasksInReview: 0,
       onlineWorkers: onlineWorkerRow?.total ?? 0,
@@ -247,21 +247,4 @@ function byWorkspace(rows: { workspaceId: string | null; total: number }[]): Map
 
 function emptyTaskCounts(): Record<string, number> {
   return Object.fromEntries(TASK_STATUSES.map((status) => [status, 0]));
-}
-
-function emptyOverview(): PlatformOverview {
-  return {
-    totals: {
-      workspaces: 0,
-      activeRuns: 0,
-      queuedRuns: 0,
-      failedRuns24h: 0,
-      unreadInbox: 0,
-      tasksInReview: 0,
-      onlineWorkers: 0,
-    },
-    workspaces: [],
-    recentSessions: [],
-    escalations: [],
-  };
 }

@@ -193,3 +193,36 @@ test("the recent sessions are the caller's chats and director sessions, by last 
   for (let i = 0; i < 10; i++) await session("director");
   assert.equal((await overview.getPlatformOverview(mine)).recentSessions.length, 10);
 });
+
+test("a director's runs count for its user alone, and in no workspace", async () => {
+  const [ada, ben] = [await user("Director Ada"), await user("Director Ben")];
+  const shared = await workspace("Director shared");
+  await member(shared.id, ada, "admin");
+  await member(shared.id, ben, "admin");
+  const director = async (userId, workspaceId) => {
+    const [row] = await sql`
+      insert into sessions (workspace_id, user_id, title, kind) values (${workspaceId}, ${userId}, 'Director', 'director') returning id`;
+    return row.id;
+  };
+  await run(await chatSession(shared.id, ben, "Ben's chat"), "running");
+  const anchored = await director(ada, shared.id);
+  await run(anchored, "running");
+  await run(await director(ada, shared.id), "queued");
+  await run(anchored, "failed", { finished: true });
+  await run(await director(ada, null), "queued");
+
+  const numbers = async (userId) => {
+    const { totals, workspaces } = await overview.getPlatformOverview(userId);
+    return {
+      totals: [totals.activeRuns, totals.queuedRuns, totals.failedRuns24h],
+      workspaces: workspaces.map((space) => [space.activeRuns, space.failedRuns24h]),
+    };
+  };
+  assert.deepEqual(await numbers(ada), { totals: [4, 2, 1], workspaces: [[1, 0]] });
+  assert.deepEqual(await numbers(ben), { totals: [1, 0, 0], workspaces: [[1, 0]] });
+
+  // Without a workspace the director still works.
+  const alone = await user("Director alone");
+  await run(await director(alone, null), "running");
+  assert.deepEqual(await numbers(alone), { totals: [1, 0, 0], workspaces: [] });
+});

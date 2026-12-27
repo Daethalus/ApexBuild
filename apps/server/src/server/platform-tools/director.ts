@@ -107,6 +107,7 @@ import {
   updateOrganizationMemberRole,
 } from "../organizations-store.ts";
 import { tail, toRunIssue } from "../run-issues.ts";
+import { countedFor } from "../session-access.ts";
 import {
   createWorkspace,
   listWorkspaceMembers,
@@ -1274,17 +1275,6 @@ export const directorTools = {
   async getPlatformOverview(ctx: ToolContext, _input: GetPlatformOverviewInput, tx: Tx) {
     const userId = actor(ctx);
     const workspaceIds = await callerWorkspaceIds(ctx);
-    if (!workspaceIds.length) {
-      return json({
-        workspaces: 0,
-        activeRuns: 0,
-        failedRuns24h: 0,
-        openTasks: 0,
-        tasksInReview: 0,
-        openEscalations: 0,
-        unreadInbox: 0,
-      });
-    }
     const [[runCounts], [taskCounts], [inboxCounts], openEscalations] = await Promise.all([
       tx
         .select({
@@ -1293,7 +1283,7 @@ export const directorTools = {
         })
         .from(runs)
         .innerJoin(sessions, eq(sessions.id, runs.sessionId))
-        .where(inArray(sessions.workspaceId, workspaceIds)),
+        .where(countedFor(userId, workspaceIds)),
       tx
         .select({
           open: sql<number>`count(*) filter (where ${tasks.status} in ('backlog', 'todo', 'in_progress', 'in_review'))`,
@@ -1356,9 +1346,15 @@ export const directorTools = {
       const session = await readableSession(ctx, sessionWorkspaceId, id);
       where.push(eq(runIssues.sessionId, session.id));
     } else {
-      const workspaceIds = workspaceId ? [workspaceId] : await callerWorkspaceIds(ctx);
-      if (!workspaceIds.length) return json({ issues: [] });
-      where.push(inArray(runIssues.workspaceId, workspaceIds));
+      // The caller's director sessions are in no workspace.
+      where.push(
+        workspaceId
+          ? eq(runIssues.workspaceId, workspaceId)
+          : or(
+              inArray(runIssues.workspaceId, await callerWorkspaceIds(ctx)),
+              and(eq(sessions.kind, "director"), eq(sessions.userId, userId))
+            )!
+      );
       // Without one named session, only issues the caller could investigate:
       // the caller's own sessions and workspace-owned task/workflow ones.
       where.push(or(isNull(runIssues.sessionId), directorReadable(userId))!);
