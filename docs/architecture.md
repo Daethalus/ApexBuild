@@ -113,6 +113,7 @@ Every variable is optional.
 | `APEX_PUBLIC_URL` | none | The URL in a browser, when behind a proxy |
 | `APEX_WEB_DIR` | the built `apps/web/dist` | Static files to serve |
 | `APEX_LAUNCH_TOKEN` | none | `local` mode: secret for the automatic sign-in |
+| `APEX_RUNNER_ENTRY` | the runner of this checkout or build | The runner's entry script, run with `process.execPath` |
 | `APEX_WORKER_SLOTS` | `4` | Runs at once; `0` starts no worker |
 | `APEX_SECRETS_KEY` | generated | 32 bytes in base64; overrides `secrets.key` |
 
@@ -135,7 +136,8 @@ APEX_READY {"url":"http://127.0.0.1:47800"}
 If it was started with an IPC channel it also sends
 `{ "type": "ready", "url": "…" }`. It stops cleanly on SIGINT, on SIGTERM and
 on the IPC message `{ "type": "shutdown" }`: it ends its runs, closes the
-database and exits 0. A failed start prints the reason to stderr and exits 1.
+database and exits 0. It does the same when the IPC channel closes, so it
+never outlives the process that started it. A failed start prints the reason to stderr and exits 1.
 
 ### 5.3 Local mode
 
@@ -219,18 +221,32 @@ Same origin as the API, so requests use relative URLs.
 - It uses the same port on every start (47800, or the next free one, which is
   then remembered). The page's origin includes the port, and preferences and
   MCP client settings depend on it.
-- The window opens `/api/auth/local?token=…` on that server.
+- The window opens `/api/auth/local?token=…` on that server, again when the
+  local page lands on `/login`.
+- It stops the server with the shutdown message, and kills its process tree
+  after 10 seconds. It gives the server the login shell's `PATH` and no
+  inherited `APEX_*`, `ELECTRON_*` or `NODE_OPTIONS` variables.
 - The user can instead connect to an online ApexBuild server by URL. The window
   then opens that server's own web app. The choice is remembered and can be
   changed from the application menu.
 - Pages run with context isolation, sandbox and no Node integration. A remote
   server's page gets no access to the machine through the preload script.
-- Links to other origins open in the system browser.
-- In the packaged app the server and the runner are bundled JavaScript, and
-  the agent runtimes' native binaries are outside the asar archive. The app sets
-  `APEX_CLAUDE_PATH` and `APEX_CODEX_PATH` to those binaries, and
-  `PI_PACKAGE_DIR` to Pi's package folder, in the server's environment.
-- `ELECTRON_RUN_AS_NODE` must not reach the commands an agent runs.
+- Links to other origins open in the system browser. A sign-in the server
+  starts (a redirect to a provider whose `redirect_uri` is on the server,
+  GitHub's App pages, or a redirect from an `/api/` route) stays in the window
+  until it returns, because its callback needs the window's cookies.
+- In the packaged app the server and the runner are bundled JavaScript (ES
+  modules), and the agent runtimes' native binaries are outside the asar
+  archive: `resources/server/index.js` (from `apps/server/dist`, with
+  everything it reads at run time, such as `drizzle/`), `resources/web` (from
+  `apps/web/dist`) and `resources/runner/index.js` (from
+  `packages/runner/dist`; packages it doesn't bundle are copied to
+  `resources/runner/node_modules`). The app sets `APEX_CLAUDE_PATH` and
+  `APEX_CODEX_PATH` to those binaries, and `PI_PACKAGE_DIR` to Pi's package
+  folder, in the server's environment.
+- `ELECTRON_RUN_AS_NODE` must not reach the commands an agent runs: the server
+  and runner remove it from those environments, and set it only when they start
+  `process.execPath` as Node.
 
 ## 8. Online deployment
 

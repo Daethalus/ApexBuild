@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'" />
+    <title>Connect to a server</title>
+    <link rel="stylesheet" href="pages.css" />
+  </head>
+  <body class="connect">
+    <main>
+      <h1>Connect to a server</h1>
+      <p>Enter the URL of an ApexBuild server.</p>
+      <form id="form">
+        <input id="url" type="text" placeholder="https://apex.example.com" autocomplete="off" spellcheck="false" autofocus aria-label="Server URL" />
+        <div class="error" id="error" role="alert"></div>
+        <ul class="recent" id="recent"></ul>
+        <div class="actions">
+          <button type="button" id="cancel">Cancel</button>
+          <button type="submit" class="primary" id="submit">Connect</button>
+        </div>
+      </form>
+    </main>
+    <script src="connect.js"></script>
+  </body>
+</html>

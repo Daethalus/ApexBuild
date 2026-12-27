@@ -1,0 +1,57 @@
+:root {
+  color-scheme: dark;
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --muted: oklch(0.708 0 0);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --ring: oklch(0.556 0 0);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+}
+main { max-width: 640px; margin: 0 auto; padding: 24px; }
+body.status main { min-height: 100%; display: flex; flex-direction: column; justify-content: center; }
+h1 { font-size: 18px; margin: 0 0 8px; }
+p { margin: 0 0 16px; color: var(--muted); overflow-wrap: anywhere; }
+pre {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  max-height: 45vh;
+  overflow: auto;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  margin: 0 0 16px;
+}
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+button, input {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: transparent;
+  padding: 6px 12px;
+}
+input { width: 100%; margin-bottom: 8px; }
+button { cursor: pointer; }
+button:hover { background: var(--card); }
+button.primary { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }
+button:disabled { opacity: 0.5; cursor: default; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.error { color: var(--destructive); min-height: 21px; margin: 0 0 8px; }
+.recent { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.recent button { font-size: 12px; padding: 2px 8px; color: var(--muted); }
+body.connect .actions { justify-content: flex-end; }
