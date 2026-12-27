@@ -74,8 +74,8 @@ test("starts in an empty folder and stops cleanly on SIGTERM", async () => {
   assert.ok(existsSync(path.join(cwd, "data", "apex.db")));
   if (process.platform !== "win32") assert.equal(statSync(path.join(cwd, "data", "secrets.key")).mode & 0o777, 0o600);
 
-  // The built-in articles and the migrations are found, bundled or not.
-  assert.doesNotMatch(server.errors(), /knowledge|drizzle/);
+  // The built-in articles and the database script are found, bundled or not.
+  assert.doesNotMatch(server.errors(), /knowledge|database/);
   server.child.kill("SIGTERM");
   assert.equal(await server.exited, 0);
 

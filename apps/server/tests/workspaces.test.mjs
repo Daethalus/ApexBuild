@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
 
-// Run against a local app with its migrations applied. Every workspace-scoped
+// Run against a local app. Every workspace-scoped
 // URL names its workspace — the browser uses the slug, the id resolves too —
 // and no "current" workspace is stored anywhere (no cookie, no active id).
 // Each test workspace is removed in finally; existing workspaces and their

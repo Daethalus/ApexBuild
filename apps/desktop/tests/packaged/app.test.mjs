@@ -14,7 +14,6 @@ import "../../../../scripts/test-env.ts";
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -23,7 +22,6 @@ import { after, afterEach, before, describe, it } from "node:test";
 
 import { _electron } from "playwright";
 
-import { databaseAt, insert } from "../../../server/tests/helpers/old-database.ts";
 import { startFakeModel } from "../fake-model.mjs";
 import { keepFailure } from "../keep-failure.mjs";
 
@@ -397,22 +395,28 @@ describe("packaged app", { timeout: 600_000 }, () => {
     await quit(session);
   });
 
-  it("opens the data of a version from before organizations", async () => {
-    const earlier = mkdtempSync(path.join(root, "earlier-"));
-    mkdirSync(path.join(earlier, "data"));
-    const database = databaseAt(path.join(earlier, "data", "apex.db"), "0003_external_workers");
-    const [owner, workspace] = [randomUUID(), randomUUID()];
-    const at = { created_at: Date.now(), updated_at: Date.now() };
-    insert(database, "users", { id: owner, email: "owner@localhost", name: "Olga", server_admin: true, ...at });
-    insert(database, "workspaces", { id: workspace, name: "Before", slug: "before", next_task_number: 2, ...at });
-    insert(database, "workspace_members", { workspace_id: workspace, user_id: owner, role: "admin", created_at: at.created_at });
-    insert(database, "tasks", { id: randomUUID(), workspace_id: workspace, number: 1, title: "Still here", ...at });
+  it("leaves a database of another version alone, and says which folder to delete", async () => {
+    const other = mkdtempSync(path.join(root, "other-"));
+    const data = path.join(other, "data");
+    mkdirSync(data);
+    const file = path.join(data, "apex.db");
+    let database = new DatabaseSync(file);
+    database.exec("create table kept (note text); insert into kept values ('still here')");
     database.close();
 
-    const session = await launch(earlier);
-    await session.go("/before/tasks");
-    await session.page.getByText("Still here", { exact: true }).filter({ visible: true }).first().waitFor();
-    await quit(session);
+    const app = await _electron.launch({ executablePath: executable, args: [...flags, `--user-data-dir=${other}`] });
+    running = app;
+    const page = await until(() => app.windows().find((p) => p.url().endsWith("status.html")), "the status page", 90_000);
+    const message = page.locator("#message");
+    await until(async () => (await message.textContent()).includes("another development version"), "the reason");
+    assert.ok((await message.textContent()).includes(`delete the folder ${data} `), await message.textContent());
+    await shot(page, "other-version");
+    await quit({ app });
+
+    database = new DatabaseSync(file, { readOnly: true });
+    assert.deepEqual(database.prepare("select name from sqlite_master").all().map((row) => row.name), ["kept"]);
+    assert.equal(database.prepare("select note from kept").get().note, "still here");
+    database.close();
   });
 
   // The bundled Claude Code, held in the middle of a turn: a real agent process

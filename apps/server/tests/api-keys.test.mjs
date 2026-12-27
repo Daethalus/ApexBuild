@@ -11,8 +11,7 @@ import { test } from "node:test";
 // manage the account (password, keys), are stored only as hashes, and stop
 // working when revoked or expired.
 //
-// Run against the test server (`npm run dev:test`, test database migrated with
-// `npm run db:test`):
+// Run against the test server (`npm run dev:test`):
 //   APEX_TEST_URL=http://localhost:3001 npm run test:api-keys -w app
 const { baseUrl } = await startTestServer();
 

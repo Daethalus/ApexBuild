@@ -1,5 +1,5 @@
 // Git storage and runner API tests. The pure checks always run; the API part
-// runs against a local app (`APEX_TEST_URL`) with its migrations applied.
+// runs against a local app (`APEX_TEST_URL`).
 import "./helpers/env.ts";
 import { startTestServer } from "./helpers/server.mjs";
 import { sql } from "./helpers/sql.mjs";

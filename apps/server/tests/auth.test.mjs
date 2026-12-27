@@ -6,8 +6,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
 
-// Run against the test server (`npm run dev:test`, test database migrated with
-// `npm run db:test`):
+// Run against the test server (`npm run dev:test`):
 //   APEX_TEST_URL=http://localhost:3001 npm run test:auth -w app
 const { baseUrl } = await startTestServer();
 
