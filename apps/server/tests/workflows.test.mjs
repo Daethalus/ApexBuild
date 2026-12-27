@@ -1621,10 +1621,13 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
         },
       });
 
-      // The output runs in the manual start's own transaction: the run is
-      // already completed by the time the start answers.
       const started = await startRun(workspaceSlug, workflow.id);
-      const detail = await runDetail(workspaceSlug, workflow.id, started.id);
+      const ended = (id, runId) =>
+        waitFor("the call to be recorded", async () => {
+          const found = await runDetail(workspaceSlug, id, runId);
+          return found.run.status !== "running" && found;
+        });
+      const detail = await ended(workflow.id, started.id);
       assert.equal(detail.run.status, "completed");
 
       const node = detail.nodes.find((n) => n.nodeId === "call");
@@ -1668,7 +1671,7 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
         },
       });
       const failedRun = await startRun(workspaceSlug, failing.id);
-      const failed = await runDetail(workspaceSlug, failing.id, failedRun.id);
+      const failed = await ended(failing.id, failedRun.id);
       assert.equal(failed.run.status, "failed");
       // The call carries no sign-in cookie, so the guard answers 401 — any
       // non-2xx answer fails the node, with the reason it got.

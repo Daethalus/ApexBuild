@@ -6,18 +6,12 @@
 // calls `onAgentRunFinished`), so a worker's own commit moves the workflow on:
 // no engine process, and a crash can't leave a finished node stranded.
 // `sweepWorkflowRuns` reconciles anything a lost commit could still leave
-// behind, from every backend instance.
+// behind.
 //
 // Node execution is a dispatch on `config.kind` (`startNode`). Agent nodes go
-// through the run queue. Output nodes (inbox notifications, webhook calls)
-// need no sandbox: they execute right here, inside the same transaction that
-// advances the run, so a delivery and its recording commit together — a crash
-// between them rolls both back and the node simply runs again (notifications
-// carry deterministic ids, so a re-run can't notify twice). Their call is
-// bounded by `WEBHOOK_OUTPUT_TIMEOUT_MS`, the only slow step that holds the
-// run's locks. Future kinds plug into the same switch: sandbox kinds queue a
-// run like `agent` does, kinds that don't run right here and call
-// `advanceWorkflowRun` when they end.
+// through the run queue. Output nodes need no sandbox: an inbox notification
+// commits with the advance, a webhook is called after the commit and continues
+// the run when it has answered. Future kinds plug into the same switch.
 //
 // A run starts with `startWorkflowRunInTx`. A member's Run press calls
 // `startWorkflowRun`; the automatic triggers (schedule, webhook, task events)
@@ -33,12 +27,6 @@
 // shows what the agent actually got.
 // Output nodes render their templates the same way, and keep what they
 // delivered as their `input`.
-//
-// Lock order (see `runs.ts`): a run row, then workflow run + node rows, then a
-// new session. A finish hook holds its run row and locks the node before the
-// workflow run row, so code that starts from the workflow side never locks a
-// run row in the same transaction as a workflow row: `cancelWorkflowRun`
-// commits first and cancels child runs in separate transactions after.
 import { randomUUID } from "node:crypto";
 
 import { and, asc, desc, eq, gt } from "drizzle-orm";
@@ -67,7 +55,7 @@ import {
   workflowTriggerNode,
 } from "@apex/protocol/workflows";
 
-import { db, isUuid, type Tx } from "./db/index.ts";
+import { afterCommit, db, isUuid, type Tx } from "./db/index.ts";
 import {
   type RunRow,
   runs,
@@ -435,8 +423,7 @@ export async function advanceWorkflowRun(tx: Tx, workflowRunId: string): Promise
 /**
  * Execute one node. The switch on `config.kind` is the seam node kinds plug
  * into: sandbox kinds queue a run like `agent` does, kinds that don't need
- * one (the `output` deliveries) run right here and record their result as the
- * node's output; `advanceWorkflowRun` finishes the run when all have ended.
+ * one (the `output` deliveries) record their result as the node's output; `advanceWorkflowRun` finishes the run when all have ended.
  */
 type NodeContext = {
   run: WorkflowRunRow;
@@ -554,10 +541,10 @@ async function startAgentNode(
  * nodes that ran before it (the same `{{X.output}}` variables a prompt
  * reads), deliver — one inbox item per member for a notification, one
  * bounded HTTP call for a webhook — and record the result as the node's
- * output, so the nodes after it can read what it did. The delivery runs
- * inside this transaction: a crash between the delivery and the recording
- * rolls both back and the node simply runs again, and notifications carry
- * deterministic ids, so a re-run can't notify anyone twice.
+ * output, so the nodes after it can read what it did. A notification commits
+ * with its recording. A webhook is called after the commit, because nothing
+ * else can write while a transaction is open; `callWebhookNode` records the
+ * answer and continues the run.
  */
 async function startOutputNode(
   tx: Tx,
@@ -596,17 +583,57 @@ async function startOutputNode(
     `${node.name} started · ${describeWorkflowOutput(config)}` + readsNote(reads, missing)
   );
 
+  if (config.type === "webhook") {
+    const key = nodeKey(run.id, node.id);
+    // From here on, so the sweeper leaves the node alone.
+    webhookCalls.add(key);
+    afterCommit(tx, () => void callWebhookNode(run.id, node.id, config, body.prompt), key);
+    return;
+  }
   let result: { output: string; note: string };
   try {
-    result =
-      config.type === "notification"
-        ? await deliverNotification(tx, ctx, title?.prompt ?? "", body.prompt)
-        : await deliverWebhookCall(config, body.prompt);
+    result = await deliverNotification(tx, ctx, title?.prompt ?? "", body.prompt);
   } catch (err) {
     await failNode(tx, run.id, row, deliveryReason(err));
     return;
   }
   await completeNode(tx, run.id, row, result.output, result.note);
+}
+
+const nodeKey = (workflowRunId: string, nodeId: string) => `${workflowRunId}\n${nodeId}`;
+/** The webhook nodes whose call is out. One that runs without being here was cut off by a stop. */
+const webhookCalls = new Set<string>();
+
+/** Call a webhook node's URL, record the answer and continue the run. Never throws. */
+async function callWebhookNode(
+  workflowRunId: string,
+  nodeId: string,
+  config: WorkflowOutputWebhookConfig,
+  body: string
+): Promise<void> {
+  const key = nodeKey(workflowRunId, nodeId);
+  try {
+    const answer = await deliverWebhookCall(config, body).then(
+      (result) => ({ ok: true as const, ...result }),
+      (err: unknown) => ({ ok: false as const, reason: deliveryReason(err) })
+    );
+    await db().transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(workflowRunNodes)
+        .where(and(eq(workflowRunNodes.workflowRunId, workflowRunId), eq(workflowRunNodes.nodeId, nodeId)));
+      // Cancelled while the call was out: that stands.
+      if (row?.status !== "running") return;
+      if (answer.ok) await completeNode(tx, workflowRunId, row, answer.output, answer.note);
+      else await failNode(tx, workflowRunId, row, answer.reason);
+      await advanceWorkflowRun(tx, workflowRunId);
+    });
+  } catch (err) {
+    // The sweeper closes the node.
+    console.error(`[workflows] Recording the webhook call of ${workflowRunId} failed:`, err);
+  } finally {
+    webhookCalls.delete(key);
+  }
 }
 
 /**
@@ -1118,7 +1145,7 @@ export async function cancelActiveWorkflowRuns(
 }
 
 /**
- * Reconcile running workflow runs, every second from every backend instance.
+ * Reconcile running workflow runs, every second.
  * A finish hook commits the node and the advance atomically, so this only
  * catches what a lost commit (a crash between writes, a dropped response)
  * could leave behind: a node still marked running whose agent run has ended,
@@ -1167,12 +1194,15 @@ async function reconcileWorkflowRun(tx: Tx, workflowRunId: string): Promise<void
       );
     if (!node || node.status !== "running") continue;
 
+    if (webhookCalls.has(nodeKey(workflowRunId, node.nodeId))) continue;
     if (!node.runId) {
       await markSweptNode(
         tx,
         node,
         "failed",
-        "The agent run behind this node is missing.",
+        node.kind === "output"
+          ? "The server stopped while the call was out; it may have arrived."
+          : "The agent run behind this node is missing.",
         null
       );
       continue;

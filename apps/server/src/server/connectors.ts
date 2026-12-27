@@ -857,16 +857,16 @@ function tokenSource(row: ConnectorRow, get: (refused: string | null) => Promise
 
 /**
  * An OAuth access token. `refused` is one the server just refused: a fresh
- * one is fetched even if it hasn't expired. Refreshes are serialized on the
- * row (`FOR UPDATE`), so a rotated refresh token is never used twice, and a
- * refresh another call already did is reused.
+ * one is fetched even if it hasn't expired. One refresh runs per connector
+ * (`renewing`), so a rotated refresh token is never used twice, and a refresh
+ * another call already did is reused.
  */
 async function oauthToken(connectorId: string, refused: string | null): Promise<string> {
   const grant = await readOAuthGrant(connectorId);
   if (!refused && !expiresWithin(grant.tokens, REFRESH_MARGIN_MS)) return grant.tokens.access_token;
   const running = renewing.get(connectorId);
   if (running) return running;
-  const work = refreshUnderLock(connectorId, refused ?? grant.tokens.access_token);
+  const work = renewGrant(connectorId, refused ?? grant.tokens.access_token);
   renewing.set(connectorId, work);
   try {
     return await work;
@@ -888,35 +888,28 @@ async function readOAuthGrant(connectorId: string, tx: Tx | ReturnType<typeof db
   return stored.oauth;
 }
 
-async function refreshUnderLock(connectorId: string, stale: string): Promise<string> {
-  type Outcome = { kind: "token"; token: string } | { kind: "gone" } | { kind: "error"; error: ConnectorError };
-  const outcome = await db().transaction(async (tx): Promise<Outcome> => {
-    const [row] = await tx.select().from(connectors).where(eq(connectors.id, connectorId));
-    if (!row || row.expiredAt) return { kind: "gone" };
-    const stored = openGrant(row);
-    if (!stored || !("oauth" in stored)) return { kind: "gone" };
-    // Another call renewed it while this one waited for the lock.
-    if (stored.oauth.tokens.access_token !== stale && !expiresWithin(stored.oauth.tokens, REFRESH_MARGIN_MS)) {
-      return { kind: "token", token: stored.oauth.tokens.access_token };
-    }
-    try {
-      const renewed = await refreshConnectorGrant(row.name, stored.oauth);
-      await tx
-        .update(connectors)
-        .set({ grantCiphertext: sealGrant(row.id, { oauth: renewed }), updatedAt: new Date() })
-        .where(eq(connectors.id, row.id));
-      return { kind: "token", token: renewed.tokens.access_token };
-    } catch (err) {
-      if (err instanceof ConnectorError) return { kind: "error", error: err };
-      throw err;
-    }
-  });
-  if (outcome.kind === "token") return outcome.token;
-  // Removed, expired or signed out meanwhile: say which.
-  if (outcome.kind === "gone") return (await readOAuthGrant(connectorId)).tokens.access_token;
-  // Recorded after the transaction, so a failed refresh's mark isn't rolled back.
-  await recordFailure(connectorId, outcome.error);
-  throw outcome.error;
+async function renewGrant(connectorId: string, stale: string): Promise<string> {
+  const [row] = await db().select().from(connectors).where(eq(connectors.id, connectorId));
+  const stored = row && !row.expiredAt ? openGrant(row) : null;
+  // Removed, expired or signed out meanwhile: this says which.
+  if (!row || !stored || !("oauth" in stored)) return (await readOAuthGrant(connectorId)).tokens.access_token;
+  // Another call renewed it since this one read it.
+  if (stored.oauth.tokens.access_token !== stale && !expiresWithin(stored.oauth.tokens, REFRESH_MARGIN_MS)) {
+    return stored.oauth.tokens.access_token;
+  }
+  let renewed: Awaited<ReturnType<typeof refreshConnectorGrant>>;
+  try {
+    renewed = await refreshConnectorGrant(row.name, stored.oauth);
+  } catch (err) {
+    if (err instanceof ConnectorError) await recordFailure(connectorId, err);
+    throw err;
+  }
+  // Only over the grant it renewed: an admin may have signed in again or out.
+  await db()
+    .update(connectors)
+    .set({ grantCiphertext: sealGrant(row.id, { oauth: renewed }), updatedAt: new Date() })
+    .where(and(eq(connectors.id, row.id), eq(connectors.grantCiphertext, row.grantCiphertext!)));
+  return renewed.tokens.access_token;
 }
 
 /** A client credentials token: the stored one while it is good, else a new one from the token endpoint. */

@@ -55,3 +55,6 @@ function deliver(s: Signal) {
     }
   }
 }
+
+/** Whether anybody watches `topic`. For the tests: a closed stream must not leave a watcher. */
+export const isWatched = (topic: SignalTopic): boolean => watchers.has(topic);

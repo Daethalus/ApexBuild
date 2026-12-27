@@ -785,8 +785,8 @@ test("git settings and runner access", { timeout: 120_000 }, async (t) => {
       assert.ok(!JSON.stringify(list.data).includes(token));
       assert.equal(typeof list.data.developmentKey, "boolean");
       const credentialId = list.data.credentials[0].id;
-      const [row] = await sql`select user_id, workspace_id from git_credentials where id = ${credentialId}`;
-      assert.deepEqual({ ...row }, { user_id: ada.userId, workspace_id: null });
+      const [row] = await sql`select user_id from git_credentials where id = ${credentialId}`;
+      assert.deepEqual({ ...row }, { user_id: ada.userId });
 
       const renamed = await api(`/account/git-credentials/${credentialId}`, {
         method: "PATCH",

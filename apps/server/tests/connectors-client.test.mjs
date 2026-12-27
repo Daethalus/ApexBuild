@@ -389,7 +389,6 @@ test("the client metadata route serves ApexBuild's CIMD document for the public 
       client_name: "ApexBuild",
       redirect_uris: [
         "https://apex.example.test/api/connectors/callback",
-        "https://apex.example.test/api/executor/callback",
       ],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],

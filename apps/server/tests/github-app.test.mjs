@@ -412,7 +412,7 @@ test("GitHub App routes", { timeout: 120_000 }, async (t) => {
         status: 307,
       });
       assert.match(location.searchParams.get("githubError"), /server admins/);
-      assert.equal((await sql`select count(*) from github_app`)[0].count, "0");
+      assert.equal((await sql`select count(*) as count from github_app`)[0].count, 0);
     });
 
     // An app as if GitHub had created it. Its key can't be read: these tests never reach GitHub.
@@ -588,7 +588,7 @@ test("GitHub App routes", { timeout: 120_000 }, async (t) => {
             account_type, repository_selection)
           values (${randomUUID()}, ${admin.id}, 7, 'acme', 'Organization', 'selected')
         `,
-        (err) => err.code === "23505" || err.code === "23503"
+        (err) => /UNIQUE|FOREIGN KEY/.test(err.message)
       );
 
       // The setup URL's installation id binds nothing; a server admin lands on the app's page.
@@ -598,34 +598,34 @@ test("GitHub App routes", { timeout: 120_000 }, async (t) => {
       assert.equal(location.pathname, "/settings/github-app");
     });
 
-    await t.test("Postgres keeps a token's secret set and a connection's empty", async () => {
+    await t.test("the database keeps a token's secret set and a connection's empty", async () => {
       await assert.rejects(
         sql`
           insert into git_credentials (user_id, kind, name, host, username)
           values (${admin.id}, 'token', 'No token', 'github.com', 'x-access-token')
         `,
-        (err) => err.code === "23514"
+        (err) => /CHECK/.test(err.message)
       );
       await assert.rejects(
         sql`
           insert into git_credentials (user_id, kind, name, host, username, token_ciphertext, token_hint)
           values (${admin.id}, 'github-app', 'Connection with token', 'github.com', 'x', 'v1:a:b:c', 'abcd')
         `,
-        (err) => err.code === "23514"
+        (err) => /CHECK/.test(err.message)
       );
       await assert.rejects(sql`insert into github_app (id, app_id, slug, name, client_id, owner_login,
           owner_type, public, private_key_ciphertext, client_secret_ciphertext)
-        values (2, 1, 's', 'n', 'c', 'o', 'User', true, 'k', 's')`, (err) => err.code === "23514");
+        values (2, 1, 's', 'n', 'c', 'o', 'User', true, 'k', 's')`, (err) => /CHECK/.test(err.message));
     });
 
     await t.test("deleting the app removes everyone's connections", async () => {
       await asMember("/github-app", { method: "DELETE", status: 403 });
       const { data } = await asAdmin("/github-app", { method: "DELETE" });
       assert.equal(data.connections, 1);
-      assert.equal((await sql`select count(*) from github_app`)[0].count, "0");
+      assert.equal((await sql`select count(*) as count from github_app`)[0].count, 0);
       assert.equal(
-        (await sql`select count(*) from git_credentials where user_id = ${admin.id} and kind = 'github-app'`)[0].count,
-        "0"
+        (await sql`select count(*) as count from git_credentials where user_id = ${admin.id} and kind = 'github-app'`)[0].count,
+        0
       );
       assert.deepEqual((await asAdmin("/github-app")).data, { app: null });
       const { location } = await asAdmin(`/account/github/connect`, { status: 307 });
@@ -636,7 +636,6 @@ test("GitHub App routes", { timeout: 120_000 }, async (t) => {
     try {
       await sql`delete from github_app`;
       for (const id of workspaceIds) {
-        await sql`delete from git_credentials where workspace_id = ${id}`;
         await sql`delete from workspaces where id = ${id}`;
       }
     } finally {

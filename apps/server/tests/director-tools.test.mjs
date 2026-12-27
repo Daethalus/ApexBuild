@@ -56,18 +56,6 @@ const DIRECTOR_TOOLS = [
 /** The director's GitHub tools (docs/github-app.md §8), in platform-tools/github.ts. */
 const DIRECTOR_GITHUB_TOOLS = ["list_github_connections", "github_api"];
 
-/** The director's sandbox-image tools (docs/sandbox-images.md §8.5), in platform-tools/sandbox-images.ts. */
-const DIRECTOR_SANDBOX_IMAGE_TOOLS = [
-  "get_sandbox_images",
-  "save_sandbox_image_recipe",
-  "rebuild_sandbox_image",
-  "get_sandbox_image_build",
-  "get_workspace_sandbox_image",
-  "set_workspace_sandbox_image",
-  "rebuild_workspace_sandbox_image",
-  "delete_workspace_sandbox_image",
-];
-
 /** The director's read-only knowledge tools are shared with workspace agents. */
 const DIRECTOR_SHARED_TOOLS = ["search_knowledge", "read_knowledge"];
 
@@ -95,9 +83,6 @@ const MANAGER_TOOLS = [
   "create_knowledge_article",
   "update_knowledge_article",
   "delete_knowledge_article",
-  "list_deployed_mcp_servers",
-  "list_deployed_mcp_tools",
-  "call_deployed_mcp_tool",
 ];
 const WORKER_TOOLS = [
   "list_tasks",
@@ -113,16 +98,11 @@ const WORKER_TOOLS = [
   "release_merge",
   "search_knowledge",
   "read_knowledge",
-  "list_deployed_mcp_servers",
-  "list_deployed_mcp_tools",
-  "call_deployed_mcp_tool",
 ];
 
 const registry = await import("../src/server/platform-tools/registry.ts");
 const { directorTools } = await import("../src/server/platform-tools/director.ts");
-const { sandboxImageTools } = await import("../src/server/platform-tools/sandbox-images.ts");
 const { ToolError } = await import("../src/server/platform-tools/types.ts");
-const { newImageBuildId, validateRecipe } = await import("@apex/protocol/images");
 
 /** @type {typeof import("../src/server/db/index.ts")} */
 let dbModule;
@@ -151,7 +131,13 @@ const ctxFor = (userId, workspace) => {
     subagent: null,
   };
 };
-const call = (tool, ctx, input) => directorTools[tool](ctx, input, dbModule.db());
+/** Calls a tool the way a run does: inside a transaction, unless the registry says otherwise. */
+const call = (tool, ctx, input) => callTool(tool.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`), ctx, input);
+async function callTool(name, ctx, input) {
+  const { ownTransactions, remote, handler } = registry.toolFor(name, "director");
+  if (ownTransactions || remote) return handler(ctx, input, dbModule.db());
+  return dbModule.db().transaction((tx) => handler(ctx, input, tx));
+}
 
 /** The message of the ToolError `fn` rejects with. */
 async function errorOf(fn) {
@@ -249,7 +235,6 @@ test("toolSpecsFor separates the director set from the workspace set exactly", (
     [
       ...DIRECTOR_TOOLS,
       ...DIRECTOR_GITHUB_TOOLS,
-      ...DIRECTOR_SANDBOX_IMAGE_TOOLS,
       ...DIRECTOR_SHARED_TOOLS,
     ].sort()
   );
@@ -257,7 +242,6 @@ test("toolSpecsFor separates the director set from the workspace set exactly", (
   for (const name of [
     ...DIRECTOR_TOOLS,
     ...DIRECTOR_GITHUB_TOOLS,
-    ...DIRECTOR_SANDBOX_IMAGE_TOOLS,
   ]) {
     assert.ok(registry.toolFor(name, "director"), `director can call ${name}`);
     assert.equal(registry.toolFor(name, "manager"), undefined, `manager cannot call ${name}`);
@@ -276,16 +260,6 @@ test("every director tool has a handler and a portable input schema", () => {
   assert.equal(Object.keys(directorTools).length, DIRECTOR_TOOLS.length);
   for (const handler of Object.values(directorTools)) {
     assert.equal(typeof handler, "function");
-  }
-  assert.equal(Object.keys(sandboxImageTools).length, DIRECTOR_SANDBOX_IMAGE_TOOLS.length);
-  for (const handler of Object.values(sandboxImageTools)) {
-    assert.equal(typeof handler, "function");
-  }
-  // Recipe writes must tell the model that credentials do not belong in a recipe.
-  for (const name of ["save_sandbox_image_recipe", "set_workspace_sandbox_image"]) {
-    const spec = registry.toolSpecsFor("director").find((tool) => tool.name === name);
-    assert.match(spec.description, /secrets|credentials/i);
-    assert.match(spec.description, /environment variables|connectors/i);
   }
   for (const spec of registry.toolSpecsFor("director")) {
     assert.equal(spec.inputSchema.type, "object", `${spec.name}: object input`);
@@ -1342,7 +1316,7 @@ test("resolve_escalation cannot touch an escalation in another user's workspace"
   const outsider = ctxFor(userA.id, workspaceA);
   assert.equal(
     await errorOf(() => call("resolveEscalation", outsider, { escalation: escalation.id, note: "mine" })),
-    "You don't have access to this workspace"
+    "No escalation with that id that you may resolve. You can resolve your own sessions' escalations, or any in a workspace you administer."
   );
   const [untouched] = await sql`
     select status, resolution from escalations where id = ${escalation.id}`;
@@ -1358,7 +1332,8 @@ test("resolve_escalation cannot touch an escalation in another user's workspace"
     })
   );
   assert.equal(resolved.escalation.status, "resolved");
-  assert.equal(resolved.escalation.resolution, "Retried the run; it passed.");
+  const [noted] = await sql`select resolution from escalations where id = ${escalation.id}`;
+  assert.equal(noted.resolution, "Retried the run; it passed.");
   assert.equal(resolved.escalation.workspace.id, workspaceB.id);
   assert.equal(resolved.escalation.directorSessionId, owner.sessionId);
   const [stored] = await sql`
@@ -1472,467 +1447,4 @@ test("list_run_issues hides issues of another member's chat", async (t) => {
   );
   const bySession = JSON.parse(await call("listRunIssues", ctx, { session: ownChat.id }));
   assert.deepEqual(bySession.issues.map((issue) => issue.id), [ownIssue.id]);
-});
-
-// ---------------------------------------------------------------------------
-// Sandbox images: members review, workspace admins edit/create with
-// confirmation, server admins manage the base (docs/sandbox-images.md §8.5)
-// ---------------------------------------------------------------------------
-
-const callImage = (tool, ctx, input, tx = dbModule.db()) =>
-  sandboxImageTools[tool](ctx, input, tx);
-
-async function sandboxSessionCtx(user, workspace, autonomy = "ask_first") {
-  const [session] = await sql`
-    insert into sessions (workspace_id, user_id, title, kind, autonomy)
-    values (${workspace.id}, ${user.id}, 'Director sandbox image test', 'director', ${autonomy})
-    returning id`;
-  const ctx = ctxFor(user.id, workspace);
-  ctx.sessionId = session.id;
-  ctx.run = { id: `run-${randomUUID()}` };
-  ctx.actor = { ...ctx.actor, runId: ctx.run.id, sessionId: session.id };
-  return { ctx, sessionId: session.id };
-}
-
-async function sayInSession(sessionId, role, text) {
-  const [{ max }] = await sql`
-    select coalesce(max(position), 0) as max from messages where session_id = ${sessionId}`;
-  await sql`
-    insert into messages (session_id, id, position, role, versions)
-    values (${sessionId}, ${`msg-${randomUUID()}`}, ${max + 1}, ${role}, ${sql.json([text])})`;
-}
-
-test("a member reviews the workspace image, and only admins create or edit it with confirmation", { timeout: 60_000 }, async (t) => {
-  await sql`
-    delete from sandbox_images
-    where workspace_id in (${workspaceA.id}, ${workspaceB.id})`;
-  t.after(async () => {
-    await sql`
-      delete from sandbox_images
-      where workspace_id in (${workspaceA.id}, ${workspaceB.id})`;
-  });
-
-  // Any member who can open the workspace reads it; another workspace is refused.
-  const memberCtx = ctxFor(userB.id, workspaceA);
-  const read = JSON.parse(
-    await callImage("getWorkspaceSandboxImage", memberCtx, { workspace: workspaceA.slug })
-  );
-  assert.equal(read.role, "member");
-  assert.equal(read.canEdit, false);
-  assert.equal(read.custom, null);
-  assert.equal(read.base.recipe.distro, "ubuntu-24.04");
-  assert.ok(Array.isArray(read.base.versions));
-  assert.ok(Array.isArray(read.base.recentBuilds));
-  assert.ok(Array.isArray(read.base.workers));
-  assert.equal(
-    await errorOf(() =>
-      callImage("getWorkspaceSandboxImage", ctxFor(userA.id, workspaceA), {
-        workspace: workspaceB.id,
-      })
-    ),
-    "You don't have access to this workspace"
-  );
-
-  // Members don't edit, create or turn it off.
-  for (const [tool, input] of [
-    ["setWorkspaceSandboxImage", { workspace: workspaceA.id, packages: ["jq"] }],
-    ["rebuildWorkspaceSandboxImage", { workspace: workspaceA.id }],
-    ["deleteWorkspaceSandboxImage", { workspace: workspaceA.id }],
-  ]) {
-    assert.equal(
-      await errorOf(() => callImage(tool, memberCtx, input)),
-      "Only workspace admins can do that"
-    );
-  }
-
-  // Invalid recipes are refused before any confirmation, with the protocol's
-  // own messages verbatim.
-  const adminCtx = ctxFor(userA.id, workspaceA);
-  const invalid = validateRecipe({
-    distro: "ubuntu-24.04",
-    packages: ["-oops"],
-    script: "",
-    diskMib: 6144,
-  });
-  assert.equal(invalid.ok, false);
-  assert.equal(
-    await errorOf(() =>
-      callImage("setWorkspaceSandboxImage", adminCtx, {
-        workspace: workspaceA.slug,
-        packages: ["-oops"],
-      })
-    ),
-    invalid.errors.join("\n")
-  );
-  assert.equal(
-    (await sql`select 1 from sandbox_images where workspace_id = ${workspaceA.id}`).length,
-    0
-  );
-
-  // Ask first: saving nothing yet, a code for this exact recipe.
-  const ask = await sandboxSessionCtx(userA, workspaceA);
-  const recipe = {
-    workspace: workspaceA.slug,
-    packages: ["emscripten", "cmake", "ninja-build", "nodejs", "chromium"],
-    script: "echo emscripten setup\n",
-    diskMib: 8192,
-  };
-  const asked = JSON.parse(await callImage("setWorkspaceSandboxImage", ask.ctx, recipe));
-  assert.equal(asked.confirmationRequired, true);
-  assert.match(asked.code, /^[A-HJ-NP-Z2-9]{6}$/);
-  assert.equal(asked.workspace, workspaceA.slug);
-  assert.match(asked.action, /Create workspace sandbox image recipe/);
-  assert.match(asked.action, /emscripten/);
-  assert.match(asked.reason, /setup script runs as root in a build VM/);
-  assert.match(asked.details, /New image recipe/);
-  assert.match(asked.details, /emscripten/);
-  assert.match(asked.details, /echo emscripten setup/);
-  assert.match(asked.details, /8192/);
-  assert.match(asked.instructions, new RegExp(`confirm ${asked.code}`));
-  assert.equal(
-    (await sql`select 1 from sandbox_images where workspace_id = ${workspaceA.id}`).length,
-    0,
-    "nothing was created before the user confirmed"
-  );
-  // Asking again for the same request returns the same code.
-  assert.equal(
-    JSON.parse(await callImage("setWorkspaceSandboxImage", ask.ctx, recipe)).code,
-    asked.code
-  );
-
-  const confirmed = { ...recipe, confirmation: asked.code };
-  // The model can't confirm on the user's behalf.
-  assert.match(
-    await errorOf(() => callImage("setWorkspaceSandboxImage", ask.ctx, confirmed)),
-    /hasn't answered yet/
-  );
-  await sayInSession(ask.sessionId, "assistant", `Reply "confirm ${asked.code}" to create it.`);
-  assert.match(
-    await errorOf(() => callImage("setWorkspaceSandboxImage", ask.ctx, confirmed)),
-    /hasn't answered yet/
-  );
-  await sayInSession(ask.sessionId, "user", `don't confirm ${asked.code}`);
-  assert.match(
-    await errorOf(() => callImage("setWorkspaceSandboxImage", ask.ctx, confirmed)),
-    /doesn't confirm/
-  );
-  await sayInSession(ask.sessionId, "user", `confirm ${asked.code.toLowerCase()}`);
-
-  // The code is for this exact recipe: another recipe can't use it.
-  assert.match(
-    await errorOf(() =>
-      callImage("setWorkspaceSandboxImage", ask.ctx, { ...confirmed, diskMib: 8192 + 1 })
-    ),
-    /is for another request/
-  );
-  const created = JSON.parse(
-    await callImage("setWorkspaceSandboxImage", ask.ctx, confirmed)
-  );
-  assert.equal(created.created, true);
-  assert.equal(created.changed, true);
-  assert.equal(created.approval, undefined);
-  assert.equal(created.custom.current.number, 1);
-  assert.equal(created.custom.current.reason, "initial");
-  assert.deepEqual(created.custom.recipe, {
-    distro: "ubuntu-24.04",
-    packages: recipe.packages,
-    script: recipe.script,
-    diskMib: recipe.diskMib,
-  });
-  assert.deepEqual(
-    created.custom.versions.map((version) => version.number),
-    [1]
-  );
-  assert.equal(created.custom.current.parent.number, created.base.current.number);
-  // The code works once.
-  assert.match(
-    await errorOf(() =>
-      callImage("setWorkspaceSandboxImage", ask.ctx, {
-        ...confirmed,
-        diskMib: 8192 + 1,
-      })
-    ),
-    /already used/
-  );
-  // Someone else's session can't use it either.
-  const otherAsk = await sandboxSessionCtx(userA, workspaceA);
-  assert.match(
-    await errorOf(() =>
-      callImage("setWorkspaceSandboxImage", otherAsk.ctx, {
-        ...recipe,
-        diskMib: 8192 + 1,
-        confirmation: asked.code,
-      })
-    ),
-    /No confirmation/
-  );
-
-  // Automatic approval: edit with omitted fields kept, no confirmation row.
-  const automatic = await sandboxSessionCtx(userA, workspaceA, "automatic");
-  const edited = JSON.parse(
-    await callImage("setWorkspaceSandboxImage", automatic.ctx, {
-      workspace: workspaceA.slug,
-      script: "echo auto\n",
-    })
-  );
-  assert.equal(edited.confirmationRequired, undefined);
-  assert.equal(edited.approval, "automatic");
-  assert.equal(edited.created, false);
-  assert.equal(edited.changed, true);
-  assert.equal(edited.custom.current.number, 2);
-  assert.equal(edited.custom.recipe.script, "echo auto\n");
-  assert.deepEqual(edited.custom.recipe.packages, recipe.packages);
-  assert.equal(edited.custom.recipe.diskMib, 8192);
-  assert.deepEqual(
-    edited.custom.versions.map((version) => [version.number, version.reason]),
-    [
-      [2, "recipe"],
-      [1, "initial"],
-    ]
-  );
-  assert.equal(
-    (await sql`select 1 from tool_confirmations where session_id = ${automatic.sessionId}`).length,
-    0
-  );
-  // Saving the same recipe again creates nothing.
-  const unchanged = JSON.parse(
-    await callImage("setWorkspaceSandboxImage", automatic.ctx, {
-      workspace: workspaceA.slug,
-      script: "echo auto\n",
-    })
-  );
-  assert.equal(unchanged.changed, false);
-  assert.equal(unchanged.custom.current.number, 2);
-  assert.match(unchanged.note, /matches v2/);
-
-  // Rebuild (automatic) creates the next version with the same recipe.
-  assert.equal(
-    await errorOf(() =>
-      callImage("rebuildWorkspaceSandboxImage", ctxFor(userB.id, workspaceA), {
-        workspace: workspaceA.id,
-      })
-    ),
-    "Only workspace admins can do that"
-  );
-  const rebuilt = JSON.parse(
-    await callImage("rebuildWorkspaceSandboxImage", automatic.ctx, {
-      workspace: workspaceA.id,
-    })
-  );
-  assert.equal(rebuilt.approval, "automatic");
-  assert.equal(rebuilt.rebuilt, true);
-  assert.equal(rebuilt.custom.current.number, 3);
-  assert.equal(rebuilt.custom.current.reason, "rebuild");
-  assert.deepEqual(rebuilt.custom.recipe, edited.custom.recipe);
-
-  // Build status, last error, version history and bounded log tail.
-  const buildId = newImageBuildId();
-  const longLog = `${"x".repeat(7_000)}TAIL-ERROR-LINE`;
-  await sql`
-    insert into sandbox_image_builds
-      (id, version_id, worker_id, status, error, log, log_seq, started_at, updated_at, finished_at)
-    values
-      (${buildId}, ${rebuilt.custom.current.id}, 'fc-1', 'failed', 'cmake exited with 1',
-        ${longLog}, 1, now(), now(), now())`;
-  const withBuild = JSON.parse(
-    await callImage("getWorkspaceSandboxImage", memberCtx, { workspace: workspaceA.slug })
-  );
-  assert.equal(withBuild.custom.versions.length, 3);
-  assert.equal(withBuild.custom.recentBuilds[0].id, buildId);
-  assert.equal(withBuild.custom.recentBuilds[0].status, "failed");
-  assert.equal(withBuild.custom.recentBuilds[0].error, "cmake exited with 1");
-  assert.equal(withBuild.custom.recentBuilds[0].versionNumber, 3);
-
-  const log = JSON.parse(
-    await callImage("getSandboxImageBuild", memberCtx, {
-      build: buildId,
-      workspace: workspaceA.slug,
-    })
-  );
-  assert.equal(log.status, "failed");
-  assert.equal(log.error, "cmake exited with 1");
-  assert.equal(log.logTruncated, true);
-  assert.equal(log.logChars, longLog.length);
-  assert.equal(log.log.length, 6_000);
-  assert.match(log.log, /^…/);
-  assert.match(log.log, /TAIL-ERROR-LINE$/);
-  assert.equal(
-    await errorOf(() => callImage("getSandboxImageBuild", memberCtx, { build: buildId })),
-    "Only server admins can do that"
-  );
-  assert.equal(
-    await errorOf(() =>
-      callImage("getSandboxImageBuild", memberCtx, {
-        build: buildId,
-        workspace: workspaceB.id,
-      })
-    ),
-    "Build not found"
-  );
-
-  // Turn it off (automatic): versions and builds cascade away, back to base.
-  assert.equal(
-    await errorOf(() =>
-      callImage("deleteWorkspaceSandboxImage", ctxFor(userB.id, workspaceA), {
-        workspace: workspaceA.id,
-      })
-    ),
-    "Only workspace admins can do that"
-  );
-  const off = JSON.parse(
-    await callImage("deleteWorkspaceSandboxImage", automatic.ctx, {
-      workspace: workspaceA.id,
-    })
-  );
-  assert.equal(off.approval, "automatic");
-  assert.equal(off.deleted, true);
-  assert.equal(off.custom, null);
-  assert.match(off.note, /boots the server base image/);
-  assert.equal(
-    (await sql`select 1 from sandbox_images where workspace_id = ${workspaceA.id}`).length,
-    0
-  );
-  assert.match(
-    await errorOf(() =>
-      callImage("getSandboxImageBuild", memberCtx, {
-        build: buildId,
-        workspace: workspaceA.slug,
-      })
-    ),
-    /Build not found/
-  );
-  // Idempotent: already on the base asks nothing and deletes nothing.
-  const again = JSON.parse(
-    await callImage("deleteWorkspaceSandboxImage", automatic.ctx, {
-      workspace: workspaceA.id,
-    })
-  );
-  assert.equal(again.deleted, false);
-  assert.match(again.note, /already boots the server base/);
-});
-
-test("only server admins read or change the server base image and its builds", { timeout: 60_000 }, async (t) => {
-  const [{ server_admin: wasAdmin }] = await sql`
-    select server_admin from users where id = ${userA.id}`;
-  t.after(async () => {
-    await sql`update users set server_admin = ${wasAdmin} where id = ${userA.id}`;
-  });
-
-  // userA is a workspace admin but not a server admin yet.
-  await sql`update users set server_admin = false where id = ${userA.id}`;
-  const ctx = ctxFor(userA.id, workspaceA);
-  for (const [tool, input] of [
-    ["getSandboxImages", {}],
-    ["saveSandboxImageRecipe", { packages: ["jq"] }],
-    ["rebuildSandboxImage", {}],
-    ["getSandboxImageBuild", { build: newImageBuildId() }],
-  ]) {
-    assert.equal(
-      await errorOf(() => callImage(tool, ctx, input)),
-      "Only server admins can do that",
-      `${tool} refuses a non-server-admin`
-    );
-  }
-
-  await sql`update users set server_admin = true where id = ${userA.id}`;
-  const before = JSON.parse(
-    await callImage("getSandboxImages", ctxFor(userA.id, workspaceA), {})
-  );
-  assert.equal(before.base.recipe.distro, "ubuntu-24.04");
-  assert.ok(Array.isArray(before.base.versions));
-  assert.ok(before.base.versions.length >= 1);
-  assert.ok(Array.isArray(before.base.recentBuilds));
-  assert.ok(Array.isArray(before.base.workers));
-  assert.ok(Array.isArray(before.workspaceImages));
-  const originalRecipe = before.base.recipe;
-  t.after(async () => {
-    const { saveBaseRecipe } = await import("../src/server/sandbox-images-store.ts");
-    await saveBaseRecipe(originalRecipe, null).catch(() => null);
-  });
-
-  // Ask first still asks for the server base, naming the server scope.
-  const ask = await sandboxSessionCtx(userA, workspaceA);
-  const newScript = `echo base ${randomUUID()}\n`;
-  const asked = JSON.parse(
-    await callImage("saveSandboxImageRecipe", ask.ctx, { script: newScript })
-  );
-  assert.equal(asked.confirmationRequired, true);
-  assert.equal(asked.workspace, "server");
-  assert.match(asked.scope, /Server base sandbox image/);
-  assert.match(asked.action, /Save the server base sandbox image recipe/);
-  assert.match(asked.reason, /every workspace image/);
-  assert.match(asked.details, /Setup script changed/);
-  const stillBefore = JSON.parse(
-    await callImage("getSandboxImages", ctxFor(userA.id, workspaceA), {})
-  );
-  assert.equal(stillBefore.base.recipe.script, originalRecipe.script);
-  assert.equal(stillBefore.base.current.id, before.base.current.id);
-
-  // Automatic approval saves the base and cascades to workspace images.
-  const auto = await sandboxSessionCtx(userA, workspaceA, "automatic");
-  const saved = JSON.parse(
-    await callImage("saveSandboxImageRecipe", auto.ctx, { script: newScript })
-  );
-  assert.equal(saved.approval, "automatic");
-  assert.equal(saved.changed, true);
-  assert.equal(saved.base.recipe.script, newScript);
-  assert.equal(saved.base.current.number, before.base.current.number + 1);
-  assert.equal(saved.base.versions[0].number, saved.base.current.number);
-  assert.equal(saved.previousVersion.number, before.base.current.number);
-
-  // Invalid recipes return the protocol's errors verbatim.
-  const invalid = validateRecipe({
-    ...originalRecipe,
-    packages: ["-oops"],
-  });
-  assert.equal(invalid.ok, false);
-  assert.equal(
-    await errorOf(() =>
-      callImage("saveSandboxImageRecipe", auto.ctx, { packages: ["-oops"] })
-    ),
-    invalid.errors.join("\n")
-  );
-
-  // Rebuild (automatic) creates another base version with the same recipe.
-  const rebuilt = JSON.parse(
-    await callImage("rebuildSandboxImage", auto.ctx, {})
-  );
-  assert.equal(rebuilt.approval, "automatic");
-  assert.equal(rebuilt.rebuilt, true);
-  assert.equal(rebuilt.base.current.number, saved.base.current.number + 1);
-  assert.equal(rebuilt.base.current.reason, "rebuild");
-  assert.equal(rebuilt.base.recipe.script, newScript);
-
-  // Base build log: server admins read it; a workspace member is refused.
-  const buildId = newImageBuildId();
-  await sql`
-    insert into sandbox_image_builds
-      (id, version_id, worker_id, status, error, log, log_seq, started_at, updated_at, finished_at)
-    values
-      (${buildId}, ${rebuilt.base.current.id}, 'fc-1', 'failed', 'apt-get update failed',
-        'E: failed to fetch\n', 1, now(), now(), now())`;
-  const log = JSON.parse(
-    await callImage("getSandboxImageBuild", ctxFor(userA.id, workspaceA), { build: buildId })
-  );
-  assert.equal(log.workspace, "server");
-  assert.equal(log.status, "failed");
-  assert.equal(log.error, "apt-get update failed");
-  assert.equal(log.log, "E: failed to fetch\n");
-  assert.equal(log.logTruncated, false);
-  assert.equal(
-    await errorOf(() =>
-      callImage("getSandboxImageBuild", ctxFor(userB.id, workspaceA), { build: buildId })
-    ),
-    "Only server admins can do that"
-  );
-  // A workspace route can't read a base build.
-  assert.equal(
-    await errorOf(() =>
-      callImage("getSandboxImageBuild", ctxFor(userA.id, workspaceA), {
-        build: buildId,
-        workspace: workspaceA.slug,
-      })
-    ),
-    "Build not found"
-  );
 });

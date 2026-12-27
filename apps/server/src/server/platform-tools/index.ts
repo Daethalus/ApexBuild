@@ -167,10 +167,10 @@ export async function callPlatformTool(
   };
 
   const maxChars = tool.maxResultChars ?? MAX_TOOL_RESULT_CHARS;
-  if (tool.remote) {
+  if (tool.remote || tool.ownTransactions) {
     return {
       status: "ok",
-      value: await callRemoteTool(tool, ctx, parsed.data, call, maxChars, redactText, redactInput),
+      value: await callWithoutTransaction(tool, ctx, parsed.data, call, maxChars, redactText, redactInput),
     };
   }
   try {
@@ -228,13 +228,13 @@ export async function callPlatformTool(
 const remoteCalls = new Map<string, Promise<PlatformToolResult>>();
 
 /**
- * A `remote` tool: the handler talks to another
- * server, so it runs without a transaction (a database connection isn't held
- * while the other side thinks), at most once per call id in this process,
- * and its result is stored whether it failed or not. A retry that arrives
+ * A `remote` or `ownTransactions` tool: the handler talks to another server
+ * or opens its own transactions, so it runs without one (nothing else could
+ * write while the other side thinks), at most once per call id, and its
+ * result is stored whether it failed or not. A retry that arrives
  * once it is stored gets the stored result, like every other tool.
  */
-function callRemoteTool(
+function callWithoutTransaction(
   tool: PlatformTool,
   ctx: ToolContext,
   input: unknown,
@@ -253,8 +253,8 @@ function callRemoteTool(
     if (stored) return stored;
     let result: PlatformToolResult;
     try {
-      // No transaction: the pool stands in for one, and remote handlers
-      // don't rely on rolling back.
+      // No transaction: `db()` stands in for one, and these handlers don't
+      // rely on rolling back.
       const returned = await tool.handler(ctx, input as never, db() as unknown as Tx, call.callId);
       const content = typeof returned === "string" ? returned : returned.content;
       result = { content: stripNul(truncate(redactText(content), maxChars)), isError: false };
@@ -273,7 +273,6 @@ function callRemoteTool(
       })
       .onConflictDoNothing()
       .returning({ result: runToolCalls.result });
-    // Another process stored the call first (a retry that landed elsewhere).
     return inserted?.result ?? (await storedResult(runId, call.callId)) ?? result;
   })();
   // Set before anything is awaited, so a retry in this process always finds it.

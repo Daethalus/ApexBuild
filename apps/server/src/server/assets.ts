@@ -10,8 +10,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 /** The folder `name` that ships with the server. Throws when it is missing: the build is incomplete. */
 export function assetDirectory(name: "drizzle" | "knowledge"): string {
-  const candidates = [path.join(here, name), path.join(here, "..", "..", name)];
-  const found = candidates.find((dir) => existsSync(dir));
+  const candidates = [here, path.join(here, "..", "..")].map((dir) => path.join(dir, name));
+  // Next to a package.json: the source has a folder `src/server/knowledge` too.
+  const found = candidates.find((dir) => existsSync(dir) && existsSync(path.join(dir, "..", "package.json")));
   if (!found) throw new Error(`The server's ${name}/ folder is missing. Looked in ${candidates.join(" and ")}.`);
   return found;
 }

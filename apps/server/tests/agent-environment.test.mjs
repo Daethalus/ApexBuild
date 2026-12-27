@@ -4,7 +4,6 @@ import { test } from "node:test";
 
 import {
   directorEnvironment,
-  executorEnvironment,
   isolationEnvironment,
   managerEnvironment,
   mergeConflictPrompt,
@@ -145,17 +144,9 @@ test("a workflow node is told what it lacks, not that it has no tools", () => {
   const text = workflowEnvironment({ workflow: 'Nightly "report"', node: "Summarize" });
   assert.match(text, /workflow "Nightly 'report'" \(node "Summarize"\)/);
   assert.match(text, /no tasks board, no subagents, no session search and no knowledge base/);
-  // A node can still have Executor's tools and the runner's git and file
-  // tools, whose sections follow this one (docs/executor.md §6.1).
+  // A node can still have the runner's git and file tools, whose sections
+  // follow this one.
   assert.doesNotMatch(text, /no platform tools/i);
-});
-
-test("only runs with the knowledge tools are pointed to the apex-executor article", () => {
-  const opts = { tools: ["executor_call", "executor_resume"], role: "manager", callSeconds: 60 };
-  assert.match(executorEnvironment(opts), /The apex-executor article has the rest\./);
-  const node = executorEnvironment({ ...opts, workflow: true });
-  assert.match(node, /One call has about 60 s; split longer work into several calls\./);
-  assert.doesNotMatch(node, /apex-executor article/);
 });
 
 test("the isolation text differs between sandboxes and a shared machine", () => {

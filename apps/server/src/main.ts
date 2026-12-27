@@ -26,6 +26,9 @@ process.on("message", (message) => {
   }
 });
 process.on("disconnect", () => void stop());
+// The reader of the output may go first; that must not turn a stop into a crash.
+process.stdout.on("error", () => {});
+process.stderr.on("error", () => {});
 process.on("unhandledRejection", (reason) => console.error("Unhandled rejection:", reason));
 process.on("uncaughtException", (err) => {
   console.error("Uncaught exception:", err);
@@ -41,7 +44,8 @@ try {
     process.exit(0);
   }
   console.log(`APEX_READY ${JSON.stringify({ url: started.url })}`);
-  process.send?.({ type: "ready", url: started.url });
+  // The callback takes the error of a parent that is already gone.
+  process.send?.({ type: "ready", url: started.url }, undefined, undefined, () => {});
 } catch (err) {
   console.error(`ApexBuild couldn't start: ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);

@@ -160,7 +160,7 @@ these instead (new routes marked *new*):
 | `GET /api/workspaces/:workspace/access` *new* | `{ workspaceId, role }`; 404 when unknown or not a member |
 
 An unknown `/api/*` path is a JSON 404. Any other GET without a matching file
-returns `index.html`.
+returns `index.html`, except under `/assets/`, where it is a 404.
 
 ### 5.5 Database
 

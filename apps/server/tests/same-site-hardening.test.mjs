@@ -1,18 +1,11 @@
-// ApexBuild's hardening against same-site deploy previews
-// (docs/deploy-gateway.md §11): the cross-site request check of `proxy.ts`,
-// the `__Host-` cookie names, and cookie deletes a browser accepts for them.
-// Pure units, no server:
-//
-//   npm run test:same-site -w app
-//
-// Needs `tsx` (the cookie helpers use the app's `@/` imports).
+// The cross-site request check, the `__Host-` cookie names, and cookie deletes a
+// browser accepts for them.
 import "./helpers/env.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { NextResponse } from "next/server";
-
 import { checkCrossSite } from "../src/lib/cross-site.ts";
+import { ApiResponse } from "../src/http/response.ts";
 import { cookieName, secureCookies } from "../src/lib/auth/constants.ts";
 
 /** A request as the check sees it, with lowercase header names. */
@@ -115,22 +108,20 @@ test("token-authenticated and hook paths are exempt", () => {
 });
 
 test("cookie names get __Host- with Secure cookies only", () => {
-  assert.equal(secureCookies({ NODE_ENV: "production" }), true);
-  assert.equal(secureCookies({ NODE_ENV: "development" }), false);
-  assert.equal(cookieName("apex-session", { NODE_ENV: "production" }), "__Host-apex-session");
-  assert.equal(cookieName("apex_github_connect", { NODE_ENV: "production" }), "__Host-apex_github_connect");
-  assert.equal(cookieName("apex-session", { NODE_ENV: "development" }), "apex-session");
-  assert.equal(cookieName("apex-session", { NODE_ENV: "test" }), "apex-session");
+  assert.equal(secureCookies({ APEX_PUBLIC_URL: "https://apex.example.com" }), true);
+  assert.equal(secureCookies({ APEX_PUBLIC_URL: "http://192.168.1.5:3000" }), false);
+  assert.equal(cookieName("apex-session", { APEX_PUBLIC_URL: "https://apex.example.com" }), "__Host-apex-session");
+  assert.equal(cookieName("apex_github_connect", { APEX_PUBLIC_URL: "https://apex.example.com" }), "__Host-apex_github_connect");
+  assert.equal(cookieName("apex-session", { APEX_PUBLIC_URL: "http://192.168.1.5:3000" }), "apex-session");
+  assert.equal(cookieName("apex-session", {}), "apex-session");
 });
 
-test("a cleared cookie carries Path=/ and, in production, Secure", async () => {
-  const previous = process.env.NODE_ENV;
+test("a cleared cookie carries Path=/ and, behind https, Secure", async () => {
   try {
-    for (const env of ["production", "development"]) {
-      process.env.NODE_ENV = env;
-      // A fresh module per mode: the helpers read NODE_ENV when called.
-      const { clearCookie, setAuthCookie } = await import(`../lib/server/auth-cookies.ts?${env}`);
-      const response = NextResponse.json({});
+    for (const env of ["https://apex.example.com", ""]) {
+      process.env.APEX_PUBLIC_URL = env;
+      const { clearCookie, setAuthCookie } = await import(`../src/server/auth-cookies.ts`);
+      const response = ApiResponse.json({});
       clearCookie(response, "__Host-apex-oauth-next");
       setAuthCookie(response, "token", new Date(Date.now() + 60_000));
       const cookies = response.headers.getSetCookie();
@@ -140,13 +131,13 @@ test("a cleared cookie carries Path=/ and, in production, Secure", async () => {
       assert.match(cleared, /Max-Age=0|Expires=Thu, 01 Jan 1970/);
       assert.match(cleared, /HttpOnly/);
       assert.doesNotMatch(cleared, /Domain=/i);
-      if (env === "production") assert.match(cleared, /Secure/);
+      if (env) assert.match(cleared, /Secure/);
       else assert.doesNotMatch(cleared, /Secure/);
       const session = cookies.find((line) => !line.startsWith("__Host-apex-oauth-next="));
       assert.match(session, /Path=\//);
       assert.match(session, /SameSite=lax/i);
     }
   } finally {
-    process.env.NODE_ENV = previous;
+    delete process.env.APEX_PUBLIC_URL;
   }
 });

@@ -202,11 +202,8 @@ test("model checks", { timeout: 180_000 }, async (t) => {
       const done = await api("/runtimes/discovery", { workspace: ws.slug });
       assert.equal(done.discovery.status, "completed");
       assert.ok(done.discovery.finishedAt);
-      const workers = await api("/workers");
-      const checked = workers.workspaces.find((entry) => entry.workspace.slug === ws.slug);
-      assert.equal(checked.discovery.id, queued.id);
-      for (const runtime of workers.runtimes) {
-        assert.equal(runtime.source, "workers", runtime.id);
+      const { runtimes: listed } = await api("/runtimes");
+      for (const runtime of listed) {
         assert.deepEqual(runtime.models.map((m) => m.id), [`checked-${runtime.id}`]);
       }
 

@@ -142,10 +142,3 @@ test("the answer goes back with state and iss, keeping the redirect URI's own qu
   assert.deepEqual(redirectTarget("http://127.0.0.1:99/cb"), { kind: "computer", label: "127.0.0.1:99" });
   assert.deepEqual(redirectTarget("cursor://app/cb"), { kind: "app", label: "cursor" });
 });
-
-test("OAuth is off without a usable APEX_MCP_PUBLIC_URL", () => {
-  assert.equal(mcpResource({}), null);
-  assert.equal(mcpResource({ APEX_MCP_PUBLIC_URL: "mcp.example.com" }), null);
-  assert.equal(mcpResource({ APEX_MCP_PUBLIC_URL: "https://mcp.example.com/mcp#x" }), null);
-  assert.equal(mcpResource({ APEX_MCP_PUBLIC_URL: " https://mcp.example.com/mcp/ " }), RESOURCE);
-});

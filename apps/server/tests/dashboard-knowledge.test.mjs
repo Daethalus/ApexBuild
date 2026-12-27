@@ -153,7 +153,7 @@ test("the dashboard splits director and manager / worker knowledge, scoped to th
   // level.
   const solo = await store.listDashboardKnowledge(noSpaces);
   assert.ok(solo.director.some((item) => item.slug === "apex-agents"));
-  assert.ok(solo.workspace.some((item) => item.slug === "apex-deploy"));
+  assert.ok(solo.workspace.some((item) => item.slug === "apex-connectors"));
   assert.ok(solo.director.every((item) => item.source === "apex" && item.workspace === null));
   assert.ok(solo.workspace.every((item) => item.source === "apex" && item.workspace === null));
 });

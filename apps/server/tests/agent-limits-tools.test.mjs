@@ -48,13 +48,12 @@ async function workspaceWithAgents() {
 /** The tool's answer, as the member's manager reads it. */
 async function listAgents(workspace) {
   const tool = registry.toolFor("list_agents", "manager");
-  const content = await dbModule.db().transaction((tx) =>
-    tool.handler(
+  assert.ok(tool.ownTransactions, "reading the limits may take seconds, never inside a transaction");
+  const content = await tool.handler(
       { workspaceId: workspace.id, workspaceSlug: workspace.slug, userId: workspace.userId },
       {},
-      tx,
+      dbModule.db(),
       randomUUID()
-    )
   );
   return JSON.parse(content);
 }

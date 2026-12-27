@@ -1,5 +1,6 @@
 import "./helpers/env.ts";
 import { startTestServer } from "./helpers/server.mjs";
+import { sql } from "./helpers/sql.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
@@ -68,7 +69,7 @@ test("knowledge base API", { timeout: 120_000 }, async () => {
     // Built-ins are there from the start, the workspace's list is empty.
     const initial = await expect(200, "/knowledge", { workspace: ws });
     assert.deepEqual(initial.workspace, []);
-    assert.ok(initial.apex.some((item) => item.slug === "apex-deploy" && item.source === "apex"));
+    assert.ok(initial.apex.some((item) => item.slug === "apex-connectors" && item.source === "apex"));
     assert.ok(!("body" in initial.apex[0]));
 
     // Create, with a slug from the title; a clash gets -2; "apex-" is reserved.
@@ -98,7 +99,7 @@ test("knowledge base API", { timeout: 120_000 }, async () => {
     // Read, list and search.
     const read = await expect(200, "/knowledge/release-checklist", { workspace: ws });
     assert.equal(read.article.body, "1. Tag.\n2. Deploy to staging.");
-    const builtin = await expect(200, "/knowledge/apex-deploy", { workspace: ws });
+    const builtin = await expect(200, "/knowledge/apex-connectors", { workspace: ws });
     assert.equal(builtin.article.source, "apex");
     await expect(404, "/knowledge/nope", { workspace: ws });
     await expect(404, "/knowledge/apex-nope", { workspace: ws });
@@ -146,13 +147,13 @@ test("knowledge base API", { timeout: 120_000 }, async () => {
     });
 
     // ApexBuild's articles are read-only.
-    const refused = await expect(403, "/knowledge/apex-deploy", {
+    const refused = await expect(403, "/knowledge/apex-connectors", {
       workspace: ws,
       method: "PATCH",
       body: { body: "x", updatedAt: builtin.article.updatedAt },
     });
     assert.match(refused.error, /part of the app/);
-    await expect(403, "/knowledge/apex-deploy", { workspace: ws, method: "DELETE" });
+    await expect(403, "/knowledge/apex-connectors", { workspace: ws, method: "DELETE" });
 
     // Nobody outside the workspace reads or writes it, and its articles stay out of other workspaces.
     await expect(403, "/knowledge", { user: "bob", workspace: ws });
@@ -192,7 +193,7 @@ test("knowledge base API", { timeout: 120_000 }, async () => {
       "ApexBuild's director article is e.g. apex-agents"
     );
     assert.ok(!directory.workspace.some((item) => item.slug === "apex-agents"));
-    const workspaceApex = directory.workspace.find((item) => item.slug === "apex-deploy");
+    const workspaceApex = directory.workspace.find((item) => item.slug === "apex-connectors");
     assert.equal(workspaceApex.workspace, null);
     assert.equal(workspaceApex.level, "workspace");
     const directorNotes = directory.director.find((item) => item.slug === "director-notes");
@@ -210,7 +211,7 @@ test("knowledge base API", { timeout: 120_000 }, async () => {
     const bobDirectory = await bobResponse.json();
     assert.ok(!JSON.stringify(bobDirectory).includes("release-checklist"));
     assert.ok(!JSON.stringify(bobDirectory).includes("director-notes"));
-    assert.ok(bobDirectory.workspace.some((item) => item.slug === "apex-deploy"));
+    assert.ok(bobDirectory.workspace.some((item) => item.slug === "apex-connectors"));
 
     const anonymous = await fetch(new URL("/api/knowledge", baseUrl));
     assert.equal(anonymous.status, 401);

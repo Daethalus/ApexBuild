@@ -13,7 +13,7 @@ import { FAKE_TOOLS } from "./helpers/fake-mcp-server.mjs";
 
 const { portableInputSchema } = await import("../src/server/connector-schemas.ts");
 const { connectorSlugFrom, connectorToolNames, connectorSlugOf, isConnectorToolName, MAX_CONNECTOR_TOOL_NAME } = await import(
-  "../../protocol/src/connectors.ts"
+  "@apex/protocol/connectors"
 );
 
 const PROVIDER_NAME = /^[a-z][a-z0-9_]*$/;

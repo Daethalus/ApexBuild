@@ -148,7 +148,7 @@ test("names are validated and values are encrypted, write-only secrets", async (
   const listed = await store.environmentVariablesInfo(ws.id);
   assert.deepEqual(listed.variables.map((item) => item.name), ["ELEVENLABS_API_KEY"]);
   assert.ok(!JSON.stringify(listed).includes(secret), "the list has names and metadata only");
-  assert.equal(listed.developmentKey, true);
+  assert.equal(listed.developmentKey, false);
   assert.equal(listed.maxVariables, envVars.ENV_VAR_LIMITS.maxVariables);
 
   // Another workspace and its list stay separate.
@@ -187,7 +187,7 @@ test("a run gets the workspace's snapshot; edits apply to new runs only", async 
     from runs where id = ${first.id}`;
   assert.ok(firstRow.snapshot.startsWith("v1:"));
   assert.ok(!firstRow.snapshot.includes(secret), "the snapshot is encrypted");
-  assert.ok(!firstRow.assignment.includes(secret), "the value is never in the stored assignment");
+  assert.ok(!JSON.stringify(firstRow.assignment).includes(secret), "the value is never in the stored assignment");
   const firstAssignment = await assignmentOf(first.id);
   assert.deepEqual(firstAssignment.environmentVariables, { ELEVENLABS_API_KEY: secret });
 
@@ -275,7 +275,7 @@ test("values are masked in events, tool results and run issues", async (t) => {
   assert.match(JSON.stringify(message), /\*\*\*/);
   const events = await sql`select event as event from session_events where session_id = ${sid}`;
   assert.ok(events.length > 0);
-  for (const event of events) assert.ok(!event.event.includes(masked), "stored event has no value");
+  for (const event of events) assert.ok(!JSON.stringify(event.event).includes(masked), "stored event has no value");
 
   // Platform tool output: a task description carrying the value is masked in
   // the stored call and the answer the model reads.
@@ -298,7 +298,7 @@ test("values are masked in events, tool results and run issues", async (t) => {
   const [storedCall] = await sql`
     select input as input, result as result from run_tool_calls
     where run_id = ${taskRun.id} and call_id = ${callId}`;
-  assert.ok(!storedCall.input.includes(masked) && !storedCall.result.includes(masked));
+  assert.ok(!JSON.stringify(storedCall.input).includes(masked) && !JSON.stringify(storedCall.result).includes(masked));
 
   // Run issues: console output and messages are masked in the row and log.
   const { recordRunIssue } = await import("../src/server/run-issues.ts");

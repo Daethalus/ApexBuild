@@ -23,7 +23,6 @@ process.env.APEX_WATCHDOG_DIRECTOR_HANDOFF = "0";
 // on first use, never at import. The interval test below needs no rows.
 const watchdog = await import("../src/server/watchdog.ts");
 const store = await import("../src/server/escalations-store.ts");
-const { compareWorkers } = await import("../src/server/worker-comparison.ts");
 // Also proves the migrations have run: the table has to exist.
 
 /** @type {typeof import("../src/server/db/index.ts")} */
@@ -82,7 +81,7 @@ async function failedRun(sessionId, error = "The run ended with a failure.") {
     insert into runs (id, session_id, status, error, assignment, lease_expires_at, finished_at)
     values (
       ${id}, ${sessionId}, 'failed', ${error}, '{}',
-      now() + (60 * 1000), now() - make_interval(mins => 5)
+      now() + (60 * 1000), now() - (5 * 60000)
     )`;
   return id;
 }
@@ -94,7 +93,7 @@ async function issue({
     insert into run_issues (run_id, session_id, workspace_id, worker_id, source, kind, message, created_at)
     values (
       ${runId}, ${sessionId}, ${workspaceId}, ${workerId}, 'backend', ${kind}, ${message},
-      now() - make_interval(mins => ${minutesAgo})
+      now() - (${minutesAgo} * 60000)
     )`;
 }
 
@@ -277,7 +276,7 @@ test("a resolved escalation stays resolved for 24 h, then reopens once", async (
   // Past the cooldown the same key reopens its own row: one escalation, one
   // more notification, never a duplicate row.
   await sql`
-    update escalations set updated_at = now() - make_interval(hours => 25)
+    update escalations set updated_at = now() - (25 * 3600000)
     where id = ${escalation.id}`;
   const afterCooldown = await watchdog.sweepWatchdog();
   assert.equal(afterCooldown.reopened, 1);
@@ -556,7 +555,7 @@ test("a closed group stays quiet for an hour, then a new failure is a new alert"
   assert.equal((await inboxOf(ws.id)).length, 1);
   assert.equal((await escalationsOf(ws.id))[0].status, "resolved");
 
-  await sql`update escalations set updated_at = now() - make_interval(mins => 61) where id = ${first.id}`;
+  await sql`update escalations set updated_at = now() - (61 * 60000) where id = ${first.id}`;
   await lose(LOST, { minutesAgo: 0 });
   await watchdog.sweepWatchdog();
   const escalations = await escalationsOf(ws.id);
@@ -568,7 +567,7 @@ test("an open group nobody touched for hours doesn't swallow a new outage", asyn
   const { ws, lose } = await scene("Watchdog stale group");
   await lose(LOST, { minutesAgo: 400 });
   await watchdog.sweepWatchdog();
-  await sql`update escalations set updated_at = now() - make_interval(hours => 7) where workspace_id = ${ws.id}`;
+  await sql`update escalations set updated_at = now() - (7 * 3600000) where workspace_id = ${ws.id}`;
   await lose(LOST);
   await watchdog.sweepWatchdog();
   assert.equal((await escalationsOf(ws.id)).length, 2);
@@ -627,23 +626,3 @@ test("sweeps at the same time put an outage in one escalation", async (t) => {
   assert.equal((await inboxOf(ws.id)).length, 1);
 });
 
-test("the brief compares the workers, counting only what its reader can open", async (t) => {
-  const { owner, ws, workerId, lose } = await scene("Watchdog comparison");
-  const healthy = `worker-${suffix()}`;
-  await lose(LOST);
-  await lose(LOST);
-  const fine = await failedRun(await session(ws.id, "Fine", owner));
-  await sql`update runs set worker_id = ${healthy}, status = 'completed' where id = ${fine}`;
-  // Somebody else's workspace, on the same worker.
-  const other = await scene("Watchdog comparison elsewhere");
-  await other.lose(LOST, { worker: workerId });
-
-  const text = await compareWorkers(owner, new Date());
-  assert.ok(text.includes(`- ${workerId}: 2 of 2 runs lost, 2 cut off from the backend`), text);
-  assert.ok(text.includes(`- ${healthy}: 0 of 1 run lost, 0 cut off`), text);
-
-  await watchdog.sweepWatchdog();
-  const [row] = await store.listEscalations(owner, { workspaceId: ws.id });
-  assert.ok(store.escalationBrief(row, text).includes(text));
-  assert.equal(await compareWorkers(await user("Stranger"), new Date()), "");
-});

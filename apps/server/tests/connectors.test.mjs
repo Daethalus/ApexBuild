@@ -1,6 +1,6 @@
 // Workspace connectors end to end (docs/connectors.md §10): the test
 // database, fake MCP servers (every kind of authentication, SSE, OAuth through
-// the fake Executor, client credentials), what an admin writes in Settings,
+// a fake OAuth server, client credentials), what an admin writes in Settings,
 // and agents calling connector tools through the platform-tool endpoint
 // (`callPlatformTool`) exactly as a runner does.
 //
@@ -16,7 +16,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
 
-import { startFakeExecutor } from "./fake-executor.mjs";
+import { startFakeOAuthServer } from "./helpers/fake-oauth-server.mjs";
 import { startFakeMcpServer } from "./helpers/fake-mcp-server.mjs";
 // The fakes listen on 127.0.0.1, which the guard refuses unless allowed.
 process.env.APEX_CONNECTORS_ALLOW_PRIVATE = "1";
@@ -39,7 +39,7 @@ let schema;
 let eq;
 
 let fake; // Bearer-token MCP server.
-let oauthFake; // The fake Executor, as an OAuth MCP server.
+let oauthFake; // An OAuth MCP server.
 let cimdFake; // An OAuth server with no dynamic registration, only client ID metadata documents.
 const userIds = [];
 const workspaceIds = [];
@@ -123,8 +123,8 @@ before(async () => {
     authorize: (req) => req.headers.authorization === "Bearer sk-live-123" && req.headers["x-team"] === "core",
     instructions: "Echo is safe to call any time.",
   });
-  oauthFake = await startFakeExecutor({ approvalMode: "automatic" });
-  cimdFake = await startFakeExecutor({ approvalMode: "automatic", cimd: true });
+  oauthFake = await startFakeOAuthServer({ approvalMode: "automatic" });
+  cimdFake = await startFakeOAuthServer({ approvalMode: "automatic", cimd: true });
   connectors = await import("../src/server/connectors.ts");
   platformTools = await import("../src/server/platform-tools/index.ts");
   registry = await import("../src/server/platform-tools/registry.ts");
@@ -263,16 +263,14 @@ test("queued runs get the tools: managers, subagents and workflow nodes, never a
     name: "Queued",
     instructions: "",
     runtimes: [{ id: "claude", name: "Claude", model: { id: "claude-test", name: "Claude test" } }],
-    sandbox: true,
   };
   const queue = (role, trigger, tools) =>
-    dbModule.db().transaction(async (tx) => {
-      const sessionId = await session(ws.id, ada);
+    session(ws.id, ada).then((sessionId) => dbModule.db().transaction(async (tx) => {
       const [row] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, sessionId));
       const run = await runs.queueRun(tx, { session: row, prompt: "Hi", events: [], agent, role, trigger, ...(tools && { tools }) });
       const [stored] = await tx.select({ assignment: schema.runs.assignment }).from(schema.runs).where(eq(schema.runs.id, run.id));
       return stored.assignment.tools.map((tool) => tool.name);
-    });
+    }));
   const connectorNames = (names) => names.filter((name) => name.includes("__") || name.endsWith("_connector_tool") || name === "list_connector_tools");
   const manager = connectorNames(await queue("manager", "user"));
   assert.ok(manager.includes("linear__echo") && manager.includes("call_connector_tool"));
@@ -423,7 +421,7 @@ test("OAuth connectors: the admin who started the sign-in finishes it, tokens re
   const found = await agent.call("notion__search", { query: "issues" });
   assert.equal(found.isError, false, found.content);
 
-  // Tokens Executor stops taking are renewed once, for concurrent calls too.
+  // Tokens the server stops taking are renewed once, for concurrent calls too.
   const refreshes = oauthFake.state.refreshes;
   oauthFake.expireAccessTokens();
   const results = await Promise.all([agent.call("notion__search", { query: "a" }), agent.call("notion__search", { query: "b" })]);
@@ -526,7 +524,7 @@ test("a workspace's connectors stay its own", async (t) => {
   assert.equal(elsewhere.tools.includes("linear__echo"), false);
   assert.equal(elsewhere.tools.includes("call_connector_tool"), false);
   // Even a run handed the tool's name can't reach another workspace's connector.
-  await sql`update runs set assignment = jsonb_set(assignment, '{tools}', (assignment->'tools') || ${sql.json([{ name: "linear__echo", description: "", inputSchema: { type: "object" } }])}) where id = ${elsewhere.id}`;
+  await sql`update runs set assignment = json_insert(assignment, '$.tools[#]', json(${sql.json({ name: "linear__echo", description: "", inputSchema: { type: "object" } })})) where id = ${elsewhere.id}`;
   const stolen = await elsewhere.call("linear__echo", { text: "x" });
   assert.equal(stolen.isError, true);
   assert.match(stolen.content, /was removed from this workspace/);

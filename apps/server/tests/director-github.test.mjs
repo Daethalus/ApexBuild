@@ -12,13 +12,6 @@ import { sql } from "./helpers/sql.mjs";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomInt, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-const hasApp = reachable && (await sql`select 1 from github_app`).length > 0;
-const skip = !reachable
-  ? "the test database isn't reachable"
-  : hasApp
-    ? "the test database already has a GitHub App"
-    : false;
-
 const { githubTools } = await import("../src/server/platform-tools/github.ts");
 const { ToolError } = await import("../src/server/platform-tools/types.ts");
 const { encryptSecret } = await import("../src/server/secrets.ts");
@@ -146,7 +139,6 @@ async function errorOf(promise) {
 }
 
 before(async () => {
-  if (skip) return;
   dbModule = await import("../src/server/db/index.ts");
   admin = await user("Ada Admin");
   member = await user("Max Member");
@@ -213,7 +205,7 @@ after(async () => {
   if (dbModule) await dbModule.closeDb();
 });
 
-test("github_api refuses a workspace the caller can't open, before GitHub hears of it", { skip }, async () => {
+test("github_api refuses a workspace the caller can't open, before GitHub hears of it", async () => {
   requests.length = 0;
   const message = await errorOf(
     api(ctxFor(outsider.id), { workspace: workspace.slug, method: "GET", path: "/repos/acme/web/issues" })
@@ -222,7 +214,7 @@ test("github_api refuses a workspace the caller can't open, before GitHub hears 
   assert.equal(requests.length, 0);
 });
 
-test("a user without a GitHub App connection, or an account they haven't connected, is refused", { skip }, async () => {
+test("a user without a GitHub App connection, or an account they haven't connected, is refused", async () => {
   const ctx = ctxFor(admin.id);
   // Someone else's connection in the same workspace is not theirs to use.
   assert.match(
@@ -239,7 +231,7 @@ test("a user without a GitHub App connection, or an account they haven't connect
   );
 });
 
-test("an admin's token covers the installation with every granted permission", { skip }, async () => {
+test("an admin's token covers the installation with every granted permission", async () => {
   requests.length = 0;
   const ctx = ctxFor(admin.id);
   const listed = await api(ctx, { workspace: workspace.slug, method: "GET", path: "/installation/repositories" });
@@ -269,7 +261,7 @@ test("an admin's token covers the installation with every granted permission", {
   assert.ok(!JSON.stringify(listed).includes("ghs_test"), "the token never reaches the model");
 });
 
-test("a member's token reaches only the workspace's repositories they have access to", { skip }, async () => {
+test("a member's token reaches only the workspace's repositories they have access to", async () => {
   requests.length = 0;
   const ctx = ctxFor(member.id);
   await api(ctx, { workspace: workspace.slug, method: "GET", path: "/installation/repositories" });
@@ -290,7 +282,7 @@ test("a member's token reaches only the workspace's repositories they have acces
   }
 });
 
-test("list_github_connections says what each role reaches and with which permissions", { skip }, async () => {
+test("list_github_connections says what each role reaches and with which permissions", async () => {
   const forAdmin = await connections(ctxFor(admin.id));
   assert.equal(forAdmin.app.slug, "apex-test");
   // The admin's connection serves both of their workspaces.
@@ -321,7 +313,7 @@ test("list_github_connections says what each role reaches and with which permiss
   );
 });
 
-test("a destructive call waits for the user's own confirmation, and goes through once", { skip }, async () => {
+test("a destructive call waits for the user's own confirmation, and goes through once", async () => {
   const session = await directorSession(admin.id, workspace.id);
   await say(session, "user", "Delete the old branch in acme/web");
   const request = { workspace: workspace.slug, method: "DELETE", path: "/repos/acme/web/git/refs/heads/old" };
@@ -375,7 +367,7 @@ test("a destructive call waits for the user's own confirmation, and goes through
   assert.match(row.used_by_run_id, /^run-/);
 });
 
-test("Automatic approval lets a destructive call through without a confirmation", { skip }, async () => {
+test("Automatic approval lets a destructive call through without a confirmation", async () => {
   const session = await directorSession(admin.id, workspace.id);
   await sql`update sessions set autonomy = 'automatic' where id = ${session}`;
   await say(session, "user", "Delete the old branch in acme/web");
@@ -395,7 +387,7 @@ test("Automatic approval lets a destructive call through without a confirmation"
   assert.equal((await sql`select 1 from tool_confirmations where session_id = ${session}`).length, 0);
 });
 
-test("an expired confirmation can't be used", { skip }, async () => {
+test("an expired confirmation can't be used", async () => {
   const session = await directorSession(admin.id, workspace.id);
   await say(session, "user", "Merge PR 3");
   const request = {
@@ -414,7 +406,7 @@ test("an expired confirmation can't be used", { skip }, async () => {
   assert.equal(apiCalls().length, 0);
 });
 
-test("ordinary writes go straight through", { skip }, async () => {
+test("ordinary writes go straight through", async () => {
   requests.length = 0;
   const opened = await api(ctxFor(member.id), {
     workspace: workspace.slug,
@@ -436,7 +428,7 @@ test("ordinary writes go straight through", { skip }, async () => {
   );
 });
 
-test("a 403 from GitHub points at the app's permissions and the installation's approval", { skip }, async () => {
+test("a 403 from GitHub points at the app's permissions and the installation's approval", async () => {
   const session = await directorSession(admin.id, workspace.id);
   await sql`update sessions set autonomy = 'automatic' where id = ${session}`;
   await say(session, "user", "Turn on delete branch on merge for acme/web");
@@ -453,7 +445,7 @@ test("a 403 from GitHub points at the app's permissions and the installation's a
   assert.match(refused.note, /settings\/installations\//);
 });
 
-test("a confirmation fits the 4,000 characters of a tool output the chat keeps", { skip }, async () => {
+test("a confirmation fits the 4,000 characters of a tool output the chat keeps", async () => {
   const session = await directorSession(admin.id, workspace.id);
   await say(session, "user", "Protect main");
   const contexts = Array.from({ length: 400 }, (_, i) => `ci/"check" ${i}\n`);

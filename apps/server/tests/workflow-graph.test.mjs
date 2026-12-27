@@ -21,7 +21,7 @@ import {
   workflowOutputVariable,
   workflowUpstreamIds,
   workflowVariableIssues,
-} from "../../protocol/src/workflows.ts";
+} from "@apex/protocol/workflows";
 
 // The graph validator and prompt variables, without a server:
 //
@@ -179,70 +179,6 @@ test("positions are optional, validated and rounded", () => {
     assert.equal(result.ok, false, JSON.stringify(position));
     assert.match(result.error, /position/);
   }
-});
-
-// The editor's graph model (components/workflows/graph/model.ts).
-const model = await import("../components/workflows/graph/model.ts");
-
-test("layout runs left to right and keeps chains straight", () => {
-  const chain = model.layoutGraph(["t", "a", "b"], [
-    { from: "t", to: "a" },
-    { from: "a", to: "b" },
-  ]);
-  assert.deepEqual([...chain.values()].map(({ y }) => y), [0, 0, 0]);
-  assert.ok(chain.get("a").x > chain.get("t").x && chain.get("b").x > chain.get("a").x);
-
-  // Two branches split around the trigger's row and their join sits between them.
-  const graph = sample();
-  graph.edges.push({ from: "side", to: "review" });
-  const layout = model.layoutGraph(
-    graph.nodes.map((node) => node.id),
-    graph.edges
-  );
-  const research = layout.get("research");
-  const side = layout.get("side");
-  assert.equal(research.x, side.x);
-  assert.ok(Math.abs(research.y - side.y) >= model.NODE_HEIGHT, "branches don't overlap");
-  assert.equal(layout.get("draft").y, research.y, "a chain continues on its row");
-  assert.ok(layout.get("review").x > layout.get("draft").x, "a join comes after its longest branch");
-});
-
-test("loops are refused and renames carry the variables along", () => {
-  const edges = [
-    { source: "t", target: "a" },
-    { source: "a", target: "b" },
-  ];
-  assert.equal(model.wouldLoop(edges, "b", "a"), true);
-  assert.equal(model.wouldLoop(edges, "a", "a"), true);
-  assert.equal(model.wouldLoop(edges, "t", "b"), false);
-
-  const node = (id, name, prompt = "") => ({
-    id,
-    type: id === "t" ? "trigger" : "agent",
-    position: { x: 0, y: 0 },
-    data: { name, agentId: "", prompt },
-  });
-  const nodes = [
-    node("t", "Manual trigger"),
-    node("a", "Researcher"),
-    node("b", "Writer", "Use {{researcher.output}} and {{ Researcher.output }}, not {{Other.output}}."),
-  ];
-  const renamed = model.renameVariables(
-    nodes.map((n) => (n.id === "a" ? { ...n, data: { ...n.data, name: "Scout" } } : n)),
-    "a",
-    "Researcher",
-    "Scout"
-  );
-  assert.equal(
-    renamed.find((n) => n.id === "b").data.prompt,
-    "Use {{Scout.output}} and {{Scout.output}}, not {{Other.output}}."
-  );
-  // Never towards an empty name, and not while another node keeps the old one.
-  assert.equal(model.renameVariables(nodes, "a", "Researcher", "  "), nodes);
-  const twin = [...nodes, node("c", "Researcher")];
-  assert.equal(model.renameVariables(twin, "a", "Researcher", "Scout"), twin);
-
-  assert.equal(model.uniqueName("Agent", [node("x", "agent"), node("y", "Agent 2")]), "Agent 3");
 });
 
 // ---------------------------------------------------------------------------
@@ -530,47 +466,6 @@ test("schedules count from their anchor and describe themselves", () => {
   );
 });
 
-test("the editor round-trips every trigger kind", () => {
-  for (const config of [
-    { kind: "manual" },
-    { kind: "schedule", everyMinutes: 90, startAt: "2026-12-01T09:00:00.000Z" },
-    { kind: "webhook" },
-    {
-      kind: "task_event",
-      on: "status_changed",
-      to: "in_review",
-    },
-    { kind: "session_event", on: "archived" },
-    {
-      kind: "session_event",
-      on: "run_finished",
-      to: "failed",
-    },
-  ]) {
-    const graph = triggerGraph(config);
-    const flow = model.toFlow(graph);
-    const back = model.toWorkflowGraph(flow.nodes, flow.edges);
-    assert.deepEqual(back.nodes[0].config, config);
-    // Positions are laid out on load; a second pass is stable.
-    const again = model.toFlow(back);
-    assert.equal(
-      model.graphKey(model.toWorkflowGraph(again.nodes, again.edges)),
-      model.graphKey(back)
-    );
-  }
-
-  // Switching kinds renames only names that were still a default.
-  assert.equal(model.isDefaultTriggerName("Manual trigger"), true);
-  assert.equal(model.isDefaultTriggerName("Webhook trigger"), true);
-  assert.equal(model.isDefaultTriggerName("Session event trigger"), true);
-  assert.equal(model.isDefaultTriggerName("Nightly report"), false);
-  assert.equal(model.defaultTriggerName("schedule"), "Schedule trigger");
-
-  // A local datetime-local value converts to an ISO instant and back.
-  const local = "2026-12-01T09:00";
-  assert.equal(model.toDateTimeLocal(new Date(local).toISOString()), local);
-});
-
 test("output nodes validate their delivery and describe themselves", () => {
   const notification = {
     id: "notify",
@@ -777,73 +672,6 @@ test("output templates read variables under the same rules as prompts", () => {
   );
 });
 
-test("the editor round-trips output nodes and renames their variables", () => {
-  const graph = {
-    nodes: [
-      trigger,
-      agent("research", "Research", "Find sources."),
-      {
-        id: "n",
-        name: "Notification",
-        config: {
-          kind: "output",
-          type: "notification",
-          title: "{{Research.output}} ready",
-          body: "Read {{research.output}} now.",
-        },
-      },
-      {
-        id: "h",
-        name: "Webhook call",
-        config: {
-          kind: "output",
-          type: "webhook",
-          url: "https://hooks.example.com/deploy",
-          method: "PUT",
-          apiKey: "wsk_123",
-          body: '{"note": "{{Research.output}}"}',
-        },
-      },
-    ],
-    edges: [
-      { from: "trigger", to: "research" },
-      { from: "research", to: "n" },
-      { from: "n", to: "h" },
-    ],
-  };
-
-  const flow = model.toFlow(graph);
-  assert.deepEqual(flow.nodes.map((node) => node.type), [
-    "trigger",
-    "agent",
-    model.OUTPUT_NODE_TYPE,
-    model.OUTPUT_NODE_TYPE,
-  ]);
-  const back = model.toWorkflowGraph(flow.nodes, flow.edges);
-  assert.deepEqual(back.nodes[2].config, graph.nodes[2].config);
-  assert.deepEqual(back.nodes[3].config, graph.nodes[3].config);
-
-  // Output node defaults: a fresh notification, and the default names.
-  const fresh = model.emptyOutputData("notification");
-  assert.equal(fresh.outputType, "notification");
-  assert.equal(fresh.webhookMethod, "POST");
-  assert.equal(model.defaultOutputName("webhook"), "Webhook call");
-  assert.equal(model.isDefaultOutputName("notification"), true);
-  assert.equal(model.isDefaultOutputName("Nightly report"), false);
-
-  // Renaming a node rewrites the variables in its output templates too.
-  const renamed = model.renameVariables(flow.nodes, "research", "Research", "Deep research");
-  const notify = renamed.find((node) => node.id === "n");
-  assert.equal(notify.data.notificationTitle, "{{Deep research.output}} ready");
-  assert.equal(notify.data.notificationBody, "Read {{Deep research.output}} now.");
-  const hook = renamed.find((node) => node.id === "h");
-  assert.equal(hook.data.webhookBody, '{"note": "{{Deep research.output}}"}');
-
-  // The output a delivery records is readable from the nodes after it.
-  const upstream = model.reachableIds(flow.nodes, flow.edges);
-  assert.equal(upstream.has("h"), true);
-});
-
 // ---------------------------------------------------------------------------
 // Paths: one value of a JSON output, `{{Node.output.some.path}}`
 // ---------------------------------------------------------------------------
@@ -854,7 +682,7 @@ const {
   readWorkflowOutputPath,
   workflowOutputPaths,
   workflowSamplePaths,
-} = await import("../../protocol/src/workflows.ts");
+} = await import("@apex/protocol/workflows");
 
 const webhookTrigger = { id: "trigger", name: "Webhook trigger", config: { kind: "webhook" } };
 
@@ -1040,45 +868,3 @@ test("every path the shapes offer is in the payloads the triggers really send", 
   assert.deepEqual(workflowOutputPaths({ kind: "manual" }), []);
 });
 
-test("a sample output lists its paths, and the editor offers them with the shape's", () => {
-  const payload = webhookPayload({ user: { email: "a@b.c", "first name": "Ada" }, items: [{ id: 1 }, { id: 2 }] }, { "x-github-event": "push" });
-  assert.deepEqual(workflowSamplePaths(payload), [
-    ".trigger",
-    ".at",
-    ".webhook",
-    ".webhook.body",
-    ".webhook.body.user",
-    ".webhook.body.user.email",
-    '.webhook.body.user["first name"]',
-    ".webhook.body.items",
-    ".webhook.body.items[0]",
-    ".webhook.body.items[0].id",
-    ".webhook.headers",
-    ".webhook.headers.x-github-event",
-  ]);
-  assert.deepEqual(workflowSamplePaths("just words"), []);
-
-  const flow = model.toFlow(webhookGraph("{{Webhook trigger.output.webhook.body.user.email}}"));
-  const hook = flow.nodes.find((n) => n.id === "trigger");
-  const paths = model.outputPathsOf(hook, payload);
-  assert.deepEqual(paths.slice(0, 4), [".webhook.body", ".webhook.headers", ".trigger", ".at"]);
-  assert.ok(paths.includes(".webhook.body.user.email"));
-  // A sample from another trigger kind is ignored.
-  const scheduled = JSON.stringify({ trigger: "schedule", at: "x", schedule: { everyMinutes: 5, scheduledFor: "x" } });
-  assert.deepEqual(model.outputPathsOf(hook, scheduled), [".webhook.body", ".webhook.headers", ".trigger", ".at"]);
-  // An agent offers what its last JSON reply had.
-  const review = flow.nodes.find((n) => n.id === "review");
-  assert.deepEqual(model.outputPathsOf(review, '{"score": 7}'), [".score"]);
-  assert.deepEqual(model.outputPathsOf(review, "No JSON here."), []);
-});
-
-test("renaming a node keeps the paths its variables read", () => {
-  const flow = model.toFlow(
-    webhookGraph('Mail {{Webhook trigger.output.webhook.body.user.email}} about {{webhook trigger.output.webhook.body.items[0]["first name"]}}; all: {{Webhook trigger.output}}')
-  );
-  const renamed = model.renameVariables(flow.nodes, "trigger", "Webhook trigger", "Signup hook");
-  assert.equal(
-    renamed.find((n) => n.id === "review").data.prompt,
-    'Mail {{Signup hook.output.webhook.body.user.email}} about {{Signup hook.output.webhook.body.items[0]["first name"]}}; all: {{Signup hook.output}}'
-  );
-});

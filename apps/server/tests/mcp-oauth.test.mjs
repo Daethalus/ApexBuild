@@ -5,18 +5,11 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
 
-import { auth, UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-import { loadConfig } from "../../mcp/src/config.ts";
-import { startHttpServer } from "../../mcp/src/http.ts";
-
-// OAuth for MCP clients (docs/mcp.md §7), against the test server and a real
-// MCP server on the port of APEX_MCP_PUBLIC_URL (3333 must be free):
-//   APEX_TEST_URL=http://localhost:3001 npm run test:mcp-oauth -w app
+// OAuth for MCP clients over HTTP, up to the access token. The MCP endpoint
+// itself comes with `@apex/mcp`.
 const { baseUrl } = await startTestServer();
-const RESOURCE = process.env.APEX_MCP_PUBLIC_URL ?? "http://localhost:3333/mcp";
+const RESOURCE = `${baseUrl}/mcp`;
 const REDIRECT = "http://localhost:45454/callback";
 
 test("MCP clients sign in with OAuth", { timeout: 180_000 }, async (t) => {
@@ -110,102 +103,11 @@ test("MCP clients sign in with OAuth", { timeout: 180_000 }, async (t) => {
     const alice = await signUp("Alice");
     const bob = await signUp("Bob");
 
-    await t.test("the SDK's client signs in, calls a tool, refreshes and is disconnected", async () => {
-      const port = new URL(RESOURCE).port;
-      const mcp = await startHttpServer(
-        loadConfig({ APEX_URL: baseUrl, APEX_MCP_PUBLIC_URL: RESOURCE, APEX_MCP_PORT: port }, { http: true })
-      );
-      try {
-        const saved = {};
-        const provider = {
-          redirectUrl: REDIRECT,
-          clientMetadata: { client_name: "SDK client", redirect_uris: [REDIRECT] },
-          clientInformation: () => saved.client,
-          saveClientInformation: (client) => {
-            saved.client = client;
-            clientIds.push(client.client_id);
-          },
-          tokens: () => saved.tokens,
-          saveTokens: (tokens) => {
-            saved.tokens = tokens;
-          },
-          saveCodeVerifier: (verifier) => {
-            saved.verifier = verifier;
-          },
-          codeVerifier: () => saved.verifier,
-          redirectToAuthorization: (url) => {
-            saved.url = url;
-          },
-          // The SDK calls it when the refresh token is refused, then asks to sign in.
-          invalidateCredentials: () => {
-            delete saved.tokens;
-          },
-        };
-        const connect = async () => {
-          const client = new Client({ name: "test", version: "1.0.0" });
-          await client.connect(new StreamableHTTPClientTransport(new URL(RESOURCE), { authProvider: provider }));
-          return client;
-        };
-        const whoami = async () => {
-          const client = await connect();
-          const result = await client.callTool({ name: "whoami", arguments: {} });
-          await client.close();
-          return result.content[0].text;
-        };
-
-        // The 401 alone leads it to the consent page.
-        await assert.rejects(connect(), UnauthorizedError);
-        assert.equal(saved.url.origin, new URL(baseUrl).origin);
-        assert.equal(saved.url.pathname, "/oauth/authorize");
-
-        // Signed out, the page goes to sign-in and comes back with the request.
-        const signedOut = await fetch(saved.url, { redirect: "manual" });
-        const html = await signedOut.text();
-        const login = signedOut.headers.get("location") ?? html;
-        assert.match(login, /\/login\?next=%2Foauth%2Fauthorize%3F/);
-
-        const page = await call(`${saved.url.pathname}${saved.url.search}`, { cookie: alice.cookie });
-        assert.match(page.text, /SDK client/);
-        assert.match(page.text, new RegExp(alice.email));
-        assert.match(page.text, /this computer/);
-
-        const { redirectTo } = await call("/api/oauth/authorize", {
-          cookie: alice.cookie,
-          method: "POST",
-          json: { ...Object.fromEntries(saved.url.searchParams), decision: "allow" },
-        });
-        const authorizationCode = new URL(redirectTo).searchParams.get("code");
-        assert.equal(await auth(provider, { serverUrl: RESOURCE, authorizationCode }), "AUTHORIZED");
-        assert.match(await whoami(), new RegExp(alice.email));
-
-        // The access token expires: the client refreshes it by itself.
-        const first = saved.tokens.access_token;
-        await sql`
-          update mcp_oauth_tokens set expires_at = now() - 1000
-          where kind = 'access' and grant_id in (
-            select id from mcp_oauth_grants where client_id = ${saved.client.client_id})`;
-        assert.match(await whoami(), new RegExp(alice.email));
-        assert.notEqual(saved.tokens.access_token, first);
-
-        // Settings lists it, and disconnecting it ends the sign-in.
-        const { mcpUrl, apps } = await call("/api/connected-apps", { cookie: alice.cookie });
-        assert.equal(mcpUrl, RESOURCE);
-        assert.deepEqual(apps.map((app) => [app.id, app.name]), [[saved.client.client_id, "SDK client"]]);
-        assert.ok(apps[0].lastUsedAt);
-        assert.deepEqual((await call("/api/connected-apps", { cookie: bob.cookie })).apps, []);
-        await call(`/api/connected-apps/${apps[0].id}`, { cookie: bob.cookie, method: "DELETE", status: 404 });
-        await call(`/api/connected-apps/${apps[0].id}`, { cookie: alice.cookie, method: "DELETE", status: 204 });
-        await assert.rejects(whoami(), UnauthorizedError);
-      } finally {
-        await mcp.close();
-      }
-    });
-
     await t.test("the page refuses unknown clients, foreign redirects and other MCP servers", async () => {
       const client = await register();
       const refused = async (params) => {
-        const page = await call(`/oauth/authorize?${new URLSearchParams(params)}`, { cookie: alice.cookie });
-        assert.match(page.text, /can(&#x27;|')t be connected/);
+        const { error } = await call(`/api/oauth/authorize?${new URLSearchParams(params)}`, { status: 400 });
+        assert.ok(error);
         await call("/api/oauth/authorize", {
           cookie: alice.cookie,
           method: "POST",
@@ -213,6 +115,10 @@ test("MCP clients sign in with OAuth", { timeout: 180_000 }, async (t) => {
           status: 400,
         });
       };
+      const asked = await call(`/api/oauth/authorize?${new URLSearchParams(authorization(client.client_id).params)}`);
+      assert.equal(asked.appName, "Test client");
+      assert.equal(asked.params.client_id, client.client_id);
+      assert.deepEqual(asked.target, { kind: "computer", label: "localhost:45454" });
       await refused(authorization(randomUUID()).params);
       await refused(authorization(client.client_id, { redirect_uri: "https://evil.test/cb" }).params);
       await refused(authorization(client.client_id, { resource: "https://evil.test/mcp" }).params);
@@ -280,10 +186,10 @@ test("MCP clients sign in with OAuth", { timeout: 180_000 }, async (t) => {
         update mcp_oauth_tokens set expires_at = now() - ${ago}
         where kind = 'access' and grant_id in (select id from mcp_oauth_grants where client_id = ${client.client_id})`;
       await call("/api/oauth/check", { token: accessToken, status: 204 });
-      await expire("16 minutes");
+      await expire(16 * 60_000);
       await call("/api/oauth/check", { token: accessToken, status: 401 });
       await call("/api/auth/me", { token: accessToken });
-      await expire("21 minutes");
+      await expire(21 * 60_000);
       await call("/api/auth/me", { token: accessToken, status: 401 });
     });
 

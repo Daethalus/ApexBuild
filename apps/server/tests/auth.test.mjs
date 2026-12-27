@@ -46,17 +46,6 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
     return { data, response };
   }
 
-  /** A page request, redirects left for the caller to check. */
-  async function openPage(path, cookie, status = 200) {
-    const response = await fetch(new URL(path, baseUrl), {
-      headers: cookie ? { Cookie: cookie } : {},
-      redirect: "manual",
-    });
-    const where = response.headers.get("location");
-    assert.equal(response.status, status, `GET ${path} → ${where ?? "(no redirect)"}`);
-    return { response, pathname: where ? new URL(where, baseUrl).pathname : null };
-  }
-
   try {
     await t.test("unauthenticated API requests are refused", async () => {
       const response = await fetch(new URL("/api/workspaces/some-workspace/sessions", baseUrl));
@@ -83,50 +72,6 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       assert.equal(rooted.status, 404);
       const unknown = await api("/sessions", { cookie: alice.cookie, workspace: "no-such-workspace", status: 404 });
       assert.equal(unknown.data.error, "Workspace not found");
-    });
-
-    await t.test("a new account lands on the dashboard and can create its first workspace there", async () => {
-      // The dashboard renders without a workspace and offers to create one.
-      const dashboard = await openPage("/", alice.cookie);
-      assert.match(await dashboard.response.text(), /Create workspace/);
-      // The welcome setup asks for a model secret, the director's runtime and
-      // model, and git access; it no longer asks for a workspace.
-      const welcome = await openPage("/onboarding", alice.cookie);
-      const welcomeHtml = await welcome.response.text();
-      assert.match(welcomeHtml, /Configure a model secret/);
-      assert.match(welcomeHtml, /Runtimes and model/);
-      assert.match(welcomeHtml, /Give git access/);
-      assert.doesNotMatch(welcomeHtml, /Create your workspace/);
-      assert.doesNotMatch(welcomeHtml, /Workspace name/);
-    });
-
-    await t.test("account settings name no workspace; the old workspace URLs redirect to them", async () => {
-      // Signed out, the page guard sends visitors to the login form.
-      assert.equal((await openPage("/settings/account", null, 307)).pathname, "/login");
-      // Signed in, account settings open before the account has a workspace at all.
-      const { response } = await openPage("/settings/account", alice.cookie);
-      assert.match(await response.text(), /Manage your profile, password, and connected accounts/);
-      // Server settings live beside them, and only a server admin opens them:
-      // anyone else lands on their account settings. (On a fresh database the
-      // oldest account — Alice here — is the server admin, so the check uses a
-      // newer one.)
-      const member = await signUp("Not a server admin (settings)");
-      assert.equal(
-        (await openPage("/settings/registration", member.cookie, 307)).pathname,
-        "/settings/account"
-      );
-      assert.equal(
-        (await openPage("/settings/workers", member.cookie, 307)).pathname,
-        "/settings/account"
-      );
-      // Links made while account and server settings lived under the workspace
-      // still open them.
-      assert.equal((await openPage("/some-workspace/settings/account", alice.cookie, 307)).pathname, "/settings/account");
-      assert.equal((await openPage("/some-workspace/settings/registration", alice.cookie, 307)).pathname, "/settings/registration");
-      assert.equal((await openPage("/some-workspace/settings/github-app", alice.cookie, 307)).pathname, "/settings/github-app");
-      assert.equal((await openPage("/some-workspace/settings/workers", alice.cookie, 307)).pathname, "/settings/workers");
-      // The settings root opens the first section.
-      assert.equal((await openPage("/settings", alice.cookie, 307)).pathname, "/settings/account");
     });
 
     await t.test("a new account creates its first workspace and its admin membership", async () => {
@@ -629,13 +574,6 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       assert.equal(listed.data.invites.length, before.data.invites.length + 1);
       assert.ok(listed.data.invites.some((invite) => invite.id === created.data.invite.id));
 
-      // Server settings: a server admin opens the page where it now lives.
-      await openPage("/settings/registration", admin.cookie);
-      await openPage("/settings/workers", admin.cookie);
-      // The workers list is the server's, not a workspace's: members can't read it.
-      await asAdmin("/workers");
-      await api("/workers", { cookie: member.cookie, status: 403 });
-
       // One to 30 days.
       await asAdmin("/registration/invites", {
         method: "POST",
@@ -661,10 +599,11 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       assert.match(stored.token_hash, /^[0-9a-f]{64}$/);
       assert.notEqual(stored.token_hash, created.data.token);
 
-      // The link lands on the "create an account" screen.
-      const page = await fetch(new URL(`/invite/${created.data.token}`, baseUrl));
-      assert.equal(page.status, 200);
-      assert.match(await page.text(), /invited you to create an account/);
+      // The page of the link reads who invites, signed out.
+      const preview = async (token) =>
+        (await (await fetch(new URL(`/api/registration/invites/preview?token=${token}`, baseUrl))).json()).preview;
+      const offered = await preview(created.data.token);
+      assert.equal(offered.invitedBy, "Server admin");
 
       // A registration invite works once: the account it lets in uses it up,
       // it drops off the active list and the page stops offering it.
@@ -672,8 +611,7 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       const afterUse = await asAdmin("/registration/invites");
       assert.equal(afterUse.data.invites.length, before.data.invites.length);
       assert.ok(!afterUse.data.invites.some((invite) => invite.id === created.data.invite.id));
-      const used = await fetch(new URL(`/invite/${created.data.token}`, baseUrl));
-      assert.match(await used.text(), /Invite link unavailable/);
+      assert.equal(await preview(created.data.token), null);
       // A used link is no longer active, so it can't be revoked either.
       await asAdmin(`/registration/invites/${created.data.invite.id}`, {
         method: "DELETE",
@@ -692,8 +630,7 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       });
       const after = await asAdmin("/registration/invites");
       assert.equal(after.data.invites.length, before.data.invites.length);
-      const revoked = await fetch(new URL(`/invite/${revocable.data.token}`, baseUrl));
-      assert.match(await revoked.text(), /Invite link unavailable/);
+      assert.equal(await preview(revocable.data.token), null);
       // Revoking twice is a 404, not a silent success.
       await asAdmin(`/registration/invites/${revocable.data.invite.id}`, {
         method: "DELETE",

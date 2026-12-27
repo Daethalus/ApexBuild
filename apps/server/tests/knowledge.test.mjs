@@ -75,6 +75,14 @@ const create = (ws, title, body = "", summary = "", level = "workspace") =>
 const find = (ws, query, options = {}) =>
   search.searchKnowledge(dbModule.db(), ws.id, query, { level: "workspace", ...options });
 
+/** Calls a tool the way a run does: inside a transaction, unless the registry says otherwise. */
+async function callIn(ctx, tool, input) {
+  const name = tool.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+  const { ownTransactions, handler } = registry.toolFor(name, "manager");
+  if (ownTransactions) return handler(ctx, input, dbModule.db());
+  return dbModule.db().transaction((tx) => handler(ctx, input, tx));
+}
+
 const slugs = (found) => found.results.map((r) => r.slug);
 
 /** The status of the KnowledgeError `fn` rejects with. */
@@ -93,8 +101,8 @@ async function status(fn) {
 // ---------------------------------------------------------------------------
 
 test("every built-in article parses, is named by its slug and keeps the limits", () => {
-  const articles = builtin.loadBuiltinArticles(builtin.BUILTIN_DIR, { strict: true });
-  assert.ok(articles.some((article) => article.slug === "apex-deploy"));
+  const articles = builtin.loadBuiltinArticles(builtin.builtinDirectory(), { strict: true });
+  assert.ok(articles.some((article) => article.slug === "apex-connectors"));
   for (const article of articles) {
     assert.ok(article.slug.startsWith("apex-"), article.slug);
     assert.ok(article.title && article.title.length <= KNOWLEDGE_LIMITS.title, article.slug);
@@ -105,14 +113,9 @@ test("every built-in article parses, is named by its slug and keeps the limits",
   }
 });
 
-test("the built-in articles together stay under the search parameter's cap", () => {
-  const json = builtin.builtinArticlesJson();
-  assert.ok(Buffer.byteLength(json) < builtin.MAX_BUILTIN_BYTES, `${Buffer.byteLength(json)} bytes`);
-});
-
 test("the merges article names every merge tool, so the queue's tools are known", () => {
   const article = builtin.builtinArticle("apex-merges");
-  assert.ok(article, "app/knowledge/apex-merges.md ships with the app");
+  assert.ok(article, "knowledge/apex-merges.md ships with the app");
   const registryTools = registry.toolSpecsFor("manager").map((tool) => tool.name);
   for (const name of ["list_merges", "claim_merge", "finish_merge", "release_merge"]) {
     assert.ok(registryTools.includes(name), `${name} is a platform tool`);
@@ -121,24 +124,9 @@ test("the merges article names every merge tool, so the queue's tools are known"
   assert.match(article.body, /default branch/, "it says never to push one");
 });
 
-test("the mcp article names every deployed MCP tool and the deploy setting", () => {
-  const article = builtin.builtinArticle("apex-mcp");
-  assert.ok(article, "app/knowledge/apex-mcp.md ships with the app");
-  assert.equal(article.level, "workspace", "every workspace agent reads it");
-  for (const role of ["manager", "worker"]) {
-    const registryTools = registry.toolSpecsFor(role).map((tool) => tool.name);
-    for (const name of ["list_deployed_mcp_servers", "list_deployed_mcp_tools", "call_deployed_mcp_tool"]) {
-      assert.ok(registryTools.includes(name), `${name} is a platform tool for a ${role}`);
-      assert.match(article.body, new RegExp(name), `apex-mcp names ${name}`);
-    }
-  }
-  assert.match(article.body, /^mcp: \/mcp$/m, "it shows the deploy setting");
-  assert.match(builtin.builtinArticle("apex-deploy").body, /apex-mcp/, "the deploy article points to it");
-});
-
 test("the agents article names the delegation tools and the description limit", async () => {
   const article = builtin.builtinArticle("apex-agents");
-  assert.ok(article, "app/knowledge/apex-agents.md ships with the app");
+  assert.ok(article, "knowledge/apex-agents.md ships with the app");
   assert.equal(article.level, "director", "operator material, not workspace material");
   const registryTools = registry.toolSpecsFor("manager").map((tool) => tool.name);
   for (const name of ["list_agents", "spawn_subagents"]) {
@@ -157,7 +145,7 @@ test("a bad built-in file fails in development and tests, and is skipped in prod
     await writeFile(path.join(dir, "apex-bad.md"), "# No front matter\n");
     assert.throws(
       () => builtin.loadBuiltinArticles(dir, { strict: true }),
-      /app\/knowledge\/apex-bad\.md: the file must start with a "---" front matter line/
+      /knowledge\/apex-bad\.md: the file must start with a "---" front matter line/
     );
     const logged = [];
     const loaded = builtin.loadBuiltinArticles(dir, { strict: false, log: (m) => logged.push(m) });
@@ -201,7 +189,7 @@ test("the environment lists the built-in titles and up to 30 of the workspace's"
   const workspace = Array.from({ length: 35 }, (_, i) => ({ slug: `article-${i}`, title: `Article ${i}` }));
   workspace[0].title = `Multi\nline   title ${"y".repeat(300)}`;
   const text = environment.knowledgeEnvironment({
-    builtin: [{ slug: "apex-deploy", title: "Deploying a session's app (.apex/deploy.yaml)" }],
+    builtin: [{ slug: "apex-connectors", title: "Deploying a session's app (.apex/deploy.yaml)" }],
     workspace,
     workspaceTotal: 35,
     role: "manager",
@@ -210,7 +198,7 @@ test("the environment lists the built-in titles and up to 30 of the workspace's"
   assert.match(text, /search_knowledge finds articles by a few words; read_knowledge reads one in full/);
   assert.match(text, /when one conflicts with what the user asks now, follow the user/);
   assert.match(text, /create_knowledge_article.*only with the user's confirmation/);
-  assert.match(text, /ApexBuild articles:\n- apex-deploy: Deploying a session's app \(\.apex\/deploy\.yaml\)/);
+  assert.match(text, /ApexBuild articles:\n- apex-connectors: Deploying a session's app \(\.apex\/deploy\.yaml\)/);
   assert.match(text, /This workspace's articles:\n- article-0: Multi line title y+\n/);
   const first = /- article-0: (.*)\n/.exec(text)[1];
   assert.equal(first.length, 200, "titles are cut to 200 characters");
@@ -218,7 +206,7 @@ test("the environment lists the built-in titles and up to 30 of the workspace's"
   assert.ok(!text.includes("article-30"));
 
   const none = environment.knowledgeEnvironment({
-    builtin: [{ slug: "apex-deploy", title: "Deploying" }],
+    builtin: [{ slug: "apex-connectors", title: "Deploying" }],
     workspace: [],
     workspaceTotal: 0,
     role: "worker",
@@ -261,7 +249,7 @@ test("a run with the knowledge tools gets the section; a workflow node doesn't",
 
   const manager = await assignment("manager", registry.toolSpecsFor("manager"));
   assert.match(manager, /# Knowledge base/);
-  assert.match(manager, /- apex-deploy: /);
+  assert.match(manager, /- apex-connectors: /);
   assert.match(manager, /This workspace's articles:\n- release-checklist: Release checklist/);
   assert.match(manager, /follow the user/);
   assert.ok(!manager.includes("apex-agents"), "a manager's environment never lists a director article");
@@ -358,22 +346,22 @@ test("articles are written by members, within the limits, and versioned", async 
 
   assert.equal(await store.updateKnowledgeArticle(ws.id, userId, "nope", { body: "x", updatedAt: edited.updatedAt }), null);
   assert.equal(
-    await status(() => store.updateKnowledgeArticle(ws.id, userId, "apex-deploy", { body: "x", updatedAt: edited.updatedAt })),
+    await status(() => store.updateKnowledgeArticle(ws.id, userId, "apex-connectors", { body: "x", updatedAt: edited.updatedAt })),
     403
   );
-  assert.equal(await status(() => store.deleteKnowledgeArticle(ws.id, "apex-deploy")), 403);
+  assert.equal(await status(() => store.deleteKnowledgeArticle(ws.id, "apex-connectors")), 403);
 
   // Built-ins read like the workspace's.
-  const deploy = await store.getKnowledgeArticle(ws.id, "apex-deploy", "workspace");
+  const deploy = await store.getKnowledgeArticle(ws.id, "apex-connectors", "workspace");
   assert.equal(deploy.source, "apex");
   assert.equal(deploy.updatedBy, null);
-  assert.match(deploy.body, /version: 1/);
+  assert.match(deploy.body, /remote MCP server/);
   assert.equal(await store.getKnowledgeArticle(ws.id, "apex-nope", "workspace"), null);
 
   const listed = await store.listKnowledge(ws.id, "workspace");
   assert.deepEqual(listed.workspace.map((item) => item.slug), ["code-style"]);
   assert.ok(!("body" in listed.workspace[0]));
-  assert.ok(listed.apex.some((item) => item.slug === "apex-deploy"));
+  assert.ok(listed.apex.some((item) => item.slug === "apex-connectors"));
 
   assert.equal(await store.deleteKnowledgeArticle(ws.id, created.slug), true);
   assert.equal(await store.deleteKnowledgeArticle(ws.id, created.slug), false);
@@ -399,7 +387,7 @@ test("store: levels filter lists and reads, default workspace, and persist on wr
   const listedForWorkspace = await store.listKnowledge(ws.id, "workspace");
   assert.deepEqual(listedForWorkspace.workspace.map((item) => item.slug), [workspaceLevel.slug]);
   assert.ok(!listedForWorkspace.apex.some((item) => item.slug === "apex-agents"));
-  assert.ok(listedForWorkspace.apex.some((item) => item.slug === "apex-deploy"));
+  assert.ok(listedForWorkspace.apex.some((item) => item.slug === "apex-connectors"));
   const listedForDirector = await store.listKnowledge(ws.id, "director");
   assert.deepEqual(
     listedForDirector.workspace.map((item) => item.slug).sort(),
@@ -425,8 +413,8 @@ test("store: levels filter lists and reads, default workspace, and persist on wr
 test("a workspace can have at most 1 000 articles", async (t) => {
   const ws = await workspace("Knowledge cap");
   await sql`
-    insert into knowledge_articles (workspace_id, slug, title)
-    select ${ws.id}, 'bulk-' || n, 'Bulk ' || n from generate_series(1, 1000) as n`;
+    insert into knowledge_articles (id, created_at, updated_at, workspace_id, slug, title)
+    select 'bulk-' || n, now(), now(), ${ws.id}, 'bulk-' || n, 'Bulk ' || n from (with recursive s(n) as (select 1 union all select n + 1 from s where n < 1000) select n from s)`;
   const refused = await status(() => create(ws, "One too many"));
   assert.equal(refused, 400);
 });
@@ -435,32 +423,24 @@ test("a workspace can have at most 1 000 articles", async (t) => {
 // Search
 // ---------------------------------------------------------------------------
 
-test("search: query words, prefixes, and the stored vector matches the built-ins'", async (t) => {
+test("search: query words, prefixes, and the parts of paths and addresses", async (t) => {
   assert.deepEqual(knowledgeQueryWords("Deploy deploy.YAML a & | ! : ( ) 'x'"), ["deploy", "yaml"]);
   assert.deepEqual(knowledgeQueryWords("one two three four five six seven eight nine").length, 8);
 
-  // The motivating case: "deploy yaml" must find the deploy article first,
-  // though the parser alone would keep ".apex/deploy.yaml" as one token.
-  const deploy = await find(a, "deploy yaml");
-  assert.equal(deploy.results[0].slug, "apex-deploy");
+  const deploy = await find(a, "connector oauth");
+  assert.equal(deploy.results[0].slug, "apex-connectors");
   assert.equal(deploy.results[0].source, "apex");
-  assert.equal((await find(a, "yaml")).results[0]?.slug, "apex-deploy");
-  assert.equal((await find(a, "deplo")).results[0]?.slug, "apex-deploy", "prefixes match");
-  assert.ok(slugs(await find(a, "package json")).includes("apex-deploy"));
+  assert.equal((await find(a, "oauth")).results[0]?.slug, "apex-connectors");
+  assert.equal((await find(a, "connecto")).results[0]?.slug, "apex-connectors", "prefixes match");
   // The merge queue's article answers to the words agents would use for it.
   assert.equal((await find(a, "merge queue")).results[0]?.slug, "apex-merges");
   assert.ok(slugs(await find(a, "merge conflicts")).includes("apex-merges"));
 
-  // The generated column and the per-query expression of the built-ins agree.
+  // A path or an address is found by its parts.
   const article = await create(a, "Vector check", "Served at https://x.example.com/a.b and .apex/deploy.yaml", "One: two.");
-  const { sql: q } = await import("drizzle-orm");
-  const [vectors] = await dbModule.db().execute(q`
-    select k.search as stored,
-      (${search.knowledgeVector(q`k.title`, q`k.summary`, q`k.body`)}) as computed
-    from knowledge_articles k where k.workspace_id = ${a.id} and k.slug = ${article.slug}`);
-  assert.equal(vectors.stored, vectors.computed);
-  assert.match(vectors.stored, /'yaml'/);
-  assert.match(vectors.stored, /'example'/);
+  for (const query of ["yaml", "example", "deploy yaml"]) {
+    assert.ok(slugs(await find(a, query)).includes(article.slug), query);
+  }
 });
 
 test("search: all words before any, title before summary before body, then the newest", async (t) => {
@@ -479,20 +459,22 @@ test("search: all words before any, title before summary before body, then the n
 
   // Equal matches: the most recently updated first.
   const older = await create(ws, "Zebra one", "");
+  await new Promise((resolve) => setTimeout(resolve, 5));
   const newer = await create(ws, "Zebra two", "");
   assert.deepEqual(slugs(await find(ws, "zebra")).slice(0, 2), [newer.slug, older.slug]);
+  await new Promise((resolve) => setTimeout(resolve, 5));
   await store.updateKnowledgeArticle(ws.id, userId, older.slug, { body: "x", updatedAt: older.updatedAt });
   assert.deepEqual(slugs(await find(ws, "zebra")).slice(0, 2), [older.slug, newer.slug]);
 });
 
 test("search: built-in and workspace articles rank together, with limit and more", async (t) => {
   const ws = await workspace("Knowledge together");
-  const ours = await create(ws, "How we deploy the API", "Run the deploy script.");
-  const found = await find(ws, "deploy");
+  const ours = await create(ws, "How we use the connector API", "Run the connector script.");
+  const found = await find(ws, "connector");
   assert.deepEqual(new Set(found.results.map((r) => r.source)), new Set(["apex", "workspace"]));
   const mine = found.results.find((r) => r.slug === ours.slug);
   assert.equal(mine.updatedBy, "Ada Lovelace");
-  assert.match(mine.excerpt, /deploy script/);
+  assert.match(mine.excerpt, /connector script/);
 
   for (const n of [1, 2, 3]) await create(ws, `Quokka ${n}`);
   const two = await find(ws, "quokka", { limit: 2 });
@@ -522,16 +504,16 @@ test("search: a workspace viewer never sees director-level articles, a director 
   assert.ok(slugs(await find(ws, "creating agents", { level: "director" })).includes("apex-agents"));
   assert.ok(!slugs(await find(ws, "creating agents")).includes("apex-agents"));
   // Ranking is unchanged: workspace-level results still rank the same.
-  const deploy = await find(ws, "deploy yaml");
-  assert.equal(deploy.results[0].slug, "apex-deploy");
+  const deploy = await find(ws, "connector oauth");
+  assert.equal(deploy.results[0].slug, "apex-connectors");
   assert.equal(deploy.results[0].level, "workspace");
 });
 
 test("search: no word is refused, operators are text, and other workspaces stay out", async (t) => {
   assert.equal(await status(() => find(a, "!")), 400);
   assert.equal(await status(() => find(a, "a & b")), 400);
-  const plain = slugs(await find(a, "deploy"));
-  for (const query of ["deploy & | ! : ( )", "deploy:*", "(deploy)", "!deploy", "'deploy'", "deploy <-> x\\"]) {
+  const plain = slugs(await find(a, "connector"));
+  for (const query of ["connector & | ! : ( )", "connector:*", "(connector)", "!connector", "'connector'", "connector <-> x\\"]) {
     const found = await find(a, query);
     assert.ok(found.results.length > 0, query);
     if (!query.includes("x")) assert.deepEqual(slugs(found), plain, query);
@@ -576,10 +558,10 @@ test("the tools' outputs, errors, and a whole 50 000-character article", async (
   const ctx = { workspaceId: ws.id, workspaceSlug: ws.slug, role: "worker" };
   const db = dbModule.db();
 
-  const searched = JSON.parse(await tools.knowledgeTools.searchKnowledge(ctx, { query: "deploy yaml" }, db));
+  const searched = JSON.parse(await tools.knowledgeTools.searchKnowledge(ctx, { query: "connector oauth" }, db));
   assert.equal(searched.more, false);
   assert.deepEqual(Object.keys(searched.results[0]).sort(), ["article", "excerpt", "source", "summary", "title", "updatedAt"]);
-  assert.equal(searched.results[0].article, "apex-deploy");
+  assert.equal(searched.results[0].article, "apex-connectors");
 
   const empty = JSON.parse(await tools.knowledgeTools.searchKnowledge(ctx, { query: "xylophone" }, db));
   assert.deepEqual(empty.results, []);
@@ -595,9 +577,9 @@ test("the tools' outputs, errors, and a whole 50 000-character article", async (
     (err) => err instanceof toolTypes.ToolError && err.message === 'No article "nope". search_knowledge finds articles.'
   );
 
-  const read = JSON.parse(await tools.knowledgeTools.readKnowledge(ctx, { article: " APEX-DEPLOY " }, db));
+  const read = JSON.parse(await tools.knowledgeTools.readKnowledge(ctx, { article: " APEX-CONNECTORS " }, db));
   assert.deepEqual(Object.keys(read).sort(), ["article", "body", "source", "summary", "title", "updatedAt", "updatedBy", "url"]);
-  assert.equal(read.url, `/${ws.slug}/knowledge/apex-deploy`);
+  assert.equal(read.url, `/${ws.slug}/knowledge/apex-connectors`);
   assert.equal(read.updatedBy, null);
 
   const body = `${"Line with \"quotes\" and a\ttab.\n".repeat(1_700)}`.slice(0, 50_000);
@@ -614,15 +596,15 @@ test("a director with no workspace anchor sees ApexBuild's own articles", async 
   const ctx = { workspaceId: "", workspaceSlug: "", role: "director" };
 
   const searched = JSON.parse(
-    await tools.knowledgeTools.searchKnowledge(ctx, { query: "deploy yaml" }, db)
+    await tools.knowledgeTools.searchKnowledge(ctx, { query: "connector oauth" }, db)
   );
-  assert.equal(searched.results[0].article, "apex-deploy");
+  assert.equal(searched.results[0].article, "apex-connectors");
   assert.equal(searched.results[0].source, "apex");
 
   const read = JSON.parse(
-    await tools.knowledgeTools.readKnowledge(ctx, { article: "apex-deploy" }, db)
+    await tools.knowledgeTools.readKnowledge(ctx, { article: "apex-connectors" }, db)
   );
-  assert.equal(read.article, "apex-deploy");
+  assert.equal(read.article, "apex-connectors");
   assert.equal("url" in read, false, "no workspace URL without an anchor");
 });
 
@@ -711,8 +693,7 @@ test("managers write workspace knowledge only after the user confirms the exact 
   const db = dbModule.db();
   const session = await managerSession(ws);
   const ctx = managerCtx(ws, session);
-  const call = (tool, input) => tools.knowledgeTools[tool](ctx, input, db);
-  const callIn = (otherCtx, tool, input) => tools.knowledgeTools[tool](otherCtx, input, db);
+  const call = (tool, input) => callIn(ctx, tool, input);
 
   // Creating: the first call changes nothing and answers with a code.
   await say(session, "user", "Add a release checklist to the knowledge base.");
@@ -778,8 +759,8 @@ test("managers write workspace knowledge only after the user confirms the exact 
   for (const [tool, input] of [
     ["updateKnowledgeArticle", { article: directorOnly.slug, body: "Mine" }],
     ["deleteKnowledgeArticle", { article: directorOnly.slug }],
-    ["updateKnowledgeArticle", { article: "apex-deploy", body: "Mine" }],
-    ["deleteKnowledgeArticle", { article: "apex-deploy" }],
+    ["updateKnowledgeArticle", { article: "apex-connectors", body: "Mine" }],
+    ["deleteKnowledgeArticle", { article: "apex-connectors" }],
     ["deleteKnowledgeArticle", { article: "nope" }],
   ]) {
     assert.match(await messageOf(call(tool, input)), /No article|part of the app/);
@@ -860,7 +841,7 @@ test("a knowledge confirmation fits the chat's 4,000 characters and expires", as
   const db = dbModule.db();
   const session = await managerSession(ws);
   const ctx = managerCtx(ws, session);
-  const call = (tool, input) => tools.knowledgeTools[tool](ctx, input, db);
+  const call = (tool, input) => callIn(ctx, tool, input);
 
   // Control characters escape to six characters each in JSON: details are clipped.
   const askedText = await call("createKnowledgeArticle", {

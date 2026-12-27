@@ -63,6 +63,12 @@ export type PlatformTool<S extends ZodObject<ZodRawShape> = ZodObject<ZodRawShap
    */
   remote?: boolean;
   /**
+   * The handler goes through stores that open their own transactions, which
+   * can't happen inside the call's. It runs like a `remote` one; its `tx` is
+   * `db()`. Every handler that writes through anything but its `tx` needs it.
+   */
+  ownTransactions?: boolean;
+  /**
    * The tool belongs to a connection the workspace makes in its settings: `toolSpecsFor` leaves
    * it out, and only the runs of a connected workspace get its spec
    * (`connectorToolSpecsFor`).

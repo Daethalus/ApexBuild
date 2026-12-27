@@ -1,5 +1,6 @@
 // The web app's files: a static single-page app, so every path without a file
-// gets `index.html` and the app's router takes it from there.
+// gets `index.html` and the app's router takes it from there. A missing asset
+// is a 404: a page of an older version must not load HTML as a script.
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
@@ -64,6 +65,7 @@ export async function serveWebApp(directory: string | null, pathname: string): P
   const found = root ? await fileAt(root, pathname) : null;
   // Vite names the files in `assets/` by their content, so they never change.
   if (found) return send(found, pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache");
+  if (pathname.startsWith("/assets/")) return new Response("Not found\n", { status: 404 });
   const index = root ? await fileAt(root, "/index.html") : null;
   if (index) return send(index, "no-cache");
   return new Response("The web app isn't built. The API is at /api.\n", {

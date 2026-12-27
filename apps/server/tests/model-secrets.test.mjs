@@ -100,8 +100,6 @@ test("model secrets settings and runner assignment", { timeout: 120_000 }, async
         assert.ok(row.value_ciphertext.startsWith("v1:"));
         assert.ok(!row.value_ciphertext.includes(oauthToken) && !row.value_ciphertext.includes(opencodeKey));
       }
-      const [{ n }] = await sql`select count(*) as n from model_secrets where workspace_id = ${aId}`;
-      assert.equal(n, 0, "nothing is stored as the workspace's");
 
       // Another member of the same workspace doesn't see them.
       const other = await signUp();
@@ -192,7 +190,7 @@ test("model secrets settings and runner assignment", { timeout: 120_000 }, async
         OPENCODE_API_KEY: opencodeKey,
       });
       const [stored] = await sql`select assignment as assignment from runs where id = ${runId}`;
-      assert.ok(!stored.assignment.includes(oauthToken));
+      assert.ok(!JSON.stringify(stored.assignment).includes(oauthToken));
       // The wrong token gets nothing.
       await api(`/runner/runs/${runId}`, {
         headers: { Authorization: "Bearer wrong", Cookie: "" },

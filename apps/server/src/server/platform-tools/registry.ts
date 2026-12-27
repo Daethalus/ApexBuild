@@ -68,6 +68,7 @@ const AGENT_TOOLS: PlatformTool[] = [
     roles: ["manager"],
     level: "workspace",
     input: toolSchemas.list_agents,
+    ownTransactions: true,
     handler: agentTools.listAgents,
   },
   {
@@ -193,6 +194,7 @@ const REPOSITORY_TOOLS: PlatformTool[] = [
     roles: ["manager", "worker"],
     level: "workspace",
     input: toolSchemas.list_repositories,
+    ownTransactions: true,
     handler: repositoryTools.listRepositories,
   },
 ];
@@ -232,6 +234,7 @@ const KNOWLEDGE_TOOLS: PlatformTool[] = [
     roles: ["manager"],
     level: "workspace",
     input: toolSchemas.create_knowledge_article,
+    ownTransactions: true,
     handler: knowledgeTools.createKnowledgeArticle,
   },
   {
@@ -241,6 +244,7 @@ const KNOWLEDGE_TOOLS: PlatformTool[] = [
     roles: ["manager"],
     level: "workspace",
     input: toolSchemas.update_knowledge_article,
+    ownTransactions: true,
     handler: knowledgeTools.updateKnowledgeArticle,
   },
   {
@@ -250,6 +254,7 @@ const KNOWLEDGE_TOOLS: PlatformTool[] = [
     roles: ["manager"],
     level: "workspace",
     input: toolSchemas.delete_knowledge_article,
+    ownTransactions: true,
     handler: knowledgeTools.deleteKnowledgeArticle,
   },
 ];
@@ -268,6 +273,7 @@ const CONNECTOR_PLATFORM_TOOLS: PlatformTool[] = [
     roles: ["manager", "worker"],
     level: "workspace",
     input: toolSchemas.list_connector_tools,
+    ownTransactions: true,
     handler: connectorTools.listTools,
     connection: "connectors",
     // Input schemas.
@@ -300,6 +306,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.list_workspaces,
+    ownTransactions: true,
     handler: directorTools.listWorkspaces,
   },
   {
@@ -309,6 +316,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.get_workspace,
+    ownTransactions: true,
     handler: directorTools.getWorkspace,
   },
   {
@@ -318,6 +326,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.create_workspace,
+    ownTransactions: true,
     handler: directorTools.createWorkspace,
   },
   {
@@ -327,6 +336,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.update_workspace,
+    ownTransactions: true,
     handler: directorTools.updateWorkspace,
   },
   {
@@ -336,6 +346,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.list_workspace_members,
+    ownTransactions: true,
     handler: directorTools.listWorkspaceMembers,
   },
   {
@@ -345,6 +356,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.search_workspace_users,
+    ownTransactions: true,
     handler: directorTools.searchWorkspaceUsers,
   },
   {
@@ -354,6 +366,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.add_workspace_member,
+    ownTransactions: true,
     handler: directorTools.addWorkspaceMember,
   },
   {
@@ -363,6 +376,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.update_workspace_member,
+    ownTransactions: true,
     handler: directorTools.updateWorkspaceMember,
   },
   {
@@ -372,6 +386,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.remove_workspace_member,
+    ownTransactions: true,
     handler: directorTools.removeWorkspaceMember,
   },
   {
@@ -381,6 +396,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.list_workspace_repositories,
+    ownTransactions: true,
     handler: directorTools.listWorkspaceRepositories,
   },
   {
@@ -390,6 +406,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.add_workspace_repository,
+    ownTransactions: true,
     handler: directorTools.addWorkspaceRepository,
   },
   {
@@ -399,6 +416,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.update_workspace_repository,
+    ownTransactions: true,
     handler: directorTools.updateWorkspaceRepository,
   },
   {
@@ -408,6 +426,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.delete_workspace_repository,
+    ownTransactions: true,
     handler: directorTools.deleteWorkspaceRepository,
   },
   {
@@ -417,6 +436,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.list_model_secrets,
+    ownTransactions: true,
     handler: directorTools.listModelSecrets,
   },
   {
@@ -426,6 +446,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.delete_model_secret,
+    ownTransactions: true,
     handler: directorTools.deleteModelSecret,
   },
   {
@@ -435,6 +456,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.list_workspace_agents,
+    ownTransactions: true,
     handler: directorTools.listWorkspaceAgents,
   },
   {
@@ -444,6 +466,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.create_workspace_agent,
+    ownTransactions: true,
     handler: directorTools.createWorkspaceAgent,
   },
   {
@@ -453,6 +476,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.update_workspace_agent,
+    ownTransactions: true,
     handler: directorTools.updateWorkspaceAgent,
   },
   {
@@ -462,6 +486,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.delete_workspace_agent,
+    ownTransactions: true,
     handler: directorTools.deleteWorkspaceAgent,
   },
   {
@@ -471,6 +496,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.list_workspace_sessions,
+    ownTransactions: true,
     handler: directorTools.listWorkspaceSessions,
   },
   {
@@ -500,6 +526,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.send_manager_message,
+    ownTransactions: true,
     handler: directorTools.sendManagerMessage,
   },
   {
@@ -509,6 +536,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.retry_session_run,
+    ownTransactions: true,
     handler: directorTools.retrySessionRun,
   },
   {
@@ -565,6 +593,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.delete_workspace_task,
+    ownTransactions: true,
     handler: directorTools.deleteWorkspaceTask,
   },
   {
@@ -574,6 +603,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.list_escalations,
+    ownTransactions: true,
     handler: directorTools.listEscalations,
   },
   {
@@ -583,6 +613,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     roles: ["director"],
     level: "director",
     input: toolSchemas.resolve_escalation,
+    ownTransactions: true,
     handler: directorTools.resolveEscalation,
   },
   {

@@ -2,7 +2,6 @@ import "./helpers/env.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Type } from "typebox";
 import { z } from "zod";
 
 import { toolJsonSchema, toolSchemas } from "../src/server/platform-tools/schemas.ts";
@@ -14,9 +13,6 @@ test("every platform tool schema round-trips through JSON Schema", () => {
     assert.ok(!JSON.stringify(json).includes('"$ref"'), `${name}: no $ref`);
     const roundTripped = z.fromJSONSchema(json);
     assert.ok(roundTripped instanceof z.ZodObject, `${name}: Claude can rebuild the schema`);
-    // Pi wraps the same JSON Schema with Type.Unsafe.
-    const parameter = Type.Unsafe(json);
-    assert.equal(parameter.type, "object", `${name}: Pi accepts the schema`);
   }
 });
 
