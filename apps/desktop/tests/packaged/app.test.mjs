@@ -148,13 +148,30 @@ const isRunner = (p) => /^apex-runner\b|[\\/]runner[\\/]index\.js/.test(p.comman
 
 /** A step list for the scripted runtime; the title keeps the session readable. */
 const script = (title, ...steps) => JSON.stringify([{ title }, ...steps]);
-const composer = (page) => page.getByRole("textbox", { name: "Message ApexBuild..." }).filter({ visible: true });
+const composer = (page) => page.getByRole("textbox", { name: /^(Message ApexBuild|Ask your director)/ }).filter({ visible: true });
 const stopButton = (page) => page.getByRole("button", { name: "Stop", exact: true }).filter({ visible: true });
 const log = (page) => page.getByRole("log").filter({ visible: true });
 
 async function send(page, text) {
   await composer(page).fill(text);
   await composer(page).press("Enter");
+}
+
+/** Opens the new session page with the workspace, or "Director", chosen in its select. */
+async function newSession({ page, go }, workspace = "Desk") {
+  await go("/sessions");
+  const select = page.locator("form").filter({ visible: true }).getByRole("button", { name: /Desk|Director/ });
+  if (!(await select.innerText()).includes(workspace)) {
+    await select.click();
+    await page.getByRole("option", { name: workspace }).click();
+  }
+  await until(async () => (await select.innerText()).includes(workspace), `${workspace} to be chosen`);
+}
+
+/** The address of the session a message was sent in. */
+async function sessionPath(page) {
+  await page.waitForURL(/\/sessions\/[0-9a-f-]{36}$/);
+  return new URL(page.url()).pathname;
 }
 
 async function shot(page, name) {
@@ -223,7 +240,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("textbox", { name: "Workspace name" }).fill("Desk");
     await dialog.getByRole("button", { name: "Create workspace" }).click();
-    await page.waitForURL(/\/desk\/sessions/);
+    await page.waitForURL(/\/sessions$/);
 
     await go("/desk/agents/new");
     await page.getByRole("textbox", { name: "Name" }).fill("Scout");
@@ -232,15 +249,20 @@ describe("packaged app", { timeout: 600_000 }, () => {
     await page.getByRole("button", { name: "Create agent" }).click();
     await page.getByRole("link", { name: /Scout/ }).first().waitFor();
 
-    await go("/desk/sessions");
-    await send(page, script("Streaming", { reply: "The first half," }, { sleep: 5000 }, { reply: "and the second half." }));
+    await newSession(session);
+    await send(page, script("Streaming", { reply: "The first half," }, { sleep: 8000 }, { reply: "and the second half." }));
     // Streamed: the first part shows while the run is still going.
     await log(page).getByRole("paragraph").filter({ hasText: "The first half," }).waitFor();
     assert.equal(await log(page).getByRole("paragraph").filter({ hasText: "and the second half." }).count(), 0);
     await stopButton(page).waitFor();
+    kept.chat = await sessionPath(page);
+    // A reload in the middle of the run follows it to its end.
+    await page.reload();
+    assert.equal(new URL(page.url()).pathname, kept.chat);
+    await log(page).getByRole("paragraph").filter({ hasText: "The first half," }).waitFor();
+    await stopButton(page).waitFor();
     await log(page).getByRole("paragraph").filter({ hasText: "and the second half." }).waitFor();
     await stopButton(page).waitFor({ state: "detached" });
-    kept.chat = new URL(page.url()).pathname;
     await shot(page, "streamed-reply");
     await quit(session);
   });
@@ -258,25 +280,63 @@ describe("packaged app", { timeout: 600_000 }, () => {
     await until(async () => (await page.getByText("Stopped by user").filter({ visible: true }).count()) > 0, "the run to end as stopped");
     assert.equal(await log(page).getByText("never", { exact: true }).count(), 0);
 
-    await go("/desk/tasks/new");
+    await go("/desk/tasks");
+    await page.getByRole("link", { name: "New task" }).filter({ visible: true }).first().click();
     await page.getByRole("textbox", { name: "Title" }).fill("Ship the desktop app");
     await page.getByRole("button", { name: "Create task" }).click();
-    await page.waitForURL(/\/desk\/tasks\/[0-9a-f-]{36}/);
+    await page.waitForURL(/:\d+\/tasks\/[0-9a-f-]{36}$/);
     kept.task = new URL(page.url()).pathname;
     await shot(page, "task");
 
-    await go("/desk/sessions");
+    await newSession(session);
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Attach files" }).filter({ visible: true }).click();
     await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from(fileText) });
     await send(page, script("Files", { tool: "send_file", input: { path: "attachments/notes.txt" } }, { reply: "Here it is again." }));
     await log(page).getByRole("paragraph").filter({ hasText: "Here it is again." }).waitFor();
     await stopButton(page).waitFor({ state: "detached" });
-    kept.files = new URL(page.url()).pathname;
+    kept.files = await sessionPath(page);
     const links = log(page).getByRole("link", { name: "Download notes.txt" });
     await until(async () => (await links.count()) === 2, "the file on both messages");
     assert.equal(await download(session, links.last()), fileText);
     await shot(page, "files");
+    await quit(session);
+  });
+
+  it("talks to the director, and archives and restores sessions", async () => {
+    const session = await launch(userData);
+    const { page, api, go } = session;
+    const runtimes = [{ runtime: "scripted", model: "scripted" }];
+    assert.equal((await api("PATCH", "/api/director", { runtimes })).status, 200);
+
+    await newSession(session, "Director");
+    assert.equal(await page.getByRole("button", { name: "Attach files" }).filter({ visible: true }).count(), 0);
+    await send(page, script("Rounds", { tool: "list_workspaces" }, { reply: "I looked around." }));
+    await log(page).getByRole("paragraph").filter({ hasText: "I looked around." }).waitFor();
+    kept.director = await sessionPath(page);
+    await page.reload();
+    await log(page).getByRole("paragraph").filter({ hasText: "I looked around." }).waitFor();
+    await stopButton(page).waitFor({ state: "detached" });
+    await shot(page, "director");
+
+    // Both kinds from the one list: the director's comes back, the chat stays there.
+    const archive = async (title) => {
+      await page.getByRole("complementary").getByRole("link", { name: title }).first().hover();
+      await page.getByRole("button", { name: `Options for session "${title}"` }).click();
+      await page.getByRole("menuitem", { name: "Archive" }).click();
+      await page.getByText("Session archived.").filter({ visible: true }).waitFor();
+    };
+    await archive("Rounds");
+    await archive("Files");
+    await go("/settings/archived-sessions");
+    const row = (title) => page.getByRole("listitem").filter({ has: page.getByRole("link", { name: title, exact: true }), hasText: "Archived" });
+    await row("Files").waitFor();
+    await shot(page, "archived-sessions");
+    await row("Rounds").getByRole("button", { name: "Restore" }).click();
+    await row("Rounds").waitFor({ state: "detached" });
+    const listed = async (query) => (await api("GET", `/api/sessions${query}`)).body.sessions.map((s) => `/sessions/${s.id}`);
+    assert.deepEqual(await listed("?archived=true"), [kept.files]);
+    assert.deepEqual((await listed("")).sort(), [kept.chat, kept.director].sort());
     await quit(session);
   });
 
@@ -322,7 +382,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
       await log(page).getByRole("paragraph").filter({ hasText: text }).waitFor();
     }
     // The run ended with the server: it is a failed run, and the chat, its panel and the inbox say why.
-    await page.getByRole("link", { name: /Streaming Last run failed/ }).waitFor();
+    await page.getByRole("link", { name: /^Streaming\b.*\bDesk\b.*Last run failed$/ }).waitFor();
     assert.equal(await stopButton(page).count(), 0, "the run is over");
     const reason = "This run stopped because ApexBuild was closed.";
     await page.getByText(reason, { exact: true }).filter({ visible: true }).waitFor();
@@ -338,7 +398,10 @@ describe("packaged app", { timeout: 600_000 }, () => {
     await go(kept.task);
     assert.equal(await page.getByRole("textbox", { name: "Title" }).inputValue(), "Ship the desktop app");
     await go(kept.files);
+    await page.getByText("This session is archived and hidden from the sidebar.").waitFor();
     assert.equal(await download(session, log(page).getByRole("link", { name: "Download notes.txt" }).first()), fileText);
+    await go(kept.director);
+    await log(page).getByRole("paragraph").filter({ hasText: "I looked around." }).waitFor();
     await go("/desk/agents");
     await page.getByRole("link", { name: /Scout/ }).first().waitFor();
     await mcp(`${kept.origin}/mcp`, kept.key, "tools/list", {});
@@ -422,7 +485,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
   // The bundled Claude Code, held in the middle of a turn: a real agent process
   // for the next tests to look at and to lose.
   async function startClaudeRun(session) {
-    const { page, api, go } = session;
+    const { page, api } = session;
     if (!kept.claude) {
       const variable = await api("PUT", "/api/workspaces/desk/environment-variables/ANTHROPIC_BASE_URL", { value: model.url });
       assert.equal(variable.status, 200, JSON.stringify(variable.body));
@@ -436,7 +499,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
       kept.claude = true;
     }
     model.hold();
-    await go("/desk/sessions");
+    await newSession(session);
     await send(page, "Say hello.");
     await until(() => model.held() > 0, "Claude Code to call the model", 120_000);
     const all = descendants(session.app.process().pid);
@@ -490,7 +553,10 @@ describe("packaged app", { timeout: 600_000 }, () => {
 
     const status = await until(() => app.windows().find((p) => p.url().endsWith("status.html")), "the status page");
     await status.getByRole("button", { name: "Restart" }).click();
-    await until(() => app.windows().find((p) => p.url().startsWith(kept.origin) && !p.url().includes("/api/")), "the app again");
+    const page = await until(() => app.windows().find((p) => p.url().startsWith(kept.origin) && !p.url().includes("/api/")), "the app again");
+    // On the same port and signed in: a session's address still opens it.
+    await page.goto(kept.origin + kept.chat);
+    await log(page).getByRole("paragraph").filter({ hasText: "and the second half." }).waitFor({ timeout: 60_000 });
     await quit(session);
   });
 });
