@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "df1d5bb0-891f-4dca-9b6b-800ab7d61108",
+  "id": "5cc2693c-1543-44da-88c1-1b7866ca5b2d",
   "prevId": "f792382b-c64a-4594-88bc-ed1f5ae89e3e",
   "tables": {
     "account_model_secrets": {
@@ -140,6 +140,14 @@
         },
         "is_default": {
           "name": "is_default",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "full_access": {
+          "name": "full_access",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
@@ -1114,45 +1122,6 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "external_workers": {
-      "name": "external_workers",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "token_hash": {
-          "name": "token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "external_workers_token_hash_unique": {
-          "name": "external_workers_token_hash_unique",
-          "columns": [
-            "token_hash"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}

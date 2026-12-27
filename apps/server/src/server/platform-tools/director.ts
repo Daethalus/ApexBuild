@@ -671,6 +671,7 @@ export const directorTools = {
         role: agent.role,
         runtimes: agent.runtimes,
         isDefault: agent.isDefault,
+        ...(agent.fullAccess && { fullAccess: true }),
         available: !agent.issues.some((issue) => issue.level === "error"),
         issues: agent.issues,
         createdAt: agent.createdAt,

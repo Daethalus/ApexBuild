@@ -96,6 +96,17 @@ export type RunAssignment = {
    * "workdir"`); an older backend that doesn't send it also means `none`.
    */
   isolation: SandboxIsolation;
+  /**
+   * The user gave this agent full access to their own computer (`local` mode
+   * only), so with isolation `none` it runs unguarded all the same. The
+   * backend decides; anything but `true` means guarded.
+   */
+  fullAccess?: boolean;
+  /**
+   * The agent runs guarded and its settings have the switch for full access,
+   * so a message about something guarded mode lacks can point to it.
+   */
+  fullAccessOffered?: boolean;
   /** Null when the workspace has no repositories: no git tools, no git text. */
   git: GitAssignment | null;
   /**

@@ -46,6 +46,11 @@ export async function requireBrowserUser(): Promise<AuthUser> {
   return user;
 }
 
+/** Whether `user` made this request from their browser session, not with a token. */
+export async function isBrowserRequest(user: AuthUser): Promise<boolean> {
+  return (await getAuthUser())?.id === user.id;
+}
+
 /** The signed-in user, or 401/403 when they aren't a server admin. */
 export async function requireServerAdmin(): Promise<AuthUser> {
   const user = await requireUser();

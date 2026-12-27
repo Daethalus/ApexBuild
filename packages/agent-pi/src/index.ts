@@ -47,8 +47,8 @@ import { openSession } from "./transcript.ts";
 import { WEB_TOOL_NAMES, webTools } from "./web.ts";
 
 /**
- * Every built-in Pi tool. In sandbox mode the sandbox is the boundary, so all
- * of them are offered; guarded mode keeps only the file tools (confined) and
+ * Every built-in Pi tool. All of them are offered in a sandbox and to an agent
+ * with full access; guarded mode keeps only the file tools (confined) and
  * leaves the shell out, because Pi has no OS sandbox to run it in. PowerShell
  * is only offered on Windows, the one platform where it is sure to be installed.
  */

@@ -136,10 +136,14 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     return { status: "failed", error: "Codex isn't installed in this runner." };
   }
 
-  // Anything but a sandbox around the run is confined, or refused.
+  // Anything but the full confinement "sandbox" is guarded, or refused.
   const guarded = request.confinement !== "sandbox";
   const unsupported = guarded && unsupportedPlatform();
-  if (unsupported) return { status: "failed", error: unsupported };
+  const refused = (error: string): AgentOutcome => ({
+    status: "failed",
+    error: request.guardedAdvice ? `${error} ${request.guardedAdvice}` : error,
+  });
+  if (unsupported) return refused(unsupported);
 
   const plan = await planFor(request, context);
   if (typeof plan === "string") return { status: "failed", error: plan };
@@ -314,7 +318,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       // Codex would start without a working sandbox and only fail each command.
       const problem = await sandboxProblem(codexBinary(), home.guard, codexEnv(home), signal);
       if (signal.aborted) return { status: "aborted" };
-      if (problem) return { status: "failed", error: problem };
+      if (problem) return refused(problem);
     }
     // The working directory as the sandbox knows it.
     const workdir = home.guard?.workdir ?? context.workdir;

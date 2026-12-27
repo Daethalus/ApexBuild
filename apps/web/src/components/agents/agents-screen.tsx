@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { agentsApi } from "@/lib/agents/client";
+import { useAppMode } from "@/lib/app-mode";
 import { cn } from "@/lib/utils";
 import { workspaceHref } from "@/lib/workspaces/links";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
@@ -170,6 +171,7 @@ function AgentCard({
   canManage: boolean;
 }) {
   const workspace = useWorkspaceSlug();
+  const local = useAppMode() === "local";
   const Icon = roleMeta[agent.role].icon;
   const company = agentCompany(agent);
   const content = (
@@ -198,6 +200,15 @@ function AgentCard({
           <div className="flex items-center gap-2">
             <p className="truncate font-medium text-sm">{agent.name}</p>
             {agent.isDefault && <Badge variant="secondary">Default</Badge>}
+            {local && agent.fullAccess && (
+              <Badge
+                className="bg-sky-500/10 text-sky-700 dark:text-sky-400"
+                title="It can read, change and delete anything you can on this computer."
+                variant="secondary"
+              >
+                Full access
+              </Badge>
+            )}
           </div>
           <p className="line-clamp-2 text-muted-foreground text-xs">
             {agent.description || "No description."}
