@@ -43,6 +43,7 @@ export function AppLayout() {
             <KeepAliveOutlet
               depth={0}
               group={(segment) => (ACCOUNT_SEGMENTS.has(segment) ? "" : segment)}
+              keep=""
             />
           </InboxProvider>
         </SessionsProvider>
@@ -55,7 +56,7 @@ export function AppLayout() {
 export function AccountLayout() {
   return (
     <AccountShell>
-      <KeepAliveOutlet depth={0} />
+      <KeepAliveOutlet depth={0} keep="sessions" />
     </AccountShell>
   );
 }

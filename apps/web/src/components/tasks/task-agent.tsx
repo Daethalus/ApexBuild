@@ -296,6 +296,8 @@ function LiveTaskSession({
   /** The queued message whose withdrawal is in flight. */
   const [withdrawing, setWithdrawing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(session.error ?? null);
+  /** The failed run `error` is about, if it is: a later run that ends well takes it back. */
+  const runErrorRef = useRef(error);
   /**
    * How the last run ended, from the stream, until the task's copy catches
    * up: it counts only while `session` is still the copy it was seen with.
@@ -315,7 +317,14 @@ function LiveTaskSession({
         const status = event.run.status;
         if (isTerminalRunStatus(status)) finishedRunsRef.current.add(event.run.id);
         setEnded(isTerminalRunStatus(status) ? { state: status, seenWith: session } : null);
-        if (status === "failed") setError(event.run.error ?? "The manager's run failed.");
+        if (status === "failed") {
+          runErrorRef.current = event.run.error ?? "The manager's run failed.";
+          setError(runErrorRef.current);
+        } else if (isTerminalRunStatus(status)) {
+          const previous = runErrorRef.current;
+          runErrorRef.current = null;
+          setError((shown) => (shown === previous ? null : shown));
+        }
         onChanged();
       } else if (
         event.type === "tool-updated" &&

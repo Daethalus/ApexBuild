@@ -97,17 +97,41 @@ export function SessionsProvider({ children }: { children: ReactNode }) {
   const [options, setOptions] = useState<Record<string, WorkspaceChatOptions>>({});
   const pending = useRef(new Map<string, PendingPrompt>());
 
-  const refresh = useCallback(
-    () =>
-      sessionsApi.list().then(
-        (list) => {
-          setSessions(list);
-          setError(null);
-        },
-        (err) => setError(err instanceof Error ? err.message : "Failed to load sessions")
-      ),
-    []
-  );
+  /**
+   * The list is read often, and answers can arrive in another order than they
+   * were asked for: one from before the last change here (an archive, a pin)
+   * would undo it on the screen.
+   */
+  const reads = useRef({ started: 0, shown: 0, changes: 0 });
+  const refresh = useCallback(async () => {
+    const state = reads.current;
+    for (;;) {
+      const turn = ++state.started;
+      const { changes } = state;
+      let list: AccountSession[];
+      try {
+        list = await sessionsApi.list();
+      } catch (err) {
+        if (turn > state.shown) {
+          setError(err instanceof Error ? err.message : "Failed to load sessions");
+        }
+        return;
+      }
+      if (turn < state.shown) return;
+      if (changes === state.changes) {
+        state.shown = turn;
+        setSessions(list);
+        setError(null);
+        return;
+      }
+    }
+  }, []);
+
+  /** Show a change the server has made, without waiting for the next read. */
+  const change = useCallback((next: (prev: AccountSession[] | null) => AccountSession[] | null) => {
+    reads.current.changes += 1;
+    setSessions(next);
+  }, []);
 
   useEffect(() => {
     void refresh();
@@ -134,24 +158,24 @@ export function SessionsProvider({ children }: { children: ReactNode }) {
   const createSession = useCallback(async (request: CreateAccountSessionRequest) => {
     const session = await sessionsApi.create(request);
     // A new session is unpinned: it goes below the pinned ones, not above.
-    setSessions((prev) => sortSessions([session, ...(prev ?? [])]));
+    change((prev) => sortSessions([session, ...(prev ?? []).filter((s) => s.id !== session.id)]));
     return session;
-  }, []);
+  }, [change]);
 
   const pinSession = useCallback(async (id: string, pinned: boolean) => {
     await sessionsApi.setPinned(id, pinned);
     // Move the row now instead of waiting for the next refresh; the server
     // returns the same order, so the list doesn't move again.
     const pinnedAt = pinned ? new Date().toISOString() : null;
-    setSessions(
+    change(
       (prev) => prev && sortSessions(prev.map((s) => (s.id === id ? { ...s, pinnedAt } : s)))
     );
-  }, []);
+  }, [change]);
 
   const drop = useCallback((ids: string[]) => {
     const gone = new Set(ids);
-    setSessions((prev) => prev?.filter((s) => !gone.has(s.id)) ?? null);
-  }, []);
+    change((prev) => prev?.filter((s) => !gone.has(s.id)) ?? null);
+  }, [change]);
 
   const archiveSession = useCallback(
     async (id: string) => {

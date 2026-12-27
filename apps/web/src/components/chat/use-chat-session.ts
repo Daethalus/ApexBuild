@@ -14,6 +14,7 @@ import {
   type ChatRequest,
   DEFAULT_SESSION_AUTONOMY,
   isTerminalRunStatus,
+  type RunStatus,
   type SessionAutonomy,
   type SessionEventEnvelope,
   type SessionKind,
@@ -109,6 +110,18 @@ export function useChatSession(
   /** A start-run request is in flight. */
   const [submitting, setSubmitting] = useState(!!handoff);
   const [error, setError] = useState<string | null>(null);
+  /** The failed run `error` is about, if it is: a later run that ends well takes it back. */
+  const runErrorRef = useRef<string | null>(null);
+  const runEnded = useCallback((run: { status: RunStatus; error?: string | null }) => {
+    const previous = runErrorRef.current;
+    if (run.status === "failed") {
+      runErrorRef.current = run.error ?? "The reply failed.";
+      setError(runErrorRef.current);
+    } else if (previous !== null) {
+      runErrorRef.current = null;
+      setError((shown) => (shown === previous ? null : shown));
+    }
+  }, []);
   /** A restore request from the archived banner is in flight. */
   const [restoring, setRestoring] = useState(false);
   /** A pin or unpin request from the session header is in flight. */
@@ -302,7 +315,7 @@ export function useChatSession(
           }
           if (isTerminalRunStatus(run.status)) {
             finishedRunsRef.current.add(run.id);
-            if (run.status === "failed") setError(run.error ?? "The reply failed.");
+            runEnded(run);
             // The status icon and the sidebar's order change.
             void refresh();
           } else if (run.status === "queued") {
@@ -366,9 +379,7 @@ export function useChatSession(
           queued: detail.queued ?? [],
         });
         // It may have failed while nobody was looking, e.g. with the server.
-        if (!detail.activeRun && detail.lastRun?.status === "failed") {
-          setError(detail.lastRun.error ?? "The reply failed.");
-        }
+        if (!detail.activeRun && detail.lastRun) runEnded(detail.lastRun);
         setLoadState("ready");
         // The snapshot carries how the last run ended; re-read the list so a
         // turn that finished while the session was opening shows its icon.
@@ -400,7 +411,7 @@ export function useChatSession(
       clearTimeout(retryTimer);
       close();
     };
-  }, [chatId, onUnsent, putRepository, refresh, reloadKey, startTurn, takePrompt]);
+  }, [chatId, onUnsent, putRepository, refresh, reloadKey, runEnded, startTurn, takePrompt]);
 
   /** Load it again, after it couldn't be. */
   const retry = useCallback(() => {

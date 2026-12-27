@@ -34,18 +34,22 @@ const segmentsOf = (location: Location) => location.pathname.split("/").filter(B
  * A layout's outlet that keeps pages alive. Pages are told apart by the path
  * segment at `depth`, or by the whole path from there on with `deep`; the
  * query doesn't count. `group` puts segments that share a layout under one
- * name, and `forget` names those that drop every other page.
+ * name, and `forget` names those that drop every other page. The page `keep`
+ * stays besides the last ones, however many are opened meanwhile: the one a
+ * message is written on.
  */
 export function KeepAliveOutlet({
   depth,
   deep = false,
   group,
   forget,
+  keep,
 }: {
   depth: number;
   deep?: boolean;
   group?: (segment: string) => string;
   forget?: (key: string) => boolean;
+  keep?: string;
 }) {
   const node = useOutlet();
   const location = usePageLocation();
@@ -58,7 +62,9 @@ export function KeepAliveOutlet({
   let shown = pages;
   if (pages[0].key !== key || pages[0].node !== node || pages[0].location !== location) {
     const others = forget?.(key) ? [] : pages.filter((page) => page.key !== key);
-    shown = [{ key, node, location }, ...others].slice(0, MAX_PAGES);
+    shown = [{ key, node, location }, ...others].filter(
+      (page, index) => index < MAX_PAGES || page.key === keep
+    );
     setPages(shown);
   }
 
