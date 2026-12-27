@@ -748,7 +748,9 @@ same rows.
   director takes no files, so there is no paperclip, and with files attached the
   message isn't sent and the composer says why.
 - The last choice is remembered in this browser, else it is the first
-  workspace, else the Director.
+  workspace, else the Director. A workspace the user loses while its form is
+  open leaves nothing chosen, never the next one: the message would go to a
+  workspace they didn't pick.
 - An existing session shows the same select, disabled: a session stays where it
   was started.
 
@@ -764,6 +766,20 @@ workspace the page provides (`WorkspaceScope`, filled from the loaded session or
 task, or from the select), else the URL's. Links to sessions and tasks come from
 `sessionHref(id)` and `taskHref(id)` in `lib/workspaces/links.ts`, and never
 name a workspace.
+
+Where this is in `apps/web/src`:
+
+- `pages/app-layout.tsx`: `AppLayout`, once for everything behind sign-in. It
+  holds what both sides share (user, workspaces, sessions, inbox).
+  `AccountLayout` is the account's sidebar. A new account page is a route under
+  it in `routes.tsx`; a first segment of its own goes in `ACCOUNT_SEGMENTS`.
+- `components/app-shell.tsx`: the one shell. `components/shell/` has its two
+  sidebars.
+- `components/workspaces/workspace-select.tsx` and
+  `lib/workspaces/workspace-choice.ts`: the select and its remembered choice.
+- `components/chat/chat-screen.tsx`: the screen of every session.
+  `use-chat-session.ts` loads and follows it, `chat-composer.tsx` and
+  `chat-header.tsx` are its parts.
 
 ### 11.4 API
 
