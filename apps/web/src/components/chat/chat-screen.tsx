@@ -320,7 +320,10 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
 
   useEffect(
     () => () => {
+      // Hiding the page runs this too (`@/router/keep-alive`) and keeps the ref: a
+      // cancelled frame left in it would keep every later event from being shown.
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
     },
     []
   );

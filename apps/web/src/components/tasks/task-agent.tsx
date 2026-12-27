@@ -11,7 +11,7 @@ import {
   XIcon,
 } from "lucide-react";
 import Link from "@/lib/link";
-import { type FormEvent, useCallback, useState } from "react";
+import { type FormEvent, useCallback, useRef, useState } from "react";
 
 import {
   Conversation,
@@ -305,12 +305,16 @@ function LiveTaskSession({
     null
   );
 
+  /** Runs that ended: the answer to the request that started one can come after its last event. */
+  const finishedRunsRef = useRef(new Set<string>());
+
   const onEvent = useCallback(
     (event: SessionEventEnvelope) => {
       // The manager changes the task (status, comments, subagents) as it
       // works, and a turn ending moves the badge: read the task again.
       if (event.type === "run-updated") {
         const status = event.run.status;
+        if (isTerminalRunStatus(status)) finishedRunsRef.current.add(event.run.id);
         setEnded(isTerminalRunStatus(status) ? { state: status, seenWith: session } : null);
         if (status === "failed") setError(event.run.error ?? "The manager's run failed.");
         onChanged();
@@ -383,7 +387,7 @@ function LiveTaskSession({
               messages: prev.messages.some((m) => m.id === id)
                 ? prev.messages
                 : [...prev.messages, { id, role: "user", versions: [text] }],
-              ...(!prev.activeRun && { activeRun: run }),
+              ...(!prev.activeRun && !finishedRunsRef.current.has(run.id) && { activeRun: run }),
             }
         );
       }
