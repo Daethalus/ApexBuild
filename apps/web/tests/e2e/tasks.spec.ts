@@ -28,7 +28,8 @@ test("the board: add, drag, filter, label, list, archive", async ({ ada: { page 
   await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]{36}$/);
   await expect(page.locator("strong, [data-streamdown=strong]").getByText("next")).toBeVisible();
 
-  await page.getByRole("link", { name: "Tasks", exact: true }).first().click();
+  // The breadcrumb leads to the board, the sidebar to the tasks of the account.
+  await page.getByRole("main").getByRole("link", { name: "Tasks", exact: true }).click();
   await expect(card(page, "Write the changelog")).toBeVisible();
   await column(page, "Backlog").getByRole("button", { name: "Add a task to Backlog" }).click();
   for (const title of ["Second task", "Third task"]) {
