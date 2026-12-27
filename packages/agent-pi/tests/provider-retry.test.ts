@@ -80,6 +80,8 @@ async function run() {
     confinement: "sandbox",
   };
   let text = "";
+  /** What was written, and where a block ended. */
+  const writes: string[] = [];
   const logs: string[] = [];
   /** What the session's retries were asked to wait, per attempt. */
   const asked: (number | undefined)[] = [];
@@ -90,7 +92,9 @@ async function run() {
       beginText() {},
       text(delta) {
         text += delta;
+        writes.push(delta);
       },
+      endBlock: () => void writes.push("[end]"),
       tool() {},
       toolResult() {},
     },
@@ -105,8 +109,16 @@ async function run() {
   };
   const outcome = await createAgent({ retryDelay }).run(request, context);
   const sessionRetries = logs.filter((line) => /Retrying \(\d+\/\d+\)/.test(line)).length;
-  return { outcome, text, asked, sessionRetries };
+  return { outcome, text, writes, asked, sessionRetries };
 }
+
+test("the end of a streamed block is reported", async () => {
+  scriptHttp([{ text: "done." }]);
+  const { writes } = await run();
+
+  // Pi's `text_end`, and once more when the message ends.
+  assert.deepEqual(writes, ["done.", "[end]", "[end]"]);
+});
 
 test("a short retry-after is waited out inside the request", async () => {
   const requests = scriptHttp([

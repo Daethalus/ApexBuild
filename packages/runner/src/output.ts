@@ -78,6 +78,11 @@ export class ReplyWriter implements AgentReply {
     this.#write("text-delta", delta);
   }
 
+  endBlock() {
+    if (this.#finished) return;
+    this.#flush({ blockEnd: true });
+  }
+
   tool(tool: ChatTool) {
     if (this.#finished) return;
     this.#start();
@@ -134,9 +139,12 @@ export class ReplyWriter implements AgentReply {
     if (safe) this.#emit({ type, messageId: this.messageId, delta: safe });
   }
 
-  /** Emit what `#write` held back: nothing follows it. */
-  #flush() {
-    const rest = this.#stream.flush();
+  /**
+   * Emit what `#write` held back. At the end of a block, another of the same
+   * kind may still go on with it; after anything else, nothing does.
+   */
+  #flush(options?: { blockEnd: boolean }) {
+    const rest = this.#stream.flush(options);
     if (rest) this.#emit({ type: this.#streaming, messageId: this.messageId, delta: rest });
   }
 

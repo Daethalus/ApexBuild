@@ -226,6 +226,14 @@ function mask(text: string, spans: Span[]): string {
   return out + text.slice(from);
 }
 
+/** `text` from `from` to `to`, masked; a value may begin before `from`. */
+function maskBetween(text: string, from: number, to: number, spans: Span[]): string {
+  const inside = spans
+    .filter(({ end }) => end > from && end <= to)
+    .map(({ start, end }) => ({ start: Math.max(start - from, 0), end: end - from }));
+  return mask(text.slice(from, to), inside);
+}
+
 export function redactText(text: string): string {
   const spans = findSecrets(text);
   return spans.length ? mask(text, spans) : text;
@@ -253,13 +261,18 @@ export function redactJsonLine(line: string): string {
 /**
  * Masks text that arrives in pieces, which may split a value anywhere. The end
  * of the text is held back for as long as it could be the start of a value;
- * `flush` gives it out once nothing follows.
+ * `flush` gives it out once nothing follows. At the end of a block
+ * (`blockEnd`) it is given out too, but remembered: a value that the next
+ * push completes is still masked from there on.
  */
 export class StreamRedactor {
   #held = "";
+  /** Given out at the end of a block, and still the possible start of a value. */
+  #shown = "";
 
   push(delta: string): string {
-    const text = this.#held + delta;
+    const from = this.#shown.length;
+    const text = this.#shown + this.#held + delta;
     const spans = findSecrets(text);
     let cut = text.length - heldLength(text);
     // A value that ends the text may go on (a longer one, or a wrapped line),
@@ -269,14 +282,18 @@ export class StreamRedactor {
       const last = text.length - end - skip < (skip ? AFTER_BREAK : 1);
       if (start < cut && (end > cut || last)) cut = start;
     }
+    cut = Math.max(cut, from);
     this.#held = text.slice(cut);
-    return mask(text.slice(0, cut), spans.filter(({ end }) => end <= cut));
+    if (cut > from) this.#shown = "";
+    return maskBetween(text, from, cut, spans);
   }
 
-  flush(): string {
-    const text = this.#held;
+  flush({ blockEnd = false } = {}): string {
+    const from = this.#shown.length;
+    const text = this.#shown + this.#held;
     this.#held = "";
-    return redactText(text);
+    this.#shown = blockEnd ? text : "";
+    return maskBetween(text, from, text.length, findSecrets(text));
   }
 }
 

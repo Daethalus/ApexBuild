@@ -210,6 +210,12 @@ export interface AgentReply {
   beginText(): void;
   /** Append to the reply's text (GitHub-flavored Markdown). */
   text(delta: string): void;
+  /**
+   * The text or reasoning block being written is complete: show all of it now.
+   * The end of streamed text may be held back while it could be the start of
+   * a credential, so call this as soon as the SDK says a block ended.
+   */
+  endBlock?(): void;
   /** Add a tool call, or replace the one with the same `id`. */
   tool(tool: ChatTool): void;
   /** Record the result of tool call `id`. Long output is shortened for display. */

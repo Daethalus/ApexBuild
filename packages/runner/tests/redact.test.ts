@@ -23,6 +23,7 @@ import {
   setRedactionValues,
   StreamRedactor,
 } from "../src/redact.ts";
+import { createAgent as scriptedAgent } from "../src/scripted.ts";
 import { generateTitle } from "../src/title.ts";
 import { transcriptDir, TranscriptSync } from "../src/transcript.ts";
 
@@ -207,6 +208,89 @@ test("the reply masks text, reasoning and tool results before it cuts them", () 
   assert.ok(types.indexOf("text-delta") < types.indexOf("tool-updated"));
   assert.equal(types.at(-1), "message-finish");
   assert.ok(!JSON.stringify(events).includes("sk-ma…"));
+});
+
+/** A reply and what it has shown so far. */
+function shownReply() {
+  const events: RunnerEventBody[] = [];
+  const reply = new ReplyWriter((event) => events.push(event));
+  const shown = (type: "text-delta" | "reasoning-delta" = "text-delta") =>
+    events.map((event) => (event.type === type ? event.delta : "")).join("");
+  return { reply, events, shown };
+}
+
+test("a block's end shows all of it at once", () => {
+  // The sign-in's tokens contain dots, so a final one could start a piece.
+  setRedactionValues([], [AUTH_JSON]);
+  const { reply, shown } = shownReply();
+  reply.beginThinking();
+  reply.thinking("Let me check.");
+  assert.equal(shown("reasoning-delta"), "Let me check");
+  reply.endBlock();
+  assert.equal(shown("reasoning-delta"), "Let me check.");
+  reply.beginText();
+  reply.text("Working.");
+  assert.equal(shown(), "Working");
+  reply.endBlock();
+  assert.equal(shown(), "Working.");
+});
+
+test("a credential split over a block's deltas is still masked", () => {
+  setRedactionValues([], [AUTH_JSON]);
+  const token = AUTH.tokens.access_token;
+  for (const size of [1, 7, 15, 40]) {
+    const { reply, events, shown } = shownReply();
+    reply.beginText();
+    const text = `It is ${token}.`;
+    for (let at = 0; at < text.length; at += size) reply.text(text.slice(at, at + size));
+    reply.endBlock();
+    assert.equal(shown(), "It is ***.", `deltas of ${size}`);
+    assertClean(JSON.stringify(events));
+  }
+});
+
+test("a credential split over two reasoning blocks is masked from the second on", () => {
+  setRedactionValues(["made-up-variable"], [KEY]);
+  const { reply, events, shown } = shownReply();
+  reply.thinking(`a ${KEY.slice(0, 10)}`);
+  reply.endBlock();
+  reply.endBlock();
+  reply.thinking(KEY.slice(10, 14));
+  reply.thinking(`${KEY.slice(14, 22)} b made-up-`);
+  reply.endBlock();
+  reply.thinking("variable c");
+  reply.endBlock();
+  // The first block's end is shown as it was when the block ended.
+  assert.equal(shown("reasoning-delta"), `a ${KEY.slice(0, 10)}*** b made-up-*** c`);
+  assertClean(JSON.stringify(events), [KEY]);
+  // A new text block is a text of its own, as before.
+  reply.beginText();
+  reply.text("made-up-");
+  reply.endBlock();
+  reply.beginText();
+  reply.text("variable");
+  reply.endBlock();
+  assert.equal(shown(), "made-up-\n\nvariable");
+});
+
+test("the scripted runtime reports the end of each block", async () => {
+  setRedactionValues([], [AUTH_JSON]);
+  const { reply, shown } = shownReply();
+  const seen: string[] = [];
+  const script = [{ thinking: "Hm." }, { reply: "Working." }, { sleep: 60_000 }];
+  const stop = new AbortController();
+  const run = scriptedAgent().run(
+    { prompt: JSON.stringify(script) } as never,
+    { reply, progress() {}, signal: stop.signal, log() {} } as never
+  );
+  while (!seen.length) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (shown().length) seen.push(shown());
+  }
+  stop.abort();
+  await run;
+  assert.deepEqual(seen, ["Working."]);
+  assert.equal(shown("reasoning-delta"), "Hm.");
 });
 
 test("saved transcripts are masked", async (t) => {
