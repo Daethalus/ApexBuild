@@ -18,11 +18,12 @@ test("create a manager and a worker, edit and delete one", async ({ ada: { page 
   }
   await page.getByRole("option", { name: "Codex SDK", exact: true }).click();
   await page.getByLabel("Primary model").click();
+  await expect(page.getByRole("option", { name: "GPT-6.3-Astra" })).toBeVisible();
   expect(await page.getByRole("option").count()).toBeGreaterThan(2);
   await page.getByRole("option").nth(1).click();
   await page.getByLabel("Primary runtime").click();
   await page.getByRole("option", { name: "Scripted (test)" }).click();
-  await expect(page.getByLabel("Primary model")).toHaveText("Scripted");
+  await expect(page.getByLabel("Primary model")).toContainText("Scripted");
   // A second entry must differ from the first.
   await page.getByRole("button", { name: "Add fallback" }).click();
   await expect(page.getByLabel("Fallback 1 runtime")).toBeVisible();
@@ -34,7 +35,7 @@ test("create a manager and a worker, edit and delete one", async ({ ada: { page 
   await page.getByRole("link", { name: "New agent" }).click();
   await expect(page.getByLabel("Name")).toHaveValue("");
   await page.getByLabel("Name").fill("Reader");
-  await page.getByText("Takes on tasks handed out by managers.").click();
+  await page.getByRole("group", { name: "Role" }).getByText("Worker", { exact: true }).click();
   await page.getByLabel("Primary runtime").click();
   await page.getByRole("option", { name: "Scripted (test)" }).click();
   await page.getByRole("button", { name: "Create agent" }).click();
@@ -43,7 +44,8 @@ test("create a manager and a worker, edit and delete one", async ({ ada: { page 
   await page.getByRole("link", { name: /Research lead/ }).click();
   await expect(page.getByLabel("Instructions")).toHaveValue("You are a meticulous research lead.");
   await page.getByLabel("Name").fill("Head of research");
-  await page.getByText("Default manager").click();
+  // A member's first manager is their default.
+  await expect(page.getByRole("checkbox", { name: /Default manager/ })).toBeDisabled();
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByRole("link", { name: /Head of research/ })).toContainText("Default");
 

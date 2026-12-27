@@ -277,7 +277,11 @@ export function TasksScreen() {
             <Input
               aria-label="Search tasks"
               className="h-7 pr-7 pl-8 text-[13px]"
-              onChange={(e) => setFilters((f) => ({ ...f, query: e.currentTarget.value }))}
+              onChange={(e) => {
+                // Read now: React may run the updater after the event, when it has no `currentTarget`.
+                const query = e.currentTarget.value;
+                setFilters((f) => ({ ...f, query }));
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   setFilters((f) => ({ ...f, query: "" }));
