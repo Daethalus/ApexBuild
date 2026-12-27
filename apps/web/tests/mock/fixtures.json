@@ -1,0 +1,2119 @@
+{
+ "/api/runtimes": {
+  "runtimes": [
+   {
+    "id": "claude-agent-sdk",
+    "name": "Claude Agent SDK",
+    "description": "Anthropic's agent harness, the engine behind Claude Code.",
+    "models": [
+     {
+      "id": "claude-opus-5-6",
+      "name": "Claude Opus 5.6",
+      "provider": "anthropic",
+      "thinking": {
+       "kind": "effort",
+       "levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+       ]
+      }
+     },
+     {
+      "id": "claude-fable-5-2",
+      "name": "Claude Fable 5.2",
+      "provider": "anthropic",
+      "thinking": {
+       "kind": "effort",
+       "levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+       ]
+      }
+     },
+     {
+      "id": "claude-sonnet-5-6",
+      "name": "Claude Sonnet 5.6",
+      "provider": "anthropic",
+      "thinking": {
+       "kind": "effort",
+       "levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+       ]
+      }
+     },
+     {
+      "id": "claude-haiku-5-5",
+      "name": "Claude Haiku 5.5",
+      "provider": "anthropic",
+      "thinking": {
+       "kind": "effort",
+       "levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "id": "codex-sdk",
+    "name": "Codex SDK",
+    "description": "OpenAI's Codex agent harness, the engine behind Codex CLI.",
+    "models": [
+     {
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3-Astra",
+      "provider": "openai",
+      "thinking": {
+       "kind": "effort",
+       "levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+       ],
+       "defaultLevel": "medium"
+      }
+     },
+     {
+      "id": "gpt-6.2-sol",
+      "name": "GPT-6.2-Sol",
+      "provider": "openai",
+      "thinking": {
+       "kind": "effort",
+       "levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+       ],
+       "defaultLevel": "medium"
+      }
+     },
+     {
+      "id": "gpt-6.2-astra",
+      "name": "GPT-6.2-Astra",
+      "provider": "openai",
+      "thinking": {
+       "kind": "effort",
+       "levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+       ],
+       "defaultLevel": "medium"
+      }
+     },
+     {
+      "id": "gpt-6-astra",
+      "name": "GPT-6-Astra",
+      "provider": "openai",
+      "thinking": {
+       "kind": "effort",
+       "levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+       ],
+       "defaultLevel": "medium"
+      }
+     }
+    ]
+   },
+   {
+    "id": "pi-coding-agent",
+    "name": "Pi",
+    "description": "Pi, an open coding agent harness with a TypeScript SDK.",
+    "models": [
+     {
+      "id": "claude-fable-5",
+      "name": "Claude Fable 5",
+      "provider": "anthropic",
+      "thinking": {
+       "kind": "thinking",
+       "levels": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+       ],
+       "defaultLevel": "medium"
+      }
+     },
+     {
+      "id": "claude-fable-5-1",
+      "name": "Claude Fable 5.1",
+      "provider": "anthropic",
+      "thinking": {
+       "kind": "thinking",
+       "levels": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+       ],
+       "defaultLevel": "medium"
+      }
+     },
+     {
+      "id": "claude-fable-5-2",
+      "name": "Claude Fable 5.2",
+      "provider": "anthropic",
+      "thinking": {
+       "kind": "thinking",
+       "levels": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+       ],
+       "defaultLevel": "medium"
+      }
+     },
+     {
+      "id": "claude-haiku-4-5",
+      "name": "Claude Haiku 4.5 (latest)",
+      "provider": "anthropic",
+      "thinking": {
+       "kind": "thinking",
+       "levels": [
+        "off",
+        "minimal",
+        "low",
+        "medium",
+        "high"
+       ],
+       "defaultLevel": "medium"
+      }
+     }
+    ]
+   },
+   {
+    "id": "scripted",
+    "name": "Scripted (test)",
+    "description": "Deterministic runtime for integration tests.",
+    "models": [
+     {
+      "id": "scripted",
+      "name": "Scripted"
+     }
+    ]
+   }
+  ]
+ },
+ "/api/account/model-usage": {
+  "providers": [
+   {
+    "provider": "anthropic",
+    "name": "Claude",
+    "plan": "API key",
+    "windows": [],
+    "message": "Runs bill your Anthropic API account per token, so there are no plan limits to show.",
+    "checkedAt": "2026-12-27T15:31:10.768Z",
+    "state": "no-limits"
+   },
+   {
+    "provider": "opencode-go",
+    "name": "OpenCode Go",
+    "plan": null,
+    "windows": [],
+    "message": "You have no OpenCode Go API key. Add one in Settings → Model secrets to see your plan's limits.",
+    "checkedAt": "2026-12-27T15:31:10.768Z",
+    "state": "not-configured"
+   },
+   {
+    "provider": "openai",
+    "name": "Codex",
+    "state": "not-configured",
+    "plan": null,
+    "windows": [],
+    "message": "Add a ChatGPT sign-in in Settings → Model secrets to see Codex limits.",
+    "checkedAt": "2026-12-27T15:31:10.768Z"
+   }
+  ]
+ },
+ "/api/workspaces": {
+  "workspaces": [
+   {
+    "id": "d32eb671-048f-4d6e-84ae-42ea72729c00",
+    "name": "Acme",
+    "slug": "acme",
+    "description": "Payments platform team",
+    "nextTaskNumber": 7,
+    "autoMerge": false,
+    "createdAt": "2026-12-27T15:24:49.506Z",
+    "updatedAt": "2026-12-27T15:24:49.506Z",
+    "role": "admin"
+   },
+   {
+    "id": "55e39b1d-8f83-43b5-87b4-d91614a5cf92",
+    "name": "Research lab",
+    "slug": "research-lab",
+    "description": "",
+    "nextTaskNumber": 1,
+    "autoMerge": false,
+    "createdAt": "2026-12-27T15:24:49.514Z",
+    "updatedAt": "2026-12-27T15:24:49.514Z",
+    "role": "admin"
+   }
+  ]
+ },
+ "/api/workspaces/acme/inbox": {
+  "items": [
+   {
+    "id": "f1b2b33f-0f7b-4dff-9a34-009aaea52d73",
+    "kind": "failure",
+    "title": "Something needs attention in Acme",
+    "from": "Watchdog",
+    "preview": "Claude Code returned an error result: Invalid API key · Fix external API key",
+    "body": "The watchdog escalated a warning in the workspace \"Acme\".\n\nClaude Code returned an error result: Invalid API key · Fix external API key\n\nIssue: runner_reported_failure\nWorker: dev-worker\n1 issue in the last 24 hours\nFirst seen: 2026-12-27T15:25:28.823199+00:00\nLast seen: 2026-12-27T15:25:28.823199+00:00\nRun: run-fd0017ba-a4a9-4616-9381-43cd18baa83d\nSession: [{\"title\":\"What is Acme working on?\"},{\"tool\":\"list_workspaces\",\"input\":{}},{\"r… (6d88e8a0-c423-41b5-b4d2-027b2340ed6a)\nOpen it: /acme/sessions/6d88e8a0-c423-41b5-b4d2-027b2340ed6a",
+    "when": "2026-12-27T15:26:25.772Z",
+    "unread": true,
+    "sessionId": "6d88e8a0-c423-41b5-b4d2-027b2340ed6a"
+   },
+   {
+    "id": "906775f7-3790-45a2-aae4-ae0e31a1d1ae",
+    "kind": "failure",
+    "title": "Something needs attention in Acme",
+    "from": "Watchdog",
+    "preview": "Could not open the PDF.",
+    "body": "The watchdog escalated a warning in the workspace \"Acme\".\n\nCould not open the PDF.\n\nIssue: runner_reported_failure\nWorker: dev-worker\n1 issue in the last 24 hours\nFirst seen: 2026-12-27T15:24:57.147006+00:00\nLast seen: 2026-12-27T15:24:57.147006+00:00\nRun: run-68bdd1b4-1454-4872-9006-9851a25f5234\nSession: Reviewer: Check the PDF export (6e178854-2e17-4b49-9ba1-fd57bd2b8d9f)\nOpen it: /acme/sessions/6e178854-2e17-4b49-9ba1-fd57bd2b8d9f",
+    "when": "2026-12-27T15:25:25.778Z",
+    "unread": true,
+    "sessionId": "6e178854-2e17-4b49-9ba1-fd57bd2b8d9f"
+   },
+   {
+    "id": "f55659c5-5125-4828-8e1f-770da515d672",
+    "kind": "failure",
+    "title": "Something needs attention in Acme",
+    "from": "Watchdog",
+    "preview": "The model provider answered 529: overloaded.",
+    "body": "The watchdog escalated a warning in the workspace \"Acme\".\n\nThe model provider answered 529: overloaded.\n\nIssue: runner_reported_failure\nWorker: dev-worker\n1 issue in the last 24 hours\nFirst seen: 2026-12-27T15:24:51.726024+00:00\nLast seen: 2026-12-27T15:24:51.726024+00:00\nRun: run-65791703-f313-4237-875f-3212a66371a4\nSession: Plan the SDK upgrade (1a4e5832-95c6-4cd8-9d03-104a79c439a7)\nOpen it: /acme/sessions/1a4e5832-95c6-4cd8-9d03-104a79c439a7",
+    "when": "2026-12-27T15:25:25.772Z",
+    "unread": true,
+    "sessionId": "1a4e5832-95c6-4cd8-9d03-104a79c439a7"
+   },
+   {
+    "id": "c96efa4f-1320-5fe7-8560-ccf65547ef93",
+    "kind": "workflow",
+    "title": "Triage finished",
+    "from": "Nightly triage",
+    "preview": "3 new bugs, 1 urgent.",
+    "body": "3 new bugs, 1 urgent.",
+    "when": "2026-12-27T15:24:53.279Z",
+    "unread": true
+   },
+   {
+    "id": "1c7e7540-a1ee-4f09-89d3-f865e9147d5d",
+    "kind": "failure",
+    "title": "Run failed: Plan the SDK upgrade",
+    "from": "Manager agent",
+    "preview": "The model provider answered 529: overloaded.",
+    "body": "The manager agent's run in \"Plan the SDK upgrade\" failed.\n\nThe model provider answered 529: overloaded.",
+    "when": "2026-12-27T15:24:51.726Z",
+    "unread": true,
+    "sessionId": "1a4e5832-95c6-4cd8-9d03-104a79c439a7"
+   }
+  ],
+  "unread": 5
+ },
+ "/api/workspaces/acme/sessions": {
+  "sessions": [
+   {
+    "id": "aa6f83ad-cf00-4a2e-bd73-22b0de058857",
+    "title": "Compare queue libraries",
+    "createdAt": "2026-12-27T15:24:50.392Z",
+    "updatedAt": "2026-12-27T15:24:53.228Z",
+    "lastActivityAt": "2026-12-27T15:24:53.228Z",
+    "activity": null,
+    "archivedAt": null,
+    "pinnedAt": "2026-12-27T15:24:50.426Z",
+    "activeRun": null,
+    "lastRun": {
+     "id": "run-0af3734b-98bd-4278-a644-d266b85e6055",
+     "status": "completed",
+     "trigger": "user"
+    },
+    "waitingForSubagents": false
+   },
+   {
+    "id": "7d1e5fef-d1c7-4353-83b9-2973f7a4c41b",
+    "title": "Audit the invoice exports",
+    "createdAt": "2026-12-27T15:24:50.335Z",
+    "updatedAt": "2026-12-27T15:24:58.880Z",
+    "lastActivityAt": "2026-12-27T15:24:58.880Z",
+    "activity": null,
+    "archivedAt": null,
+    "pinnedAt": null,
+    "activeRun": null,
+    "lastRun": {
+     "id": "run-b29fa8d8-7844-4a01-ac22-9745dfeae06e",
+     "status": "completed",
+     "trigger": "wake"
+    },
+    "waitingForSubagents": false
+   },
+   {
+    "id": "0fbfb0b6-2719-481f-a5d0-683f959df641",
+    "title": "Retry failed webhook deliveries",
+    "createdAt": "2026-12-27T15:24:50.299Z",
+    "updatedAt": "2026-12-27T15:24:51.787Z",
+    "lastActivityAt": "2026-12-27T15:24:51.787Z",
+    "activity": null,
+    "archivedAt": null,
+    "pinnedAt": null,
+    "activeRun": null,
+    "lastRun": {
+     "id": "run-0a663daa-3740-41c4-bf4f-dba009a487cc",
+     "status": "completed",
+     "trigger": "user"
+    },
+    "waitingForSubagents": false
+   },
+   {
+    "id": "1a4e5832-95c6-4cd8-9d03-104a79c439a7",
+    "title": "Plan the SDK upgrade",
+    "createdAt": "2026-12-27T15:24:50.364Z",
+    "updatedAt": "2026-12-27T15:24:51.736Z",
+    "lastActivityAt": "2026-12-27T15:24:51.736Z",
+    "activity": null,
+    "archivedAt": null,
+    "pinnedAt": null,
+    "activeRun": null,
+    "lastRun": {
+     "id": "run-65791703-f313-4237-875f-3212a66371a4",
+     "error": "The model provider answered 529: overloaded.",
+     "status": "failed",
+     "trigger": "user"
+    },
+    "waitingForSubagents": false
+   }
+  ]
+ },
+ "/api/workspaces/acme/agents/3433ebf1-b455-4947-8ab5-f0797524b313": {
+  "agent": {
+   "id": "3433ebf1-b455-4947-8ab5-f0797524b313",
+   "userId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+   "name": "Lead",
+   "description": "Plans the work and hands it to the team.",
+   "role": "manager",
+   "instructions": "You are a meticulous tech lead.",
+   "runtimes": [
+    {
+     "model": "scripted",
+     "runtime": "scripted"
+    }
+   ],
+   "isDefault": true,
+   "createdAt": "2026-12-27T15:24:49.621Z",
+   "updatedAt": "2026-12-27T15:24:49.621Z",
+   "issues": []
+  }
+ },
+ "/api/workspaces/acme/agents": {
+  "agents": [
+   {
+    "id": "3433ebf1-b455-4947-8ab5-f0797524b313",
+    "userId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "name": "Lead",
+    "description": "Plans the work and hands it to the team.",
+    "role": "manager",
+    "instructions": "You are a meticulous tech lead.",
+    "runtimes": [
+     {
+      "model": "scripted",
+      "runtime": "scripted"
+     }
+    ],
+    "isDefault": true,
+    "createdAt": "2026-12-27T15:24:49.621Z",
+    "updatedAt": "2026-12-27T15:24:49.621Z",
+    "issues": []
+   },
+   {
+    "id": "ba45212c-5e4e-47c6-96a9-7645f359df6b",
+    "userId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "name": "Developer",
+    "description": "Writes and tests code.",
+    "role": "worker",
+    "instructions": "You write code.",
+    "runtimes": [
+     {
+      "model": "scripted",
+      "runtime": "scripted"
+     }
+    ],
+    "isDefault": false,
+    "createdAt": "2026-12-27T15:24:49.630Z",
+    "updatedAt": "2026-12-27T15:24:49.630Z",
+    "issues": []
+   },
+   {
+    "id": "eb92b1ab-8284-4383-bd71-f692dc7e39ad",
+    "userId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "name": "Reviewer",
+    "description": "Reads diffs and finds bugs.",
+    "role": "worker",
+    "instructions": "You review code.",
+    "runtimes": [
+     {
+      "model": "scripted",
+      "runtime": "scripted"
+     }
+    ],
+    "isDefault": false,
+    "createdAt": "2026-12-27T15:24:49.637Z",
+    "updatedAt": "2026-12-27T15:24:49.637Z",
+    "issues": []
+   }
+  ]
+ },
+ "/api/workspaces/acme/knowledge/how-we-release": {
+  "article": {
+   "slug": "how-we-release",
+   "source": "workspace",
+   "title": "How we release",
+   "summary": "Branching, versioning and who presses the button.",
+   "level": "workspace",
+   "body": "## Steps\n\n1. Branch from `main`\n2. Bump the version\n\n```ts\nexport const version = \"1.4.0\";\n```",
+   "createdAt": "2026-12-27T15:25:26.643Z",
+   "updatedAt": "2026-12-27T15:25:26.643Z",
+   "updatedBy": "Ada Lovelace"
+  }
+ },
+ "/api/workspaces/acme/chat/options": {
+  "managers": [
+   {
+    "id": "3433ebf1-b455-4947-8ab5-f0797524b313",
+    "userId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "name": "Lead",
+    "description": "Plans the work and hands it to the team.",
+    "role": "manager",
+    "instructions": "You are a meticulous tech lead.",
+    "runtimes": [
+     {
+      "model": "scripted",
+      "runtime": "scripted"
+     }
+    ],
+    "isDefault": true,
+    "createdAt": "2026-12-27T15:24:49.621Z",
+    "updatedAt": "2026-12-27T15:24:49.621Z",
+    "issues": []
+   }
+  ],
+  "files": {
+   "maxBytes": 52428800,
+   "maxPerMessage": 10
+  }
+ },
+ "/api/workspaces/acme/sessions/db57c40b-0b6c-4653-b99a-51487ffc3c32": {
+  "session": {
+   "id": "db57c40b-0b6c-4653-b99a-51487ffc3c32",
+   "title": "Old spike",
+   "createdAt": "2026-12-27T15:24:50.473Z",
+   "updatedAt": "2026-12-27T15:24:53.286Z",
+   "lastActivityAt": "2026-12-27T15:24:53.286Z",
+   "activity": null,
+   "archivedAt": "2026-12-27T15:25:10.638Z",
+   "pinnedAt": null,
+   "activeRun": null,
+   "lastRun": null,
+   "waitingForSubagents": false,
+   "kind": "chat",
+   "subagents": [],
+   "messages": [
+    {
+     "id": "msg-7cc3bf13-214a-4baf-8aab-290a67ffd549",
+     "role": "user",
+     "versions": [
+      "Is this still needed?"
+     ]
+    },
+    {
+     "id": "msg-f6a68149-367f-4c69-8c77-11fdccf19631",
+     "role": "assistant",
+     "versions": [
+      "Done."
+     ],
+     "blocks": [
+      {
+       "id": "text-1",
+       "text": "Done.",
+       "type": "text"
+      }
+     ]
+    }
+   ],
+   "queued": [],
+   "repositories": [],
+   "autonomy": "ask_first",
+   "agent": {
+    "manager": {
+     "name": "Lead",
+     "step": "Reply delivered",
+     "model": "Scripted",
+     "stats": {
+      "cost": "—",
+      "tokens": "—",
+      "elapsed": "0s"
+     },
+     "status": "completed",
+     "runtime": "Scripted (test)"
+    }
+   },
+   "agentId": "3433ebf1-b455-4947-8ab5-f0797524b313",
+   "cursor": 9
+  }
+ },
+ "/api/workspaces/acme/sessions/1a4e5832-95c6-4cd8-9d03-104a79c439a7": {
+  "session": {
+   "id": "1a4e5832-95c6-4cd8-9d03-104a79c439a7",
+   "title": "Plan the SDK upgrade",
+   "createdAt": "2026-12-27T15:24:50.364Z",
+   "updatedAt": "2026-12-27T15:24:51.736Z",
+   "lastActivityAt": "2026-12-27T15:24:51.736Z",
+   "activity": null,
+   "archivedAt": null,
+   "pinnedAt": null,
+   "activeRun": null,
+   "lastRun": {
+    "id": "run-65791703-f313-4237-875f-3212a66371a4",
+    "error": "The model provider answered 529: overloaded.",
+    "status": "failed",
+    "trigger": "user"
+   },
+   "waitingForSubagents": false,
+   "kind": "chat",
+   "subagents": [],
+   "messages": [
+    {
+     "id": "msg-a552f24d-74bb-4673-a8fc-9b670e7d46fd",
+     "role": "user",
+     "versions": [
+      "What does moving to the new payment SDK involve?"
+     ]
+    }
+   ],
+   "queued": [],
+   "repositories": [],
+   "autonomy": "ask_first",
+   "agent": {
+    "manager": {
+     "name": "Lead",
+     "step": "Run failed",
+     "model": "Scripted",
+     "stats": {
+      "cost": "—",
+      "tokens": "—",
+      "elapsed": "0s"
+     },
+     "status": "failed",
+     "runtime": "Scripted (test)"
+    }
+   },
+   "agentId": "3433ebf1-b455-4947-8ab5-f0797524b313",
+   "cursor": 6
+  }
+ },
+ "/api/workspaces/acme/sessions/7d1e5fef-d1c7-4353-83b9-2973f7a4c41b": {
+  "session": {
+   "id": "7d1e5fef-d1c7-4353-83b9-2973f7a4c41b",
+   "title": "Audit the invoice exports",
+   "createdAt": "2026-12-27T15:24:50.335Z",
+   "updatedAt": "2026-12-27T15:24:58.880Z",
+   "lastActivityAt": "2026-12-27T15:24:58.880Z",
+   "activity": null,
+   "archivedAt": null,
+   "pinnedAt": null,
+   "activeRun": null,
+   "lastRun": {
+    "id": "run-b29fa8d8-7844-4a01-ac22-9745dfeae06e",
+    "status": "completed",
+    "trigger": "wake"
+   },
+   "waitingForSubagents": false,
+   "kind": "chat",
+   "subagents": [
+    {
+     "id": "e0d5135f-0d8d-4d57-9eab-f4ccf948315f",
+     "sessionId": "bef7454b-1235-4872-80f5-c73cf96f8d04",
+     "batchId": "afeb2281-cb88-4e6c-997f-2708f1ec8e63",
+     "agentId": "ba45212c-5e4e-47c6-96a9-7645f359df6b",
+     "agentName": "Developer",
+     "title": "Check the CSV export",
+     "status": "completed",
+     "attempts": 1,
+     "step": "Finished",
+     "model": "Scripted",
+     "runtime": "Scripted (test)",
+     "task": null,
+     "stats": {
+      "cost": "—",
+      "tokens": "—"
+     },
+     "createdAt": "2026-12-27T15:24:51.715Z",
+     "startedAt": "2026-12-27T15:24:53.210Z",
+     "finishedAt": "2026-12-27T15:24:53.302Z"
+    },
+    {
+     "id": "7260f44c-0557-4b21-ae2e-0a45e5d49162",
+     "sessionId": "6e178854-2e17-4b49-9ba1-fd57bd2b8d9f",
+     "batchId": "afeb2281-cb88-4e6c-997f-2708f1ec8e63",
+     "agentId": "eb92b1ab-8284-4383-bd71-f692dc7e39ad",
+     "agentName": "Reviewer",
+     "title": "Check the PDF export",
+     "status": "failed",
+     "attempts": 1,
+     "step": "Failed",
+     "model": "Scripted",
+     "runtime": "Scripted (test)",
+     "task": null,
+     "error": "Could not open the PDF.",
+     "stats": {
+      "cost": "—",
+      "tokens": "—"
+     },
+     "createdAt": "2026-12-27T15:24:51.736Z",
+     "startedAt": "2026-12-27T15:24:54.172Z",
+     "finishedAt": "2026-12-27T15:24:57.163Z"
+    }
+   ],
+   "messages": [
+    {
+     "id": "msg-3d605305-0a25-409f-a6f7-c151057f97d4",
+     "role": "user",
+     "versions": [
+      "Check the CSV and PDF invoice exports for missing rows."
+     ]
+    },
+    {
+     "id": "msg-b5298c6d-a666-4024-93b9-6483cc7e0177",
+     "role": "assistant",
+     "versions": [
+      "I've asked two people to look at the exports."
+     ],
+     "blocks": [
+      {
+       "id": "scripted-9eccc645-5702-4057-8528-93db9e881ed2",
+       "name": "spawn_subagents",
+       "type": "tool",
+       "input": {
+        "subagents": [
+         {
+          "agent": "Developer",
+          "title": "Check the CSV export",
+          "prompt": "[{\"reply\":\"The CSV export drops the last row.\"}]"
+         },
+         {
+          "agent": "Reviewer",
+          "title": "Check the PDF export",
+          "prompt": "[{\"sleep\":3000},{\"error\":\"Could not open the PDF.\"}]"
+         }
+        ]
+       },
+       "state": "output-available",
+       "output": "{\"batchId\":\"afeb2281-cb88-4e6c-997f-2708f1ec8e63\",\"subagents\":[{\"id\":\"e0d5135f-0d8d-4d57-9eab-f4ccf948315f\",\"sessionId\":\"bef7454b-1235-4872-80f5-c73cf96f8d04\",\"agent\":\"Developer\",\"title\":\"Check the CSV export\",\"task\":null},{\"id\":\"7260f44c-0557-4b21-ae2e-0a45e5d49162\",\"sessionId\":\"6e178854-2e17-4b49-9ba1-fd57bd2b8d9f\",\"agent\":\"Reviewer\",\"title\":\"Check the PDF export\",\"task\":null}],\"next\":\"End your turn now. You will be woken when every subagent of this batch has finished.\"}"
+      },
+      {
+       "id": "text-1",
+       "text": "I've asked two people to look at the exports.",
+       "type": "text"
+      }
+     ],
+     "tools": [
+      {
+       "id": "scripted-9eccc645-5702-4057-8528-93db9e881ed2",
+       "name": "spawn_subagents",
+       "input": {
+        "subagents": [
+         {
+          "agent": "Developer",
+          "title": "Check the CSV export",
+          "prompt": "[{\"reply\":\"The CSV export drops the last row.\"}]"
+         },
+         {
+          "agent": "Reviewer",
+          "title": "Check the PDF export",
+          "prompt": "[{\"sleep\":3000},{\"error\":\"Could not open the PDF.\"}]"
+         }
+        ]
+       },
+       "state": "output-available",
+       "output": "{\"batchId\":\"afeb2281-cb88-4e6c-997f-2708f1ec8e63\",\"subagents\":[{\"id\":\"e0d5135f-0d8d-4d57-9eab-f4ccf948315f\",\"sessionId\":\"bef7454b-1235-4872-80f5-c73cf96f8d04\",\"agent\":\"Developer\",\"title\":\"Check the CSV export\",\"task\":null},{\"id\":\"7260f44c-0557-4b21-ae2e-0a45e5d49162\",\"sessionId\":\"6e178854-2e17-4b49-9ba1-fd57bd2b8d9f\",\"agent\":\"Reviewer\",\"title\":\"Check the PDF export\",\"task\":null}],\"next\":\"End your turn now. You will be woken when every subagent of this batch has finished.\"}"
+      }
+     ]
+    },
+    {
+     "id": "msg-65d179f0-6bb3-402c-96dc-fda353f0ab32",
+     "role": "user",
+     "versions": [
+      "Check the CSV and PDF invoice exports for missing rows."
+     ],
+     "kind": "subagent-report",
+     "report": {
+      "batchIds": [
+       "afeb2281-cb88-4e6c-997f-2708f1ec8e63"
+      ],
+      "continued": true,
+      "subagents": [
+       {
+        "id": "e0d5135f-0d8d-4d57-9eab-f4ccf948315f",
+        "title": "Check the CSV export",
+        "status": "completed",
+        "agentName": "Developer",
+        "sessionId": "bef7454b-1235-4872-80f5-c73cf96f8d04"
+       },
+       {
+        "id": "7260f44c-0557-4b21-ae2e-0a45e5d49162",
+        "error": "Could not open the PDF.",
+        "title": "Check the PDF export",
+        "status": "failed",
+        "agentName": "Reviewer",
+        "sessionId": "6e178854-2e17-4b49-9ba1-fd57bd2b8d9f"
+       }
+      ]
+     }
+    },
+    {
+     "id": "msg-18141da5-d631-42cf-90c1-6250408afba4",
+     "role": "assistant",
+     "versions": [
+      "Scripted agent: no script found in the prompt."
+     ],
+     "blocks": [
+      {
+       "id": "text-1",
+       "text": "Scripted agent: no script found in the prompt.",
+       "type": "text"
+      }
+     ]
+    }
+   ],
+   "queued": [],
+   "repositories": [],
+   "autonomy": "ask_first",
+   "agent": {
+    "manager": {
+     "name": "Lead",
+     "step": "Reply delivered",
+     "model": "Scripted",
+     "stats": {
+      "cost": "—",
+      "tokens": "—",
+      "elapsed": "0s"
+     },
+     "status": "completed",
+     "runtime": "Scripted (test)"
+    }
+   },
+   "agentId": "3433ebf1-b455-4947-8ab5-f0797524b313",
+   "cursor": 29
+  }
+ },
+ "/api/workspaces/acme/sessions/0fbfb0b6-2719-481f-a5d0-683f959df641": {
+  "session": {
+   "id": "0fbfb0b6-2719-481f-a5d0-683f959df641",
+   "title": "Retry failed webhook deliveries",
+   "createdAt": "2026-12-27T15:24:50.299Z",
+   "updatedAt": "2026-12-27T15:24:51.787Z",
+   "lastActivityAt": "2026-12-27T15:24:51.787Z",
+   "activity": null,
+   "archivedAt": null,
+   "pinnedAt": null,
+   "activeRun": null,
+   "lastRun": {
+    "id": "run-0a663daa-3740-41c4-bf4f-dba009a487cc",
+    "status": "completed",
+    "trigger": "user"
+   },
+   "waitingForSubagents": false,
+   "kind": "chat",
+   "subagents": [],
+   "messages": [
+    {
+     "id": "msg-044935d6-94bb-4a32-9616-7e7f64df3194",
+     "role": "user",
+     "versions": [
+      "Webhook deliveries that fail with a 5xx are lost. Can you add retries with a backoff?"
+     ]
+    },
+    {
+     "id": "msg-e3d762fd-f793-4f10-8fdf-f75ca7820f1f",
+     "role": "assistant",
+     "versions": [
+      "The retry logic is in place. **Summary**:\n\n| Attempt | Delay | Outcome |\n| --- | ---: | --- |\n| 1 | 30 s | 503 |\n| 2 | 2 min | 200 |\n\n```ts\nexport function backoff(attempt: number): number {\n  return Math.min(2 ** attempt * 15_000, 3_600_000); // capped at an hour\n}\n```\n\nThe expected delay is $$d_n = \\min(2^n \\cdot 15, 3600)$$ seconds.\n\n```mermaid\ngraph LR\n  A[Delivery] -->|5xx| B(Retry queue)\n  B --> C{Attempts < 8?}\n  C -->|yes| A\n  C -->|no| D[Dead letter]\n```\n\nSee [the docs](https://example.com/docs) for details."
+     ],
+     "blocks": [
+      {
+       "id": "reasoning-1",
+       "text": "The scheduler is missing. I'll look at the release notes first, then hand the change to a developer.",
+       "type": "reasoning",
+       "duration": 1,
+       "streaming": false
+      },
+      {
+       "id": "scripted-f6252582-2da5-46d3-9f62-fda4498f177e",
+       "name": "search_knowledge",
+       "type": "tool",
+       "input": {
+        "query": "release"
+       },
+       "state": "output-available",
+       "output": "{\"results\":[{\"article\":\"apex-build\",\"source\":\"apex\",\"title\":\"Building artifacts (.apex/build.yaml)\",\"summary\":\"How Build artifacts builds a repository in a sandbox and keeps the files it produces for download, the .apex/build.yaml format (named configurations, inputs, build, output, zip, env), public links, and examples for Node packages, static sites, Vite and zipped releases.\",\"excerpt\":\"default` configuration, and older files keep working unchanged: ```yaml version: 1 build: npm run build:release output: dist zip: true env: NODE_ENV: production ``` | Setting | Required | Meaning | | --- | --- | --- | | `version` | yes | Always `1`. | | `output` | yes | The files … building; the …\",\"updatedAt\":\"2026-12-27T15:20:25.775Z\"},{\"article\":\"apex-merges\",\"source\":\"apex\",\"title\":\"Merging branches (the merge queue and the merge tools)\",\"summary\":\"How ApexBuild merges branches, and how to see, claim and finish a merge with list_merges, claim_merge, finish_merge and release_merge.\",\"excerpt\":\"merge of a default branch) or `blocked` (it can't be merged; `note` says why). | | `release_merge` | Put a claimed merge back for the next agent, with a note saying what you found and what … branch.** `push_repository` refuses it, and `finish_merge` refuses `merged` when the target is one. - …\",\"updatedAt\":\"2026-12-27T15:20:25.775Z\"}],\"more\":false}"
+      },
+      {
+       "id": "scripted-cf523a2f-6790-4ab5-a94a-d1770e183ad7",
+       "name": "list_tasks",
+       "type": "tool",
+       "input": {},
+       "state": "output-available",
+       "output": "{\"tasks\":[{\"number\":6,\"id\":\"8a2c95c0-5c8e-4e38-be61-727c01c32e2d\",\"title\":\"Rotate signing keys\",\"status\":\"done\",\"priority\":\"high\",\"assignee\":null,\"labels\":[],\"url\":\"/acme/tasks/8a2c95c0-5c8e-4e38-be61-727c01c32e2d\"},{\"number\":5,\"id\":\"4f8e2a24-7e62-49db-9cfc-0fbabcca3cdd\",\"title\":\"Fix rounding in tax report\",\"status\":\"in_review\",\"priority\":\"urgent\",\"assignee\":\"Ada Lovelace\",\"labels\":[\"bug\"],\"url\":\"/acme/tasks/4f8e2a24-7e62-49db-9cfc-0fbabcca3cdd\"},{\"number\":4,\"id\":\"ac407f64-c1ec-44c9-8a7d-a6a0190880dc\",\"title\":\"Write onboarding guide\",\"status\":\"backlog\",\"priority\":\"none\",\"assignee\":null,\"labels\":[],\"url\":\"/acme/tasks/ac407f64-c1ec-44c9-8a7d-a6a0190880dc\"},{\"number\":3,\"id\":\"026a0f3e-d9c7-41c4-afd8-79077d142155\",\"title\":\"Upgrade the payment SDK\",\"status\":\"backlog\",\"priority\":\"low\",\"assignee\":null,\"labels\":[],\"url\":\"/acme/tasks/026a0f3e-d9c7-41c4-afd8-79077d142155\"},{\"number\":2,\"id\":\"81824c0d-f0a9-4820-ae45-6def0a7e53df\",\"title\":\"Add dark mode to invoices\",\"status\":\"todo\",\"priority\":\"medium\",\"assignee\":null,\"labels\":[\"design\"],\"url\":\"/acme/tasks/81824c0d-f0a9-4820-ae45-6def0a7e53df\"},{\"number\":1,\"id\":\"165492e5-414e-4bfa-aa94-51403515d1a2\",\"title\":\"Retry failed webhook deliveries\",\"status\":\"in_progress\",\"priority\":\"high\",\"assignee\":\"Ada Lovelace\",\"labels\":[\"backend\",\"bug\"],\"url\":\"/acme/tasks/165492e5-414e-4bfa-aa94-51403515d1a2\"}],\"total\":6,\"labels\":[{\"name\":\"backend\"},{\"name\":\"bug\"},{\"name\":\"design\"}]}"
+      },
+      {
+       "id": "scripted-c66bb104-97e0-4c09-a2f8-e08175e33167",
+       "name": "comment_on_task",
+       "type": "tool",
+       "input": {
+        "task": 1,
+        "comment": "Started on it."
+       },
+       "state": "output-error",
+       "errorText": "✖ Invalid input: expected string, received undefined\n  → at body"
+      },
+      {
+       "id": "scripted-9321c3f4-1980-491d-94f2-745658881ea8",
+       "name": "get_task",
+       "type": "tool",
+       "input": {
+        "task": 9999
+       },
+       "state": "output-error",
+       "errorText": "No task #9999 in this workspace."
+      },
+      {
+       "id": "text-1",
+       "text": "The retry logic is in place. **Summary**:\n\n| Attempt | Delay | Outcome |\n| --- | ---: | --- |\n| 1 | 30 s | 503 |\n| 2 | 2 min | 200 |\n\n```ts\nexport function backoff(attempt: number): number {\n  return Math.min(2 ** attempt * 15_000, 3_600_000); // capped at an hour\n}\n```\n\nThe expected delay is $$d_n = \\min(2^n \\cdot 15, 3600)$$ seconds.\n\n```mermaid\ngraph LR\n  A[Delivery] -->|5xx| B(Retry queue)\n  B --> C{Attempts < 8?}\n  C -->|yes| A\n  C -->|no| D[Dead letter]\n```\n\nSee [the docs](https://example.com/docs) for details.",
+       "type": "text"
+      }
+     ],
+     "reasoning": {
+      "text": "The scheduler is missing. I'll look at the release notes first, then hand the change to a developer.",
+      "duration": 1
+     },
+     "tools": [
+      {
+       "id": "scripted-f6252582-2da5-46d3-9f62-fda4498f177e",
+       "name": "search_knowledge",
+       "input": {
+        "query": "release"
+       },
+       "state": "output-available",
+       "output": "{\"results\":[{\"article\":\"apex-build\",\"source\":\"apex\",\"title\":\"Building artifacts (.apex/build.yaml)\",\"summary\":\"How Build artifacts builds a repository in a sandbox and keeps the files it produces for download, the .apex/build.yaml format (named configurations, inputs, build, output, zip, env), public links, and examples for Node packages, static sites, Vite and zipped releases.\",\"excerpt\":\"default` configuration, and older files keep working unchanged: ```yaml version: 1 build: npm run build:release output: dist zip: true env: NODE_ENV: production ``` | Setting | Required | Meaning | | --- | --- | --- | | `version` | yes | Always `1`. | | `output` | yes | The files … building; the …\",\"updatedAt\":\"2026-12-27T15:20:25.775Z\"},{\"article\":\"apex-merges\",\"source\":\"apex\",\"title\":\"Merging branches (the merge queue and the merge tools)\",\"summary\":\"How ApexBuild merges branches, and how to see, claim and finish a merge with list_merges, claim_merge, finish_merge and release_merge.\",\"excerpt\":\"merge of a default branch) or `blocked` (it can't be merged; `note` says why). | | `release_merge` | Put a claimed merge back for the next agent, with a note saying what you found and what … branch.** `push_repository` refuses it, and `finish_merge` refuses `merged` when the target is one. - …\",\"updatedAt\":\"2026-12-27T15:20:25.775Z\"}],\"more\":false}"
+      },
+      {
+       "id": "scripted-cf523a2f-6790-4ab5-a94a-d1770e183ad7",
+       "name": "list_tasks",
+       "input": {},
+       "state": "output-available",
+       "output": "{\"tasks\":[{\"number\":6,\"id\":\"8a2c95c0-5c8e-4e38-be61-727c01c32e2d\",\"title\":\"Rotate signing keys\",\"status\":\"done\",\"priority\":\"high\",\"assignee\":null,\"labels\":[],\"url\":\"/acme/tasks/8a2c95c0-5c8e-4e38-be61-727c01c32e2d\"},{\"number\":5,\"id\":\"4f8e2a24-7e62-49db-9cfc-0fbabcca3cdd\",\"title\":\"Fix rounding in tax report\",\"status\":\"in_review\",\"priority\":\"urgent\",\"assignee\":\"Ada Lovelace\",\"labels\":[\"bug\"],\"url\":\"/acme/tasks/4f8e2a24-7e62-49db-9cfc-0fbabcca3cdd\"},{\"number\":4,\"id\":\"ac407f64-c1ec-44c9-8a7d-a6a0190880dc\",\"title\":\"Write onboarding guide\",\"status\":\"backlog\",\"priority\":\"none\",\"assignee\":null,\"labels\":[],\"url\":\"/acme/tasks/ac407f64-c1ec-44c9-8a7d-a6a0190880dc\"},{\"number\":3,\"id\":\"026a0f3e-d9c7-41c4-afd8-79077d142155\",\"title\":\"Upgrade the payment SDK\",\"status\":\"backlog\",\"priority\":\"low\",\"assignee\":null,\"labels\":[],\"url\":\"/acme/tasks/026a0f3e-d9c7-41c4-afd8-79077d142155\"},{\"number\":2,\"id\":\"81824c0d-f0a9-4820-ae45-6def0a7e53df\",\"title\":\"Add dark mode to invoices\",\"status\":\"todo\",\"priority\":\"medium\",\"assignee\":null,\"labels\":[\"design\"],\"url\":\"/acme/tasks/81824c0d-f0a9-4820-ae45-6def0a7e53df\"},{\"number\":1,\"id\":\"165492e5-414e-4bfa-aa94-51403515d1a2\",\"title\":\"Retry failed webhook deliveries\",\"status\":\"in_progress\",\"priority\":\"high\",\"assignee\":\"Ada Lovelace\",\"labels\":[\"backend\",\"bug\"],\"url\":\"/acme/tasks/165492e5-414e-4bfa-aa94-51403515d1a2\"}],\"total\":6,\"labels\":[{\"name\":\"backend\"},{\"name\":\"bug\"},{\"name\":\"design\"}]}"
+      },
+      {
+       "id": "scripted-c66bb104-97e0-4c09-a2f8-e08175e33167",
+       "name": "comment_on_task",
+       "input": {
+        "task": 1,
+        "comment": "Started on it."
+       },
+       "state": "output-error",
+       "errorText": "✖ Invalid input: expected string, received undefined\n  → at body"
+      },
+      {
+       "id": "scripted-9321c3f4-1980-491d-94f2-745658881ea8",
+       "name": "get_task",
+       "input": {
+        "task": 9999
+       },
+       "state": "output-error",
+       "errorText": "No task #9999 in this workspace."
+      }
+     ]
+    }
+   ],
+   "queued": [],
+   "repositories": [
+    {
+     "id": "9d6f1c1e-3a52-4c56-9a70-2f1f0a3f7a01",
+     "name": "payments",
+     "url": "https://github.com/acme/payments.git",
+     "branch": "apex/0fbfb0b6",
+     "baseBranch": "main",
+     "defaultBranch": "main",
+     "readOnly": false,
+     "pushedSha": "4f1c2ab09d7e6b3f5a8c1d2e3f405162738495a6",
+     "branchUrl": "https://github.com/acme/payments/tree/apex/0fbfb0b6",
+     "compareUrl": null,
+     "pullRequest": {
+      "number": 12,
+      "url": "https://github.com/acme/payments/pull/12",
+      "title": "Retry failed webhook deliveries",
+      "state": "open",
+      "mergeable": true,
+      "conflictSubagentId": null
+     },
+     "autoMerge": null
+    }
+   ],
+   "autonomy": "ask_first",
+   "agent": {
+    "manager": {
+     "name": "Lead",
+     "step": "Reply delivered",
+     "model": "Scripted",
+     "stats": {
+      "cost": "—",
+      "tokens": "—",
+      "elapsed": "0s"
+     },
+     "status": "completed",
+     "runtime": "Scripted (test)"
+    }
+   },
+   "agentId": "3433ebf1-b455-4947-8ab5-f0797524b313",
+   "cursor": 19
+  }
+ },
+ "/api/overview": {
+  "overview": {
+   "totals": {
+    "workspaces": 2,
+    "activeRuns": 0,
+    "queuedRuns": 0,
+    "failedRuns24h": 3,
+    "unreadInbox": 5,
+    "tasksInReview": 1,
+    "onlineWorkers": 1
+   },
+   "workspaces": [
+    {
+     "id": "d32eb671-048f-4d6e-84ae-42ea72729c00",
+     "name": "Acme",
+     "slug": "acme",
+     "role": "admin",
+     "sessions": 4,
+     "activeRuns": 0,
+     "failedRuns24h": 3,
+     "tasks": {
+      "backlog": 2,
+      "todo": 1,
+      "in_progress": 1,
+      "in_review": 1,
+      "done": 1,
+      "cancelled": 0
+     },
+     "unreadInbox": 5
+    },
+    {
+     "id": "55e39b1d-8f83-43b5-87b4-d91614a5cf92",
+     "name": "Research lab",
+     "slug": "research-lab",
+     "role": "admin",
+     "sessions": 0,
+     "activeRuns": 0,
+     "failedRuns24h": 0,
+     "tasks": {
+      "backlog": 0,
+      "todo": 0,
+      "in_progress": 0,
+      "in_review": 0,
+      "done": 0,
+      "cancelled": 0
+     },
+     "unreadInbox": 0
+    }
+   ],
+   "recentSessions": [
+    {
+     "id": "7d1e5fef-d1c7-4353-83b9-2973f7a4c41b",
+     "title": "Audit the invoice exports",
+     "workspace": {
+      "id": "d32eb671-048f-4d6e-84ae-42ea72729c00",
+      "name": "Acme",
+      "slug": "acme"
+     },
+     "updatedAt": "2026-12-27T15:24:58.880Z",
+     "status": "idle"
+    },
+    {
+     "id": "aa6f83ad-cf00-4a2e-bd73-22b0de058857",
+     "title": "Compare queue libraries",
+     "workspace": {
+      "id": "d32eb671-048f-4d6e-84ae-42ea72729c00",
+      "name": "Acme",
+      "slug": "acme"
+     },
+     "updatedAt": "2026-12-27T15:24:53.228Z",
+     "status": "idle"
+    },
+    {
+     "id": "0fbfb0b6-2719-481f-a5d0-683f959df641",
+     "title": "Retry failed webhook deliveries",
+     "workspace": {
+      "id": "d32eb671-048f-4d6e-84ae-42ea72729c00",
+      "name": "Acme",
+      "slug": "acme"
+     },
+     "updatedAt": "2026-12-27T15:24:51.787Z",
+     "status": "idle"
+    },
+    {
+     "id": "1a4e5832-95c6-4cd8-9d03-104a79c439a7",
+     "title": "Plan the SDK upgrade",
+     "workspace": {
+      "id": "d32eb671-048f-4d6e-84ae-42ea72729c00",
+      "name": "Acme",
+      "slug": "acme"
+     },
+     "updatedAt": "2026-12-27T15:24:51.736Z",
+     "status": "failed"
+    }
+   ],
+   "escalations": [
+    {
+     "id": "e193da5c-69ce-4f53-a281-f04edd7853f8",
+     "workspace": {
+      "id": "d32eb671-048f-4d6e-84ae-42ea72729c00",
+      "name": "Acme",
+      "slug": "acme"
+     },
+     "source": "run_issue",
+     "severity": "warning",
+     "title": "The run failed in the runner in \"[{\"title\":\"What is Acme working on?\"},{\"tool\":\"list_workspaces\",\"input\":{}},{\"r…\"",
+     "body": "The watchdog escalated a warning in the workspace \"Acme\".\n\nClaude Code returned an error result: Invalid API key · Fix external API key\n\nIssue: runner_reported_failure\nWorker: dev-worker\n1 issue in the last 24 hours\nFirst seen: 2026-12-27T15:25:28.823199+00:00\nLast seen: 2026-12-27T15:25:28.823199+00:00\nRun: run-fd0017ba-a4a9-4616-9381-43cd18baa83d\nSession: [{\"title\":\"What is Acme working on?\"},{\"tool\":\"list_workspaces\",\"input\":{}},{\"r… (6d88e8a0-c423-41b5-b4d2-027b2340ed6a)\nOpen it: /acme/sessions/6d88e8a0-c423-41b5-b4d2-027b2340ed6a",
+     "status": "open",
+     "directorSessionId": null,
+     "sessionId": "6d88e8a0-c423-41b5-b4d2-027b2340ed6a",
+     "createdAt": "2026-12-27T15:26:25.772Z",
+     "updatedAt": "2026-12-27T15:26:25.772Z"
+    },
+    {
+     "id": "04f5bd7f-57dd-4b66-ada4-8c21011750e1",
+     "workspace": {
+      "id": "d32eb671-048f-4d6e-84ae-42ea72729c00",
+      "name": "Acme",
+      "slug": "acme"
+     },
+     "source": "run_issue",
+     "severity": "warning",
+     "title": "The run failed in the runner in \"Reviewer: Check the PDF export\"",
+     "body": "The watchdog escalated a warning in the workspace \"Acme\".\n\nCould not open the PDF.\n\nIssue: runner_reported_failure\nWorker: dev-worker\n1 issue in the last 24 hours\nFirst seen: 2026-12-27T15:24:57.147006+00:00\nLast seen: 2026-12-27T15:24:57.147006+00:00\nRun: run-68bdd1b4-1454-4872-9006-9851a25f5234\nSession: Reviewer: Check the PDF export (6e178854-2e17-4b49-9ba1-fd57bd2b8d9f)\nOpen it: /acme/sessions/6e178854-2e17-4b49-9ba1-fd57bd2b8d9f",
+     "status": "open",
+     "directorSessionId": null,
+     "sessionId": "6e178854-2e17-4b49-9ba1-fd57bd2b8d9f",
+     "createdAt": "2026-12-27T15:25:25.778Z",
+     "updatedAt": "2026-12-27T15:25:25.778Z"
+    },
+    {
+     "id": "ff68a93f-4ebd-4967-abf3-c8b6aed33340",
+     "workspace": {
+      "id": "d32eb671-048f-4d6e-84ae-42ea72729c00",
+      "name": "Acme",
+      "slug": "acme"
+     },
+     "source": "run_issue",
+     "severity": "warning",
+     "title": "The run failed in the runner in \"Plan the SDK upgrade\"",
+     "body": "The watchdog escalated a warning in the workspace \"Acme\".\n\nThe model provider answered 529: overloaded.\n\nIssue: runner_reported_failure\nWorker: dev-worker\n1 issue in the last 24 hours\nFirst seen: 2026-12-27T15:24:51.726024+00:00\nLast seen: 2026-12-27T15:24:51.726024+00:00\nRun: run-65791703-f313-4237-875f-3212a66371a4\nSession: Plan the SDK upgrade (1a4e5832-95c6-4cd8-9d03-104a79c439a7)\nOpen it: /acme/sessions/1a4e5832-95c6-4cd8-9d03-104a79c439a7",
+     "status": "open",
+     "directorSessionId": null,
+     "sessionId": "1a4e5832-95c6-4cd8-9d03-104a79c439a7",
+     "createdAt": "2026-12-27T15:25:25.772Z",
+     "updatedAt": "2026-12-27T15:25:25.772Z"
+    }
+   ]
+  }
+ },
+ "/api/director/sessions?includeArchived=true": {
+  "sessions": [
+   {
+    "id": "6d88e8a0-c423-41b5-b4d2-027b2340ed6a",
+    "archivedAt": null,
+    "pinnedAt": null,
+    "title": "[{\"title\":\"What is Acme working on?\"},{\"tool\":\"list_workspaces\",\"input\":{}},{\"r…",
+    "createdAt": "2026-12-27T15:24:50.616Z",
+    "updatedAt": "2026-12-27T15:25:28.827Z",
+    "status": "failed",
+    "waiting": null,
+    "error": "Claude Code returned an error result: Invalid API key · Fix external API key",
+    "autonomy": "ask_first"
+   }
+  ],
+  "director": {
+   "id": "2050b510-a409-4a8b-9013-c954776a8060",
+   "name": "Director",
+   "instructions": "You are my director: the account-level agent I talk to from my ApexBuild home. You look after every workspace I can open, and you act as me through the platform tools, never beyond my own access.\n\nHow to work:\n- Start from the facts. Use the platform tools to read workspaces, tasks, sessions, run issues and escalations before you answer. Never invent a workspace id, a session id or a number.\n- Say what you found and what you did, naming the workspace. Then say what you need from me.\n- Follow this session's autonomy level (the environment states it): ask before destructive actions (deleting an agent or a task, removing a member, changing a role) when it is Ask first; when it is Automatic approval, go ahead and say what you did.\n- You have no shell, no filesystem and no git. The platform tools are the only way you can act; never claim to have read or run anything yourself.\n- When something needs my decision, give me the options and your recommendation in the reply.\n\nYour replies are rendered as GitHub-flavored Markdown on the account home.",
+   "runtimes": [
+    {
+     "model": "claude-opus-5-6",
+     "runtime": "claude-agent-sdk"
+    }
+   ],
+   "issues": [],
+   "createdAt": "2026-12-27T15:24:50.614Z",
+   "updatedAt": "2026-12-27T15:24:50.614Z"
+  },
+  "openEscalations": 3
+ },
+ "/api/director": {
+  "director": {
+   "id": "2050b510-a409-4a8b-9013-c954776a8060",
+   "name": "Director",
+   "instructions": "You are my director: the account-level agent I talk to from my ApexBuild home. You look after every workspace I can open, and you act as me through the platform tools, never beyond my own access.\n\nHow to work:\n- Start from the facts. Use the platform tools to read workspaces, tasks, sessions, run issues and escalations before you answer. Never invent a workspace id, a session id or a number.\n- Say what you found and what you did, naming the workspace. Then say what you need from me.\n- Follow this session's autonomy level (the environment states it): ask before destructive actions (deleting an agent or a task, removing a member, changing a role) when it is Ask first; when it is Automatic approval, go ahead and say what you did.\n- You have no shell, no filesystem and no git. The platform tools are the only way you can act; never claim to have read or run anything yourself.\n- When something needs my decision, give me the options and your recommendation in the reply.\n\nYour replies are rendered as GitHub-flavored Markdown on the account home.",
+   "runtimes": [
+    {
+     "model": "claude-opus-5-6",
+     "runtime": "claude-agent-sdk"
+    }
+   ],
+   "issues": [],
+   "createdAt": "2026-12-27T15:24:50.614Z",
+   "updatedAt": "2026-12-27T15:24:50.614Z"
+  }
+ },
+ "/api/director/sessions/6d88e8a0-c423-41b5-b4d2-027b2340ed6a": {
+  "session": {
+   "id": "6d88e8a0-c423-41b5-b4d2-027b2340ed6a",
+   "title": "[{\"title\":\"What is Acme working on?\"},{\"tool\":\"list_workspaces\",\"input\":{}},{\"r…",
+   "createdAt": "2026-12-27T15:24:50.616Z",
+   "updatedAt": "2026-12-27T15:25:28.827Z",
+   "lastActivityAt": "2026-12-27T15:25:28.827Z",
+   "activity": null,
+   "archivedAt": null,
+   "pinnedAt": null,
+   "activeRun": null,
+   "lastRun": {
+    "id": "run-fd0017ba-a4a9-4616-9381-43cd18baa83d",
+    "error": "Claude Code returned an error result: Invalid API key · Fix external API key",
+    "status": "failed",
+    "trigger": "user"
+   },
+   "waitingForSubagents": false,
+   "kind": "director",
+   "subagents": [],
+   "messages": [
+    {
+     "id": "msg-7a239621-25cb-42b9-a3ed-75848fa96030",
+     "role": "user",
+     "versions": [
+      "[{\"title\":\"What is Acme working on?\"},{\"tool\":\"list_workspaces\",\"input\":{}},{\"reply\":\"**Acme** has 2 tasks in progress or review. Webhook retries come first.\"}]"
+     ]
+    }
+   ],
+   "queued": [],
+   "repositories": [],
+   "autonomy": "ask_first",
+   "agent": {
+    "manager": {
+     "name": "Director",
+     "step": "Run failed",
+     "model": "Claude Opus 5.6",
+     "stats": {
+      "cost": "$0.0000",
+      "tokens": "0",
+      "elapsed": "1s"
+     },
+     "status": "failed",
+     "runtime": "Claude Agent SDK",
+     "thinking": "adaptive"
+    }
+   },
+   "agentId": "2050b510-a409-4a8b-9013-c954776a8060",
+   "cursor": 9
+  }
+ },
+ "/api/knowledge/apex-merges": {
+  "article": {
+   "slug": "apex-merges",
+   "source": "apex",
+   "title": "Merging branches (the merge queue and the merge tools)",
+   "summary": "How ApexBuild merges branches, and how to see, claim and finish a merge with list_merges, claim_merge, finish_merge and release_merge.",
+   "level": "workspace",
+   "body": "ApexBuild merges branches by itself. When a subagent you started completes, every\nbranch it pushed is merged into your session's branch, whether or not the\nworkspace's **Automatic merge** setting is on. Your own branch reaches the\ndefault branch when a person merges its pull request, or by itself when that\nsetting is on. A merge conflict is handed to a subagent — a *merger*.\n\nEvery merge is in a queue you can read and drive. The point of the four tools\nbelow is that a branch is merged **once**: whoever merges into a branch holds it\nuntil it is finished, so two agents never push the same branch, and a merger\nnever has to redo a merge after a rejected push.\n\n## The tools\n\n| Tool | What it does |\n| --- | --- |\n| `list_merges` | The queue: which branches are queued to merge, into which branch, who is merging one right now (with their note), and what came of the last ones. `state` is `active` (default: queued, merging and in a conflict fix), one state, or `all`. Filters: `repository`, `into`, `limit`. |\n| `claim_merge` | Take a queued merge before you touch its target branch. The answer says which way to merge, what else is queued into the same branch, and who holds it when somebody does. `note` is for the next agent. |\n| `finish_merge` | How the claim ended: `merged` (the work is on the target now), `ready` (the source branch is clean, for ApexBuild's own merge of a default branch) or `blocked` (it can't be merged; `note` says why). |\n| `release_merge` | Put a claimed merge back for the next agent, with a note saying what you found and what is left. |\n\nA merge is named by its repository and the branch whose work is merged — the\n*source* — never by an id:\n\n```json\n{\n  \"repository\": \"web\",\n  \"source\": \"apex/sub4\",\n  \"sha\": \"s4\",\n  \"into\": \"apex/manager4\",\n  \"state\": \"pending\",\n  \"mode\": \"git\",\n  \"session\": \"Worker: part\",\n  \"claimedBy\": null,\n  \"attempts\": 0,\n  \"mergeSha\": null,\n  \"error\": null\n}\n```\n\n`mode` is what you can do with it:\n\n- **`git`**: the target is a session branch. Merge the source into it yourself and\n  push it — one merge.\n- **`api`**: the target is the repository's default branch. No agent pushes a\n  default branch: ApexBuild merges it through GitHub's API. Make the source\n  clean; the platform merges it.\n\n## One merge, not two\n\nFor a `git` merge, the merge itself is yours:\n\n1. `claim_merge` with the repository and the source.\n2. Clone the target branch: `clone_repository` with `branch` set to it — and `from` set\n   to the source branch when the target doesn't exist on the host yet, so it starts\n   at the source commit.\n3. `git merge <source sha>` (or `git merge origin/<source>`) in that clone, and\n   resolve every conflicted file by reading both sides: keep the intent of both\n   changes.\n4. `push_repository` pushes the target branch.\n5. `finish_merge` with `state: \"merged\"`. The merge commit is taken from your\n   last push to the target, so you never have to copy a SHA.\n\nThat is one merge, on the branch everything ends up on. The other way round —\nmerging the target into the source, pushing the source and letting the platform\nmerge it back — is two merges and leaves a merge commit on the source branch\nthat nobody wants. Do that only for an `api` merge, where it is the only way:\n\n1. `claim_merge`.\n2. Clone the source branch (your session's branch, so it is already cloned).\n3. `fetch_repository`, then `git merge origin/<target>`, resolving as above.\n4. `push_repository` pushes the source branch.\n5. `finish_merge` with `state: \"ready\"`. ApexBuild retries the merge.\n\n## Rules\n\n- **One merger per branch.** When `claim_merge` refuses because somebody else\n  holds the target, read the holder's name and note and wait, or ask your\n  manager. Don't start merging anyway: a rejected push means redoing the merge.\n- **Never push a default branch.** `push_repository` refuses it, and\n  `finish_merge` refuses `merged` when the target is one.\n- **Finish or release.** A claim ends by itself when your run ends, and the merge\n  goes back to the queue. That is a safety net, not the plan: `finish_merge` or\n  `release_merge` tell the platform — and the next agent — what happened.\n- **A note is worth writing.** `claim_merge` and `finish_merge` take a `note`\n  (a few words, at most 2,000 characters). It is what the next agent, and the\n  person watching the session's repository card, reads.\n- **Three tries for a conflict.** A push may start at most three conflict fixers\n  before the merge is marked `blocked`; a new push resets that. When a merge is\n  `blocked`, the reason is in `list_merges` — then merge it by hand, or push a\n  fix.\n\n## When you are the merger\n\nA conflict fixer is started with the merge already claimed for it, so\n`list_merges` shows it with you on it, and `claim_merge` is not needed. You still\nchoose the right way round, above: `finish_merge merged` when you pushed the\ntarget branch, `ready` when you made the source clean for ApexBuild's own merge.\nYour report should say which branch you merged where, what conflicted and how you\nresolved it, and the merge commit.",
+   "createdAt": "2026-12-27T15:20:25.775Z",
+   "updatedAt": "2026-12-27T15:20:25.775Z",
+   "updatedBy": null
+  }
+ },
+ "/api/knowledge": {
+  "director": [
+   {
+    "slug": "apex-agents",
+    "source": "apex",
+    "title": "Creating agents, choosing models and delegating work",
+    "summary": "How to set up manager and worker agents, which model suits each role, why descriptions, instructions and subagent prompts should be short, when a manager should do a task itself instead of spawning workers, and how it decides to retry or give up on a subagent that failed.",
+    "level": "director",
+    "updatedAt": "2026-12-27T15:20:25.775Z",
+    "updatedBy": null,
+    "workspace": null
+   }
+  ],
+  "workspace": [
+   {
+    "slug": "how-we-release",
+    "source": "workspace",
+    "title": "How we release",
+    "summary": "Branching, versioning and who presses the button.",
+    "level": "workspace",
+    "updatedAt": "2026-12-27T15:25:26.643Z",
+    "updatedBy": "Ada Lovelace",
+    "workspace": {
+     "id": "d32eb671-048f-4d6e-84ae-42ea72729c00",
+     "name": "Acme",
+     "slug": "acme"
+    }
+   },
+   {
+    "slug": "apex-connectors",
+    "source": "apex",
+    "title": "Connectors and environment variables: credentials for workspace agents",
+    "summary": "How admins add remote MCP servers in Settings → Connectors (bearer, API key, Basic, custom headers, OAuth, client credentials) and encrypted workspace environment variables every agent gets in its sandbox, the tools, limits, and what to do when a connector fails.",
+    "level": "workspace",
+    "updatedAt": "2026-12-27T15:20:25.775Z",
+    "updatedBy": null,
+    "workspace": null
+   },
+   {
+    "slug": "apex-merges",
+    "source": "apex",
+    "title": "Merging branches (the merge queue and the merge tools)",
+    "summary": "How ApexBuild merges branches, and how to see, claim and finish a merge with list_merges, claim_merge, finish_merge and release_merge.",
+    "level": "workspace",
+    "updatedAt": "2026-12-27T15:20:25.775Z",
+    "updatedBy": null,
+    "workspace": null
+   }
+  ]
+ },
+ "/api/workspaces/acme/knowledge": {
+  "workspace": [
+   {
+    "slug": "how-we-release",
+    "source": "workspace",
+    "title": "How we release",
+    "summary": "Branching, versioning and who presses the button.",
+    "level": "workspace",
+    "updatedAt": "2026-12-27T15:25:26.643Z",
+    "updatedBy": "Ada Lovelace"
+   }
+  ],
+  "apex": [
+   {
+    "slug": "apex-connectors",
+    "source": "apex",
+    "title": "Connectors and environment variables: credentials for workspace agents",
+    "summary": "How admins add remote MCP servers in Settings → Connectors (bearer, API key, Basic, custom headers, OAuth, client credentials) and encrypted workspace environment variables every agent gets in its sandbox, the tools, limits, and what to do when a connector fails.",
+    "level": "workspace",
+    "updatedAt": "2026-12-27T15:20:25.775Z",
+    "updatedBy": null
+   },
+   {
+    "slug": "apex-agents",
+    "source": "apex",
+    "title": "Creating agents, choosing models and delegating work",
+    "summary": "How to set up manager and worker agents, which model suits each role, why descriptions, instructions and subagent prompts should be short, when a manager should do a task itself instead of spawning workers, and how it decides to retry or give up on a subagent that failed.",
+    "level": "director",
+    "updatedAt": "2026-12-27T15:20:25.775Z",
+    "updatedBy": null
+   },
+   {
+    "slug": "apex-merges",
+    "source": "apex",
+    "title": "Merging branches (the merge queue and the merge tools)",
+    "summary": "How ApexBuild merges branches, and how to see, claim and finish a merge with list_merges, claim_merge, finish_merge and release_merge.",
+    "level": "workspace",
+    "updatedAt": "2026-12-27T15:20:25.775Z",
+    "updatedBy": null
+   }
+  ]
+ },
+ "/api/workspaces/acme/tasks/labels": {
+  "labels": [
+   {
+    "id": "67a4368b-ae8a-47b7-a2ca-e372ce71120a",
+    "name": "backend",
+    "color": "blue",
+    "description": "",
+    "createdAt": "2026-12-27T15:24:50.210Z",
+    "updatedAt": "2026-12-27T15:24:50.210Z"
+   },
+   {
+    "id": "0ef509fb-f2f1-4223-b0ff-46f4f61529b7",
+    "name": "bug",
+    "color": "red",
+    "description": "",
+    "createdAt": "2026-12-27T15:24:50.203Z",
+    "updatedAt": "2026-12-27T15:24:50.203Z"
+   },
+   {
+    "id": "f8491586-92d5-499f-bbd9-f7f63e02ff62",
+    "name": "design",
+    "color": "violet",
+    "description": "",
+    "createdAt": "2026-12-27T15:24:50.216Z",
+    "updatedAt": "2026-12-27T15:24:50.216Z"
+   }
+  ]
+ },
+ "/api/workspaces/acme/members": {
+  "members": [
+   {
+    "userId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "name": "Ada Lovelace",
+    "email": "ada@example.com",
+    "avatarUrl": null,
+    "role": "admin",
+    "joinedAt": "2026-12-27T15:24:49.506Z"
+   },
+   {
+    "userId": "c40691f2-bc64-454f-8657-41f39f5d4771",
+    "name": "Grace Hopper",
+    "email": "grace@example.com",
+    "avatarUrl": null,
+    "role": "member",
+    "joinedAt": "2026-12-27T15:24:49.571Z"
+   }
+  ]
+ },
+ "/api/workspaces/acme/tasks": {
+  "tasks": [
+   {
+    "id": "165492e5-414e-4bfa-aa94-51403515d1a2",
+    "number": 1,
+    "title": "Retry failed webhook deliveries",
+    "description": "Deliveries that fail with a **5xx** must be retried.\n\n- [ ] backoff\n- [x] logging",
+    "status": "in_progress",
+    "priority": "high",
+    "assigneeId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "labelIds": [
+     "67a4368b-ae8a-47b7-a2ca-e372ce71120a",
+     "0ef509fb-f2f1-4223-b0ff-46f4f61529b7"
+    ],
+    "createdAt": "2026-12-27T15:24:50.225Z",
+    "updatedAt": "2026-12-27T15:24:50.291Z",
+    "completedAt": null,
+    "archivedAt": null
+   },
+   {
+    "id": "81824c0d-f0a9-4820-ae45-6def0a7e53df",
+    "number": 2,
+    "title": "Add dark mode to invoices",
+    "description": "",
+    "status": "todo",
+    "priority": "medium",
+    "assigneeId": null,
+    "labelIds": [
+     "f8491586-92d5-499f-bbd9-f7f63e02ff62"
+    ],
+    "createdAt": "2026-12-27T15:24:50.235Z",
+    "updatedAt": "2026-12-27T15:24:50.235Z",
+    "completedAt": null,
+    "archivedAt": null
+   },
+   {
+    "id": "026a0f3e-d9c7-41c4-afd8-79077d142155",
+    "number": 3,
+    "title": "Upgrade the payment SDK",
+    "description": "",
+    "status": "backlog",
+    "priority": "low",
+    "assigneeId": null,
+    "labelIds": [],
+    "createdAt": "2026-12-27T15:24:50.244Z",
+    "updatedAt": "2026-12-27T15:24:50.244Z",
+    "completedAt": null,
+    "archivedAt": null
+   },
+   {
+    "id": "ac407f64-c1ec-44c9-8a7d-a6a0190880dc",
+    "number": 4,
+    "title": "Write onboarding guide",
+    "description": "",
+    "status": "backlog",
+    "priority": "none",
+    "assigneeId": null,
+    "labelIds": [],
+    "createdAt": "2026-12-27T15:24:50.254Z",
+    "updatedAt": "2026-12-27T15:24:50.254Z",
+    "completedAt": null,
+    "archivedAt": null
+   },
+   {
+    "id": "4f8e2a24-7e62-49db-9cfc-0fbabcca3cdd",
+    "number": 5,
+    "title": "Fix rounding in tax report",
+    "description": "",
+    "status": "in_review",
+    "priority": "urgent",
+    "assigneeId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "labelIds": [
+     "0ef509fb-f2f1-4223-b0ff-46f4f61529b7"
+    ],
+    "createdAt": "2026-12-27T15:24:50.268Z",
+    "updatedAt": "2026-12-27T15:24:50.268Z",
+    "completedAt": null,
+    "archivedAt": null
+   },
+   {
+    "id": "8a2c95c0-5c8e-4e38-be61-727c01c32e2d",
+    "number": 6,
+    "title": "Rotate signing keys",
+    "description": "",
+    "status": "done",
+    "priority": "high",
+    "assigneeId": null,
+    "labelIds": [],
+    "createdAt": "2026-12-27T15:24:50.280Z",
+    "updatedAt": "2026-12-27T15:24:50.280Z",
+    "completedAt": "2026-12-27T15:24:50.280Z",
+    "archivedAt": null
+   }
+  ],
+  "sessions": {}
+ },
+ "/api/account/model-secrets": {
+  "secrets": [
+   {
+    "name": "ANTHROPIC_API_KEY",
+    "hint": "aaaa",
+    "readable": true,
+    "updatedAt": "2026-12-27T15:24:50.144Z"
+   }
+  ],
+  "developmentKey": false
+ },
+ "/api/account/git-credentials": {
+  "credentials": [],
+  "developmentKey": false
+ },
+ "/api/github-app": {
+  "app": null
+ },
+ "/api/api-keys": {
+  "keys": [
+   {
+    "id": "4c943bd6-c517-46a9-a1d8-02115f818a7f",
+    "name": "CI script",
+    "prefix": "apex_eSZpS04s",
+    "createdAt": "2026-12-27T15:24:50.178Z",
+    "lastUsedAt": null,
+    "expiresAt": null
+   }
+  ]
+ },
+ "/api/connected-apps": {
+  "mcpUrl": null,
+  "apps": []
+ },
+ "/api/account/git-author": {
+  "name": "",
+  "email": ""
+ },
+ "/api/github-app?installations=1": {
+  "app": null
+ },
+ "/api/registration/invites": {
+  "registrationOpen": true,
+  "invites": [
+   {
+    "id": "dcd118cb-3d60-479f-8677-ead568ef20c5",
+    "createdAt": "2026-12-27T15:24:50.184Z",
+    "expiresAt": "2027-01-03T15:24:50.184Z",
+    "createdBy": {
+     "name": "Ada Lovelace",
+     "email": "ada@example.com"
+    }
+   }
+  ]
+ },
+ "/api/users": {
+  "users": [
+   {
+    "id": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "email": "ada@example.com",
+    "name": "Ada Lovelace",
+    "avatarUrl": null,
+    "serverAdmin": true,
+    "createdAt": "2026-12-27T15:20:25.901Z",
+    "workspaceCount": 2,
+    "hasPassword": true,
+    "providers": []
+   },
+   {
+    "id": "c40691f2-bc64-454f-8657-41f39f5d4771",
+    "email": "grace@example.com",
+    "name": "Grace Hopper",
+    "avatarUrl": null,
+    "serverAdmin": false,
+    "createdAt": "2026-12-27T15:24:49.559Z",
+    "workspaceCount": 1,
+    "hasPassword": true,
+    "providers": []
+   },
+   {
+    "id": "b53ca9ce-fe03-4171-a533-e08f00f796ec",
+    "email": "linus@example.com",
+    "name": "Linus Pauling",
+    "avatarUrl": null,
+    "serverAdmin": false,
+    "createdAt": "2026-12-27T15:24:49.604Z",
+    "workspaceCount": 0,
+    "hasPassword": true,
+    "providers": []
+   }
+  ]
+ },
+ "/api/workspaces/acme/tasks/165492e5-414e-4bfa-aa94-51403515d1a2": {
+  "task": {
+   "id": "165492e5-414e-4bfa-aa94-51403515d1a2",
+   "number": 1,
+   "title": "Retry failed webhook deliveries",
+   "description": "Deliveries that fail with a **5xx** must be retried.\n\n- [ ] backoff\n- [x] logging",
+   "status": "in_progress",
+   "priority": "high",
+   "assigneeId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+   "labelIds": [
+    "67a4368b-ae8a-47b7-a2ca-e372ce71120a",
+    "0ef509fb-f2f1-4223-b0ff-46f4f61529b7"
+   ],
+   "createdAt": "2026-12-27T15:24:50.225Z",
+   "updatedAt": "2026-12-27T15:24:50.291Z",
+   "completedAt": null,
+   "archivedAt": null
+  },
+  "activity": [
+   {
+    "id": "65d7346e-f999-4472-b543-8eeb64892f39",
+    "taskId": "165492e5-414e-4bfa-aa94-51403515d1a2",
+    "kind": "created",
+    "createdAt": "2026-12-27T15:24:50.225Z",
+    "actor": {
+     "kind": "user"
+    }
+   },
+   {
+    "body": "The queue already keeps the payload, so only the scheduler is missing.",
+    "id": "a12fdcc5-406d-45a1-bba3-fc8f34d49caa",
+    "taskId": "165492e5-414e-4bfa-aa94-51403515d1a2",
+    "kind": "comment",
+    "createdAt": "2026-12-27T15:24:50.291Z",
+    "actor": {
+     "kind": "user"
+    }
+   }
+  ],
+  "session": null
+ },
+ "/api/workspaces/acme/workflows/6e6d3da6-5f47-4253-b0ef-2de1c9fb5c07/runs/wfr-42af7b69-225a-4d85-b7e2-c9a5b9eb8023": {
+  "run": {
+   "run": {
+    "id": "wfr-42af7b69-225a-4d85-b7e2-c9a5b9eb8023",
+    "workflowId": "6e6d3da6-5f47-4253-b0ef-2de1c9fb5c07",
+    "status": "completed",
+    "trigger": "manual",
+    "startedAt": "2026-12-27T15:24:50.589Z",
+    "finishedAt": "2026-12-27T15:24:53.301Z",
+    "error": null
+   },
+   "graph": {
+    "edges": [
+     {
+      "to": "one",
+      "from": "trigger"
+     },
+     {
+      "to": "out",
+      "from": "one"
+     }
+    ],
+    "nodes": [
+     {
+      "id": "trigger",
+      "name": "Manual trigger",
+      "config": {
+       "kind": "manual"
+      },
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "one",
+      "name": "Triage",
+      "config": {
+       "kind": "agent",
+       "prompt": "Sort the new bugs by urgency.",
+       "agentId": "ba45212c-5e4e-47c6-96a9-7645f359df6b"
+      },
+      "position": {
+       "x": 320,
+       "y": 0
+      }
+     },
+     {
+      "id": "out",
+      "name": "Tell the team",
+      "config": {
+       "body": "{{Triage.output}}",
+       "kind": "output",
+       "type": "notification",
+       "title": "Triage finished"
+      },
+      "position": {
+       "x": 640,
+       "y": 0
+      }
+     }
+    ]
+   },
+   "nodes": [
+    {
+     "nodeId": "trigger",
+     "name": "Manual trigger",
+     "kind": "manual",
+     "status": "completed",
+     "startedAt": "2026-12-27T15:24:50.590Z",
+     "finishedAt": "2026-12-27T15:24:50.590Z",
+     "runId": null,
+     "sessionId": null,
+     "agentId": null,
+     "agentName": null,
+     "input": null,
+     "output": null,
+     "error": null
+    },
+    {
+     "nodeId": "one",
+     "name": "Triage",
+     "kind": "agent",
+     "status": "completed",
+     "startedAt": "2026-12-27T15:24:50.602Z",
+     "finishedAt": "2026-12-27T15:24:53.293Z",
+     "runId": "run-eea05bcc-7c78-4c59-b8cd-922ca4cb5ff6",
+     "sessionId": "17a2daff-b4db-4a13-a3eb-64f3bedb8053",
+     "agentId": "ba45212c-5e4e-47c6-96a9-7645f359df6b",
+     "agentName": "Developer",
+     "input": "Sort the new bugs by urgency.",
+     "output": "3 new bugs, 1 urgent.",
+     "error": null
+    },
+    {
+     "nodeId": "out",
+     "name": "Tell the team",
+     "kind": "output",
+     "status": "completed",
+     "startedAt": "2026-12-27T15:24:53.298Z",
+     "finishedAt": "2026-12-27T15:24:53.300Z",
+     "runId": null,
+     "sessionId": null,
+     "agentId": null,
+     "agentName": null,
+     "input": "Triage finished\n\n3 new bugs, 1 urgent.",
+     "output": "{\n  \"type\": \"notification\",\n  \"title\": \"Triage finished\",\n  \"recipients\": 2\n}",
+     "error": null
+    }
+   ],
+   "logs": [
+    {
+     "id": 1,
+     "nodeId": null,
+     "level": "info",
+     "message": "Workflow started · manual trigger",
+     "at": "2026-12-27T15:24:50.589Z"
+    },
+    {
+     "id": 2,
+     "nodeId": "trigger",
+     "level": "info",
+     "message": "Manual trigger completed · manual trigger",
+     "at": "2026-12-27T15:24:50.589Z"
+    },
+    {
+     "id": 3,
+     "nodeId": "one",
+     "level": "info",
+     "message": "Triage started · agent Developer",
+     "at": "2026-12-27T15:24:50.589Z"
+    },
+    {
+     "id": 4,
+     "nodeId": "one",
+     "level": "info",
+     "message": "Triage completed",
+     "at": "2026-12-27T15:24:53.279Z"
+    },
+    {
+     "id": 5,
+     "nodeId": "out",
+     "level": "info",
+     "message": "Tell the team started · Notifies every member's inbox · reads Triage",
+     "at": "2026-12-27T15:24:53.279Z"
+    },
+    {
+     "id": 6,
+     "nodeId": "out",
+     "level": "info",
+     "message": "Tell the team completed · notified 2 members",
+     "at": "2026-12-27T15:24:53.279Z"
+    },
+    {
+     "id": 7,
+     "nodeId": null,
+     "level": "info",
+     "message": "Workflow completed",
+     "at": "2026-12-27T15:24:53.279Z"
+    }
+   ]
+  }
+ },
+ "/api/workspaces/acme/workflows/6e6d3da6-5f47-4253-b0ef-2de1c9fb5c07/runs": {
+  "runs": [
+   {
+    "id": "wfr-42af7b69-225a-4d85-b7e2-c9a5b9eb8023",
+    "workflowId": "6e6d3da6-5f47-4253-b0ef-2de1c9fb5c07",
+    "status": "completed",
+    "trigger": "manual",
+    "startedAt": "2026-12-27T15:24:50.589Z",
+    "finishedAt": "2026-12-27T15:24:53.301Z",
+    "error": null
+   }
+  ]
+ },
+ "/api/workspaces/acme/workflows/6e6d3da6-5f47-4253-b0ef-2de1c9fb5c07": {
+  "workflow": {
+   "id": "6e6d3da6-5f47-4253-b0ef-2de1c9fb5c07",
+   "name": "Nightly triage",
+   "description": "Sorts new bugs",
+   "createdAt": "2026-12-27T15:24:50.516Z",
+   "updatedAt": "2026-12-27T15:24:50.516Z",
+   "active": true,
+   "trigger": {
+    "kind": "manual",
+    "description": "When someone presses Run",
+    "nextRunAt": null,
+    "webhook": {
+     "configured": false,
+     "hint": null,
+     "createdAt": null,
+     "path": "/api/hooks/workflows/6e6d3da6-5f47-4253-b0ef-2de1c9fb5c07"
+    }
+   },
+   "lastRun": {
+    "id": "wfr-42af7b69-225a-4d85-b7e2-c9a5b9eb8023",
+    "workflowId": "6e6d3da6-5f47-4253-b0ef-2de1c9fb5c07",
+    "status": "completed",
+    "trigger": "manual",
+    "startedAt": "2026-12-27T15:24:50.589Z",
+    "finishedAt": "2026-12-27T15:24:53.301Z",
+    "error": null
+   },
+   "executor": {
+    "id": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "name": "Ada Lovelace",
+    "email": "ada@example.com",
+    "avatarUrl": null
+   },
+   "handover": null,
+   "graph": {
+    "edges": [
+     {
+      "to": "one",
+      "from": "trigger"
+     },
+     {
+      "to": "out",
+      "from": "one"
+     }
+    ],
+    "nodes": [
+     {
+      "id": "trigger",
+      "name": "Manual trigger",
+      "config": {
+       "kind": "manual"
+      },
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "one",
+      "name": "Triage",
+      "config": {
+       "kind": "agent",
+       "prompt": "Sort the new bugs by urgency.",
+       "agentId": "ba45212c-5e4e-47c6-96a9-7645f359df6b"
+      },
+      "position": {
+       "x": 320,
+       "y": 0
+      }
+     },
+     {
+      "id": "out",
+      "name": "Tell the team",
+      "config": {
+       "body": "{{Triage.output}}",
+       "kind": "output",
+       "type": "notification",
+       "title": "Triage finished"
+      },
+      "position": {
+       "x": 640,
+       "y": 0
+      }
+     }
+    ]
+   }
+  }
+ },
+ "/api/workspaces/acme/agents?owner=e85f94b1-3d2f-4a49-9262-6fe51a6d2793": {
+  "agents": [
+   {
+    "id": "3433ebf1-b455-4947-8ab5-f0797524b313",
+    "userId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "name": "Lead",
+    "description": "Plans the work and hands it to the team.",
+    "role": "manager",
+    "instructions": "You are a meticulous tech lead.",
+    "runtimes": [
+     {
+      "model": "scripted",
+      "runtime": "scripted"
+     }
+    ],
+    "isDefault": true,
+    "createdAt": "2026-12-27T15:24:49.621Z",
+    "updatedAt": "2026-12-27T15:24:49.621Z",
+    "issues": []
+   },
+   {
+    "id": "ba45212c-5e4e-47c6-96a9-7645f359df6b",
+    "userId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "name": "Developer",
+    "description": "Writes and tests code.",
+    "role": "worker",
+    "instructions": "You write code.",
+    "runtimes": [
+     {
+      "model": "scripted",
+      "runtime": "scripted"
+     }
+    ],
+    "isDefault": false,
+    "createdAt": "2026-12-27T15:24:49.630Z",
+    "updatedAt": "2026-12-27T15:24:49.630Z",
+    "issues": []
+   },
+   {
+    "id": "eb92b1ab-8284-4383-bd71-f692dc7e39ad",
+    "userId": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+    "name": "Reviewer",
+    "description": "Reads diffs and finds bugs.",
+    "role": "worker",
+    "instructions": "You review code.",
+    "runtimes": [
+     {
+      "model": "scripted",
+      "runtime": "scripted"
+     }
+    ],
+    "isDefault": false,
+    "createdAt": "2026-12-27T15:24:49.637Z",
+    "updatedAt": "2026-12-27T15:24:49.637Z",
+    "issues": []
+   }
+  ]
+ },
+ "/api/workspaces/acme/workflows": {
+  "workflows": [
+   {
+    "id": "721c8aa4-7e40-4432-89bd-8ff058011c9c",
+    "name": "Weekly report",
+    "description": "",
+    "createdAt": "2026-12-27T15:24:50.577Z",
+    "updatedAt": "2026-12-27T15:24:50.577Z",
+    "active": true,
+    "trigger": {
+     "kind": "manual",
+     "description": "When someone presses Run",
+     "nextRunAt": null,
+     "webhook": {
+      "configured": false,
+      "hint": null,
+      "createdAt": null,
+      "path": "/api/hooks/workflows/721c8aa4-7e40-4432-89bd-8ff058011c9c"
+     }
+    },
+    "lastRun": null,
+    "executor": {
+     "id": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+     "name": "Ada Lovelace",
+     "email": "ada@example.com",
+     "avatarUrl": null
+    },
+    "handover": null
+   },
+   {
+    "id": "6e6d3da6-5f47-4253-b0ef-2de1c9fb5c07",
+    "name": "Nightly triage",
+    "description": "Sorts new bugs",
+    "createdAt": "2026-12-27T15:24:50.516Z",
+    "updatedAt": "2026-12-27T15:24:50.516Z",
+    "active": true,
+    "trigger": {
+     "kind": "manual",
+     "description": "When someone presses Run",
+     "nextRunAt": null,
+     "webhook": {
+      "configured": false,
+      "hint": null,
+      "createdAt": null,
+      "path": "/api/hooks/workflows/6e6d3da6-5f47-4253-b0ef-2de1c9fb5c07"
+     }
+    },
+    "lastRun": {
+     "id": "wfr-42af7b69-225a-4d85-b7e2-c9a5b9eb8023",
+     "workflowId": "6e6d3da6-5f47-4253-b0ef-2de1c9fb5c07",
+     "status": "completed",
+     "trigger": "manual",
+     "startedAt": "2026-12-27T15:24:50.589Z",
+     "finishedAt": "2026-12-27T15:24:53.301Z",
+     "error": null
+    },
+    "executor": {
+     "id": "e85f94b1-3d2f-4a49-9262-6fe51a6d2793",
+     "name": "Ada Lovelace",
+     "email": "ada@example.com",
+     "avatarUrl": null
+    },
+    "handover": null
+   }
+  ]
+ },
+ "/api/workspaces/acme/sessions/archived": {
+  "sessions": [
+   {
+    "id": "db57c40b-0b6c-4653-b99a-51487ffc3c32",
+    "title": "Old spike",
+    "createdAt": "2026-12-27T15:24:50.473Z",
+    "updatedAt": "2026-12-27T15:24:53.286Z",
+    "lastActivityAt": "2026-12-27T15:24:53.286Z",
+    "activity": null,
+    "archivedAt": "2026-12-27T15:25:10.638Z",
+    "pinnedAt": null,
+    "activeRun": null,
+    "lastRun": null,
+    "waitingForSubagents": false
+   }
+  ]
+ },
+ "/api/workspaces/acme/connectors": {
+  "connectors": [
+   {
+    "id": "d0cb884e-239a-4ac3-b378-6ef091568ffc",
+    "name": "Docs search",
+    "slug": "docs_search",
+    "url": "http://localhost:9/mcp",
+    "transport": "auto",
+    "resolvedTransport": null,
+    "description": "Internal docs",
+    "enabled": true,
+    "status": "error",
+    "auth": {
+     "type": "none"
+    },
+    "secrets": {
+     "token": false,
+     "headerValue": false,
+     "password": false,
+     "queryValue": false,
+     "clientSecret": false
+    },
+    "headers": [],
+    "server": null,
+    "tools": [],
+    "checkedAt": null,
+    "lastError": "Couldn't talk to Docs search: fetch failed",
+    "connectedBy": null,
+    "connectedAt": null,
+    "pending": null,
+    "createdAt": "2026-12-27T15:24:50.157Z",
+    "updatedAt": "2026-12-27T15:24:50.168Z"
+   }
+  ],
+  "maxDirectTools": 60,
+  "callSeconds": 90,
+  "callbackUrl": "http://localhost:4173/api/connectors/callback",
+  "allowPrivate": true
+ },
+ "/api/workspaces/acme/environment-variables": {
+  "variables": [
+   {
+    "name": "ELEVENLABS_API_KEY",
+    "updatedAt": "2026-12-27T15:24:50.127Z",
+    "readable": true
+   },
+   {
+    "name": "STRIPE_TEST_KEY",
+    "updatedAt": "2026-12-27T15:24:50.136Z",
+    "readable": true
+   }
+  ],
+  "developmentKey": false,
+  "maxVariables": 200
+ },
+ "/api/workspaces/acme/repositories": {
+  "repositories": [
+   {
+    "id": "758a9906-fcb4-4d01-84bd-65109e726e1c",
+    "name": "hello-world",
+    "url": "https://github.com/octocat/Hello-World.git",
+    "description": "Example service",
+    "defaultBranch": "master",
+    "public": true,
+    "access": null,
+    "readOnly": false,
+    "deleteBranchAfterMerge": false,
+    "createdAt": "2026-12-27T15:24:50.114Z",
+    "updatedAt": "2026-12-27T15:24:50.114Z"
+   }
+  ]
+ }
+}
