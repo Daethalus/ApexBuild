@@ -319,6 +319,15 @@ for (const { name, start, path, away } of [
   });
 }
 
+/** The recorded task has no manager yet: give it one, in the chat's session. */
+async function withManager(page: Page) {
+  const detail = fixtures[`/api/tasks/${ids.task}`] as { task: { assigneeId: string } };
+  const session = { id: ids.chat, agentId: null, userId: detail.task.assigneeId, state: "completed", activeRunId: null, updatedAt: new Date().toISOString() };
+  await page.route(`**/api/tasks/${ids.task}`, (route) =>
+    route.fulfill({ json: { ...detail, session } })
+  );
+}
+
 // The answer to a sent message and the run's events come on two connections:
 // a short run can be over before the answer is there.
 for (const { name, start, path, placeholder } of [
@@ -328,14 +337,7 @@ for (const { name, start, path, placeholder } of [
 ]) {
   test(`a run that ends before its request is answered doesn't keep a ${name} working`, async ({ page }) => {
     const events = await controlEvents(page);
-    if (start.includes("/tasks/")) {
-      // The recorded task has no manager yet: give it one, in the chat's session.
-      const detail = fixtures[`/api/tasks/${ids.task}`] as { task: { assigneeId: string } };
-      const session = { id: ids.chat, agentId: null, userId: detail.task.assigneeId, state: "completed", activeRunId: null, updatedAt: new Date().toISOString() };
-      await page.route(`**/api/tasks/${ids.task}`, (route) =>
-        route.fulfill({ json: { ...detail, session } })
-      );
-    }
+    if (start.includes("/tasks/")) await withManager(page);
     const run = { id: "run-1", status: "queued", trigger: "user", agentId: null };
     let answer = () => {};
     const answered = new Promise<void>((resolve) => (answer = resolve));
@@ -363,6 +365,33 @@ for (const { name, start, path, placeholder } of [
     await composer.fill("Another one");
     await expect(page.getByRole("button", { name: /^(Submit|Send)/ }).filter({ visible: true })).toBeEnabled();
     await expect(page.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
+  });
+}
+
+for (const { name, start, path } of [
+  { name: "chat", start: `/sessions/${ids.chat}`, path: `/sessions/${ids.chat}` },
+  { name: "task's chat", start: `/tasks/${ids.task}`, path: `/sessions/${ids.chat}` },
+]) {
+  test(`a ${name} stops saying that a reply failed once a later one succeeded`, async ({ page }) => {
+    const events = await controlEvents(page);
+    if (start.includes("/tasks/")) await withManager(page);
+    await page.goto(start);
+    if (start.includes("/tasks/")) await page.getByRole("tab", { name: "Agent" }).click();
+    await events.following(`${path}/events`);
+    const at = new Date().toISOString();
+    const ends = (seq: number, id: string, end: object) =>
+      events.emit(`${path}/events`, {
+        type: "run-updated",
+        seq,
+        at,
+        run: { id, trigger: "user", agentId: null, ...end },
+      });
+    const failure = page.getByText("The model is overloaded.").filter({ visible: true });
+    await ends(1001, "run-1", { status: "failed", error: "The model is overloaded." });
+    await expect(failure).toBeVisible();
+    // Another tab's message, or one that waited in the queue: this page sent nothing.
+    await ends(1002, "run-2", { status: "completed" });
+    await expect(failure).toHaveCount(0);
   });
 }
 
