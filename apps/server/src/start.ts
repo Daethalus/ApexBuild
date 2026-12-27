@@ -20,6 +20,7 @@ import {
   webDirectory,
   workerSlots,
 } from "./server/config.ts";
+import { explainDataDirectoryError } from "./server/data-directory.ts";
 import { closeDb, db } from "./server/db/index.ts";
 import { lockDataDirectory } from "./server/instance-lock.ts";
 import { builtinArticles } from "./server/knowledge/builtin.ts";
@@ -92,7 +93,12 @@ const within = (work: Promise<unknown>, ms: number, what: string) => {
 export async function startServer(): Promise<RunningServer> {
   checkConfig();
   const directory = dataDirectory();
-  const unlock = lockDataDirectory(directory);
+  let unlock: () => void;
+  try {
+    unlock = lockDataDirectory(directory);
+  } catch (err) {
+    throw explainDataDirectoryError(err, directory);
+  }
   let http: Server | undefined;
   const answering = new Set<Promise<unknown>>();
   let worker: RunningWorker | null = null;
@@ -180,7 +186,8 @@ export async function startServer(): Promise<RunningServer> {
     }
     return { url: currentUrl, stop: () => (stopping ??= shutDown()) };
   } catch (err) {
+    const reason = explainDataDirectoryError(err, directory);
     await shutDown().catch(() => {});
-    throw err;
+    throw reason;
   }
 }
