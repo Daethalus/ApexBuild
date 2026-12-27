@@ -1,10 +1,12 @@
-// A user's model usage for the sidebar: each provider is read with the user's
-// model secrets (`model-usage.ts`), and the answers
-// are kept for a few minutes so every open tab's polling doesn't become
-// provider requests.
+// A user's model usage for the sidebar: the limits of the credential a run
+// would use. That is the user's model secret for the provider
+// (`@apex/runner/model-usage`), or in `local` mode without one the computer's
+// own sign-in (`computer-usage.ts`). In `server` mode the machine's sign-ins
+// aren't the accounts', so they are never read. The answers are kept for a few
+// minutes so every open tab's polling doesn't become provider requests.
 // Claude's header probe is a real (one-token) Messages request, so its answers
 // are kept longest. An answer is dropped as soon as the secrets it was read
-// with change.
+// with change; a sign-in on the computer shows up when it expires.
 import { createHash } from "node:crypto";
 
 import {
@@ -14,9 +16,12 @@ import {
   type UsageProviderId,
 } from "@apex/protocol/model-usage";
 
+import { readClaudeUsage, readCodexUsage, readOpenCodeGoUsage } from "@apex/runner/model-usage";
+
+import { readComputerUsage } from "./computer-usage.ts";
+import { isLocalMode } from "./config.ts";
 import { db } from "./db/index.ts";
 import { loadUserModelSecrets } from "./model-secrets-store.ts";
-import { readClaudeUsage, readCodexUsage, readOpenCodeGoUsage } from "./model-usage.ts";
 
 const FRESH_MS = 2 * 60_000;
 const PROBE_FRESH_MS = 5 * 60_000;
@@ -27,7 +32,14 @@ const MAX_ENTRIES = 2_000;
 
 type Read = { usage: ProviderUsage; freshMs: number };
 type Reader = { fingerprint: string; read: () => Promise<Read> };
-type Entry = { fingerprint: string; at: number; freshMs: number; usage: Promise<ProviderUsage> };
+type Entry = {
+  fingerprint: string;
+  at: number;
+  freshMs: number;
+  /** What a refresh still reuses. Infinite while it is being read. */
+  floorMs: number;
+  usage: Promise<ProviderUsage>;
+};
 
 // On globalThis, so the separate module instances Next.js may create for
 // different routes share one cache (as `db()` does).
@@ -40,10 +52,10 @@ const cache = () => (store.__apexModelUsage ??= { entries: new Map(), headerOnly
 const fingerprint = (...values: (string | undefined)[]) =>
   createHash("sha256").update(JSON.stringify(values)).digest("base64url");
 
-/** Usage of every provider in `USAGE_PROVIDERS`, read with the user's model secrets. */
+/** Usage of every provider in `USAGE_PROVIDERS`, or only of `provider`: what the user's runs would use. */
 export async function userModelUsage(
   userId: string,
-  { refresh = false }: { refresh?: boolean } = {}
+  { refresh = false, provider }: { refresh?: boolean; provider?: UsageProviderId } = {}
 ): Promise<ModelUsageList> {
   const secrets = await db().transaction((tx) => loadUserModelSecrets(tx, userId));
   const { CLAUDE_CODE_OAUTH_TOKEN: oauthToken, ANTHROPIC_API_KEY: apiKey, OPENCODE_API_KEY: openCodeKey } = secrets;
@@ -81,11 +93,29 @@ export async function userModelUsage(
     },
   };
 
+  // Any secret of a provider replaces all of the computer's credentials for it, as in a run.
+  const configured: Record<UsageProviderId, boolean> = {
+    anthropic: Boolean(oauthToken || apiKey),
+    openai: Boolean(secrets.CODEX_AUTH_JSON || secrets.OPENAI_API_KEY),
+    "opencode-go": Boolean(openCodeKey),
+  };
+  const readerOf = (id: UsageProviderId) => (isLocalMode() && !configured[id] ? computerReader(id) : readers[id]);
+
   const providers = await Promise.all(
-    USAGE_PROVIDERS.map((id) => cached(`${userId}:${id}`, readers[id], refresh))
+    USAGE_PROVIDERS.filter((id) => !provider || id === provider).map((id) =>
+      cached(`${userId}:${id}`, readerOf(id), refresh)
+    )
   );
   return { providers };
 }
+
+const computerReader = (id: UsageProviderId): Reader => ({
+  fingerprint: "computer",
+  read: async () => {
+    const { usage, probed } = await readComputerUsage(id);
+    return { usage, freshMs: freshness(usage, probed ? PROBE_FRESH_MS : FRESH_MS) };
+  },
+});
 
 const freshness = (usage: ProviderUsage, okMs: number) => (usage.state === "error" ? ERROR_FRESH_MS : okMs);
 
@@ -94,17 +124,21 @@ function cached(key: string, reader: Reader, refresh: boolean): Promise<Provider
   const entry = entries.get(key);
   if (entry && entry.fingerprint === reader.fingerprint) {
     const age = Date.now() - entry.at;
-    // A pending read counts as fresh, so concurrent requests share it.
-    if (age < (refresh ? Math.min(REFRESH_FLOOR_MS, entry.freshMs) : entry.freshMs)) return entry.usage;
+    if (age < (refresh ? entry.floorMs : entry.freshMs)) return entry.usage;
   }
 
   const next: Entry = {
     fingerprint: reader.fingerprint,
     at: Date.now(),
-    freshMs: ERROR_FRESH_MS,
+    // Concurrent requests share a pending read.
+    freshMs: Infinity,
+    floorMs: Infinity,
     usage: reader.read().then(
       ({ usage, freshMs }) => {
+        next.at = Date.now();
         next.freshMs = freshMs;
+        // Somebody who just signed in on the computer sees it at once.
+        next.floorMs = usage.source === "computer" && usage.state !== "ok" ? 0 : REFRESH_FLOOR_MS;
         return usage;
       },
       (err: unknown) => {

@@ -1,6 +1,8 @@
 // ApexBuild runner: runs one agent turn for one run, reports it to the
 // backend, then exits. A short-lived process; it only makes outbound requests
 // to the backend and is never reached by browsers. The job can also be a model check: report the runtimes' models once, then exit.
+// Started as `model-usage <provider>` it does neither, but reads a plan's
+// limits for the desktop app's server (`computer-usage.ts`).
 //
 // Environment (set by the worker's sandbox provider):
 //   APEX_BACKEND_URL  base URL of the backend, e.g. http://localhost:3000
@@ -37,6 +39,7 @@ import {
   onBackendOutageEnded,
 } from "./backend.ts";
 import { runModelCheck, startModelReporter } from "./catalog.ts";
+import { runComputerUsage } from "./computer-usage.ts";
 import { confinementFor, GUARDED_ADVICE } from "./confinement.ts";
 import { runChain, runtimeLabel } from "./chain.ts";
 import { missingFilesNote, restoreFiles, sendFileTool } from "./files.ts";
@@ -524,4 +527,6 @@ async function runAgent(
 
 // Exit explicitly: the SDK's subprocess or an open stream must not keep a
 // finished runner alive.
-main().then(() => process.exit(0), fatalWithReport);
+// `model-usage <provider>` isn't a run: it has no backend and no token.
+const job = process.argv[2] === "model-usage" ? runComputerUsage(process.argv[3]) : main();
+job.then(() => process.exit(0), fatalWithReport);

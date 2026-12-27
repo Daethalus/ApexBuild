@@ -542,6 +542,47 @@ function trackWrites(reply: AgentReply, mark: () => void): AgentReply {
  * model, and runners discover models every minute of every run.
  */
 async function listModels(): Promise<RuntimeModel[]> {
+  return askClaudeCode(cliEnv(), async (run) => {
+    const models = await withTimeout(
+      run.supportedModels(),
+      MODEL_DISCOVERY_TIMEOUT_MS,
+      "The Claude Agent SDK didn't report its models in time."
+    );
+    return runtimeModelsOf(models);
+  });
+}
+
+/** What Claude Code says about its sign-in and the plan's limits, as it came. */
+export type ClaudePlanAnswer = { usage: unknown; account: unknown };
+
+/**
+ * The plan limits of the sign-in runs use, asked of Claude Code: only it can
+ * read the keychain and refresh its short-lived token. No model is asked. Null
+ * when the SDK has no such API any more: it is marked experimental.
+ */
+export async function planUsage(): Promise<ClaudePlanAnswer | null> {
+  // Without "nonessential" traffic Claude Code doesn't ask for the limits
+  // either, and answers as if there were none. So its parts are turned off.
+  const env = cliEnv({
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: undefined,
+    DISABLE_TELEMETRY: "1",
+    DISABLE_ERROR_REPORTING: "1",
+    DISABLE_AUTOUPDATER: "1",
+    DISABLE_GROWTHBOOK: "1",
+  });
+  return askClaudeCode(env, async (run) => {
+    const api = run as Partial<Pick<Query, "usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET">>;
+    if (typeof api.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET !== "function") return null;
+    const [usage, account] = await Promise.all([
+      api.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
+      run.accountInfo(),
+    ]);
+    return { usage, account };
+  });
+}
+
+/** Ask Claude Code itself something, in a session that never gets a message, and end it. */
+async function askClaudeCode<T>(env: NodeJS.ProcessEnv, ask: (run: Query) => Promise<T>): Promise<T> {
   let release = () => {};
   const closed = new Promise<void>((resolve) => (release = resolve));
   async function* noMessages(): AsyncGenerator<SDKUserMessage> {
@@ -551,7 +592,7 @@ async function listModels(): Promise<RuntimeModel[]> {
     prompt: noMessages(),
     options: {
       includePartialMessages: true,
-      // Discovery is read-only: no tools, prompts, session or host settings.
+      // Read-only: no tools, prompts, session or host settings.
       tools: [],
       allowedTools: [],
       permissionMode: "dontAsk",
@@ -561,17 +602,12 @@ async function listModels(): Promise<RuntimeModel[]> {
       persistSession: false,
       verbatimPrompts: true,
       maxTurns: 1,
-      env: cliEnv(),
+      env,
       ...cliOptions(),
     },
   });
   try {
-    const models = await withTimeout(
-      run.supportedModels(),
-      MODEL_DISCOVERY_TIMEOUT_MS,
-      "The Claude Agent SDK didn't report its models in time."
-    );
-    return runtimeModelsOf(models);
+    return await ask(run);
   } finally {
     release();
     run.close();

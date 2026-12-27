@@ -21,6 +21,7 @@ import {
   workerSlots,
 } from "./server/config.ts";
 import { explainDataDirectoryError } from "./server/data-directory.ts";
+import { stopComputerUsage } from "./server/computer-usage.ts";
 import { closeDb, db } from "./server/db/index.ts";
 import { lockDataDirectory } from "./server/instance-lock.ts";
 import { builtinArticles } from "./server/knowledge/builtin.ts";
@@ -119,6 +120,7 @@ export async function startServer(): Promise<RunningServer> {
     beginDrain();
     stopRunSweeper();
     stopWatchdog();
+    stopComputerUsage();
     if (worker) {
       await within(worker.stop(), WORKER_STOP_MS, "Stopping the worker").catch((err) =>
         console.error("[shutdown] Stopping the worker failed:", err)

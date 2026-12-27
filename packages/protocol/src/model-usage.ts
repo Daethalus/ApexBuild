@@ -1,11 +1,15 @@
 // How much of their plan's limits a user's model providers have used, as
-// the sidebar shows it. The backend asks each provider with that user's
-// model secrets (Settings → Model secrets); nothing here carries a secret.
+// the sidebar shows it: those of the credential a run would use. That is the
+// user's model secret (Settings → Model secrets) or, in `local` mode without
+// one, the computer's own sign-in. Nothing here carries a secret.
 
 /** The providers usage is read for, by `ModelProviderDefinition.id`, in sidebar order. */
 export const USAGE_PROVIDERS = ["anthropic", "opencode-go", "openai"] as const;
 
 export type UsageProviderId = (typeof USAGE_PROVIDERS)[number];
+
+/** Where a provider's credential comes from: the account's model secret, or this computer's own sign-in (`local` mode). */
+export type UsageSource = "secret" | "computer";
 
 /** One limit window of a plan, such as Claude's 5-hour window or OpenCode Go's month. */
 export type UsageWindow = {
@@ -24,7 +28,7 @@ export type UsageWindow = {
 /**
  * - `ok`: `windows` holds the plan's usage.
  * - `no-limits`: the credential bills per token (an API key), so there is no plan to show.
- * - `not-configured`: the account has no secret for the provider.
+ * - `not-configured`: there is no credential for the provider in `source`.
  * - `error`: the provider didn't answer, or refused the credential; `message` says which.
  */
 export type ProviderUsageState = "ok" | "no-limits" | "not-configured" | "error";
@@ -34,6 +38,8 @@ export type ProviderUsage = {
   /** "Claude", "OpenCode Go", "Codex". */
   name: string;
   state: ProviderUsageState;
+  /** Whose limits these are; for `not-configured`, where the credential would be. */
+  source: UsageSource;
   /** What the credential bills: "Claude subscription", "API key", "Go subscription". */
   plan: string | null;
   /** In the provider's order. Empty unless `state` is `ok`. */
@@ -44,5 +50,5 @@ export type ProviderUsage = {
   checkedAt: string;
 };
 
-/** Response of `GET /api/account/model-usage`, one entry per `USAGE_PROVIDERS`. */
+/** Response of `GET /api/account/model-usage`, one entry per `USAGE_PROVIDERS`, or only that of `?provider=`. */
 export type ModelUsageList = { providers: ProviderUsage[] };

@@ -59,6 +59,8 @@ const KNOWN_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max
 /** The throwaway working directory a one-shot completion (a title) runs in. */
 const ONCE_WORKDIR_PREFIX = "apex-codex-once-";
 
+export { chatGptSignIn, openAiKey } from "./home.ts";
+
 export function createAgent(): Agent {
   return { confinements: ["sandbox", "workdir"], listModels, run: runTurn, complete };
 }

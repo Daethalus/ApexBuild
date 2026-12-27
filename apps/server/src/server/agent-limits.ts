@@ -4,8 +4,8 @@
 // still has room instead of learning about an exhausted plan from a failed
 // subagent.
 //
-// The usage itself comes from `model-usage-store.ts`, which reads it with the
-// user's model secrets and keeps the answer for a few minutes (the
+// The usage itself comes from `model-usage-store.ts`, which reads it with
+// the credential the user's runs use and keeps the answer for a few minutes (the
 // sidebar polls the same store). Asking a provider can be slow, so the tool
 // waits for it only briefly and then reports the agents without limits: the
 // read lands in the store's cache for the next call.
@@ -33,7 +33,7 @@ export type AgentLimitWindow = {
 
 /** The plan limits one agent's runs consume. */
 export type AgentLimits = {
-  /** The model secrets' provider serving its model: "anthropic", "openai", "opencode-go". */
+  /** The provider serving its model: "anthropic", "openai", "opencode-go". */
   provider: string;
   /** What the provider's usage reader calls it: "Claude", "Codex", "OpenCode Go". */
   name: string;
@@ -159,7 +159,7 @@ function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
 
 /**
  * The limits of `userId`'s worker agents, by agent id: their runs use that
- * user's model secrets, so it is that user's plan they consume. Never throws
+ * user's model secrets, or the computer's sign-in in `local` mode, so it is that user's plan they consume. Never throws
  * and gives up waiting after `waitMs`: whatever can't be read in time is
  * simply not reported.
  */
