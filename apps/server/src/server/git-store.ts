@@ -214,9 +214,18 @@ function githubOwner(url: string): string | null {
   }
 }
 
+/**
+ * A repository URL as the server accepts it: HTTPS, and plain HTTP for a host
+ * whose operator allows it to the runners' git too (`APEX_GIT_ALLOWED_PROTOCOLS`).
+ */
+function repositoryUrl(url: string) {
+  const allowed = (process.env.APEX_GIT_ALLOWED_PROTOCOLS ?? "").split(",").map((protocol) => protocol.trim().toLowerCase());
+  return parseRepositoryUrl(url, allowed.includes("http") ? ["https", "http"] : ["https"]);
+}
+
 const hostOf = (url: string): string | null => {
   try {
-    return parseRepositoryUrl(url).host;
+    return repositoryUrl(url).host;
   } catch {
     return null;
   }
@@ -695,7 +704,7 @@ export async function verifyRepository(
 ): Promise<{ defaultBranch: string | null }> {
   let parsed;
   try {
-    parsed = parseRepositoryUrl(url);
+    parsed = repositoryUrl(url);
   } catch (err) {
     throw new GitStoreError(err instanceof Error ? err.message : String(err), 400);
   }
@@ -992,7 +1001,7 @@ export async function createRepository(
   const input = parse(createRepositorySchema, body) as CreateRepositoryInput;
   let parsed;
   try {
-    parsed = parseRepositoryUrl(input.url);
+    parsed = repositoryUrl(input.url);
   } catch (err) {
     throw new GitStoreError(err instanceof Error ? err.message : String(err), 400);
   }

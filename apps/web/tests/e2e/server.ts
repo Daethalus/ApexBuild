@@ -45,6 +45,9 @@ export async function startServer({
       APEX_HOST: "127.0.0.1",
       APEX_PORT: "0",
       APEX_ENABLE_SCRIPTED_RUNTIME: "1",
+      // The tests bring their own MCP and git servers, on this machine.
+      APEX_CONNECTORS_ALLOW_PRIVATE: "1",
+      APEX_GIT_ALLOWED_PROTOCOLS: "https,http",
       ...(mode === "local" && { APEX_LAUNCH_TOKEN: launchToken }),
       ...env,
     },
