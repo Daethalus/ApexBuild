@@ -125,6 +125,47 @@ test("destroy removes the sandbox directory, even after a hard kill", async () =
   assert.equal(existsSync(dir), false);
 });
 
+/** Waits until the process is gone. */
+async function ended(pid: number) {
+  for (const deadline = Date.now() + 10_000; ; await new Promise((resolve) => setTimeout(resolve, 25))) {
+    try {
+      process.kill(pid, 0);
+      // Dead but not yet collected by this container's init.
+      if (process.platform === "linux" && / Z /.test(await readFile(`/proc/${pid}/stat`, "utf8"))) return;
+    } catch {
+      return;
+    }
+    if (Date.now() > deadline) assert.fail(`Process ${pid} still runs.`);
+  }
+}
+
+// Claude Code starts every command in a process group of its own.
+test("destroy also stops a child in another process group", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "apex-local-test-"));
+  const out = path.join(root, "observation.json");
+  const provider = await providerWith(root);
+  const spec = specFor(out, { env: { APEX_FAKE_RUNNER_MODE: "group" } });
+  const sandbox = await provider.create(spec, new AbortController().signal);
+  const { childPid } = await waitForFile<{ childPid: number }>(out);
+  await sandbox.destroy();
+  await ended(childPid);
+});
+
+test("a runner that ends leaves no process of its group behind", { skip: process.platform === "win32" && "POSIX process groups" }, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "apex-local-test-"));
+  const out = path.join(root, "observation.json");
+  const provider = await providerWith(root);
+  const spec = specFor(out, { env: { APEX_FAKE_RUNNER_MODE: "leave" } });
+  const sandbox = await provider.create(spec, new AbortController().signal);
+  try {
+    const { childPid } = await waitForFile<{ childPid: number }>(out);
+    assert.equal((await sandbox.exited).ok, true);
+    await ended(childPid);
+  } finally {
+    await sandbox.destroy();
+  }
+});
+
 test("isolation is container only on a machine declared a sandbox, and the log warns", async () => {
   const logs: string[] = [];
   const root = await mkdtemp(path.join(tmpdir(), "apex-local-"));
@@ -252,6 +293,7 @@ test("guarded agents may not read other runs' directories or what the server nam
   assert.deepEqual(env.APEX_DENY_READ?.split(path.delimiter), [
     path.join(root, "sandboxes"),
     path.dirname(env.TMPDIR ?? ""),
+    ...(process.platform === "linux" ? new Set(["/tmp", tmpdir()]) : []),
     data,
   ]);
 });
