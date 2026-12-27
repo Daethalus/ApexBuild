@@ -24,10 +24,11 @@ import { request } from "@/lib/api-client";
 import type { ArchivedInboxResponse, InboxItem, InboxResponse } from "@/lib/inbox/types";
 import { kindMeta } from "@/lib/inbox/kinds";
 import { cn } from "@/lib/utils";
-import { workspaceApi, workspaceHref } from "@/lib/workspaces/links";
+import { sessionHref, workspaceApi } from "@/lib/workspaces/links";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 
 import { PageHeader } from "../page-header";
+import { INBOX_CHANGE } from "./inbox-provider";
 import { useSessions } from "../sessions/sessions-provider";
 
 const filters = [
@@ -42,7 +43,7 @@ type Filter = (typeof filters)[number]["id"];
 const needsAction = (i: InboxItem) =>
   i.kind === "approval" || i.kind === "review" || i.kind === "failure" || i.kind === "mention";
 
-const notify = () => window.dispatchEvent(new Event("apex-inbox-change"));
+const notify = () => window.dispatchEvent(new Event(INBOX_CHANGE));
 
 export function InboxScreen({
   openItemId,
@@ -453,7 +454,6 @@ function InboxDetail({
   onArchive: () => void;
   onRestore: () => void;
 }) {
-  const workspace = useWorkspaceSlug();
   const meta = kindMeta[item.kind];
   const Icon = meta.icon;
   const { sessions } = useSessions();
@@ -502,7 +502,7 @@ function InboxDetail({
           {session && (
             <Link
               className={cn(buttonVariants({ size: "sm", variant: "link" }), "px-0")}
-              href={workspaceHref(workspace, `/sessions/${session.id}`)}
+              href={sessionHref(session.id)}
             >
               Open session: {session.title} →
             </Link>

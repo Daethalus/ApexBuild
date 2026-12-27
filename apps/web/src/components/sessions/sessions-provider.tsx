@@ -10,9 +10,12 @@ import {
 } from "react";
 
 import { sessionsApi } from "@/lib/sessions/client";
-import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 import type { FileAttachment } from "@apex/protocol/files";
-import type { ChatOptions, SessionSummary } from "@apex/protocol/sessions";
+import type {
+  AccountSession,
+  ChatOptions,
+  CreateAccountSessionRequest,
+} from "@apex/protocol/sessions";
 
 /** A first prompt typed on "New session", sent once the new session's page mounts. */
 export type PendingPrompt = {
@@ -22,19 +25,31 @@ export type PendingPrompt = {
   agentId?: string;
   /** Files uploaded already, so the session page doesn't upload them again. */
   attachments?: FileAttachment[];
+  /** The session it starts, so its page is that kind's before the session loads. */
+  session?: AccountSession;
 };
 
-type SessionsContextValue = {
-  /** `null` until the first load completes. */
-  sessions: SessionSummary[] | null;
-  error: string | null;
-  /** Composer options (manager agents); `null` until `refreshOptions` first succeeds. */
+/** What a workspace's composer offers. */
+type WorkspaceChatOptions = {
+  /** `null` until they first load. */
   options: ChatOptions | null;
-  optionsError: string | null;
+  error: string | null;
+};
+
+const NO_OPTIONS: WorkspaceChatOptions = { options: null, error: null };
+
+type SessionsContextValue = {
+  /**
+   * The user's sessions of every workspace, and the director's; `null` until
+   * the first load completes.
+   */
+  sessions: AccountSession[] | null;
+  error: string | null;
   refresh: () => Promise<void>;
-  /** Reload the composer options, e.g. when a chat screen is shown after editing agents. */
-  refreshOptions: () => Promise<void>;
-  createSession: (title?: string) => Promise<SessionSummary>;
+  /** By workspace slug: agents of one are never offered for another. */
+  options: Record<string, WorkspaceChatOptions>;
+  refreshOptions: (workspace: string) => Promise<void>;
+  createSession: (request: CreateAccountSessionRequest) => Promise<AccountSession>;
   /** Archive a session: it leaves the sidebar until it is restored in settings. */
   archiveSession: (id: string) => Promise<void>;
   /**
@@ -62,113 +77,114 @@ export function useSessions() {
   return ctx;
 }
 
+/**
+ * What the composer offers in a workspace (`null`: nowhere, so nothing).
+ * Read again each time the page is shown, so agents added or changed in Agents
+ * meanwhile show up.
+ */
+export function useChatOptions(workspace: string | null): WorkspaceChatOptions {
+  const { options, refreshOptions } = useSessions();
+  useEffect(() => {
+    if (workspace) void refreshOptions(workspace);
+  }, [refreshOptions, workspace]);
+  return (workspace && options[workspace]) || NO_OPTIONS;
+}
+
+/** The user's sessions, for the account's pages and every workspace's. */
 export function SessionsProvider({ children }: { children: ReactNode }) {
-  // The workspace the URL names: every session request carries it.
-  const workspace = useWorkspaceSlug();
-  const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
-  const [options, setOptions] = useState<ChatOptions | null>(null);
-  const [optionsError, setOptionsError] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<AccountSession[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [options, setOptions] = useState<Record<string, WorkspaceChatOptions>>({});
   const pending = useRef(new Map<string, PendingPrompt>());
 
-  const refresh = useCallback(async () => {
-    try {
-      setSessions(await sessionsApi.list(workspace));
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load sessions");
-    }
-  }, [workspace]);
-
-  const refreshOptions = useCallback(async () => {
-    try {
-      setOptions(await sessionsApi.options(workspace));
-      setOptionsError(null);
-    } catch (err) {
-      // Keep the last options that loaded, if any.
-      setOptionsError(err instanceof Error ? err.message : "Failed to load agents");
-    }
-  }, [workspace]);
+  const refresh = useCallback(
+    () =>
+      sessionsApi.list().then(
+        (list) => {
+          setSessions(list);
+          setError(null);
+        },
+        (err) => setError(err instanceof Error ? err.message : "Failed to load sessions")
+      ),
+    []
+  );
 
   useEffect(() => {
-    let cancelled = false;
-    sessionsApi.list(workspace).then(
-      (list) => {
-        if (!cancelled) setSessions(list);
-      },
-      (err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load sessions");
-      }
+    void refresh();
+  }, [refresh]);
+
+  const refreshOptions = useCallback(
+    (workspace: string) =>
+      sessionsApi.options(workspace).then(
+        (loaded) =>
+          setOptions((prev) => ({ ...prev, [workspace]: { options: loaded, error: null } })),
+        (err) =>
+          setOptions((prev) => ({
+            ...prev,
+            // Keep the last options that loaded, if any.
+            [workspace]: {
+              options: prev[workspace]?.options ?? null,
+              error: err instanceof Error ? err.message : "Failed to load agents",
+            },
+          }))
+      ),
+    []
+  );
+
+  const createSession = useCallback(async (request: CreateAccountSessionRequest) => {
+    const session = await sessionsApi.create(request);
+    // A new session is unpinned: it goes below the pinned ones, not above.
+    setSessions((prev) => sortSessions([session, ...(prev ?? [])]));
+    return session;
+  }, []);
+
+  const pinSession = useCallback(async (id: string, pinned: boolean) => {
+    await sessionsApi.setPinned(id, pinned);
+    // Move the row now instead of waiting for the next refresh; the server
+    // returns the same order, so the list doesn't move again.
+    const pinnedAt = pinned ? new Date().toISOString() : null;
+    setSessions(
+      (prev) => prev && sortSessions(prev.map((s) => (s.id === id ? { ...s, pinnedAt } : s)))
     );
-    return () => {
-      cancelled = true;
-    };
-  }, [workspace]);
+  }, []);
 
-  const createSession = useCallback(
-    async (title?: string) => {
-      const session = await sessionsApi.create(workspace, title);
-      // A new session is unpinned: it goes below the pinned ones, not above.
-      setSessions((prev) => sortSessions([session, ...(prev ?? [])]));
-      return session;
-    },
-    [workspace]
-  );
-
-  const pinSession = useCallback(
-    async (id: string, pinned: boolean) => {
-      await (pinned ? sessionsApi.pin(workspace, id) : sessionsApi.unpin(workspace, id));
-      // Move the row now instead of waiting for the next refresh; the server
-      // returns the same order, so the list doesn't move again.
-      setSessions((prev) =>
-        prev
-          ? sortSessions(
-              prev.map((s) =>
-                s.id === id
-                  ? { ...s, pinnedAt: pinned ? new Date().toISOString() : null }
-                  : s
-              )
-            )
-          : null
-      );
-    },
-    [workspace]
-  );
+  const drop = useCallback((ids: string[]) => {
+    const gone = new Set(ids);
+    setSessions((prev) => prev?.filter((s) => !gone.has(s.id)) ?? null);
+  }, []);
 
   const archiveSession = useCallback(
     async (id: string) => {
-      await sessionsApi.archive(workspace, id);
-      setSessions((prev) => prev?.filter((s) => s.id !== id) ?? null);
+      await sessionsApi.setArchived(id, true);
+      drop([id]);
     },
-    [workspace]
+    [drop]
   );
 
   const archiveSessions = useCallback(
     async (ids: string[]) => {
-      const count = await sessionsApi.archiveMany(workspace, ids);
-      const archived = new Set(ids);
-      setSessions((prev) => prev?.filter((s) => !archived.has(s.id)) ?? null);
+      const count = await sessionsApi.archiveMany(ids);
+      drop(ids);
       return count;
     },
-    [workspace]
+    [drop]
   );
 
   const deleteSession = useCallback(
     async (id: string) => {
-      await sessionsApi.remove(workspace, id);
-      setSessions((prev) => prev?.filter((s) => s.id !== id) ?? null);
+      await sessionsApi.remove(id);
+      drop([id]);
     },
-    [workspace]
+    [drop]
   );
 
   const deleteSessions = useCallback(
     async (ids: string[]) => {
-      const count = await sessionsApi.removeMany(workspace, ids);
-      const removed = new Set(ids);
-      setSessions((prev) => prev?.filter((s) => !removed.has(s.id)) ?? null);
+      const count = await sessionsApi.removeMany(ids);
+      drop(ids);
       return count;
     },
-    [workspace]
+    [drop]
   );
 
   const queuePrompt = useCallback((id: string, prompt: PendingPrompt) => {
@@ -187,9 +203,8 @@ export function SessionsProvider({ children }: { children: ReactNode }) {
     () => ({
       sessions,
       error,
-      options,
-      optionsError,
       refresh,
+      options,
       refreshOptions,
       createSession,
       archiveSession,
@@ -204,9 +219,8 @@ export function SessionsProvider({ children }: { children: ReactNode }) {
     [
       sessions,
       error,
-      options,
-      optionsError,
       refresh,
+      options,
       refreshOptions,
       createSession,
       archiveSession,
@@ -220,7 +234,7 @@ export function SessionsProvider({ children }: { children: ReactNode }) {
     ]
   );
 
-  return <SessionsContext.Provider value={value}>{children}</SessionsContext.Provider>;
+  return <SessionsContext value={value}>{children}</SessionsContext>;
 }
 
 /**
@@ -228,8 +242,8 @@ export function SessionsProvider({ children }: { children: ReactNode }) {
  * then everything else by the last change, newest first. Mirrors the server's
  * `sidebarOrder`, so a refresh doesn't reshuffle the list.
  */
-export function sortSessions(list: SessionSummary[]) {
-  const pinnedTime = (s: SessionSummary) => (s.pinnedAt ? Date.parse(s.pinnedAt) : 0);
+export function sortSessions(list: AccountSession[]) {
+  const pinnedTime = (s: AccountSession) => (s.pinnedAt ? Date.parse(s.pinnedAt) : 0);
   return [...list].sort((a, b) => {
     if (a.pinnedAt && b.pinnedAt) return pinnedTime(b) - pinnedTime(a);
     if (a.pinnedAt) return -1;
@@ -247,7 +261,7 @@ export const RECENT_SESSIONS_LIMIT = 20;
  * "Recent". Everything else — and the pinned sessions' place in the full
  * order — is on the all-sessions screen (`/sessions/all`).
  */
-export function sidebarSessions(list: SessionSummary[]) {
+export function sidebarSessions(list: AccountSession[]) {
   const ordered = sortSessions(list);
   return {
     pinned: ordered.filter((s) => s.pinnedAt),

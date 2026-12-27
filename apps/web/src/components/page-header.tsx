@@ -7,9 +7,12 @@ import { useAppSidebar } from "./app-shell";
 
 export function PageHeader({
   title,
+  error,
   children,
 }: {
   title: ReactNode;
+  /** A short error shown next to the title. */
+  error?: string | null;
   /** Right-aligned actions. */
   children?: ReactNode;
 }) {
@@ -29,6 +32,7 @@ export function PageHeader({
         </Button>
       )}
       <h1 className="truncate font-medium text-sm">{title}</h1>
+      {error && <p className="truncate text-destructive text-xs">{error}</p>}
       {children && (
         <div className="ml-auto flex items-center gap-2">{children}</div>
       )}

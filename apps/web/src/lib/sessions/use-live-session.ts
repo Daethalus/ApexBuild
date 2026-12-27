@@ -18,7 +18,6 @@ export type LiveSessionLoad = "loading" | "ready" | "not-found" | "error";
  * event, for side effects such as re-reading what the agent changed.
  */
 export function useLiveSession(
-  workspace: string,
   sessionId: string | null,
   onEvent?: (event: SessionEventEnvelope) => void
 ) {
@@ -59,7 +58,7 @@ export function useLiveSession(
       if (batch.length) setSession((prev) => prev && batch.reduce(applySessionEvent, prev));
     };
 
-    sessionsApi.get(workspace, sessionId).then(
+    sessionsApi.get(sessionId).then(
       (snapshot) => {
         if (cancelled) return;
         queueRef.current = [];
@@ -76,7 +75,7 @@ export function useLiveSession(
         });
         setDetail({ kind: snapshot.kind, repositories: snapshot.repositories ?? [] });
         setLoadState("ready");
-        close = sessionsApi.subscribe(workspace, sessionId, snapshot.cursor, {
+        close = sessionsApi.subscribe(sessionId, snapshot.cursor, {
           onEvent: (event) => {
             if (event.seq <= lastSeqRef.current) return;
             lastSeqRef.current = event.seq;
@@ -102,7 +101,7 @@ export function useLiveSession(
       clearTimeout(retryTimer);
       close();
     };
-  }, [reloadKey, sessionId, workspace]);
+  }, [reloadKey, sessionId]);
 
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
   return { session, setSession, detail, loadState, connected, reload };

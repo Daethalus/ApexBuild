@@ -40,21 +40,17 @@ const matches = (section: SettingsSection, query: string) =>
  * The sections `area` lists. Workspace settings list only the workspace's own
  * sections: members see the ones marked `members`, admins the rest. Account
  * settings list an account's personal sections, and server settings the
- * server's, for server admins only. A section that lives under a workspace
- * URL (Archived sessions, though personal) needs a workspace to link into, so
- * the account screen — where the URL names none — leaves it out.
+ * server's, for server admins only.
  */
 const visibleSections = (
   area: SettingsArea,
   role: WorkspaceRole | null,
   serverAdmin: boolean,
-  hasWorkspace: boolean,
   mode: AppMode
 ) =>
   settingsSections.filter((section) => {
     if (settingsArea(section) !== area) return false;
     if ("serverModeOnly" in section && mode === "local") return false;
-    if (section.scope === "workspace" && !hasWorkspace) return false;
     if (area === "workspace") {
       return (
         role !== null &&
@@ -73,7 +69,7 @@ function useVisibleSections(area: SettingsArea) {
   const mode = useAppMode();
   return {
     workspace,
-    sections: visibleSections(area, role, user.serverAdmin, workspace !== "", mode),
+    sections: visibleSections(area, role, user.serverAdmin, mode),
   };
 }
 

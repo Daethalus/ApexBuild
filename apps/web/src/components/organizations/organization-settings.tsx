@@ -24,6 +24,7 @@ import {
   type OrganizationMembership,
 } from "@/lib/organizations/types";
 import { cn } from "@/lib/utils";
+import { workspaceHome } from "@/lib/workspaces/links";
 
 import { OrganizationMembers } from "./organization-members";
 import { roleLabel } from "./shared";
@@ -139,7 +140,7 @@ function Detail({
             <div className="flex min-w-0 items-center gap-3 py-3" key={workspace.id}>
               <Link
                 className="min-w-0 truncate font-medium text-sm underline-offset-4 hover:underline"
-                href={`/${workspace.slug}/sessions`}
+                href={workspaceHome(workspace.slug)}
               >
                 {workspace.name}
               </Link>

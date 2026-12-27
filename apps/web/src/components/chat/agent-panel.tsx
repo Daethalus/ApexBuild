@@ -29,8 +29,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
-import { workspaceHref } from "@/lib/workspaces/links";
-import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
+import { sessionHref, taskHref } from "@/lib/workspaces/links";
 
 import type { SessionPullRequest, SessionRepository } from "@apex/protocol/git";
 import {
@@ -401,7 +400,6 @@ function RepositoryCard({
   onCreatePullRequest?: (repositoryId: string) => void;
   onMergePullRequest?: (repositoryId: string) => void;
 }) {
-  const workspace = useWorkspaceSlug();
   const details = branch?.name === repository.branch ? branch : null;
   const pr = repository.pullRequest;
   const auto = repository.autoMerge;
@@ -515,7 +513,7 @@ function RepositoryCard({
                 {fixing ? (
                   <Link
                     className="underline-offset-4 hover:underline"
-                    href={workspaceHref(workspace, `/sessions/${fixing.sessionId}`)}
+                    href={sessionHref(fixing.sessionId)}
                   >
                     A subagent is fixing the conflicts
                   </Link>
@@ -586,7 +584,7 @@ function RepositoryCard({
                   {fixing ? (
                     <Link
                       className="underline-offset-4 hover:underline"
-                      href={workspaceHref(workspace, `/sessions/${fixing.sessionId}`)}
+                      href={sessionHref(fixing.sessionId)}
                     >
                       A subagent is fixing the conflicts
                     </Link>
@@ -610,7 +608,7 @@ function RepositoryCard({
                 {auto.claim.sessionId ? (
                   <Link
                     className="underline-offset-4 hover:underline"
-                    href={workspaceHref(workspace, `/sessions/${auto.claim.sessionId}`)}
+                    href={sessionHref(auto.claim.sessionId)}
                   >
                     {auto.claim.agent}
                   </Link>
@@ -643,7 +641,6 @@ function SubagentRow({
   now: number | null;
   onCancel?: (id: string) => void;
 }) {
-  const workspace = useWorkspaceSlug();
   const meta = subagentMeta[subagent.status];
   const active = isActive(subagent);
   return (
@@ -652,7 +649,7 @@ function SubagentRow({
         {meta.icon}
         <Link
           className="truncate font-medium text-sm underline-offset-4 hover:underline"
-          href={workspaceHref(workspace, `/sessions/${subagent.sessionId}`)}
+          href={sessionHref(subagent.sessionId)}
         >
           {subagent.title}
         </Link>
@@ -690,7 +687,7 @@ function SubagentRow({
             <span>·</span>
             <Link
               className="rounded bg-muted px-1 font-mono text-[10px] hover:text-foreground"
-              href={workspaceHref(workspace, `/tasks/${subagent.task.id}`)}
+              href={taskHref(subagent.task.id)}
             >
               #{subagent.task.number}
             </Link>

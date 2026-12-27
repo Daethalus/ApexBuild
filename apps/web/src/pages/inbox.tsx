@@ -6,6 +6,11 @@ import { useSearchParams } from "@/lib/navigation";
 export function InboxPage() {
   const params = useSearchParams();
   return (
-    <InboxScreen initialArchived={params.get("archived") === "true"} openItemId={params.get("item")} />
+    // Keyed so a notification opens its item in an inbox that is open already.
+    <InboxScreen
+      initialArchived={params.get("archived") === "true"}
+      key={params.toString()}
+      openItemId={params.get("item")}
+    />
   );
 }

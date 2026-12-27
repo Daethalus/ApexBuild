@@ -8,9 +8,10 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import Link from "@/lib/link";
-import { useParams, usePathname, useRouter } from "@/lib/navigation";
+import { useParams, useRouter } from "@/lib/navigation";
 import { useEffect, useState } from "react";
 
+import { AutonomyIcon } from "@/components/director/autonomy-menu";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Collapsible,
@@ -35,10 +36,10 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { usePreference } from "@/lib/use-preference";
 import { cn } from "@/lib/utils";
-import { workspaceHref } from "@/lib/workspaces/links";
-import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
-import type { SessionSummary } from "@apex/protocol/sessions";
+import { allSessionsHref, sessionHref, sessionsHref } from "@/lib/workspaces/links";
+import type { AccountSession } from "@apex/protocol/sessions";
 
+import { SessionOrigin } from "./session-origin";
 import { sessionState } from "./session-state";
 import { sidebarSessions, useSessions } from "./sessions-provider";
 
@@ -48,23 +49,15 @@ const SESSIONS_POLL_MS = 30_000;
 /** This browser's choice to fold the "Recent" group; "open" until it is changed. */
 const RECENT_VIEW_KEY = "apex.sidebar.recent";
 
-/** The sidebar's session list, only inside the sessions area. */
-export function SessionListGate() {
-  const workspace = useWorkspaceSlug();
-  return usePathname().startsWith(workspaceHref(workspace, "/sessions")) ? (
-    <SessionList />
-  ) : null;
-}
-
-function SessionList() {
+/** The sidebar's session list: the user's of every workspace, and the director's. */
+export function SidebarSessions() {
   const params = useParams<{ id?: string }>();
-  const workspace = useWorkspaceSlug();
   const router = useRouter();
   const { sessions, error, archiveSession, pinSession, deleteSession, refresh } = useSessions();
   /** The session whose pin, archive or delete request is in flight. */
   const [busy, setBusy] = useState<string | null>(null);
   /** The session the user asked to delete for good; the dialog confirms it. */
-  const [confirmDelete, setConfirmDelete] = useState<SessionSummary | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<AccountSession | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   /** What the last archive or delete did, with a pointer to the archived list. */
   const [notice, setNotice] = useState<"archived" | "deleted" | null>(null);
@@ -89,7 +82,7 @@ function SessionList() {
 
   /** The session left this list: leave its page too if it is the one shown. */
   const leaveIfOpen = (id: string) => {
-    if (params.id === id) router.push(workspaceHref(workspace, "/sessions"));
+    if (params.id === id) router.push(sessionsHref);
   };
 
   const pin = async (id: string, pinnedValue: boolean) => {
@@ -138,7 +131,7 @@ function SessionList() {
     }
   };
 
-  const row = (chat: SessionSummary) => (
+  const row = (chat: AccountSession) => (
     <SessionRow
       active={params.id === chat.id}
       busy={busy === chat.id}
@@ -147,7 +140,6 @@ function SessionList() {
       onArchive={() => void archive(chat.id)}
       onDelete={() => setConfirmDelete(chat)}
       onPin={() => void pin(chat.id, !chat.pinnedAt)}
-      workspace={workspace}
     />
   );
 
@@ -155,7 +147,7 @@ function SessionList() {
     <div className="space-y-4 p-3">
       <Link
         className={cn(buttonVariants({ variant: "outline" }), "w-full justify-start")}
-        href={workspaceHref(workspace, "/sessions")}
+        href={sessionsHref}
       >
         <PlusIcon className="size-4" />
         New session
@@ -169,7 +161,7 @@ function SessionList() {
           {notice === "archived" && (
             <Link
               className="underline underline-offset-2 hover:text-foreground"
-              href={workspaceHref(workspace, "/settings/archived-sessions")}
+              href={"/settings/archived-sessions"}
             >
               View archived
             </Link>
@@ -220,7 +212,7 @@ function SessionList() {
               buttonVariants({ variant: "ghost", size: "sm" }),
               "w-full justify-center text-muted-foreground"
             )}
-            href={workspaceHref(workspace, "/sessions/all")}
+            href={allSessionsHref}
           >
             View all
           </Link>
@@ -259,15 +251,13 @@ function SessionList() {
 /** One sidebar row: the session's state and title, and its pin/archive/delete menu. */
 function SessionRow({
   chat,
-  workspace,
   active,
   busy,
   onPin,
   onArchive,
   onDelete,
 }: {
-  chat: SessionSummary;
-  workspace: string;
+  chat: AccountSession;
   active: boolean;
   busy: boolean;
   onPin: () => void;
@@ -282,10 +272,14 @@ function SessionRow({
           "flex w-full items-center gap-2 rounded-md py-1.5 pr-8 pl-2 text-left text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
           active && "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
         )}
-        href={workspaceHref(workspace, `/sessions/${chat.id}`)}
+        href={sessionHref(chat.id)}
       >
         {state.icon}
-        <span className="truncate">{chat.title}</span>
+        <span className="min-w-0 flex-1 truncate">{chat.title}</span>
+        {chat.autonomy === "automatic" && chat.kind === "director" && (
+          <AutonomyIcon value={chat.autonomy} />
+        )}
+        <SessionOrigin session={chat} />
         {state.label && <span className="sr-only">{state.label}</span>}
       </Link>
       <DropdownMenu>

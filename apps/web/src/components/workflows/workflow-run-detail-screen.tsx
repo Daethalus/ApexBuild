@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { workflowsApi } from "@/lib/workflows/client";
-import { workspaceHref } from "@/lib/workspaces/links";
+import { sessionHref, workspaceHref } from "@/lib/workspaces/links";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 import {
   isWorkflowTriggerKind,
@@ -528,7 +528,6 @@ function NodeRunDetail({
   outputType: WorkflowOutputType | null;
 }) {
   const meta = NODE_STATUS_META[node.status];
-  const workspace = useWorkspaceSlug();
   const triggerMeta = isWorkflowTriggerKind(node.kind) ? TRIGGER_META[node.kind] : null;
   const trigger = triggerMeta !== null;
   const outputMeta = outputType ? OUTPUT_META[outputType] : null;
@@ -685,7 +684,7 @@ function NodeRunDetail({
           {node.sessionId && (
             <Link
               className="inline-flex items-center gap-1 text-muted-foreground text-xs underline-offset-4 hover:text-foreground hover:underline"
-              href={workspaceHref(workspace, `/sessions/${node.sessionId}`)}
+              href={sessionHref(node.sessionId)}
             >
               Open the conversation
               <ExternalLinkIcon className="size-3" />

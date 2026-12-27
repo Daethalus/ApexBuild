@@ -15,10 +15,10 @@ import {
 } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { sessionsApi } from "@/lib/sessions/client";
-import { workspaceHref } from "@/lib/workspaces/links";
-import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
-import type { SessionSummary } from "@apex/protocol/sessions";
+import { sessionHref } from "@/lib/workspaces/links";
+import type { AccountSession } from "@apex/protocol/sessions";
 
+import { SessionOrigin } from "../sessions/session-origin";
 import { useSessions } from "../sessions/sessions-provider";
 
 const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -26,23 +26,22 @@ const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
 const formatWhen = (iso?: string | null) => (iso ? WHEN.format(new Date(iso)) : "—");
 
 /**
- * Settings → Archived sessions: every session the user archived in this
- * workspace, newest first. Archiving is the sidebar's default action now;
+ * Settings → Archived sessions: every session the user archived, of every
+ * workspace and the director's, newest first. Archiving is the sidebar's default action now;
  * this page is where an archived session is restored or deleted for good.
  */
 export function ArchivedSessionsSettings() {
-  const workspace = useWorkspaceSlug();
   const { refresh } = useSessions();
-  const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
+  const [sessions, setSessions] = useState<AccountSession[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** The session whose restore or delete request is in flight. */
   const [busy, setBusy] = useState<string | null>(null);
   /** The session the user asked to delete for good; the dialog confirms it. */
-  const [confirmDelete, setConfirmDelete] = useState<SessionSummary | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<AccountSession | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    sessionsApi.listArchived(workspace).then(
+    sessionsApi.listArchived().then(
       (list) => {
         if (cancelled) return;
         setSessions(list);
@@ -57,13 +56,13 @@ export function ArchivedSessionsSettings() {
     return () => {
       cancelled = true;
     };
-  }, [workspace]);
+  }, []);
 
   const restore = async (id: string) => {
     setBusy(id);
     setError(null);
     try {
-      await sessionsApi.unarchive(workspace, id);
+      await sessionsApi.setArchived(id, false);
       setSessions((prev) => prev?.filter((s) => s.id !== id) ?? null);
       // The session is back in the sidebar.
       await refresh();
@@ -80,7 +79,7 @@ export function ArchivedSessionsSettings() {
     setBusy(id);
     setError(null);
     try {
-      await sessionsApi.remove(workspace, id);
+      await sessionsApi.remove(id);
       setSessions((prev) => prev?.filter((s) => s.id !== id) ?? null);
       setConfirmDelete(null);
     } catch (err) {
@@ -129,7 +128,7 @@ export function ArchivedSessionsSettings() {
               <div className="min-w-0 flex-1">
                 <Link
                   className="block truncate font-medium text-sm hover:underline"
-                  href={workspaceHref(workspace, `/sessions/${session.id}`)}
+                  href={sessionHref(session.id)}
                 >
                   {session.title}
                 </Link>
@@ -138,6 +137,7 @@ export function ArchivedSessionsSettings() {
                   {formatWhen(session.createdAt)}
                 </p>
               </div>
+              <SessionOrigin session={session} />
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
                 <Button
                   disabled={busy === session.id}

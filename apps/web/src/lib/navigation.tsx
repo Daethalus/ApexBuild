@@ -16,9 +16,6 @@ import { appRouter } from "@/router/instance";
 /** The URL a kept-alive page was last shown at; null outside of one. */
 export const PageLocationContext = createContext<Location | null>(null);
 
-/** How many path segments a layout's own URL has (see `useSelectedLayoutSegment`). */
-export const LayoutDepthContext = createContext(0);
-
 export function usePageLocation(): Location {
   const current = useLocation();
   return useContext(PageLocationContext) ?? current;
@@ -70,12 +67,6 @@ export function useSearchParams(): URLSearchParams {
 
 export const useParams = <T extends Record<string, string | undefined>>(): T =>
   useRouteParams() as unknown as T;
-
-/** The path segment below the layout this is called from, or null on the layout's own page. */
-export function useSelectedLayoutSegment(): string | null {
-  const depth = useContext(LayoutDepthContext);
-  return usePathname().split("/").filter(Boolean)[depth] ?? null;
-}
 
 /** Leave for another page. Only for route loaders: it throws a response the router handles. */
 export function redirect(href: string): never {

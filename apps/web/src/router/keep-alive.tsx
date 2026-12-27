@@ -6,7 +6,7 @@
 import { Activity, type ReactNode, useState } from "react";
 import { type Location, useOutlet } from "react-router";
 
-import { LayoutDepthContext, PageLocationContext, usePageLocation } from "@/lib/navigation";
+import { PageLocationContext, usePageLocation } from "@/lib/navigation";
 
 /** Pages kept at each level, the shown one included. The same as Next.js. */
 const MAX_PAGES = 3;
@@ -18,21 +18,25 @@ const segmentsOf = (location: Location) => location.pathname.split("/").filter(B
 /**
  * A layout's outlet that keeps pages alive. Pages are told apart by the path
  * segment at `depth`, or by the whole path from there on with `deep`; the
- * query doesn't count. `forget` names segments that drop every other page.
+ * query doesn't count. `group` puts segments that share a layout under one
+ * name, and `forget` names those that drop every other page.
  */
 export function KeepAliveOutlet({
   depth,
   deep = false,
+  group,
   forget,
 }: {
   depth: number;
   deep?: boolean;
+  group?: (segment: string) => string;
   forget?: (key: string) => boolean;
 }) {
   const node = useOutlet();
   const location = usePageLocation();
   const rest = segmentsOf(location).slice(depth);
-  const key = (deep ? rest : rest.slice(0, 1)).join("/");
+  const path = (deep ? rest : rest.slice(0, 1)).join("/");
+  const key = group ? group(path) : path;
 
   // Most recently shown first; the first one is the page being shown.
   const [pages, setPages] = useState<Page[]>(() => [{ key, node, location }]);
@@ -52,9 +56,3 @@ export function KeepAliveOutlet({
       </Activity>
     ));
 }
-
-/** Tells `useSelectedLayoutSegment` where the layout's children start. */
-export function LayoutDepth({ depth, children }: { depth: number; children: ReactNode }) {
-  return <LayoutDepthContext value={depth}>{children}</LayoutDepthContext>;
-}
-

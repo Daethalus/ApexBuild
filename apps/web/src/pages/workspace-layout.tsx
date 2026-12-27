@@ -1,22 +1,19 @@
 import type { LoaderFunctionArgs } from "react-router";
 
-import { AppShell } from "@/components/app-shell";
-import type { AuthUser } from "@/lib/auth/types";
-import { requireUser, workspaceAccess } from "@/router/data";
+import { WorkspaceShell } from "@/components/shell/workspace-shell";
+import { workspaceAccess } from "@/router/data";
 import { KeepAliveOutlet } from "@/router/keep-alive";
-import { useRouteData } from "@/router/route-data";
 
-/** The user, once they are known to be a member of the workspace in the URL. */
-export async function workspaceLoader({ params }: LoaderFunctionArgs): Promise<AuthUser> {
-  const [user] = await Promise.all([requireUser(), workspaceAccess(params.workspace!)]);
-  return user;
+/** Only members get past it: to everyone else the workspace doesn't exist. */
+export async function workspaceLoader({ params }: LoaderFunctionArgs): Promise<null> {
+  await workspaceAccess(params.workspace!);
+  return null;
 }
 
 export function WorkspaceLayout() {
-  const user = useRouteData<AuthUser>();
   return (
-    <AppShell user={user}>
+    <WorkspaceShell>
       <KeepAliveOutlet depth={1} />
-    </AppShell>
+    </WorkspaceShell>
   );
 }

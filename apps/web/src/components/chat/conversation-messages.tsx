@@ -45,8 +45,7 @@ import {
 } from "@/components/ai-elements/tool";
 import { Badge } from "@/components/ui/badge";
 import { blocksOf } from "@/lib/sessions/reducer";
-import { workspaceHref } from "@/lib/workspaces/links";
-import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
+import { sessionHref } from "@/lib/workspaces/links";
 import { confirmedCodes } from "@apex/protocol/director";
 import type {
   ChatBlock,
@@ -65,6 +64,7 @@ export function ConversationMessages({
   canRegenerate,
   onRegenerate,
   onConfirm,
+  director = false,
 }: {
   messages: ChatMessage[];
   /** Offer "Regenerate" on the last reply. */
@@ -72,6 +72,8 @@ export function ConversationMessages({
   onRegenerate: () => void;
   /** Sends the reply that confirms a code; absent while the chat can't send. */
   onConfirm?: (reply: string) => void;
+  /** The director replies, not a workspace's manager. */
+  director?: boolean;
 }) {
   // The codes the user confirmed after each message, for its confirmation cards.
   const confirmedAfter: ReadonlySet<string>[] = [];
@@ -104,6 +106,7 @@ export function ConversationMessages({
       <AssistantMessage
         canRegenerate={canRegenerate}
         confirmed={confirmedAfter[index]}
+        director={director}
         isLast={index === messages.length - 1}
         key={message.id}
         message={message}
@@ -161,6 +164,7 @@ export function AssistantMessage({
   onRegenerate,
   confirmed,
   onConfirm,
+  director = false,
 }: {
   message: ChatMessage;
   isLast: boolean;
@@ -168,6 +172,7 @@ export function AssistantMessage({
   onRegenerate: () => void;
   confirmed: ReadonlySet<string>;
   onConfirm?: (reply: string) => void;
+  director?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -194,6 +199,7 @@ export function AssistantMessage({
           <ReplySegment
             block={block}
             confirmed={confirmed}
+            director={director}
             isAnimating={!!message.streaming && i === blocks.length - 1}
             key={block.id}
             onConfirm={onConfirm}
@@ -248,11 +254,13 @@ function ReplySegment({
   isAnimating,
   confirmed,
   onConfirm,
+  director,
 }: {
   block: ChatBlock;
   isAnimating: boolean;
   confirmed: ReadonlySet<string>;
   onConfirm?: (reply: string) => void;
+  director: boolean;
 }) {
   switch (block.type) {
     case "reasoning":
@@ -269,8 +277,9 @@ function ReplySegment({
         return (
           <ToolConfirmationCard
             confirmed={confirmed.has(request.code)}
-            expiredText="This confirmation expired. Ask the manager again if it is still needed."
-            heading="Confirm a knowledge base change"
+            expiredText={`This confirmation expired. Ask the ${director ? "director" : "manager"} again if it is still needed.`}
+            // What needs one: GitHub for the director, the knowledge base for a manager.
+            heading={director ? "Confirm a GitHub call" : "Confirm a knowledge base change"}
             onConfirm={onConfirm}
             request={request}
           />
@@ -300,7 +309,6 @@ function ReplySegment({
 
 /** A platform-written report of finished subagents, not a user message. */
 export function SubagentReportMessage({ message }: { message: ChatMessage }) {
-  const workspace = useWorkspaceSlug();
   const report: SubagentReport | undefined = message.report;
   const n = report?.subagents.length ?? 0;
   // A failure reported before the rest of its batch finished.
@@ -335,7 +343,7 @@ export function SubagentReportMessage({ message }: { message: ChatMessage }) {
               <ReportStatusIcon status={subagent.status} />
               <Link
                 className="truncate underline-offset-4 hover:underline"
-                href={workspaceHref(workspace, `/sessions/${subagent.sessionId}`)}
+                href={sessionHref(subagent.sessionId)}
               >
                 {subagent.title}
               </Link>

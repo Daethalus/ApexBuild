@@ -326,7 +326,7 @@ export const settingsSections = [
   },
   {
     slug: "archived-sessions",
-    scope: "workspace",
+    scope: "global",
     label: "Archived sessions",
     group: "Personal",
     icon: ArchiveIcon,

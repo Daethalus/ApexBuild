@@ -6,24 +6,33 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
+import { PageHeader } from "@/components/page-header";
 import { CreateWorkspaceDialog } from "@/components/workspaces/create-workspace-dialog";
+import { useWorkspaces } from "@/components/workspaces/workspaces-provider";
 import { request } from "@/lib/api-client";
+import { sessionsHref } from "@/lib/workspaces/links";
+import { selectWorkspace } from "@/lib/workspaces/workspace-choice";
 import type { OverviewResponse, PlatformOverview } from "@apex/protocol/director";
 
-import { AccountShell } from "./account-shell";
 import { OverviewSections } from "./overview-sections";
 
 /** How often the dashboard re-reads its numbers while it is visible. */
 const REFRESH_MS = 30_000;
 
 /**
- * The account landing page (docs/directors.md §7): the cross-workspace
- * overview — KPIs, workspace activity and recent sessions — in the account
- * chrome (`AccountShell`).
+ * The account's home (docs/directors.md §7): the cross-workspace overview,
+ * with KPIs, workspace activity and recent sessions.
  */
-export function LandingShell({ initialOverview }: { initialOverview: PlatformOverview }) {
+export function OverviewScreen({ loaded }: { loaded: PlatformOverview }) {
   const router = useRouter();
-  const [overview, setOverview] = useState(initialOverview);
+  const { refresh: refreshWorkspaces } = useWorkspaces();
+  const [overview, setOverview] = useState(loaded);
+  // The route loads it again each time the page is opened.
+  const [last, setLast] = useState(loaded);
+  if (loaded !== last) {
+    setLast(loaded);
+    setOverview(loaded);
+  }
   const [creatingWorkspace, setCreatingWorkspace] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,11 +56,12 @@ export function LandingShell({ initialOverview }: { initialOverview: PlatformOve
     return () => clearInterval(timer);
   }, [refresh]);
 
+  // The sidebar lists the same workspaces: one added elsewhere shows in both.
+  useEffect(() => void refreshWorkspaces(), [refreshWorkspaces]);
+
   return (
-    <>
-      <AccountShell
-        actions={
-          <>
+    <main className="flex min-w-0 flex-1 flex-col">
+      <PageHeader error={error} title="Overview">
             <Button onClick={() => setCreatingWorkspace(true)} size="sm">
               <PlusIcon />
               Create workspace
@@ -69,27 +79,24 @@ export function LandingShell({ initialOverview }: { initialOverview: PlatformOve
             <Badge className="hidden sm:inline-flex" variant="outline">
               Personal account
             </Badge>
-          </>
-        }
-        error={error}
-        overview={overview}
-        title="Overview"
-      >
+      </PageHeader>
+      <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-6xl space-y-10 px-4 py-6 sm:px-6 lg:px-8">
           <OverviewSections overview={overview} />
         </div>
-      </AccountShell>
+      </div>
       <Dialog onOpenChange={setCreatingWorkspace} open={creatingWorkspace}>
         {creatingWorkspace && (
           <CreateWorkspaceDialog
             onClose={() => setCreatingWorkspace(false)}
             onCreated={(workspace) => {
               setCreatingWorkspace(false);
-              router.push(`/${encodeURIComponent(workspace.slug)}/sessions`);
+              selectWorkspace(workspace.slug);
+              router.push(sessionsHref);
             }}
           />
         )}
       </Dialog>
-    </>
+    </main>
   );
 }
