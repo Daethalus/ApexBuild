@@ -148,6 +148,16 @@ const thinking = (levels: string[]): RuntimeThinking | undefined => {
  */
 export const codexPath = (): string | undefined => process.env.APEX_CODEX_PATH?.trim() || undefined;
 
+/** The Codex binary a run starts: `codexPath()`, or the one the SDK finds. */
+export function codexBinary(): string {
+  const file = codexPath();
+  if (file) return file;
+  // The SDK keeps what it found to itself.
+  const { exec } = new Codex() as unknown as { exec?: { executablePath?: unknown } };
+  if (typeof exec?.executablePath !== "string") throw new Error("The Codex SDK doesn't say where its binary is.");
+  return exec.executablePath;
+}
+
 /** Whether the Codex binary this runtime drives is installed for this platform. */
 export function codexInstalled(): boolean {
   try {
