@@ -1,0 +1,51 @@
+# ApexBuild online. Step by step: docs/deploy.md
+#
+#   docker compose up -d
+#
+# Nothing has to be set. These go in a file named .env next to this one:
+#
+#   APEX_PUBLIC_URL     the address in the browser, e.g. https://apex.example.com
+#   APEX_WORKER_TOKEN   from Server settings → Workers; together with
+#   COMPOSE_PROFILES    =worker, agents run in the container below
+#
+# The published port is open to this computer only: Docker's ports go around a
+# firewall like ufw, and sign-in needs https. A reverse proxy opens it to others.
+services:
+  server:
+    image: ghcr.io/daethalus/apexbuild:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - data:/data
+    environment:
+      APEX_PUBLIC_URL: ${APEX_PUBLIC_URL:-}
+      # Without a worker container the server runs agents itself. They are then
+      # kept away from its database and keys, and have no shell in Docker.
+      APEX_WORKER_SLOTS: ${APEX_WORKER_TOKEN:+0}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Docker's own 10 s could cut a stop short.
+    stop_grace_period: 60s
+
+  # The container agents run in, with a full shell. It is their sandbox: it has
+  # no access to the server's database and keys, so agents aren't guarded here.
+  worker:
+    profiles: [worker]
+    image: ghcr.io/daethalus/apexbuild:latest
+    command: worker
+    restart: unless-stopped
+    environment:
+      APEX_SERVER_URL: http://server:3000
+      APEX_WORKER_TOKEN: ${APEX_WORKER_TOKEN:-}
+      APEX_LOCAL_SANDBOXED: "true"
+      # Runs at once.
+      # APEX_WORKER_SLOTS: 4
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Runs get 25 s to end on a stop, then they are cleaned up.
+    stop_grace_period: 60s
+
+volumes:
+  data:
