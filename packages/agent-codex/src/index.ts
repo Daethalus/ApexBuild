@@ -210,6 +210,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
           itemState.text = item.text.length;
           progress({ step: "Writing the reply" });
         }
+        if (phase === "item.completed") reply.endBlock?.();
         return;
       }
       case "reasoning": {
@@ -226,6 +227,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
           reply.thinking(item.text.slice(itemState.reasoning));
           itemState.reasoning = item.text.length;
         }
+        if (phase === "item.completed") reply.endBlock?.();
         return;
       }
       case "command_execution":

@@ -526,6 +526,7 @@ function trackWrites(reply: AgentReply, mark: () => void): AgentReply {
     thinking: (delta) => (mark(), reply.thinking(delta)),
     beginText: () => (mark(), reply.beginText()),
     text: (delta) => (mark(), reply.text(delta)),
+    endBlock: () => reply.endBlock?.(),
     tool: (tool) => (mark(), reply.tool(tool)),
     toolResult: (id, output, isError) => (mark(), reply.toolResult(id, output, isError)),
   };
@@ -717,6 +718,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
             reply.text(event.delta.text);
             streamed.add(currentApiMessageId);
           }
+        } else if (event.type === "content_block_stop") {
+          reply.endBlock?.();
         }
         return;
       }
@@ -741,8 +744,10 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
           } else if (!alreadyStreamed && block.type === "text") {
             reply.beginText();
             reply.text(block.text);
+            reply.endBlock?.();
           } else if (!alreadyStreamed && block.type === "thinking") {
             reply.thinking(block.thinking);
+            reply.endBlock?.();
           }
         }
         return;

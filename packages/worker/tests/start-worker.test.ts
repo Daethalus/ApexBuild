@@ -11,6 +11,8 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import "../../../scripts/test-env.ts";
+
 import type { ClaimedRun, ClaimRequest, Heartbeat, SandboxExit } from "@apex/protocol/dispatch";
 import type { RunAssignment, RunnerEvent } from "@apex/protocol/runner";
 import { API_HEADER, API_HEADER_VALUE } from "@apex/protocol/version";

@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+import "../../../scripts/test-env.ts";
+
 import type { AgentReply, AgentTool } from "@apex/agent";
 
 import { codexInstalled } from "../src/catalog.ts";
@@ -37,6 +39,7 @@ function capture(): Captured {
     thinking: (delta) => parts.push(delta),
     beginText: () => parts.push("\n[text]:"),
     text: (delta) => parts.push(delta),
+    endBlock: () => parts.push("[end]"),
     tool: (tool) => captured.tools.push({ id: tool.id, name: tool.name, input: tool.input }),
     toolResult: (id, output, isError) => captured.results.push({ id, output, isError }),
   };
@@ -123,6 +126,9 @@ test("streams reasoning and text, reports usage and writes a transcript", { skip
     assert.deepEqual(outcome, { status: "completed" });
     assert.match(captured.reply(), /Thinking about the message\./);
     assert.match(captured.reply(), /Hello from the fake model\./);
+    // Each block is reported as over as soon as it is written.
+    assert.match(captured.reply(), /Thinking about the message\.\[end\]/);
+    assert.match(captured.reply(), /Hello from the fake model\.\[end\]/);
     assert.equal(captured.progress.at(-1)?.tokens, 28);
 
     const saved = await readFile(transcript, "utf8");

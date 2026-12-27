@@ -73,6 +73,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
   if (!script) {
     context.reply.beginText();
     context.reply.text("Scripted agent: no script found in the prompt.");
+    context.reply.endBlock?.();
     return { status: "completed" };
   }
 
@@ -89,6 +90,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         : null;
       context.reply.beginText();
       context.reply.text(`RESUME ${JSON.stringify(resume)}`);
+      context.reply.endBlock?.();
       continue;
     }
     if ("title" in step) continue;
@@ -100,11 +102,13 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     if ("thinking" in step) {
       context.reply.beginThinking();
       context.reply.thinking(step.thinking);
+      context.reply.endBlock?.();
       continue;
     }
     if ("reply" in step) {
       context.reply.beginText();
       context.reply.text(step.reply);
+      context.reply.endBlock?.();
       continue;
     }
 

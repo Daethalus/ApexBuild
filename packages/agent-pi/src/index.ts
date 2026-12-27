@@ -247,6 +247,10 @@ async function runTurn(
             reply.text(stream.delta);
             streamedText = true;
             return;
+          case "text_end":
+          case "thinking_end":
+            reply.endBlock?.();
+            return;
           case "toolcall_start": {
             const block = stream.partial.content[stream.contentIndex];
             if (block?.type === "toolCall") {
@@ -280,6 +284,8 @@ async function runTurn(
             reply.thinking(block.thinking);
           }
         }
+        // Also for a stream that broke off before its block's end.
+        reply.endBlock?.();
         tokens += message.usage.totalTokens;
         costUsd += message.usage.cost.total;
         progress({ tokens, costUsd });
