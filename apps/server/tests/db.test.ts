@@ -31,6 +31,7 @@ import {
   agents,
   knowledgeArticles,
   messages,
+  organizations,
   sessions,
   tasks,
   users,
@@ -40,10 +41,14 @@ import {
 import { signal, watch } from "../src/server/signals.ts";
 
 const newUser = (name = "Ada") => ({ email: `${randomUUID()}@example.com`, name });
-const newWorkspace = () => ({ name: "W", slug: randomUUID() });
+
 
 async function insertWorkspace() {
-  const [row] = await db().insert(workspaces).values(newWorkspace()).returning();
+  const [organization] = await db().insert(organizations).values({ name: "O" }).returning();
+  const [row] = await db()
+    .insert(workspaces)
+    .values({ name: "W", slug: randomUUID(), organizationId: organization.id })
+    .returning();
   return row;
 }
 

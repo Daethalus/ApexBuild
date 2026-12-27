@@ -122,7 +122,7 @@ function send(res: ServerResponse, status: number, body?: unknown): void {
 export async function startFakeApex(): Promise<FakeApex> {
   const requests: RecordedRequest[] = [];
   const workspaces = [
-    { id: "11111111-1111-4111-8111-111111111111", name: "Acme", slug: "acme", description: "Test workspace", role: "admin" },
+    { id: "11111111-1111-4111-8111-111111111111", name: "Acme", slug: "acme", description: "Test workspace", role: "admin", organization: { id: "99999999-1111-4111-8111-111111111111", name: "Acme Inc" } },
   ];
   const sessions = new Map<string, Record<string, unknown>>();
   const runtimes = [

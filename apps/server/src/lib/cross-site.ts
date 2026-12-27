@@ -1,7 +1,6 @@
 // The cross-site request check of `proxy.ts`.
-// Deploy previews live on sibling subdomains of ApexBuild's own domain, so
-// they are *same-site* with it: the browser sends the `SameSite=Lax` session
-// cookie with a preview page's `fetch("https://apex.example.com/api/…", {
+// An app on a sibling subdomain of ApexBuild's own domain is *same-site* with
+// it: the browser sends the `SameSite=Lax` session cookie with that page's `fetch("https://apex.example.com/api/…", {
 // method: "POST", credentials: "include" })`, and a `text/plain` body needs
 // no preflight. This refuses every unsafe API request a browser sends from
 // another origin. No imports, so the unit test runs it as it is.

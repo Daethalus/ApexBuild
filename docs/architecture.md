@@ -89,12 +89,14 @@ Not ported, with their tables, routes, screens, tools, texts and tests:
 - The per-agent "sandbox" choice and run routing by sandbox. Every run is
   claimable by every worker. A run must never wait for a sandbox.
 - S3 file storage. Files are stored in the data directory.
-- Data backfills from older ApexAgent versions.
+- Data backfills from older ApexAgent versions, the one for organizations
+  (§5.7) too.
 
 Protocol modules that go: `deploy-gateway`, `deploys`, `deploy-mcp`,
 `executor`, `builds`, `images`, and `configs`, which only read their YAML
 files. `RepositoryBranchesResponse` goes too: only the deploy and build dialogs
-listed branches. `workers` keeps only `RuntimeAvailability`. The runner no
+listed branches. `workers` keeps `RuntimeAvailability` and gets the types of the
+Workers page (§5.6). The runner no
 longer reports the state of its working directory at the end of a run, which
 only served session disks. All other modules keep their type and field names,
 minus fields that only served a removed feature.
@@ -106,7 +108,7 @@ and at `/.well-known/oauth-protected-resource` for the OAuth metadata.
 Everything else stays: sessions and chat, subagents, tasks, agents, inbox,
 workflows, knowledge, director, repositories, git access, GitHub App, pull
 requests and merge queue, connectors, environment variables, model secrets and
-usage, members, API keys, MCP and its OAuth sign-in, notifications.
+usage, organizations and members, API keys, MCP and its OAuth sign-in, notifications.
 
 ## 5. Server contract
 
@@ -200,8 +202,16 @@ these instead (new routes marked *new*):
 | `GET /api/workspaces/:workspace/access` *new* | `{ workspaceId, role }`; 404 when unknown or not a member |
 | `PATCH /api/registration` *new* | `{ registrationOpen }` in and out: opens or closes registration. Server admins only. |
 
-Gone with their features: `/api/workers` and the routes of builds, deploys,
-sandbox images and executor.
+| `GET /api/workers` *new* | `{ workers, organizations, serverUrl }`. Server admins only, like the rest of `/api/workers`; a 404 in `local` mode. |
+| `POST /api/workers` *new* | `{ name, organizationId? }` → 201 `{ worker, token }`. Signed in only, no API key. |
+| `POST /api/workers/:id/organization` | `{ organizationId }`, null for a public worker → the worker |
+| `DELETE /api/workers/:id` *new* | `{ failed, requeued }` |
+
+Gone with their features: the routes of builds, deploys, sandbox images and
+executor, and ApexAgent's worker routes that aren't in the table.
+
+Someone who isn't in a workspace gets the same 404 for it as for one that
+doesn't exist, on every route and in every tool.
 
 The MCP endpoint's OAuth resource is `<origin>/mcp`, where the origin is
 `APEX_PUBLIC_URL` or else the request's own.
@@ -283,8 +293,11 @@ docker run -d --stop-timeout 30 \
   started go back in the queue; started ones fail with a message, as in
   ApexAgent.
 - A worker receives the prompts, model secrets and git tokens of the runs it
-  takes, and it can take any run in the queue, so it must be a trusted machine.
-  Use an `https` URL.
+  takes. A public one can take any run in the queue, one given to an
+  organization only that organization's (§5.7), so it must be a machine the
+  organizations it works for trust. Use an `https` URL. It can only report on
+  attempts it was handed: heartbeats, exits and issues about any other run
+  change nothing, and the runner routes want the token of that one run.
 - With `APEX_WORKER_SLOTS=0` on the server and one external worker, agents run
   in a container without the server's database and keys. They are still
   guarded as on any machine, unless `APEX_LOCAL_SANDBOXED=true` says that the
@@ -292,15 +305,16 @@ docker run -d --stop-timeout 30 \
   everything in it, the worker's token included, and share it with the other
   runs there. The worker logs a warning.
 
-Server settings → Workers lists the workers (name, online or not, slots in use,
-last seen), adds one, showing the command above with its token once, and removes
-one. Neither the page nor its API exists in `local` mode, and an external
+Server settings → Workers lists the workers (name, organization, online or not,
+slots in use, last seen), adds one, for an organization or public (§5.7),
+showing the command above with its token once, and removes one. Neither the page nor its API exists in `local` mode, and an external
 worker's token is refused there.
 
 | API, server admins only | |
 | --- | --- |
 | `GET /api/workers` | `{ workers }`, the built-in one (`local`) included |
-| `POST /api/workers` | `{ name }` → `{ worker, token }`. The only time the token is shown. Needs a browser session: an API key can't create one |
+| `POST /api/workers` | `{ name, organizationId? }` → `{ worker, token }`. The only time the token is shown. Needs a browser session: an API key can't create one |
+| `POST /api/workers/:id/organization` | `{ organizationId }`, null for public → the worker |
 | `DELETE /api/workers/:id` | Revokes the token at once. The worker's runs are handled as if it had gone silent |
 
 A name is the worker's id: up to 64 letters, digits, `.`, `_` and `-`, starting
@@ -320,6 +334,56 @@ with 40 runs on 5 workers, each writing 20 pieces of text a second, watched by
 5 browsers, and the data in memory, the server used about 85 % of a core and
 text reached the browser in 60 ms (p50) and 130 ms (p95).
 
+### 5.7 Organizations
+
+As in ApexAgent: an organization owns workspaces, people and workers.
+
+- Every account gets an organization of its own, which can't be deleted. An
+  account can be in several. Someone who administers none gets a new one when
+  they need it. An invite link joins no organization: an admin adds the person
+  once they have an account.
+- Every workspace is in exactly one organization
+  (`workspaces.organization_id`). The organization's admins administer all its
+  workspaces, its members work in all of them. There are no rules per
+  workspace.
+- `workspace_members` says who can open what, and is derived: only
+  `syncWorkspaceAccess` writes it, in the transaction that changes members or
+  moves a workspace. Write transactions are serialized, so rules such as "the
+  last admin stays" need no locks.
+- Someone who loses a workspace loses it at once: open event streams check
+  again (`access:<user>` signal) and end with `event: gone`.
+- Moving a workspace takes an admin of both organizations.
+
+| Request | Response |
+| --- | --- |
+| `GET`, `POST /api/organizations` | the caller's organizations; create one |
+| `GET`, `PATCH`, `DELETE /api/organizations/:id` | one with its people, workspaces and workers; rename; delete an empty one |
+| `GET /api/organizations/:id/users?query=` | accounts to add, for its admins |
+| `POST /api/organizations/:id/members`, `PATCH`, `DELETE …/members/:userId` | add, change the role, remove or leave |
+
+They replace `POST /api/workspaces/:workspace/members`, its `/members/:userId`
+and its `/users`; `GET /api/workspaces/:workspace/members` stays.
+
+An external worker may belong to an organization
+(`external_workers.organization_id`), which a server admin chooses. The server
+then hands it only that organization's work, by the conditions in
+`worker-organizations.ts`:
+
+- runs and model checks of its workspaces, and model checks its members ask
+  for in their account settings;
+- a director's run only when its user can open no workspace of another
+  organization. The run would hand the worker the others' data. ApexAgent
+  allows it.
+
+A worker without an organization is public and takes everybody's work. The
+built-in worker always is; `APEX_WORKER_SLOTS=0` turns it off. A change
+applies to the next claim, and wakes the waiting ones; what a worker already
+runs goes on. An organization with workers can't be deleted. A run that waits
+while only others' workers are online says so.
+
+In `local` mode the owner's organization exists, and the web app shows no sign
+of it: no Organizations settings, no Members page, no choice of organization.
+
 ## 6. Web contract
 
 A static single-page app: Vite, React, React Router (history mode), Tailwind 4.
@@ -332,6 +396,10 @@ Same origin as the API, so requests use relative URLs.
 - Nothing is loaded from another host: fonts, icons, syntax highlighting, math
   and diagrams are bundled.
 - `vite dev` proxies `/api` and `/mcp` to the server on port 3000.
+- `npm run test:e2e -w apps/web` builds everything and tests it as users use it
+  (`apps/web/tests/e2e`): the built server with its worker and real runners on
+  the scripted runtime, in both modes. A test fails on a console error, an
+  unexpected 4xx or 5xx answer, or a request to another host.
 
 ## 7. Desktop contract
 

@@ -33,13 +33,14 @@ import {
 import { MAX_RUN_ISSUE_OUTPUT_CHARS } from "@apex/protocol/run-issues";
 
 import { ago, db, type Tx } from "./db/index.ts";
-import { ACTIVE_RUN_STATUSES, runIssues, type RunRow, runs, workerInstances, workers } from "./db/schema.ts";
+import { ACTIVE_RUN_STATUSES, externalWorkers, runIssues, type RunRow, runs, sessions, workerInstances, workers } from "./db/schema.ts";
 import { claimDiscoveries, discoverySandboxExited, isDiscoveryId, reconcileDiscoveries } from "./discoveries.ts";
 import { isDraining, onDrain } from "./lifecycle.ts";
 import { clearQueueNotice, finishRun, isActive, leaseFor, lockRun, requeueRunInTx } from "./runs.ts";
 import { parseRunIssueReport, recordReportedIssue, recordRunIssue, tail } from "./run-issues.ts";
 import { watch } from "./signals.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
+import { servesRun } from "./worker-organizations.ts";
 import {
   assertCurrentWorker,
   assertNotRevoked,
@@ -307,22 +308,31 @@ async function claimBatch(caller: WorkerCaller, slots: number, isolation: Sandbo
   return db().transaction(async (tx) => {
     // The claim may have waited: the worker can be removed or taken over since.
     await assertCurrentWorker(tx, caller);
+    // Whose work it takes (§5.7). Read for every batch, so a waiting claim
+    // follows a change. The built-in worker has no row: public.
+    const [external] = await tx
+      .select({ organizationId: externalWorkers.organizationId })
+      .from(externalWorkers)
+      .where(eq(externalWorkers.id, workerId));
+    const organizationId = external?.organizationId ?? null;
     const candidates = await tx
-      .select()
+      .select({ run: runs })
       .from(runs)
+      .innerJoin(sessions, eq(sessions.id, runs.sessionId))
       .where(
         and(
           eq(runs.status, "queued"),
           isNull(runs.workerId),
           eq(runs.cancelRequested, false),
-          lt(runs.dispatchAttempts, MAX_DISPATCH_ATTEMPTS)
+          lt(runs.dispatchAttempts, MAX_DISPATCH_ATTEMPTS),
+          servesRun(organizationId)
         )
       )
       .orderBy(asc(runs.createdAt))
       .limit(slots);
 
     const claimed: ClaimedRun[] = [];
-    for (const run of candidates) {
+    for (const { run } of candidates) {
       const token = randomBytes(32).toString("base64url");
       const attempt = run.dispatchAttempts + 1;
       await tx
@@ -341,7 +351,7 @@ async function claimBatch(caller: WorkerCaller, slots: number, isolation: Sandbo
       claimed.push({ runId: run.id, attempt, token, timeoutMs: SANDBOX_TIMEOUT_MS });
     }
     // Model checks take the slots runs left: a reply someone waits for comes first.
-    claimed.push(...(await claimDiscoveries(tx, workerId, slots - claimed.length)));
+    claimed.push(...(await claimDiscoveries(tx, workerId, slots - claimed.length, organizationId)));
     return claimed;
   });
 }

@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "playwright test --config tests/playwright.config.ts",
-    "test:real": "playwright test --config tests/playwright.real.config.ts"
+    "test:real": "playwright test --config tests/playwright.real.config.ts",
+    "test:e2e": "npm run build --prefix ../.. && playwright test --config tests/e2e/playwright.config.ts"
   },
   "dependencies": {
     "@apex/protocol": "*",
@@ -37,6 +38,7 @@
     "use-stick-to-bottom": "1.1.6"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@playwright/test": "1.66.1",
     "@tailwindcss/vite": "4.3.3",
     "@types/node": "^24",

@@ -12,7 +12,7 @@ export const GET = withApi(async () => {
   return Response.json({ workspaces: await listWorkspaces(user.id) });
 });
 
-/** Create a workspace. The creator becomes its admin. */
+/** Create a workspace in one of the user's organizations (`organizationId`, default their own). */
 export const POST = withApi(async (request: Request) => {
   const user = await requireUser();
   let body: unknown;

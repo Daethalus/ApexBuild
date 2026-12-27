@@ -55,9 +55,8 @@ async function scopeFor(
     throw new ToolError("Only a director can search another workspace's knowledge.");
   }
   const workspace = await resolveWorkspace(ref.trim());
-  if (!workspace) throw new ToolError("Workspace not found");
-  if (!ctx.userId || !(await workspaceRole(ctx.userId, workspace.id))) {
-    throw new ToolError("You don't have access to this workspace.");
+  if (!workspace || !ctx.userId || !(await workspaceRole(ctx.userId, workspace.id))) {
+    throw new ToolError("Workspace not found");
   }
   return { id: workspace.id, slug: workspace.slug };
 }

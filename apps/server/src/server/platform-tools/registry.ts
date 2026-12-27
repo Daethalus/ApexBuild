@@ -302,7 +302,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "list_workspaces",
     description:
-      "List every workspace the signed-in user can open, with their role, slug and settings. `adminOnly` narrows it to the ones they administer.",
+      "List every workspace the signed-in user can open, with their role, slug, settings and the organization that owns it. `adminOnly` narrows it to the ones they administer.",
     roles: ["director"],
     level: "director",
     input: toolSchemas.list_workspaces,
@@ -322,7 +322,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "create_workspace",
     description:
-      "Create a workspace owned by the signed-in user (they become its admin). The slug is derived from the name.",
+      "Create a workspace in an organization the signed-in user administers: `organization` (id or name), or their own by default. Everyone in the organization can open it. The slug is derived from the name.",
     roles: ["director"],
     level: "director",
     input: toolSchemas.create_workspace,
@@ -332,7 +332,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "update_workspace",
     description:
-      "Change a workspace's name, description or auto-merge. Admins only. The slug never changes. (The git commit author is each user's own, in Settings → Git access.)",
+      "Change a workspace's name, description or auto-merge, or move it to another `organization` (id or name) the user administers too: then the people of that organization can open it, and those only in the old one no longer can. Admins only. The slug never changes. (The git commit author is each user's own, in Settings → Git access.)",
     roles: ["director"],
     level: "director",
     input: toolSchemas.update_workspace,
@@ -342,7 +342,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "list_workspace_members",
     description:
-      "List everyone who can open a workspace: account id, name, email, role and when they joined. Any member may read it.",
+      "List everyone who can open a workspace: account id, name, email, role and when they joined. They are the members of its organization; people are added and removed there. Admins only.",
     roles: ["director"],
     level: "director",
     input: toolSchemas.list_workspace_members,
@@ -350,44 +350,64 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
     handler: directorTools.listWorkspaceMembers,
   },
   {
-    name: "search_workspace_users",
+    name: "list_organizations",
     description:
-      "Search the server's accounts by name or email for people who could be added to a workspace. Admins only. Returns account id, name, email and avatar; accounts already in the workspace are left out.",
+      "List the signed-in user's organizations: id, name, their role, whether it is their own (where new workspaces go by default), and how many members, workspaces and workers it has. An organization owns workspaces; its members can open all of them, with the same role in each.",
     roles: ["director"],
     level: "director",
-    input: toolSchemas.search_workspace_users,
+    input: toolSchemas.list_organizations,
     ownTransactions: true,
-    handler: directorTools.searchWorkspaceUsers,
+    handler: directorTools.listOrganizations,
   },
   {
-    name: "add_workspace_member",
+    name: "list_organization_members",
     description:
-      'Add an existing account to a workspace by account id, as "member" (default) or "admin". Admins only; search_workspace_users finds accounts that are not members yet.',
+      "List everyone in an organization (by id or name): account id, name, email, role and when they joined. Its admins only.",
     roles: ["director"],
     level: "director",
-    input: toolSchemas.add_workspace_member,
+    input: toolSchemas.list_organization_members,
     ownTransactions: true,
-    handler: directorTools.addWorkspaceMember,
+    handler: directorTools.listOrganizationMembers,
   },
   {
-    name: "update_workspace_member",
+    name: "search_organization_users",
     description:
-      'Change a member\'s role between "admin" and "member" (by account id). Admins only; the last admin cannot be demoted.',
+      "Search the server's accounts by name or email for people who could be added to an organization. Its admins only. Returns account id, name, email and avatar; accounts already in the organization are left out.",
     roles: ["director"],
     level: "director",
-    input: toolSchemas.update_workspace_member,
+    input: toolSchemas.search_organization_users,
     ownTransactions: true,
-    handler: directorTools.updateWorkspaceMember,
+    handler: directorTools.searchOrganizationUsers,
   },
   {
-    name: "remove_workspace_member",
+    name: "add_organization_member",
     description:
-      "Remove someone from a workspace by account id. Admins only; the last admin cannot be removed. Their sessions and tasks stay.",
+      'Add an existing account to an organization by account id, as "member" (default) or "admin": they can open every workspace it has, now and later. Its admins only; search_organization_users finds accounts that are not members yet.',
     roles: ["director"],
     level: "director",
-    input: toolSchemas.remove_workspace_member,
+    input: toolSchemas.add_organization_member,
     ownTransactions: true,
-    handler: directorTools.removeWorkspaceMember,
+    handler: directorTools.addOrganizationMember,
+  },
+  {
+    name: "update_organization_member",
+    description:
+      'Change a member\'s role between "admin" and "member" (by account id), in the organization and all its workspaces. Its admins only; the last admin cannot be demoted.',
+    roles: ["director"],
+    level: "director",
+    input: toolSchemas.update_organization_member,
+    ownTransactions: true,
+    handler: directorTools.updateOrganizationMember,
+  },
+  {
+    name: "remove_organization_member",
+    description:
+      "Remove someone from an organization by account id: they lose all its workspaces. Its admins only; the last admin cannot be removed. Their sessions and tasks stay.",
+    roles: ["director"],
+    level: "director",
+    input: toolSchemas.remove_organization_member,
+    ownTransactions: true,
+    handler: directorTools.removeOrganizationMember,
   },
   {
     name: "list_workspace_repositories",

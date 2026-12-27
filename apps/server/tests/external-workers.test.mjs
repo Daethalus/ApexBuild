@@ -94,7 +94,7 @@ test("only a server admin's browser adds a worker, and its token is stored as a 
   assert.equal(stored.token_hash, createHash("sha256").update(token).digest("hex"));
   const { data: listed } = await call("/workers", { headers: admin });
   assert.deepEqual(listed.workers, [
-    { id: "Build-Box", builtIn: false, online: false, slots: null, active: 0, lastSeenAt: null },
+    { id: "Build-Box", organization: null, builtIn: false, online: false, slots: null, active: 0, lastSeenAt: null },
   ]);
   assert.ok(!JSON.stringify(listed).includes(token));
 

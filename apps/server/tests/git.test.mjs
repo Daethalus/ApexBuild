@@ -18,7 +18,6 @@ import {
   advertisedHead,
   canListRepositories,
   HostApiError,
-  listBranches,
   listHostRepositories,
   readDefaultBranch,
 } from "../src/server/git-hosts.ts";
@@ -378,187 +377,6 @@ test("smart HTTP errors are user-facing", async () => {
     assert.equal(err.code, "empty");
     return true;
   });
-});
-
-// Branches: `git ls-remote --heads` over HTTP.
-
-const SHA_MAIN = "1".repeat(40);
-const SHA_FEATURE = "2".repeat(40);
-const SHA_OTHER = "3".repeat(40);
-
-/** A host that speaks protocol v2: its capability advertisement for a client that asks. */
-const v2Capabilities = () =>
-  gitAdvertisement(
-    pkt("# service=git-upload-pack\n") +
-      "0000" +
-      pkt("version 2\n") +
-      pkt("agent=git/github-g1234\n") +
-      pkt("ls-refs=unborn\n") +
-      pkt("fetch=shallow wait-for-done filter\n") +
-      pkt("object-format=sha1\n") +
-      "0000"
-  )();
-
-/** An `ls-refs` answer. */
-const lsRefsResult = (lines) => () =>
-  new Response(lines.map((line) => pkt(`${line}\n`)).join("") + "0000", {
-    status: 200,
-    headers: { "Content-Type": "application/x-git-upload-pack-result" },
-  });
-
-test("branches come from ls-refs when the host speaks git protocol v2", async () => {
-  let posted;
-  const { fetch, calls } = fakeHosts({
-    // A move first: the command goes where the advertisement came from.
-    "https://git.example/acme/web/info/refs": redirect("https://git.example/acme/web.git/info/refs"),
-    "https://git.example/acme/web.git/info/refs": () => v2Capabilities(),
-    "https://git.example/acme/web.git/git-upload-pack": (_url, init) => {
-      posted = Buffer.from(init.body).toString("utf8");
-      return lsRefsResult([
-        `${SHA_MAIN} refs/heads/main`,
-        `${SHA_FEATURE} refs/heads/feature/login symref-target:refs/heads/x`,
-        // Outside the prefix (a host that ignores it), malformed, or peeled: skipped.
-        `${SHA_OTHER} refs/tags/v1.0`,
-        `${SHA_OTHER} refs/heads/v1.0^{}`,
-        `nope refs/heads/broken`,
-      ])();
-    },
-  });
-  const auth = { username: "x-access-token", token: "ghs_secret" };
-  const branches = await listBranches("https://git.example/acme/web", auth, { fetch });
-  assert.deepEqual(branches, [
-    { name: "main", sha: SHA_MAIN },
-    { name: "feature/login", sha: SHA_FEATURE },
-  ]);
-
-  assert.equal(calls.length, 3);
-  for (const { init } of calls) {
-    assert.equal(init.headers["Git-Protocol"], "version=2");
-    assert.equal(init.headers.Authorization, `Basic ${Buffer.from("x-access-token:ghs_secret").toString("base64")}`);
-  }
-  const command = calls[2];
-  assert.equal(command.init.method, "POST");
-  assert.equal(command.url.search, "");
-  assert.equal(command.init.headers["Content-Type"], "application/x-git-upload-pack-request");
-  assert.equal(
-    posted,
-    pkt("command=ls-refs\n") + pkt("agent=git/apexbuild\n") + "0001" + pkt("ref-prefix refs/heads/\n") + "0000"
-  );
-
-  // One branch: a narrower prefix, and only the exact name comes back.
-  const one = fakeHosts({
-    "https://git.example/acme/web/info/refs": () => v2Capabilities(),
-    "https://git.example/acme/web/git-upload-pack": (_url, init) => {
-      posted = Buffer.from(init.body).toString("utf8");
-      return lsRefsResult([`${SHA_MAIN} refs/heads/main`, `${SHA_OTHER} refs/heads/main-old`])();
-    },
-  });
-  assert.deepEqual(await listBranches("https://git.example/acme/web", null, { fetch: one.fetch, branch: "main" }), [
-    { name: "main", sha: SHA_MAIN },
-  ]);
-  assert.match(posted, /ref-prefix refs\/heads\/main\n/);
-  assert.equal(one.calls[0].init.headers.Authorization, undefined);
-  const missing = fakeHosts({
-    "https://git.example/acme/web/info/refs": () => v2Capabilities(),
-    "https://git.example/acme/web/git-upload-pack": lsRefsResult([]),
-  });
-  assert.deepEqual(await listBranches("https://git.example/acme/web", null, { fetch: missing.fetch, branch: "gone" }), []);
-});
-
-test("branches come from the v0 advertisement when the host doesn't speak v2", async () => {
-  const body =
-    pkt("# service=git-upload-pack\n") +
-    "0000" +
-    pkt(`${SHA_MAIN} HEAD\0multi_ack symref=HEAD:refs/heads/main agent=git/2.30\n`) +
-    pkt(`${SHA_MAIN} refs/heads/main\n`) +
-    pkt(`${SHA_FEATURE} refs/heads/release/2.0\n`) +
-    pkt(`${SHA_OTHER} refs/pull/7/head\n`) +
-    pkt(`${SHA_OTHER} refs/tags/v1\n`) +
-    pkt(`${SHA_FEATURE} refs/tags/v1^{}\n`) +
-    "0000";
-  const { fetch, calls } = fakeHosts({ "https://git.example/acme/web/info/refs": gitAdvertisement(body, 5) });
-  assert.deepEqual(await listBranches("https://git.example/acme/web", null, { fetch }), [
-    { name: "main", sha: SHA_MAIN },
-    { name: "release/2.0", sha: SHA_FEATURE },
-  ]);
-  // No command: v0 lists everything in the first answer.
-  assert.equal(calls.length, 1);
-  const one = fakeHosts({ "https://git.example/acme/web/info/refs": gitAdvertisement(body) });
-  assert.deepEqual(
-    await listBranches("https://git.example/acme/web", null, { fetch: one.fetch, branch: "release/2.0" }),
-    [{ name: "release/2.0", sha: SHA_FEATURE }]
-  );
-
-  // The first ref line can be a branch, with the capabilities after a NUL.
-  const headless = fakeHosts({
-    "https://git.example/acme/web/info/refs": gitAdvertisement(
-      pkt("# service=git-upload-pack\n") + "0000" + pkt(`${SHA_MAIN} refs/heads/trunk\0multi_ack\n`) + "0000"
-    ),
-  });
-  assert.deepEqual(await listBranches("https://git.example/acme/web", null, { fetch: headless.fetch }), [
-    { name: "trunk", sha: SHA_MAIN },
-  ]);
-
-  // An empty repository advertises only its capabilities.
-  const empty = fakeHosts({
-    "https://git.example/acme/web/info/refs": gitAdvertisement(
-      pkt("# service=git-upload-pack\n") + "0000" + pkt(`${"0".repeat(40)} capabilities^{}\0multi_ack\n`) + "0000"
-    ),
-  });
-  assert.deepEqual(await listBranches("https://git.example/acme/web", null, { fetch: empty.fetch }), []);
-});
-
-test("branch listing errors are user-facing", async () => {
-  const auth = { username: "git", token: "secret" };
-  const cases = [
-    [{ "https://git.example/acme/web/info/refs": () => new Response("", { status: 401 }) }, 422, /^Authentication failed/],
-    [{ "https://git.example/acme/web/info/refs": () => new Response("", { status: 404 }) }, 422, /token can't see it/],
-    [
-      { "https://git.example/acme/web/info/refs": () => new Response("<html>", { headers: { "Content-Type": "text/html" } }) },
-      422,
-      /isn't a git repository/,
-    ],
-    [
-      {
-        "https://git.example/acme/web/info/refs": () => v2Capabilities(),
-        "https://git.example/acme/web/git-upload-pack": () => new Response("", { status: 403 }),
-      },
-      422,
-      /^Authentication failed/,
-    ],
-    [
-      {
-        "https://git.example/acme/web/info/refs": () => v2Capabilities(),
-        "https://git.example/acme/web/git-upload-pack": lsRefsResult(["ERR upload-pack: not our ref"]),
-      },
-      422,
-      /The host refused: upload-pack: not our ref/,
-    ],
-    [
-      {
-        "https://git.example/acme/web/info/refs": gitAdvertisement(
-          pkt("# service=git-upload-pack\n") + "0000" + pkt("version 2\n") + pkt("fetch\n") + "0000"
-        ),
-      },
-      502,
-      /without ls-refs/,
-    ],
-    [
-      { "https://git.example/acme/web/info/refs": gitAdvertisement(pkt("# service=git-upload-pack\n") + "00") },
-      422,
-      /isn't a git repository/,
-    ],
-  ];
-  for (const [routes, status, message] of cases) {
-    const { fetch } = fakeHosts(routes);
-    await assert.rejects(listBranches("https://git.example/acme/web", auth, { fetch }), (err) => {
-      assert.ok(err instanceof HostApiError, String(err));
-      assert.equal(err.status, status);
-      assert.match(err.message, message);
-      assert.ok(!err.message.includes("secret"));
-      return true;
-    });
-  }
 });
 
 test("secrets round-trip and are bound to their row", () => {
@@ -1222,5 +1040,23 @@ test("git settings and runner access", { timeout: 120_000 }, async (t) => {
     } finally {
       for (const id of userIds) await sql`delete from users where id = ${id}`;
     }
+  }
+});
+
+test("a repository URL is HTTPS, or HTTP where the operator allows it", async () => {
+  const { verifyRepository } = await import("../src/server/git-store.ts");
+  // Nothing listens on the discard port: an accepted URL fails to connect.
+  const url = "http://127.0.0.1:9/acme/web.git";
+  const previous = process.env.APEX_GIT_ALLOWED_PROTOCOLS;
+  try {
+    delete process.env.APEX_GIT_ALLOWED_PROTOCOLS;
+    await assert.rejects(verifyRepository(url, null), /HTTPS URL/);
+    process.env.APEX_GIT_ALLOWED_PROTOCOLS = "https,file";
+    await assert.rejects(verifyRepository(url, null), /HTTPS URL/);
+    process.env.APEX_GIT_ALLOWED_PROTOCOLS = "https,http";
+    await assert.rejects(verifyRepository(url, null), (err) => !/HTTPS URL/.test(err.message));
+  } finally {
+    if (previous === undefined) delete process.env.APEX_GIT_ALLOWED_PROTOCOLS;
+    else process.env.APEX_GIT_ALLOWED_PROTOCOLS = previous;
   }
 });

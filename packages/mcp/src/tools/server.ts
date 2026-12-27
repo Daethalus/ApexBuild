@@ -203,7 +203,7 @@ export function registerServerTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Delete an account",
       description:
-        "Delete an account from this server. Workspaces where it is the only member are deleted too; workspaces with other members get a new admin. Nobody can delete their own account, and the last server admin stays. Server admins only.",
+        "Delete an account from this server. Organizations where it is the only member are deleted with their workspaces; ones with other members get a new admin. Nobody can delete their own account, and the last server admin stays. Server admins only.",
       inputSchema: {
         user: z.string().describe("The account's id, email, or (unambiguous) name."),
       },
@@ -222,7 +222,7 @@ export function registerServerTools(server: McpServer, ctx: ToolContext): void {
           );
         }
         for (const promoted of summary.promotedAdmins) {
-          lines.push(`${promoted.user} is now admin of "${promoted.workspace}".`);
+          lines.push(`${promoted.user} is now admin of "${promoted.organization}".`);
         }
         return ok(lines.join("\n"));
       })

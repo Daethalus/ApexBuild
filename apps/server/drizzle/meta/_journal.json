@@ -29,6 +29,13 @@
       "when": 1798394043878,
       "tag": "0003_external_workers",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798394043879,
+      "tag": "0004_organizations",
+      "breakpoints": true
     }
   ]
 }

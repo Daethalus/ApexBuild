@@ -206,7 +206,7 @@ test("github_api refuses a workspace the caller can't open, before GitHub hears 
   const message = await errorOf(
     api(ctxFor(outsider.id), { workspace: workspace.slug, method: "GET", path: "/repos/acme/web/issues" })
   );
-  assert.equal(message, "You don't have access to this workspace");
+  assert.equal(message, "Workspace not found");
   assert.equal(requests.length, 0);
 });
 
@@ -305,7 +305,7 @@ test("list_github_connections says what each role reaches and with which permiss
 
   assert.equal(
     await errorOf(connections(ctxFor(outsider.id), { workspace: workspace.slug })),
-    "You don't have access to this workspace"
+    "Workspace not found"
   );
 });
 

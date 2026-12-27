@@ -14,6 +14,7 @@ import type { RunInfo, RunStatus } from "@apex/protocol/sessions";
 
 import { db } from "./db/index.ts";
 import {
+  externalWorkers,
   ACTIVE_RUN_STATUSES,
   inboxItems,
   runs,
@@ -25,6 +26,7 @@ import {
 } from "./db/schema.ts";
 import { escalationsForOverview } from "./escalations-store.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
+import { servesUser } from "./worker-organizations.ts";
 
 /** Runs that failed in this window are reported as "failed 24h". */
 const FAILED_RUN_WINDOW_MS = 24 * 60 * 60 * 1_000;
@@ -161,12 +163,15 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
     // Watchdog escalations: problems in the caller's workspaces that nobody has
     // resolved or dismissed yet.
     escalationsForOverview(userId, OPEN_ESCALATIONS_LIMIT),
-    // Workers are server-wide: the count names no workspace and carries no
-    // workspace data. A worker is online while its lease is fresh.
+    // The workers there for the caller: public ones and their organizations'.
+    // A worker is online while its lease is fresh.
     db()
       .select({ total: countRows })
       .from(workers)
-      .where(gt(workers.lastSeenAt, onlineSince)),
+      .leftJoin(externalWorkers, eq(externalWorkers.id, workers.id))
+      .where(
+        and(gt(workers.lastSeenAt, onlineSince), servesUser(externalWorkers.organizationId, userId))
+      ),
   ]);
 
   const sessionCounts = byWorkspace(sessionCountRows);

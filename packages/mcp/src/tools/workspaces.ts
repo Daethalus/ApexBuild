@@ -71,7 +71,7 @@ export function registerWorkspaceTools(server: McpServer, ctx: ToolContext): voi
     {
       title: "List workspaces",
       description:
-        "List the workspaces this account can open, with the slug or id the other tools take as `workspace`. The MCP server defaults to your only workspace; pass one when you have several.",
+        "List the workspaces this account can open (every workspace of its organizations), with the slug or id the other tools take as `workspace`. The MCP server defaults to your only workspace; pass one when you have several.",
       annotations: { readOnlyHint: true },
     },
     async () =>
@@ -88,6 +88,8 @@ export function registerWorkspaceTools(server: McpServer, ctx: ToolContext): voi
             ...workspaces.map(
               (workspace) =>
                 `- ${workspace.slug} — "${workspace.name}" (${workspace.role}) · id ${workspace.id}${
+                  workspace.organization ? ` · organization "${workspace.organization.name}"` : ""
+                }${
                   workspace.description ? ` · ${workspace.description}` : ""
                 }`
             ),

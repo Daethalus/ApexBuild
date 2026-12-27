@@ -72,6 +72,7 @@ import type {
   WorkflowNodeKind,
   WorkflowTriggerKind,
 } from "@apex/protocol/workflows";
+import type { OrganizationRole } from "../../lib/organizations/types.ts";
 import type { WorkspaceRole } from "../../lib/workspaces/types.ts";
 import type { KnowledgeLevel } from "@apex/protocol/knowledge";
 
@@ -323,8 +324,58 @@ export const mcpOauthTokens = sqliteTable(
 );
 
 /**
- * Who can open a workspace. The role is `admin` or `member`: every member can
- * use the workspace's data, while settings, members and agents need admin.
+ * Who owns workspaces (docs/architecture.md §5.7): people and workers are added to
+ * an organization, and its members can open every workspace it has.
+ */
+export const organizations = sqliteTable(
+  "organizations",
+  {
+    id: uuid("id").primaryKey().$defaultFn(randomUUID),
+    name: text("name").notNull(),
+    /**
+     * The account this organization was created for when it signed up: where
+     * their new workspaces go by default. Always one of its admins; cleared
+     * when they stop being one, and they get a new one when they need it.
+     */
+    personalUserId: uuid("personal_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamptz("created_at").notNull().$defaultFn(now),
+    updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
+  },
+  (t) => [uniqueIndex("organizations_personal_user_idx").on(t.personalUserId)]
+);
+
+export type OrganizationRow = typeof organizations.$inferSelect;
+
+/**
+ * An organization's people. The role holds in every workspace of the
+ * organization: `admin` manages the organization, its members and its
+ * workspaces' settings; `member` uses the workspaces.
+ */
+export const organizationMembers = sqliteTable(
+  "organization_members",
+  {
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").$type<OrganizationRole>().notNull().default("member"),
+    createdAt: timestamptz("created_at").notNull().$defaultFn(now),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.userId] }),
+    index("organization_members_user_idx").on(t.userId),
+  ]
+);
+
+/**
+ * Who can open a workspace, and as what. Derived: one row per member of the
+ * workspace's organization, with their role there, written only by
+ * `syncWorkspaceAccess` (organizations-store.ts). Everything that asks "may
+ * they open this workspace?" reads it, so access can be narrowed per workspace
+ * later in one place. Never add someone here directly: add them to the
+ * organization.
  */
 export const workspaceMembers = sqliteTable(
   "workspace_members",
@@ -346,6 +397,10 @@ export const workspaceMembers = sqliteTable(
 
 export const workspaces = sqliteTable("workspaces", {
   id: uuid("id").primaryKey().$defaultFn(randomUUID),
+  /** The organization that owns it. One with workspaces can't be deleted. */
+  organizationId: uuid("organization_id")
+    .notNull()
+    .references(() => organizations.id),
   name: text("name").notNull(),
   /** The workspace's path segment (`/{slug}/...`). Set once from the name; never changes. */
   slug: text("slug").notNull().unique(),
@@ -359,7 +414,7 @@ export const workspaces = sqliteTable("workspaces", {
   autoMerge: boolean("auto_merge").notNull().default(false),
   createdAt: timestamptz("created_at").notNull().$defaultFn(now),
   updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
-});
+}, (t) => [index("workspaces_organization_idx").on(t.organizationId)]);
 
 /**
  * Links that let people create an account while public registration is closed
@@ -1243,13 +1298,21 @@ export type RunTranscriptRow = typeof runTranscripts.$inferSelect;
 
 /**
  * The external workers a server admin added, each with a token of its own.
- * The built-in worker has no row. Deleting a row revokes the token.
+ * The built-in worker has no row, so it is always public. Deleting a row
+ * revokes the token.
  */
 export const externalWorkers = sqliteTable("external_workers", {
   /** The name the admin gave it, also its id in `workers` and `runs`. */
   id: text("id").primaryKey(),
   /** SHA-256 of the token, which is shown once and never stored. */
   tokenHash: text("token_hash").notNull().unique(),
+  /**
+   * The organization whose work it takes, and nobody else's, set by a server
+   * admin in Server settings → Workers. Null: public, it takes every
+   * organization's. No `on delete`: an organization with workers can't be
+   * deleted, or they would silently turn public.
+   */
+  organizationId: uuid("organization_id").references(() => organizations.id),
   createdAt: timestamptz("created_at").notNull().$defaultFn(now),
 });
 

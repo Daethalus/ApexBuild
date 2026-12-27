@@ -790,7 +790,7 @@ const MERGES_IN_FLIGHT: ("pending" | "merging" | "conflict")[] = ["pending", "me
 
 /**
  * A conflict-fixing subagent pushed the session's branch: what it pushed is
- * the parent's now (the push a deploy or a merge would use), and the pull
+ * the parent's now (the push a merge would use), and the pull
  * request's mergeable state is unknown until GitHub reads it again.
  * `appendEvents` has already locked the parent session here.
  */

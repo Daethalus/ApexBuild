@@ -110,10 +110,10 @@ test("API keys act as their user and stay under its control", { timeout: 120_000
       assert.equal(createdTask.task.title, "Made with an API key");
 
       // Bob's workspace is not the key's to read.
-      await api("/tasks", { key: token, workspace: bobWorkspace, status: 403 });
+      await api("/tasks", { key: token, workspace: bobWorkspace, status: 404 });
       // ...nor can Bob use Alice's key's workspace through his own key.
       const bobKey = await createKey(bob.cookie);
-      await api("/tasks", { key: bobKey.token, workspace: aliceWorkspace, status: 403 });
+      await api("/tasks", { key: bobKey.token, workspace: aliceWorkspace, status: 404 });
     });
 
     await t.test("the key's last use is recorded", async () => {

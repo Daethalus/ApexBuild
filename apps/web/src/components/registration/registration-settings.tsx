@@ -49,6 +49,7 @@ export function RegistrationSettings() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [revoking, setRevoking] = useState<string | null>(null);
   const [newInvite, setNewInvite] = useState<(RegistrationInvite & { link: string }) | null>(null);
   const [copied, setCopied] = useState(false);
@@ -88,6 +89,24 @@ export function RegistrationSettings() {
     const timer = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(timer);
   }, [copied]);
+
+  const changeRegistration = async (open: boolean) => {
+    if (switching) return;
+    setSwitching(true);
+    setActionError(null);
+    setNotice(null);
+    try {
+      const data = await request<{ registrationOpen: boolean }>("/api/registration", {
+        method: "PATCH",
+        body: JSON.stringify({ registrationOpen: open }),
+      });
+      setRegistrationOpen(data.registrationOpen);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not change public registration.");
+    } finally {
+      setSwitching(false);
+    }
+  };
 
   const createInvite = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -187,10 +206,19 @@ export function RegistrationSettings() {
               </p>
               <p className="mt-1 text-muted-foreground text-sm">
                 {registrationOpen
-                  ? "Anyone who can reach this server can create an account. Set APEX_ALLOW_REGISTRATION=0 and restart the app to require an invite link."
+                  ? "Anyone who can reach this server can create an account. Close it to require an invite link."
                   : "New accounts need an invite link. Create one below and send it to the person you want to invite."}
               </p>
             </div>
+            <Button
+              disabled={switching}
+              onClick={() => void changeRegistration(!registrationOpen)}
+              size="sm"
+              variant="outline"
+            >
+              {switching && <Spinner />}
+              {registrationOpen ? "Close registration" : "Open registration"}
+            </Button>
           </div>
 
           <ServerUsersSettings />

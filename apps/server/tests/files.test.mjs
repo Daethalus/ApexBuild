@@ -227,7 +227,7 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
 
       // No such file, or not the caller's.
       assert.equal((await download(workspaceSlug, randomUUID())).status, 404);
-      assert.equal((await download(workspaceSlug, text.id, { cookie: strangerCookie })).status, 403);
+      assert.equal((await download(workspaceSlug, text.id, { cookie: strangerCookie })).status, 404);
       // A stranger can't upload into the session either.
       const strangerUpload = await fetch(
         new URL(`/api/workspaces/${workspaceSlug}/sessions/${encodeURIComponent(sessionId)}/files?name=x.txt`, baseUrl),
@@ -240,7 +240,7 @@ test("files: uploads, attachments, send_file, cleanup", { timeout: 300_000 }, as
           body: "no",
         }
       );
-      assert.equal(strangerUpload.status, 403);
+      assert.equal(strangerUpload.status, 404);
 
       // Only POST is routed; other methods answer 405 before auth.
       const put = await fetch(new URL(`/api/workspaces/${workspaceSlug}/sessions/${sessionId}/files`, baseUrl), {

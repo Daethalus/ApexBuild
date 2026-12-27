@@ -18,6 +18,7 @@ import { workersApi } from "@/lib/workers/client";
 import type { RemoveWorkerResponse, WorkerInfo, WorkersResponse } from "@apex/protocol/workers";
 
 import { SettingsPageHeader } from "../settings/settings-page";
+import { OrganizationSelect, PublicWorker, WorkerOrganization } from "./worker-organization";
 
 /** How often the page refreshes while it is visible. */
 const POLL_MS = 3_000;
@@ -67,6 +68,7 @@ export function WorkersScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [name, setName] = useState("");
+  const [organizationId, setOrganizationId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState<{ name: string; command: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -123,13 +125,14 @@ export function WorkersScreen() {
     setActionError(null);
     setNotice(null);
     try {
-      const { worker, token } = await workersApi.add(name.trim());
+      const { worker, token } = await workersApi.add(name.trim(), organizationId);
       setAdded({
         name: worker.id,
         command: dockerCommand(data?.serverUrl ?? window.location.origin, token),
       });
       setCopied(false);
       setName("");
+      setOrganizationId(null);
       reload();
     } catch (err) {
       setActionError(messageOf(err, "Could not add the worker."));
@@ -171,7 +174,8 @@ export function WorkersScreen() {
       <div className="space-y-8">
         <p className="max-w-2xl text-muted-foreground text-sm">
           A worker takes queued replies and runs an agent for each, up to its number of slots. Add
-          one on another machine to run more agents at once. It gets the model secrets and git
+          one on another machine to run more agents at once, for one organization or for everybody.
+          It gets the model secrets and git
           tokens of the runs it takes, so it must be a machine you trust.
         </p>
 
@@ -214,6 +218,21 @@ export function WorkersScreen() {
               value={name}
             />
           </div>
+          <div className="min-w-0 space-y-1.5 sm:w-64">
+            <label className="font-medium text-sm" htmlFor="worker-organization">
+              Works for
+            </label>
+            {/* The select brings a hidden input, which would get the spacing too. */}
+            <div>
+              <OrganizationSelect
+                disabled={adding || !data}
+                id="worker-organization"
+                onChange={setOrganizationId}
+                organizations={data?.organizations ?? []}
+                value={organizationId}
+              />
+            </div>
+          </div>
           <Button disabled={adding || !name.trim()} type="submit">
             {adding ? <Spinner /> : <PlusIcon />}
             Add worker
@@ -234,6 +253,8 @@ export function WorkersScreen() {
                     key={worker.id}
                     now={loadedAt}
                     onRemove={() => setRemoving(worker)}
+                    onSaved={reload}
+                    organizations={data.organizations}
                     worker={worker}
                   />
                 ))}
@@ -308,7 +329,21 @@ export function WorkersScreen() {
   );
 }
 
-function WorkerRow({ worker, now, onRemove }: { worker: WorkerInfo; now: number; onRemove: () => void }) {
+function WorkerRow({
+  worker,
+  organizations,
+  now,
+  onRemove,
+  onSaved,
+}: {
+  worker: WorkerInfo;
+  /** What it can be given to: every organization of the server. */
+  organizations: WorkersResponse["organizations"];
+  now: number;
+  onRemove: () => void;
+  /** Its organization was changed: refresh the list. */
+  onSaved: () => void;
+}) {
   const { lastSeenAt } = worker;
   return (
     <li className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
@@ -324,6 +359,11 @@ function WorkerRow({ worker, now, onRemove }: { worker: WorkerInfo; now: number;
         <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
           {worker.online ? "Online" : "Offline"}
         </span>
+        {worker.builtIn ? (
+          <PublicWorker />
+        ) : (
+          <WorkerOrganization onSaved={onSaved} organizations={organizations} worker={worker} />
+        )}
       </div>
       <div className="flex h-7 shrink-0 items-center gap-x-3 text-muted-foreground text-xs tabular-nums">
         {worker.slots !== null && (

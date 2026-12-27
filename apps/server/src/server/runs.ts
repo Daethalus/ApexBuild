@@ -20,7 +20,7 @@
 // and no lock order is needed.
 import { createHash, timingSafeEqual } from "node:crypto";
 
-import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 
 import {
   type ChatMessage,
@@ -52,6 +52,7 @@ import {
   ACTIVE_RUN_STATUSES,
   controlPlane,
   messages,
+  externalWorkers,
   modelDiscoveries,
   queuedMessages,
   type RunRow,
@@ -129,6 +130,7 @@ import {
   runIssueContext,
 } from "./run-issues.ts";
 import { SERVER_STOPPED_ISSUE } from "./watchdog-kinds.ts";
+import { directorNeedsPublicWorker, servesRun } from "./worker-organizations.ts";
 import { BUILT_IN_WORKER } from "./worker-token.ts";
 import type { RunIssueReport, RunIssueSource, RunnerHealth } from "@apex/protocol/run-issues";
 
@@ -721,29 +723,45 @@ const queuedInfo = (run: RunRow, waiting?: string): RunInfo => ({
  * Why a run no worker has claimed still waits, in words for its session.
  * Never a reason to fail it.
  */
-async function queueNotice(tx: Tx, run: RunRow): Promise<string> {
-  const [online] = await tx
+async function queueNotice(tx: Tx, run: RunRow, userId: string | null): Promise<string> {
+  const everyone = await tx
     .select({
-      workers: sql<number>`count(*)`,
-      slots: sql<number>`coalesce(sum(${workers.slots}), 0)`,
-      active: sql<number>`coalesce(sum(${workers.active}), 0)`,
+      slots: workers.slots,
+      active: workers.active,
+      organizationId: externalWorkers.organizationId,
+      serves: sql<number>`${servesRun(externalWorkers.organizationId)}`,
     })
     .from(workers)
+    .leftJoin(externalWorkers, eq(externalWorkers.id, workers.id))
+    .innerJoin(runs, eq(runs.id, run.id))
+    .innerJoin(sessions, eq(sessions.id, runs.sessionId))
     .where(gt(workers.lastSeenAt, ago(WORKER_LEASE_MS)));
-  if (!online?.workers) return "No worker is running. It's queued and starts as soon as one is up.";
+  if (!everyone.length) return "No worker is running. It's queued and starts as soon as one is up.";
+  // A worker given to an organization takes only its runs (§5.7).
+  const online = everyone.filter((worker) => worker.serves);
+  if (!online.length) {
+    return run.assignment.role === "director" && userId && (await directorNeedsPublicWorker(tx, userId))
+      ? "Your director works across more than one organization, so only a public worker can run it, and none is online. It's queued and starts as soon as one connects."
+      : "The workers online belong to other organizations. It's queued and starts as soon as one of yours, or a public one, connects.";
+  }
+  const organizations = online.map((worker) => worker.organizationId);
 
   const [{ ahead } = { ahead: 0 }] = await tx
     .select({ ahead: sql<number>`count(*)` })
     .from(runs)
+    .innerJoin(sessions, eq(sessions.id, runs.sessionId))
     .where(
       and(
         eq(runs.status, "queued"),
         isNull(runs.workerId),
         eq(runs.cancelRequested, false),
-        lt(runs.createdAt, run.createdAt)
+        lt(runs.createdAt, run.createdAt),
+        // Only what waits for the same workers is ahead of it.
+        organizations.includes(null) ? undefined : or(...[...new Set(organizations)].map(servesRun))
       )
     );
-  const { slots, active } = online;
+  const slots = online.reduce((sum, worker) => sum + worker.slots, 0);
+  const active = online.reduce((sum, worker) => sum + worker.active, 0);
   const queue = ahead ? `, ${ahead} ${ahead === 1 ? "run is" : "runs are"} ahead of it` : "";
   if (active >= slots) {
     return `All ${slots} worker ${slots === 1 ? "slot is" : "slots are"} in use${queue}. It's queued and starts as soon as one frees up.`;
@@ -760,10 +778,10 @@ async function queueNotice(tx: Tx, run: RunRow): Promise<string> {
  */
 async function announceQueueNotice(tx: Tx, run: RunRow): Promise<void> {
   const [session] = await tx
-    .select({ activeRun: sessions.activeRun })
+    .select({ activeRun: sessions.activeRun, userId: sessions.userId })
     .from(sessions)
     .where(eq(sessions.id, run.sessionId));
-  const waiting = await queueNotice(tx, run);
+  const waiting = await queueNotice(tx, run, session?.userId ?? null);
   if (session?.activeRun?.id === run.id && session.activeRun.waiting !== waiting) {
     await appendEvents(tx, run.sessionId, [{ type: "run-updated", run: queuedInfo(run, waiting) }], run.id);
   }

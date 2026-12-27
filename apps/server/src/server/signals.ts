@@ -6,7 +6,7 @@
 // current state from the database.
 import { afterCommit, type Db, type Tx } from "./db/index.ts";
 
-export type SignalTopic = `session:${string}` | `run:${string}` | "dispatch";
+export type SignalTopic = `session:${string}` | `run:${string}` | `access:${string}` | "dispatch";
 
 export type Signal =
   /** New events in the session's log. */
@@ -16,8 +16,12 @@ export type Signal =
   | { topic: `run:${string}`; type: "cancel" }
   /** The run ended; no more commands will come. */
   | { topic: `run:${string}`; type: "closed" }
-  /** A run was queued or requeued; the worker's claim long-poll should try again. */
-  | { topic: "dispatch"; type: "queued" };
+  /** The user lost a workspace: what they have open there should check again. */
+  | { topic: `access:${string}`; type: "access" }
+  /** A run was queued or requeued; workers' claim long-polls should try again. */
+  | { topic: "dispatch"; type: "queued" }
+  /** Whose work a worker takes changed, or who owns a workspace: waiting claims should look again. */
+  | { topic: "dispatch"; type: "workers" };
 
 export type Watcher = {
   onSignal: (type: Signal["type"]) => void;

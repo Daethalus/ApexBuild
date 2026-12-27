@@ -3,12 +3,14 @@
 // statement it does what the schema does for Drizzle's own queries:
 //
 // - `insert … (columns) values (…)` gets the application's defaults (ids,
-//   times) for the columns it leaves out.
+//   times) for the columns it leaves out, and a workspace an organization.
 // - Result columns that come straight from a table are decoded: dates,
 //   booleans, JSON. The result of an expression comes back as SQLite has it.
 // - `sql(list)` is a list for `in`, `sql.json(value)` a JSON parameter, and a
 //   query inside another one is a fragment of it.
 import "./env.ts";
+
+import { randomUUID } from "node:crypto";
 
 import { getTableColumns, getTableName, is } from "drizzle-orm";
 import { SQLiteTable } from "drizzle-orm/sqlite-core";
@@ -57,15 +59,29 @@ function render(query, params = []) {
   return { text, params, bind };
 }
 
+/** `workspaces.organization_id`, which every workspace needs. */
+const isOwner = (column) => column.name === "organization_id" && getTableName(column.table) === "workspaces";
+
+function newOrganization(connection) {
+  const id = randomUUID();
+  connection.raw
+    .prepare("insert into organizations (id, name, created_at, updated_at) values (?, 'Test', ?, ?)")
+    .run(id, Date.now(), Date.now());
+  return id;
+}
+
 /** Adds the application's defaults to an `insert … values` or an `insert … select` of one row. */
-function withDefaults({ text, params, bind }) {
+function withDefaults({ text, params, bind }, connection) {
   const head = /^\s*insert\s+into\s+"?(\w+)"?\s*\(([^)]*)\)\s*(?:values|select)\s*/i.exec(text);
   const columns = head && tables.get(head[1]);
   if (!columns) return { text, params };
   const given = new Set(head[2].split(",").map((name) => name.trim().replaceAll('"', "")));
-  const missing = [...columns.values()].filter((column) => column.defaultFn && !given.has(column.name));
+  const missing = [...columns.values()].filter(
+    (column) => (column.defaultFn || isOwner(column)) && !given.has(column.name)
+  );
   if (!missing.length) return { text, params };
-  const value = (column) => bind(column.mapToDriverValue(column.defaultFn()));
+  const value = (column) =>
+    bind(isOwner(column) ? newOrganization(connection) : column.mapToDriverValue(column.defaultFn()));
   if (/select\s*$/i.test(head[0])) {
     const start = head[0].replace("(", `(${missing.map((c) => c.name).join(", ")}, `);
     return { text: `${start}${missing.map(value).join(", ")}, ${text.slice(head[0].length)}`, params };
@@ -88,7 +104,7 @@ function withDefaults({ text, params, bind }) {
 }
 
 function execute(connection, query) {
-  const { text, params } = withDefaults(render(query));
+  const { text, params } = withDefaults(render(query), connection);
   let statement;
   try {
     statement = connection.raw.prepare(text);

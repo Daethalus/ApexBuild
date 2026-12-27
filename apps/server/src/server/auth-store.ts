@@ -24,6 +24,7 @@ import {
   users,
   workspaceMembers,
 } from "./db/schema.ts";
+import { createPersonalOrganization } from "./organizations-store.ts";
 import { claimRegistrationAccess, REGISTRATION_CLOSED_MESSAGE } from "./registration.ts";
 
 const scrypt = promisify(scryptCallback);
@@ -187,7 +188,12 @@ export async function deleteOtherAuthSessions(userId: string, keepToken?: string
     );
 }
 
+/**
+ * Create an account, and the organization every account starts with, named
+ * after them.
+ */
 async function createUserRow(
+  tx: Tx,
   input: {
     email: string;
     name: string;
@@ -195,15 +201,14 @@ async function createUserRow(
     avatarUrl?: string | null;
     /** Default: the first account of a fresh server is its server admin. */
     serverAdmin?: boolean;
-  },
-  tx?: Tx
+  }
 ): Promise<UserRow> {
   // The first account on an empty server owns it, so it can manage the server
   // before it has a workspace. `ensureAdminAccount` covers servers upgraded
   // before this flag existed. Two simultaneous first sign-ups both winning is
   // harmless: a server may have several admins.
-  const [first] = await (tx ?? db()).select({ id: users.id }).from(users).limit(1);
-  const [row] = await (tx ?? db())
+  const [first] = await tx.select({ id: users.id }).from(users).limit(1);
+  const [row] = await tx
     .insert(users)
     .values({
       email: input.email,
@@ -213,6 +218,7 @@ async function createUserRow(
       serverAdmin: input.serverAdmin ?? !first,
     })
     .returning();
+  await createPersonalOrganization(tx, row);
   return row;
 }
 
@@ -239,7 +245,7 @@ export async function registerUser(body: {
   let created: { row: UserRow; session: { token: string; expiresAt: Date } };
   try {
     created = await db().transaction(async (tx) => {
-      const row = await createUserRow({ email, name, passwordHash }, tx);
+      const row = await createUserRow(tx, { email, name, passwordHash });
       if (!(await claimRegistrationAccess(tx, inviteToken(body.invite), row.id))) {
         throw new AuthError(REGISTRATION_CLOSED_MESSAGE, 403);
       }
@@ -298,7 +304,8 @@ export async function ensureAdminAccount(): Promise<"created" | "exists" | "unse
     return "exists";
   }
   try {
-    await createUserRow({ email, name, passwordHash: await hashPassword(password), serverAdmin: true });
+    const passwordHash = await hashPassword(password);
+    await db().transaction((tx) => createUserRow(tx, { email, name, passwordHash, serverAdmin: true }));
     return "created";
   } catch (error) {
     // It was created meanwhile.
@@ -325,10 +332,12 @@ export async function ensureLocalOwner(): Promise<string> {
       .orderBy(asc(users.createdAt), asc(users.id))
       .limit(1);
     if (owner) return owner.id;
-    const row = await createUserRow(
-      { email: LOCAL_OWNER_EMAIL, name: localUserName(), passwordHash: null, serverAdmin: true },
-      tx
-    );
+    const row = await createUserRow(tx, {
+      email: LOCAL_OWNER_EMAIL,
+      name: localUserName(),
+      passwordHash: null,
+      serverAdmin: true,
+    });
     return row.id;
   });
 }
@@ -468,15 +477,12 @@ export async function findOrCreateOAuthUser(input: {
   if (!row) {
     try {
       row = await db().transaction(async (tx) => {
-        const newRow = await createUserRow(
-          {
-            email,
-            name,
-            passwordHash: null,
-            avatarUrl: input.avatarUrl,
-          },
-          tx
-        );
+        const newRow = await createUserRow(tx, {
+          email,
+          name,
+          passwordHash: null,
+          avatarUrl: input.avatarUrl,
+        });
         if (!(await claimRegistrationAccess(tx, input.invite ?? null, newRow.id))) {
           throw new AuthError(REGISTRATION_CLOSED_MESSAGE, 403);
         }

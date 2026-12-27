@@ -152,10 +152,10 @@ test("knowledge base API", { timeout: 120_000 }, async () => {
     await expect(403, "/knowledge/apex-connectors", { workspace: ws, method: "DELETE" });
 
     // Nobody outside the workspace reads or writes it, and its articles stay out of other workspaces.
-    await expect(403, "/knowledge", { user: "bob", workspace: ws });
-    await expect(403, "/knowledge/release-checklist", { user: "bob", workspace: ws });
-    await expect(403, "/knowledge", { user: "bob", workspace: ws, method: "POST", body: { title: "Mine" } });
-    await expect(403, "/knowledge/release-checklist", { user: "bob", workspace: ws, method: "DELETE" });
+    await expect(404, "/knowledge", { user: "bob", workspace: ws });
+    await expect(404, "/knowledge/release-checklist", { user: "bob", workspace: ws });
+    await expect(404, "/knowledge", { user: "bob", workspace: ws, method: "POST", body: { title: "Mine" } });
+    await expect(404, "/knowledge/release-checklist", { user: "bob", workspace: ws, method: "DELETE" });
     await expect(404, "/knowledge/release-checklist", { user: "bob", workspace: other });
     const otherSearch = await expect(200, "/knowledge?query=release", { user: "bob", workspace: other });
     assert.ok(otherSearch.results.every((result) => result.source === "apex"));

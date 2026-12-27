@@ -4,6 +4,7 @@
 //
 //   GET    /api/workers       → WorkersResponse
 //   POST   /api/workers       CreateWorkerRequest → 201 CreateWorkerResponse
+//   POST   /api/workers/:id/organization   SetWorkerOrganizationRequest → WorkerInfo
 //   DELETE /api/workers/:id   → RemoveWorkerResponse
 //
 // For server admins, in `server` mode only: `local` mode answers 404.
@@ -12,9 +13,14 @@ import type { RuntimeInfo } from "./agents.ts";
 /** What an external worker's name may look like. It is the worker's id too. */
 export const WORKER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+/** An organization as workers and their page name it. */
+export type WorkerOrganization = { id: string; name: string };
+
 export type WorkerInfo = {
   /** Its name; `local` for the built-in one. */
   id: string;
+  /** The organization whose work alone it takes. Null for a public worker; the built-in one always is. */
+  organization: WorkerOrganization | null;
   /** Runs in the server's process. It can't be removed. */
   builtIn: boolean;
   online: boolean;
@@ -29,11 +35,20 @@ export type WorkerInfo = {
 export type WorkersResponse = {
   /** The built-in worker first, then by name. */
   workers: WorkerInfo[];
+  /** Every organization of the server, by name: what a worker can be given to. */
+  organizations: WorkerOrganization[];
   /** Where workers reach this server, when `APEX_PUBLIC_URL` says so. */
   serverUrl: string | null;
 };
 
-export type CreateWorkerRequest = { name: string };
+export type CreateWorkerRequest = {
+  name: string;
+  /** The organization it works for. Left out or null: a public worker. */
+  organizationId?: string | null;
+};
+
+/** Null makes the worker public. */
+export type SetWorkerOrganizationRequest = { organizationId: string | null };
 
 export type CreateWorkerResponse = {
   worker: WorkerInfo;

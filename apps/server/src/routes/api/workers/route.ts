@@ -2,6 +2,7 @@ import type { CreateWorkerResponse, WorkersResponse } from "@apex/protocol/worke
 
 import { ApiError, requireBrowserUser, requireServerAdmin, withApi } from "../../../server/auth-guard.ts";
 import { isLocalMode } from "../../../server/config.ts";
+import { isUuid } from "../../../server/db/index.ts";
 import { createWorker, listWorkers } from "../../../server/workers-store.ts";
 import { WorkerError } from "../../../server/worker-token.ts";
 
@@ -23,9 +24,13 @@ export const POST = withApi(async (request: Request) => {
   if (isLocalMode()) return notFound();
   const user = await requireBrowserUser();
   if (!user.serverAdmin) throw new ApiError("Only server admins can do that", 403);
-  const body = (await request.json().catch(() => null)) as { name?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { name?: unknown; organizationId?: unknown } | null;
+  const organizationId = body?.organizationId ?? null;
+  if (organizationId !== null && !isUuid(organizationId)) {
+    throw new ApiError("organizationId must be an organization's id, or null for a public worker.", 400);
+  }
   try {
-    const created = await createWorker(body?.name);
+    const created = await createWorker(body?.name, organizationId);
     return Response.json(created satisfies CreateWorkerResponse, {
       status: 201,
       headers: { "Cache-Control": "no-store" },

@@ -145,6 +145,18 @@ test("local mode: the launch token signs the owner in, on this computer's names 
   };
   assert.equal(me.user.serverAdmin, true);
 
+  // The owner's own organization is behind their workspaces, as on a server.
+  const headers = { Cookie: cookie, "Content-Type": "application/json" };
+  const created = await fetch(`${url}/api/workspaces`, { method: "POST", headers, body: JSON.stringify({ name: "Mine" }) });
+  assert.equal(created.status, 201);
+  const { organizations } = (await (await fetch(`${url}/api/organizations`, { headers })).json()) as {
+    organizations: { id: string; personal: boolean; role: string; members: number; workspaces: number }[];
+  };
+  assert.deepEqual(
+    organizations.map(({ personal, role, members, workspaces }) => ({ personal, role, members, workspaces })),
+    [{ personal: true, role: "admin", members: 1, workspaces: 1 }]
+  );
+
   const register = await fetch(`${url}/api/auth/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

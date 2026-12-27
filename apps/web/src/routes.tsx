@@ -103,11 +103,18 @@ const workflowEditor = () => import("@/pages/workflow-editor");
 const knowledge = () => import("@/pages/knowledge");
 const agents = () => import("@/pages/agents");
 
-/** Sign-up rules and more workers are for online servers: `local` mode has no such pages. */
-async function serverModeLoader(): Promise<null> {
-  if ((await rootLoader()) === "local") redirect("/settings/github-app");
-  return null;
-}
+/**
+ * Accounts and who is in what mean nothing with one automatic account, so
+ * `local` mode has no such page: it opens `path` instead.
+ */
+const serverModeOnly =
+  (path: string) =>
+  async ({ params }: LoaderFunctionArgs): Promise<null> => {
+    if ((await rootLoader()) === "local") {
+      redirect(path.replace(":workspace", encodeURIComponent(params.workspace ?? "")));
+    }
+    return null;
+  };
 
 export const routes: RouteObject[] = [
   {
@@ -156,6 +163,14 @@ export const routes: RouteObject[] = [
             ...lazy(settingsLayouts, "PersonalSettingsLayout"),
             children: [
               { path: "account", ...lazy(settings, "AccountSettings") },
+              {
+                path: "organizations",
+                loader: serverModeOnly("/settings/account"),
+                children: [
+                  { index: true, ...lazy(settings, "OrganizationsSettings") },
+                  { path: ":organization", ...lazy(settings, "OrganizationPage") },
+                ],
+              },
               { path: "model-secrets", ...lazy(settings, "ModelSecretsSettings") },
               { path: "git-access", ...lazy(settings, "GitAccessSettings") },
               { path: "director", ...lazy(settings, "DirectorSettings") },
@@ -169,11 +184,11 @@ export const routes: RouteObject[] = [
             children: [
               {
                 path: "registration",
-                loader: serverModeLoader,
+                loader: serverModeOnly("/settings/github-app"),
                 ...lazy(settings, "RegistrationSettings"),
               },
               { path: "github-app", ...lazy(settings, "GitHubAppSettings") },
-              { path: "workers", loader: serverModeLoader, ...lazy(settings, "WorkersScreen") },
+              { path: "workers", loader: serverModeOnly("/settings/github-app"), ...lazy(settings, "WorkersScreen") },
             ],
           },
         ],
@@ -234,7 +249,11 @@ export const routes: RouteObject[] = [
                 shouldRevalidate: once,
                 children: [
                   { path: "general", ...lazy(settings, "WorkspaceGeneralSettings") },
-                  { path: "members", ...lazy(settings, "WorkspaceMembersSettings") },
+                  {
+                    path: "members",
+                    loader: serverModeOnly("/:workspace/settings/general"),
+                    ...lazy(settings, "WorkspaceMembersSettings"),
+                  },
                   { path: "connectors", ...lazy(settings, "ConnectorsSettings") },
                 ],
               },

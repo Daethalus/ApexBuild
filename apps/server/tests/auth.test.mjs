@@ -57,6 +57,8 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
     const alice = await signUp("Alice");
     let workspaceId;
     let workspaceSlug;
+    /** Where the workspace's people are managed: its organization's API path. */
+    let organization;
     let sessionId;
     let accountAdmin;
 
@@ -84,6 +86,7 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       workspaceId = data.workspace.id;
       workspaceSlug = data.workspace.slug;
       workspaceIds.push(workspaceId);
+      organization = `/organizations/${data.workspace.organization.id}`;
       assert.equal(data.workspace.role, "admin");
       assert.match(workspaceSlug, /^auth-test-[0-9a-f-]+$/);
       const role = await sql`select role from workspace_members where workspace_id = ${workspaceId} and user_id = ${alice.userId}`;
@@ -104,7 +107,12 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
 
     await t.test("a second user in the workspace sees workspace tasks but not another user's sessions", async () => {
       const bob = await signUp("Bob");
-      await sql`insert into workspace_members (workspace_id, user_id, role) values (${workspaceId}, ${bob.userId}, 'member')`;
+      await api(`${organization}/members`, {
+        cookie: alice.cookie,
+        method: "POST",
+        body: { userId: bob.userId },
+        status: 201,
+      });
 
       const workspaces = await api("/workspaces", { cookie: bob.cookie });
       assert.equal(workspaces.data.workspaces.length, 1);
@@ -113,7 +121,7 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       await api("/tasks", { cookie: bob.cookie, workspace: workspaceSlug });
       assert.deepEqual((await api("/sessions", { cookie: bob.cookie, workspace: workspaceSlug })).data.sessions, []);
       assert.equal((await api("/members", { cookie: bob.cookie, workspace: workspaceSlug })).data.members.length, 2);
-      await api("/users?query=Alice", { cookie: bob.cookie, workspace: workspaceSlug, status: 403 });
+      await api(`${organization}/users?query=Alice`, { cookie: bob.cookie, status: 403 });
       // Agents are each member's own: a member
       // creates theirs (an empty body only fails validation) and sees none of
       // Alice's.
@@ -228,20 +236,21 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       });
     });
 
-    await t.test("admins search accounts and add them to the workspace", async () => {
+    await t.test("admins search accounts and add them to the workspace's organization", async () => {
       const carol = await signUp("Carol Searchable");
       const dave = await signUp("Dave");
       const plain = await signUp("Plain member");
-      await sql`
-        insert into workspace_members (workspace_id, user_id, role)
-        values (${workspaceId}, ${plain.userId}, 'member')
-      `;
+      await api(`${organization}/members`, {
+        cookie: alice.cookie,
+        method: "POST",
+        body: { userId: plain.userId },
+        status: 201,
+      });
 
       // Searching the server's accounts and adding someone are admin-only.
-      await api("/users?query=Carol", { cookie: plain.cookie, workspace: workspaceSlug, status: 403 });
-      await api("/members", {
+      await api(`${organization}/users?query=Carol`, { cookie: plain.cookie, status: 403 });
+      await api(`${organization}/members`, {
         cookie: plain.cookie,
-        workspace: workspaceSlug,
         method: "POST",
         body: { userId: carol.userId, role: "member" },
         status: 403,
@@ -250,22 +259,21 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       // Search matches names and emails, case-insensitively, and leaves out
       // everyone who is already a member. No account details beyond the
       // public profile are returned.
-      const byName = await api("/users?query=carol", { cookie: alice.cookie, workspace: workspaceSlug });
+      const byName = await api(`${organization}/users?query=carol`, { cookie: alice.cookie });
       assert.ok(byName.data.users.some((user) => user.id === carol.userId));
       assert.ok(!byName.data.users.some((user) => user.id === alice.userId));
-      const byEmail = await api(`/users?query=${encodeURIComponent(carol.email)}`, {
+      const byEmail = await api(`${organization}/users?query=${encodeURIComponent(carol.email)}`, {
         cookie: alice.cookie,
-        workspace: workspaceSlug,
       });
       assert.deepEqual(byEmail.data.users.map((user) => user.id), [carol.userId]);
       assert.deepEqual(Object.keys(byEmail.data.users[0]).sort(), ["avatarUrl", "email", "id", "name"]);
       // LIKE wildcards are matched literally, and an empty query dumps nobody.
       assert.deepEqual(
-        (await api(`/users?query=${encodeURIComponent("%")}`, { cookie: alice.cookie, workspace: workspaceSlug })).data.users,
+        (await api(`${organization}/users?query=${encodeURIComponent("%")}`, { cookie: alice.cookie })).data.users,
         []
       );
       assert.deepEqual(
-        (await api("/users?query=", { cookie: alice.cookie, workspace: workspaceSlug })).data.users,
+        (await api(`${organization}/users?query=`, { cookie: alice.cookie })).data.users,
         []
       );
 
@@ -276,18 +284,16 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
         [{ userId: randomUUID() }, 404],
         [{ userId: carol.userId, role: "owner" }, 400],
       ]) {
-        await api("/members", {
+        await api(`${organization}/members`, {
           cookie: alice.cookie,
-          workspace: workspaceSlug,
           method: "POST",
           body,
           status,
         });
       }
 
-      const added = await api("/members", {
+      const added = await api(`${organization}/members`, {
         cookie: alice.cookie,
-        workspace: workspaceSlug,
         method: "POST",
         body: { userId: carol.userId, role: "member" },
         status: 201,
@@ -302,46 +308,41 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       );
       // Carol still can't manage members, adding her again is refused, and she
       // no longer shows up as someone to add.
-      await api("/members", {
+      await api(`${organization}/members`, {
         cookie: carol.cookie,
-        workspace: workspaceSlug,
         method: "POST",
         body: { userId: dave.userId },
         status: 403,
       });
-      await api("/members", {
+      await api(`${organization}/members`, {
         cookie: alice.cookie,
-        workspace: workspaceSlug,
         method: "POST",
         body: { userId: carol.userId },
         status: 409,
       });
       assert.ok(
-        !(await api("/users?query=carol", { cookie: alice.cookie, workspace: workspaceSlug })).data.users.some(
+        !(await api(`${organization}/users?query=carol`, { cookie: alice.cookie })).data.users.some(
           (user) => user.id === carol.userId
         )
       );
       assert.deepEqual((await api("/workspaces", { cookie: dave.cookie })).data.workspaces, []);
 
       // The last admin can't be demoted or removed.
-      await api(`/members/${alice.userId}`, {
+      await api(`${organization}/members/${alice.userId}`, {
         cookie: alice.cookie,
-        workspace: workspaceSlug,
         method: "PATCH",
         body: { role: "member" },
         status: 409,
       });
-      await api(`/members/${alice.userId}`, {
+      await api(`${organization}/members/${alice.userId}`, {
         cookie: alice.cookie,
-        workspace: workspaceSlug,
         method: "DELETE",
         status: 409,
       });
 
       // An account can be added as admin directly.
-      const addedAdmin = await api("/members", {
+      const addedAdmin = await api(`${organization}/members`, {
         cookie: alice.cookie,
-        workspace: workspaceSlug,
         method: "POST",
         body: { userId: dave.userId, role: "admin" },
         status: 201,
@@ -349,16 +350,14 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       assert.equal(addedAdmin.data.member.role, "admin");
 
       // With another admin, roles can change; a demoted admin loses settings.
-      const promoted = await api(`/members/${carol.userId}`, {
+      const promoted = await api(`${organization}/members/${carol.userId}`, {
         cookie: alice.cookie,
-        workspace: workspaceSlug,
         method: "PATCH",
         body: { role: "admin" },
       });
       assert.equal(promoted.data.member.role, "admin");
-      const demoted = await api(`/members/${alice.userId}`, {
+      const demoted = await api(`${organization}/members/${alice.userId}`, {
         cookie: alice.cookie,
-        workspace: workspaceSlug,
         method: "PATCH",
         body: { role: "member" },
       });
@@ -515,7 +514,7 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
       const [workspace] = await sql`select id from workspaces where id = ${owned.data.workspace.id}`;
       assert.equal(workspace, undefined);
 
-      // A shared workspace gets its longest-standing remaining member as admin.
+      // A shared organization gets its longest-standing remaining member as admin.
       const departing = await signUp("Departing admin");
       const heir = await signUp("Next admin");
       const shared = await api("/workspaces", {
@@ -525,17 +524,19 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
         status: 201,
       });
       workspaceIds.push(shared.data.workspace.id);
-      await sql`
-        insert into workspace_members (workspace_id, user_id, role)
-        values (${shared.data.workspace.id}, ${heir.userId}, 'member')
-      `;
+      await api(`/organizations/${shared.data.workspace.organization.id}/members`, {
+        cookie: departing.cookie,
+        method: "POST",
+        body: { userId: heir.userId },
+        status: 201,
+      });
       const handed = await api(`/users/${departing.userId}`, {
         cookie: accountAdmin.cookie,
         method: "DELETE",
       });
       assert.deepEqual(handed.data.deletedWorkspaces, []);
       assert.deepEqual(handed.data.promotedAdmins, [
-        { workspace: shared.data.workspace.name, user: "Next admin" },
+        { organization: "Departing admin", user: "Next admin" },
       ]);
       const [membership] = await sql`
         select role from workspace_members

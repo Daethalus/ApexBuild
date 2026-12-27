@@ -44,10 +44,13 @@ export const PLATFORM_TOOLS = [
   "create_workspace",
   "update_workspace",
   "list_workspace_members",
-  "search_workspace_users",
-  "add_workspace_member",
-  "update_workspace_member",
-  "remove_workspace_member",
+  // Organizations own the workspaces, and people are added to them.
+  "list_organizations",
+  "list_organization_members",
+  "search_organization_users",
+  "add_organization_member",
+  "update_organization_member",
+  "remove_organization_member",
   "list_workspace_repositories",
   "add_workspace_repository",
   "update_workspace_repository",
@@ -315,9 +318,14 @@ export type ListWorkspacesInput = {
 
 export type GetWorkspaceInput = { workspace: WorkspaceRef };
 
+/** An organization, by id or by its name when only one of the user's has it. */
+export type OrganizationRef = string;
+
 export type CreateWorkspaceInput = {
   name: string;
   description?: string;
+  /** Default: the user's own organization. They must administer it. */
+  organization?: OrganizationRef;
 };
 
 export type UpdateWorkspaceInput = {
@@ -325,6 +333,8 @@ export type UpdateWorkspaceInput = {
   name?: string;
   description?: string;
   autoMerge?: boolean;
+  /** Move it to this organization. The caller administers both. */
+  organization?: OrganizationRef;
 };
 
 /** `list_workspace_repositories`: the workspace's repositories, with the caller's own access. */
@@ -378,29 +388,33 @@ export type DeleteWorkspaceRepositoryInput = {
 
 export type ListWorkspaceMembersInput = { workspace: WorkspaceRef };
 
-export type SearchWorkspaceUsersInput = {
-  workspace: WorkspaceRef;
+export type ListOrganizationsInput = Record<string, never>;
+
+export type ListOrganizationMembersInput = { organization: OrganizationRef };
+
+export type SearchOrganizationUsersInput = {
+  organization: OrganizationRef;
   /** A name or email to search the server's accounts for. */
   query: string;
 };
 
-export type AddWorkspaceMemberInput = {
-  workspace: WorkspaceRef;
-  /** The account id, as `search_workspace_users` returns it. */
+export type AddOrganizationMemberInput = {
+  organization: OrganizationRef;
+  /** The account id, as `search_organization_users` returns it. */
   user: string;
   /** Default: "member". */
   role?: WorkspaceRole;
 };
 
-export type UpdateWorkspaceMemberInput = {
-  workspace: WorkspaceRef;
-  /** The member's account id, as `list_workspace_members` returns it. */
+export type UpdateOrganizationMemberInput = {
+  organization: OrganizationRef;
+  /** The member's account id, as `list_organization_members` returns it. */
   user: string;
   role: WorkspaceRole;
 };
 
-export type RemoveWorkspaceMemberInput = {
-  workspace: WorkspaceRef;
+export type RemoveOrganizationMemberInput = {
+  organization: OrganizationRef;
   user: string;
 };
 

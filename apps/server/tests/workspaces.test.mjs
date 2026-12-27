@@ -146,22 +146,22 @@ test("workspace persistence, slugs and isolation", { timeout: 120_000 }, async (
       assert.equal(off.data.workspace.autoMerge, false);
     });
 
-    await t.test("refuses a non-member with 403 and an unknown workspace with 404", async () => {
+    await t.test("answers a non-member like an unknown workspace", async () => {
       ({ cookie: outsiderCookie, userId: outsiderUserId } = await signUpForTests("Outsider"));
       cookies.set("outsider", outsiderCookie);
-      const denied = await api("/tasks", { as: "outsider", workspace: a, status: 403 });
-      assert.equal(denied.data.error, "You don't have access to this workspace");
+      const denied = await api("/tasks", { as: "outsider", workspace: a, status: 404 });
+      assert.equal(denied.data.error, "Workspace not found");
       const unknown = await api("/tasks", { as: "outsider", workspace: "no-such-workspace", status: 404 });
       assert.equal(unknown.data.error, "Workspace not found");
-      // Settings are admin-only: a plain member of another workspace gets 403.
+      // Settings are admin-only: someone outside it gets the same 404.
       const notAdmin = await api("", {
         as: "outsider",
         workspace: a,
         method: "PATCH",
         body: { description: "Not allowed" },
-        status: 403,
+        status: 404,
       });
-      assert.equal(notAdmin.data.error, "You don't have access to this workspace");
+      assert.equal(notAdmin.data.error, "Workspace not found");
       // The outsider sees no workspace at all and no sessions anywhere.
       assert.deepEqual((await api("/workspaces", { as: "outsider" })).data.workspaces, []);
     });
@@ -172,10 +172,10 @@ test("workspace persistence, slugs and isolation", { timeout: 120_000 }, async (
       cookies.set("member", memberCookie);
       await sql`insert into workspace_members (workspace_id, user_id, role) values (${aId}, ${memberUserId}, 'member')`;
       assert.equal((await api("/tasks", { as: "member", workspace: a })).data.tasks.length, 0);
-      const refused = await api("/tasks", { as: "member", workspace: b, status: 403 });
-      assert.equal(refused.data.error, "You don't have access to this workspace");
-      await api("/sessions", { as: "member", workspace: b, status: 403 });
-      await api("", { as: "member", workspace: b, method: "PATCH", body: { name: "Nope" }, status: 403 });
+      const refused = await api("/tasks", { as: "member", workspace: b, status: 404 });
+      assert.equal(refused.data.error, "Workspace not found");
+      await api("/sessions", { as: "member", workspace: b, status: 404 });
+      await api("", { as: "member", workspace: b, method: "PATCH", body: { name: "Nope" }, status: 404 });
       // The same user's membership list names only the workspace they joined.
       assert.deepEqual((await api("/workspaces", { as: "member" })).data.workspaces.map((item) => item.slug), [a]);
     });
@@ -271,7 +271,7 @@ test("workspace persistence, slugs and isolation", { timeout: 120_000 }, async (
       await api(`/runs/${id}/cancel`, { as: "main", workspace: b, method: "POST", status: 404 });
       assert.equal((await api(`/runs/${id}/cancel`, { as: "main", workspace: a, method: "POST", status: 202 })).data.run.status, "completed");
       // An outsider can't cancel through either workspace.
-      await api(`/runs/${id}/cancel`, { as: "outsider", workspace: a, method: "POST", status: 403 });
+      await api(`/runs/${id}/cancel`, { as: "outsider", workspace: a, method: "POST", status: 404 });
     });
   } finally {
     if (workspaceIds.length) {

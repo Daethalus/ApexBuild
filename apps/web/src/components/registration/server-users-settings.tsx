@@ -64,7 +64,7 @@ function deletedNotice(name: string, summary: DeleteServerUserResponse): string 
     );
   }
   for (const promoted of summary.promotedAdmins) {
-    parts.push(`${promoted.user} is now admin of “${promoted.workspace}”.`);
+    parts.push(`${promoted.user} is now admin of the organization “${promoted.organization}”.`);
   }
   return parts.join(" ");
 }
@@ -345,9 +345,9 @@ export function ServerUsersSettings() {
             <DialogHeader>
               <DialogTitle>Delete {label(removing)}?</DialogTitle>
               <DialogDescription>
-                This removes the account and its sign-in sessions, chats and files. A workspace
-                where they were the only member is deleted with its tasks and agents; where they
-                were the only admin, another member becomes admin.
+                This removes the account and its sign-in sessions, chats and files. An organization
+                where they were the only member is deleted with its workspaces, tasks and agents;
+                where they were the only admin, another member becomes admin.
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>

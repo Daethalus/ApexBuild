@@ -6,8 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { WORKSPACE_DESCRIPTION_LIMIT, WORKSPACE_NAME_LIMIT, type Workspace } from "@/lib/workspaces/types";
+import { useAppMode } from "@/lib/app-mode";
+import { WORKSPACE_DESCRIPTION_LIMIT, WORKSPACE_NAME_LIMIT, type WorkspaceMembership } from "@/lib/workspaces/types";
 
+import { WorkspaceOrganization } from "./workspace-organization";
 import { useWorkspaces } from "./workspaces-provider";
 
 export function WorkspaceGeneralSettings() {
@@ -27,7 +29,8 @@ export function WorkspaceGeneralSettings() {
 
 type SaveStatus = "idle" | "saving" | "saved";
 
-function GeneralForm({ workspace }: { workspace: Workspace }) {
+function GeneralForm({ workspace }: { workspace: WorkspaceMembership }) {
+  const local = useAppMode() === "local";
   const { updateWorkspace } = useWorkspaces();
   const [name, setName] = useState(workspace.name);
   const [description, setDescription] = useState(workspace.description);
@@ -110,6 +113,7 @@ function GeneralForm({ workspace }: { workspace: Workspace }) {
       </SettingsGroup>
 
       <SettingsGroup title="Details">
+        {!local && <WorkspaceOrganization workspace={workspace} />}
         <SettingsRow description="Identifies this workspace in API requests." label="Workspace ID">
           <div className="flex h-8 items-center gap-2 rounded-lg border bg-muted/40 pr-0.5 pl-2.5">
             <code className="min-w-0 flex-1 truncate font-mono text-muted-foreground text-xs">{workspace.id}</code>
