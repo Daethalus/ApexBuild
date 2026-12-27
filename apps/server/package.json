@@ -1,0 +1,42 @@
+{
+  "name": "@apex/server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ApexBuild's server: API, database, worker and MCP endpoint in one process.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./start": "./src/start.ts"
+  },
+  "scripts": {
+    "dev": "node --watch src/index.ts",
+    "start": "node src/index.ts",
+    "build": "node scripts/build.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-concurrency=4 \"tests/**/*.test.{ts,mjs}\"",
+    "routes": "node scripts/generate-routes.ts",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.10.0",
+    "@apex/git": "*",
+    "@apex/mcp": "*",
+    "@apex/protocol": "*",
+    "@apex/runner": "*",
+    "@apex/worker": "*",
+    "@hono/node-server": "^2.2.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "drizzle-kit": "^0.31.11",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
