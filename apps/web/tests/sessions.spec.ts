@@ -555,3 +555,42 @@ test("a first message goes out without taking a user who left along", async ({ p
   await expect(page.getByRole("main").filter(visible)).not.toContainText("Read these notes");
   await expect(page.getByText("notes.txt").filter(visible)).toHaveCount(0);
 });
+
+test("a message being written stays, however many pages are read meanwhile", async ({ page }) => {
+  const sidebar = page.getByRole("complementary").filter(visible).first();
+  const back = async () => {
+    await sidebar.getByRole("link", { name: "Sessions", exact: true }).click();
+    await expect.poll(() => pathOf(page)).toBe("/sessions");
+    await expect(composer(page)).toHaveValue("A half-written message");
+  };
+  await page.goto("/sessions");
+  await composer(page).fill("A half-written message");
+
+  // The account's other sections.
+  for (const name of ["Overview", "Tasks", "Knowledge"]) {
+    await sidebar.getByRole("link", { name, exact: true }).click();
+    await expect(composer(page)).toHaveCount(0);
+  }
+  await back();
+
+  // Other sessions.
+  for (const title of ["Audit the invoice", "Retry failed", "Plan the SDK"]) {
+    await sidebar.getByRole("link", { name: new RegExp(title) }).click();
+    await expect(page.getByRole("heading", { name: new RegExp(title) }).filter(visible)).toBeVisible();
+  }
+  await sidebar.getByRole("link", { name: "New session" }).click();
+  await expect(composer(page)).toHaveValue("A half-written message");
+
+  // Workspaces one after another, and the settings.
+  await sidebar.getByRole("link", { name: "Overview", exact: true }).click();
+  await sidebar.getByRole("link", { name: /^Acme/ }).click();
+  await page.getByRole("button", { name: "Acme, switch workspace" }).click();
+  await page.getByRole("menuitem", { name: /Research lab/ }).click();
+  await expect(page.getByRole("button", { name: "Research lab, switch workspace" })).toBeVisible();
+  await page.getByRole("button", { name: /account menu$/ }).filter(visible).click();
+  await page.getByRole("menuitem", { name: "Account settings" }).click();
+  await expect.poll(() => pathOf(page)).toBe("/settings/account");
+  await page.goBack();
+  await page.getByRole("link", { name: "Account home" }).filter(visible).click();
+  await back();
+});
