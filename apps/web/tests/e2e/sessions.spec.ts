@@ -252,3 +252,16 @@ test("a session of someone else, or none, isn't found", async ({ ada, team, pers
   await grace.page.goto(pathOf(page));
   await expect(grace.page.getByText("Session not found")).toBeVisible();
 });
+
+// People have no search box for sessions, as in ApexAgent: their agents search.
+test("an agent finds an earlier session by its words", async ({ ada: { page }, team }) => {
+  await page.goto(`/${team.slug}/sessions`);
+  await say(page, script({ title: "Holiday photos" }, { reply: "The zeppelin flew." }));
+  await expect(reply(page, "The zeppelin flew.")).toBeVisible();
+  await expect(sidebar(page).getByRole("link", { name: "Holiday photos" })).toBeVisible();
+  await page.goto(`/${team.slug}/sessions`);
+  await say(page, script({ title: "Second" }, { tool: "search_sessions", input: { query: "zeppelin" } }, { reply: "Found it." }));
+  await expect(reply(page, "Found it.")).toBeVisible();
+  await page.getByRole("button", { name: /search_sessions/ }).click();
+  await expect(page.getByRole("log").getByText(/Holiday photos/).first()).toBeVisible();
+});
