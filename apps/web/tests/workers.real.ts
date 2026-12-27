@@ -98,8 +98,8 @@ test("a server admin adds a worker, starts it with the shown command and removes
 
   const sessions: string[] = [];
   for (let i = 0; i < 3; i++) {
-    const { session } = await post(page, `${base}/sessions`, { title: `Run ${i}` });
-    await post(page, `${base}/sessions/${session.id}/runs`, { message: JSON.stringify([{ reply: "Hi." }, { sleep: 60_000 }]) });
+    const { session } = await post(page, `${url}/api/sessions`, { workspace: workspace.slug, title: `Run ${i}` });
+    await post(page, `${url}/api/sessions/${session.id}/runs`, { message: JSON.stringify([{ reply: "Hi." }, { sleep: 60_000 }]) });
     sessions.push(session.id);
   }
   await expect(row).toContainText("2 / 2 slots", { timeout: 20_000 });

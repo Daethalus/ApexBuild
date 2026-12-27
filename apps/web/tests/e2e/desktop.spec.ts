@@ -20,7 +20,7 @@ test("the first workspace, an agent, a chat, a task and a workflow", async ({ br
   await page.getByRole("button", { name: "Create agent" }).click();
   await expect(page).toHaveURL(new RegExp(`/${team.slug}/agents`));
 
-  await page.goto(`/${team.slug}/sessions`);
+  await page.goto("/sessions");
   await say(page, script({ title: "First chat" }, { tool: "list_agents" }, { reply: "Hello from here." }));
   await expect(page.getByText("Hello from here.", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: /First chat/ })).toBeVisible();
@@ -30,13 +30,13 @@ test("the first workspace, an agent, a chat, a task and a workflow", async ({ br
     status: "todo",
     description: script({ reply: "Tidied." }),
   });
-  await page.goto(`/${team.slug}/tasks/${task.id}`);
+  await page.goto(`/tasks/${task.id}`);
   await page.getByRole("tab", { name: "Agent" }).click();
   await page.getByRole("button", { name: "Assign to me and start Helper" }).click();
   await expect(page.getByText("Tidied.", { exact: true })).toBeVisible();
 
   // Its whole server may be asked for one account's settings, and nothing about sign-ups or passwords.
-  for (const slug of ["account", "model-secrets", "git-access", "director", "notifications", "api-keys", "github-app"]) {
+  for (const slug of ["account", "model-secrets", "git-access", "director", "notifications", "archived-sessions", "api-keys", "github-app"]) {
     await page.goto(`/settings/${slug}`);
     await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
   }

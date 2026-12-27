@@ -1,12 +1,18 @@
-import { expect, pathOf, test } from "./app.ts";
+import { chosenWorkspace, expect, pathOf, type Team, test } from "./app.ts";
 
-test("create, rename and switch workspaces", async ({ ada: { page } }) => {
+test("create, rename and switch workspaces", async ({ ada: { page, api } }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Create workspace" }).first().click();
   await page.getByLabel("Workspace name").fill("Product team");
   await page.getByLabel("Description").fill("Where the product is made.");
   await page.getByRole("dialog").getByRole("button", { name: "Create workspace" }).click();
-  await expect(page).toHaveURL(/\/product-team[^/]*\/sessions$/);
+  // A new session, for the new workspace.
+  await expect(page).toHaveURL(/\/sessions$/);
+  await expect(chosenWorkspace(page, "Product team")).toBeVisible();
+
+  await page.goto("/");
+  await page.getByRole("link", { name: /Product team/ }).first().click();
+  await expect(page).toHaveURL(/\/product-team[^/]*\/tasks$/);
   const first = pathOf(page).split("/")[1];
   await expect(page.getByRole("button", { name: "Product team, switch workspace" })).toBeVisible();
 
@@ -14,7 +20,10 @@ test("create, rename and switch workspaces", async ({ ada: { page } }) => {
   await page.getByRole("menuitem", { name: "Create workspace" }).click();
   await page.getByLabel("Workspace name").fill("Research");
   await page.getByRole("dialog").getByRole("button", { name: "Create workspace" }).click();
-  await expect(page.getByRole("button", { name: "Research, switch workspace" })).toBeVisible();
+  await expect(page).toHaveURL(/\/sessions$/);
+  await expect(chosenWorkspace(page, "Research")).toBeVisible();
+  const { workspaces } = await api.get<{ workspaces: Team[] }>("/api/workspaces");
+  await page.goto(`/${workspaces.find((workspace) => workspace.name === "Research")!.slug}/tasks`);
 
   await page.getByRole("button", { name: /switch workspace/ }).click();
   await page.getByRole("menuitem", { name: "Workspace settings" }).click();
@@ -25,7 +34,7 @@ test("create, rename and switch workspaces", async ({ ada: { page } }) => {
   await page.goto("/");
   await expect(page.getByText("Research & papers").first()).toBeVisible();
 
-  await page.goto(`/${first}/sessions`);
+  await page.goto(`/${first}/tasks`);
   await page.getByRole("button", { name: /switch workspace/ }).click();
   await page.getByRole("menuitem", { name: "Research & papers" }).click();
   await expect(page.getByRole("button", { name: "Research & papers, switch workspace" })).toBeVisible();
@@ -37,7 +46,7 @@ test("members: add, roles, what each may see, remove", async ({ ada, team, perso
   allowed.push(/^GET \/api\/workspaces\/[^/]+\/access 404$/);
 
   // Someone else's workspace doesn't exist for her.
-  await grace.page.goto(`/${team.slug}/sessions`);
+  await grace.page.goto(`/${team.slug}/tasks`);
   await expect(grace.page.getByText("This page could not be found.")).toBeVisible();
 
   await page.goto(`/${team.slug}/settings/members`);
@@ -65,7 +74,7 @@ test("members: add, roles, what each may see, remove", async ({ ada, team, perso
   await page.getByRole("button", { name: "Remove Grace Hopper" }).click();
   await page.getByRole("button", { name: "Remove member" }).click();
   await expect(page.getByText("Grace Hopper was removed from Ada Lovelace.")).toBeVisible();
-  await grace.page.goto(`/${team.slug}/sessions`);
+  await grace.page.goto(`/${team.slug}/tasks`);
   await expect(grace.page.getByText("This page could not be found.")).toBeVisible();
 });
 
@@ -74,7 +83,7 @@ test("an organization: create, move a workspace into it, and who can still open 
   const [grace, linus] = [await person("Grace Hopper"), await person("Linus Torvalds")];
   allowed.push(/^GET \/api\/workspaces\/[^ ]+ 404$/, /^GET \/api\/organizations\/[^ ]+ 404$/);
   await ada.api.addMember(team, grace);
-  await grace.page.goto(`/${team.slug}/sessions`);
+  await grace.page.goto(`/${team.slug}/tasks`);
   await expect(grace.page.getByRole("button", { name: `${team.name}, switch workspace` })).toBeVisible();
 
   await page.goto("/settings/organizations");
@@ -98,9 +107,9 @@ test("an organization: create, move a workspace into it, and who can still open 
   await expect(page.getByText("Members (2)")).toBeVisible();
   await expect(page.getByText("Grace Hopper")).toHaveCount(0);
 
-  await linus.page.goto(`/${team.slug}/sessions`);
+  await linus.page.goto(`/${team.slug}/tasks`);
   await expect(linus.page.getByRole("button", { name: `${team.name}, switch workspace` })).toBeVisible();
-  await grace.page.goto(`/${team.slug}/sessions`);
+  await grace.page.goto(`/${team.slug}/tasks`);
   await expect(grace.page.getByText("This page could not be found.")).toBeVisible();
   await grace.page.goto(organization);
   await expect(grace.page.getByText("Organization not found")).toBeVisible();
