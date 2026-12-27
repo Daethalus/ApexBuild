@@ -114,7 +114,6 @@ export function guardedConfig(paths: GuardedPaths): { settings: string[]; tables
       `features.browser_use_external = false`,
       `features.in_app_browser = false`,
       `features.computer_use = false`,
-      `features.plugins = false`,
       `features.tool_suggest = false`,
       `features.skill_mcp_dependency_install = false`,
     ],
