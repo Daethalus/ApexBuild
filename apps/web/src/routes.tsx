@@ -90,6 +90,7 @@ const toWorkspace =
 const authLayout = () => import("@/pages/auth-layout");
 const auth = () => import("@/pages/auth");
 const account = () => import("@/pages/account");
+const accountArticle = () => import("@/pages/account-article");
 const director = () => import("@/pages/director");
 const settingsLayouts = () => import("@/pages/settings-layout");
 const settings = () => import("@/pages/settings");
@@ -132,7 +133,7 @@ export const routes: RouteObject[] = [
       },
       section("knowledge", 1, [
         { index: true, ...lazy(account, "DashboardKnowledgePage", "knowledgeLoader") },
-        { path: ":slug", ...lazy(account, "DashboardArticlePage", "articleLoader") },
+        { path: ":slug", ...lazy(accountArticle, "DashboardArticlePage", "articleLoader") },
       ]),
       {
         path: "director",
