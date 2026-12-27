@@ -213,28 +213,24 @@ export async function listAllInbox(
   );
 }
 
-/** Unread, non-archived item counts by workspace id, for this user. */
+/** Unread, non-archived item counts by workspace id, for this user: every workspace they can open, 0 included. */
 export async function unreadInboxCountsByWorkspace(
   userId: string
 ): Promise<Record<string, number>> {
   const rows = await db()
-    .select({ workspaceId: inboxItems.workspaceId, total: sql<number>`count(*)` })
-    .from(inboxItems)
-    .innerJoin(
-      workspaceMembers,
+    .select({ workspaceId: workspaceMembers.workspaceId, total: sql<number>`count(${inboxItems.id})` })
+    .from(workspaceMembers)
+    .leftJoin(
+      inboxItems,
       and(
-        eq(workspaceMembers.workspaceId, inboxItems.workspaceId),
-        eq(workspaceMembers.userId, userId)
-      )
-    )
-    .where(
-      and(
+        eq(inboxItems.workspaceId, workspaceMembers.workspaceId),
         eq(inboxItems.userId, userId),
         eq(inboxItems.archived, false),
         eq(inboxItems.unread, true)
       )
     )
-    .groupBy(inboxItems.workspaceId);
+    .where(eq(workspaceMembers.userId, userId))
+    .groupBy(workspaceMembers.workspaceId);
   return Object.fromEntries(rows.map((row) => [row.workspaceId, row.total]));
 }
 
