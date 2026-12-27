@@ -1,6 +1,8 @@
 // What the end-to-end tests share: a server, people in browsers of their own,
 // and a watch over everything those browsers must never do.
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
 
 import {
   type APIRequestContext,
@@ -24,6 +26,7 @@ export type Step =
   | { reply: string }
   | { thinking: string }
   | { sleep: number }
+  | { waitForFile: string }
   | { error: string }
   | { errorUnlessRetry: string }
   | { resume: true }
@@ -31,6 +34,12 @@ export type Step =
 
 /** A prompt the scripted runtime plays. */
 export const script = (...steps: Step[]) => JSON.stringify(steps);
+
+/** Holds a run at its `step` until `open()`: for what must happen while it works. */
+export function gate(server: RunningServer): { step: Step; open: () => Promise<void> } {
+  const file = path.join(server.dataDir, `gate-${randomUUID()}`);
+  return { step: { waitForFile: file }, open: () => writeFile(file, "") };
+}
 
 /** Someone at a browser of their own. */
 export type Person = {

@@ -13,8 +13,12 @@
 // (`RESUME {...}`), and `{"errorUnlessRetry": "..."}` fails a run unless
 // it continues a stopped attempt.
 //
+// `{"waitForFile": "/path"}` waits until the file exists: a test that must do
+// something during a run holds it there, instead of hoping a sleep is long enough.
+//
 // Loaded only when APEX_ENABLE_SCRIPTED_RUNTIME=1, so it never appears in a
 // normal run.
+import { existsSync } from "node:fs";
 import { appendFile, readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -35,6 +39,7 @@ type Step =
   | { errorUnlessRetry: string }
   | { resume: true }
   | { sleep: number }
+  | { waitForFile: string }
   | { title: string };
 
 export function createAgent(): Agent {
@@ -96,6 +101,13 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     if ("title" in step) continue;
     if ("sleep" in step) {
       await sleep(step.sleep, undefined, { signal: context.signal }).catch(() => {});
+      if (context.signal.aborted) return { status: "aborted" };
+      continue;
+    }
+    if ("waitForFile" in step) {
+      while (!existsSync(step.waitForFile) && !context.signal.aborted) {
+        await sleep(50, undefined, { signal: context.signal }).catch(() => {});
+      }
       if (context.signal.aborted) return { status: "aborted" };
       continue;
     }

@@ -16,9 +16,11 @@ test("create a manager and a worker, edit and delete one", async ({ ada: { page 
   for (const name of ["Claude Agent SDK", "Codex SDK", "Pi", "Scripted (test)"]) {
     await expect(page.getByRole("option", { name, exact: true })).toBeVisible();
   }
-  await page.getByRole("option", { name: "Codex SDK", exact: true }).click();
+  // The one with the same models before and after the workers' model check,
+  // which ends at any moment: without credentials Codex and Pi then have none.
+  await page.getByRole("option", { name: "Claude Agent SDK", exact: true }).click();
   await page.getByLabel("Primary model").click();
-  await expect(page.getByRole("option", { name: "GPT-6.3-Astra" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Claude Opus 5.6" })).toBeVisible();
   expect(await page.getByRole("option").count()).toBeGreaterThan(2);
   await page.getByRole("option").nth(1).click();
   await page.getByLabel("Primary runtime").click();

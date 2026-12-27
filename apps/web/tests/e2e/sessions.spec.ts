@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 import type { Page } from "@playwright/test";
 
-import { composer, expect, pathOf, say, script, test } from "./app.ts";
+import { composer, expect, gate, pathOf, say, script, test } from "./app.ts";
 
 const reply = (page: Page, text: string) =>
   page.locator(".is-assistant").getByText(text, { exact: true }).filter({ visible: true });
@@ -18,7 +18,9 @@ test.beforeEach(async ({ ada, team }) => {
 test("a reply streams in, with thinking and a tool call, and survives a reload in the middle", async ({
   ada: { page },
   team,
+  server,
 }) => {
+  const second = gate(server);
   await page.goto(`/${team.slug}/sessions`);
   await expect(page.getByText("How can I help you today?")).toBeVisible();
   await say(
@@ -28,7 +30,7 @@ test("a reply streams in, with thinking and a tool call, and survives a reload i
       { thinking: "Let me look at the board first." },
       { tool: "list_tasks", input: {} },
       { reply: "First part." },
-      { sleep: 4000 },
+      second.step,
       { reply: "Second part." }
     )
   );
@@ -39,6 +41,8 @@ test("a reply streams in, with thinking and a tool call, and survives a reload i
 
   await page.reload();
   await expect(reply(page, "First part.")).toBeVisible();
+  await expect(working(page)).toBeVisible();
+  await second.open();
   await expect(reply(page, "Second part.")).toBeVisible();
   await expect(reply(page, "First part.")).toHaveCount(1);
   await expect(working(page)).toHaveCount(0);
@@ -114,7 +118,8 @@ test("a failed reply says why, and regenerating it works", async ({ ada: { page 
   await expect(working(page)).toHaveCount(0);
 });
 
-test("two browsers follow one session", async ({ ada, team }) => {
+test("two browsers follow one session", async ({ ada, team, server }) => {
+  const three = gate(server);
   const { page } = ada;
   await page.goto(`/${team.slug}/sessions`);
   await say(page, script({ title: "Shared" }, { reply: "One." }));
@@ -123,11 +128,12 @@ test("two browsers follow one session", async ({ ada, team }) => {
   await second.goto(pathOf(page));
   await expect(reply(second, "One.")).toBeVisible();
 
-  await say(second, script({ reply: "Two." }, { sleep: 1500 }, { reply: "Three." }));
+  await say(second, script({ reply: "Two." }, three.step, { reply: "Three." }));
   await expect(reply(page, "Two.")).toBeVisible();
   await expect(working(page)).toBeVisible();
   await say(page, script({ reply: "Four." }));
   await expect(second.getByText("1 message queued")).toBeVisible();
+  await three.open();
   for (const tab of [page, second]) {
     await expect(reply(tab, "Three.")).toHaveCount(1);
     await expect(reply(tab, "Four.")).toHaveCount(1);

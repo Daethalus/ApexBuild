@@ -9,7 +9,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 // The server's own test doubles.
 import { startFakeMcpServer } from "../../../server/tests/helpers/fake-mcp-server.mjs";
 import { startFakeOAuthServer } from "../../../server/tests/helpers/fake-oauth-server.mjs";
-import { expect, say, script, test } from "./app.ts";
+import { expect, gate, say, script, test } from "./app.ts";
 import { GIT_TOKEN, startGitServer } from "./git-server.ts";
 
 const mcpClient = async (url: string, token: string) => {
@@ -122,6 +122,7 @@ test("connectors: sign in with OAuth", async ({ ada: { page }, team, allowed }) 
 
 test("repositories: add with a token, a run clones, commits and pushes", async ({ ada: { page, api }, team, server, allowed }) => {
   const host = await startGitServer();
+  const written = gate(server);
   try {
     await api.agent(team.slug, "Lead");
     await page.goto(`/${team.slug}/settings/repositories`);
@@ -149,7 +150,7 @@ test("repositories: add with a token, a run clones, commits and pushes", async (
       page,
       script(
         { tool: "clone_repository", input: { repository: "web" } },
-        { sleep: 6_000 },
+        written.step,
         { tool: "push_repository", input: { repository: "web", message: "Say hello" } },
         { reply: "Pushed it." }
       )
@@ -164,6 +165,7 @@ test("repositories: add with a token, a run clones, commits and pushes", async (
       })
       .not.toBe("");
     await writeFile(path.join(server.dataDir, path.dirname(clone), "HELLO.md"), "Hello\n");
+    await written.open();
     await expect(page.getByText("Pushed it.", { exact: true })).toBeVisible();
 
     const branch = host.git("for-each-ref", "--format=%(refname:short)", "refs/heads/apex/");

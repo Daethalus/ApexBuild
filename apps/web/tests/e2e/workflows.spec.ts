@@ -1,8 +1,10 @@
 import type { Page } from "@playwright/test";
 
-import { expect, script, test } from "./app.ts";
+import { expect, gate, script, test } from "./app.ts";
 
-const canvasNode = (page: Page, name: string) => page.locator(".react-flow__node").filter({ has: page.getByText(name, { exact: true }) });
+/** On the shown canvas: the editor's stays in the document, hidden, when a run's page opens. */
+const canvasNode = (page: Page, name: string) =>
+  page.locator(".react-flow__node").filter({ has: page.getByText(name, { exact: true }), visible: true });
 const properties = (page: Page) => page.getByRole("complementary", { name: "Node properties" });
 
 async function pick(page: Page, label: string, option: string | RegExp) {
@@ -10,7 +12,8 @@ async function pick(page: Page, label: string, option: string | RegExp) {
   await page.getByRole("option", { name: option }).click();
 }
 
-test("build a graph, run it, read the run and the notification", async ({ ada, team }) => {
+test("build a graph, run it, read the run and the notification", async ({ ada, team, server }) => {
+  const collected = gate(server);
   const { page, api } = ada;
   await api.agent(team.slug, "Lead");
   await api.agent(team.slug, "Writer", "worker");
@@ -24,7 +27,7 @@ test("build a graph, run it, read the run and the notification", async ({ ada, t
   await page.getByRole("button", { name: "Add agent" }).click();
   await properties(page).getByLabel("Name").fill("Collect");
   await pick(page, "Agent", /^Writer/);
-  await properties(page).getByLabel("Prompt").fill(script({ sleep: 1500 }, { reply: "Three things happened." }));
+  await properties(page).getByLabel("Prompt").fill(script(collected.step, { reply: "Three things happened." }));
   await page.getByRole("button", { name: "Add output" }).click();
   await properties(page).getByLabel("Name").fill("Tell everyone");
   await properties(page).getByLabel("Title").fill("The digest is ready");
@@ -44,6 +47,7 @@ test("build a graph, run it, read the run and the notification", async ({ ada, t
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page).toHaveURL(/\/runs\/wfr-[0-9a-f-]+$/);
   await expect(canvasNode(page, "Collect")).toContainText("Running");
+  await collected.open();
   await expect(canvasNode(page, "Tell everyone")).toContainText("Completed");
   await canvasNode(page, "Collect").click();
   await expect(page.getByLabel("Node details").getByText("Three things happened.", { exact: true })).toBeVisible();
