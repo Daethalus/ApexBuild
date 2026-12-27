@@ -71,6 +71,7 @@ test("archiving leaves the session's own page only, and is said until the next p
   await archive(page, /Audit/);
   await link(page, "Tasks").click();
   await expect.poll(() => pathOf(page)).toBe("/tasks");
+  await expect(current(page)).toHaveText("Tasks");
   release();
   await expect(said).toBeVisible();
   expect(pathOf(page)).toBe("/tasks");
