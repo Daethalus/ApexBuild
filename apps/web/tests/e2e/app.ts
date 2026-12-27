@@ -91,7 +91,7 @@ export class Api {
       role,
       description: role === "worker" ? "Does the work it is given." : "",
       instructions: "",
-      runtimes: [{ id: "scripted", model: "scripted", options: {} }],
+      runtimes: [{ runtime: "scripted", model: "scripted" }],
       isDefault: role === "manager",
       ...extra,
     });
@@ -227,7 +227,8 @@ export { Watch };
 export const pathOf = (page: Page) => new URL(page.url()).pathname;
 
 /** The chat's composer. */
-export const composer = (page: Page) => page.getByPlaceholder("Message ApexBuild...");
+/** Pages you left stay in the document, hidden (`router/keep-alive.tsx`): look at the shown one. */
+export const composer = (page: Page) => page.getByPlaceholder("Message ApexBuild...").filter({ visible: true });
 
 /** Write a message and send it, as the Enter key does. */
 export async function say(page: Page, text: string) {
