@@ -19,6 +19,8 @@ export type ServerOptions = {
 };
 
 const TAIL_LINES = 60;
+/** How the server says why it couldn't start (apps/server/src/index.ts). */
+const START_ERROR = "ApexBuild couldn't start: ";
 const windows = process.platform === "win32";
 
 /** All descendants of `pid` (not on Windows, where `taskkill /T` walks the tree). */
@@ -143,7 +145,9 @@ export class ServerProcess {
           if (!windows && child.pid) kill(-child.pid);
           this.#line(`desktop: ${reason}`);
           exited();
-          if (!ready) fail(reason);
+          // Its own words, when it said why.
+          const said = this.#tail.findLast((line) => line.startsWith(START_ERROR))?.slice(START_ERROR.length);
+          if (!ready) fail(said || reason);
           else if (!this.#stopping) this.onExit?.(reason);
         };
         // `close` comes after the output is read, so the reason is in the tail.

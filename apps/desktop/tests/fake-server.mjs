@@ -2,7 +2,7 @@
 // docs/architecture.md §5.2, the local mode of §5.3, and a few test hooks
 // under /__test/ and /api/fake/.
 //
-// Test switches: FAKE_PID_DIR (writes its processes' ids there), FAKE_FAIL_START,
+// Test switches: FAKE_PID_DIR (writes its processes' ids there), FAKE_FAIL_START (the reason),
 // FAKE_NEVER_READY, FAKE_IGNORE_SHUTDOWN, FAKE_IGNORE_WEB, FAKE_PROVIDER (origin of a second fake
 // server that plays the OAuth provider).
 import { spawn } from "node:child_process";
@@ -16,7 +16,8 @@ const mode = env.APEX_MODE || "server";
 const dataDir = env.APEX_DATA_DIR || "./data";
 
 if (env.FAKE_FAIL_START) {
-  console.error("Error: the fake server was told to fail: database is corrupt");
+  if (env.FAKE_FAIL_START === "1") console.error("Error: the fake server was told to fail: database is corrupt");
+  else console.error(`ApexBuild couldn't start: ${env.FAKE_FAIL_START}`);
   process.exit(1);
 }
 

@@ -269,9 +269,11 @@ describe("desktop app", { timeout: 180_000 }, () => {
 
   it("shows why the server could not start", async () => {
     const user = profile();
-    const app = await launch(user, { FAKE_FAIL_START: "1" });
+    const reason = "The database couldn't be upgraded to this version (migration 0001_test).";
+    const app = await launch(user, { FAKE_FAIL_START: reason });
     const page = await statusPage(app, "could not start");
-    assert.match(await page.locator("#log").textContent(), /database is corrupt/);
+    assert.equal(await page.locator("#message").textContent(), reason);
+    assert.match(await page.locator("#log").textContent(), /exited with code 1/);
     await shot(page, "start-failed");
     await quit(app);
   });
