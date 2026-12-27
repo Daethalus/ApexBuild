@@ -161,9 +161,11 @@ test.describe("full access to the computer", () => {
     const box = page.getByRole("checkbox", { name: label });
     await expect(box).not.toBeChecked();
     await expect(page.getByText(/works only in its own working folder/)).toBeVisible();
+    await expect(page.getByText(/the director, and ApexBuild when it fixes merge conflicts/)).toBeVisible();
     await box.check();
     await expect(page.getByText(/can read, change and delete anything you can/)).toBeVisible();
-    await expect(page.getByText(/other agents that may delegate to this one/)).toBeVisible();
+    await expect(page.getByText(/other agents that may delegate to this one, the director, workflows/)).toBeVisible();
+    await expect(page.getByText(/ApexBuild when it fixes merge conflicts by itself.*your oldest worker/)).toBeVisible();
     const saved = savedBody(page, "PATCH");
     await page.getByRole("button", { name: "Save changes" }).click();
     expect((await saved).fullAccess).toBe(true);

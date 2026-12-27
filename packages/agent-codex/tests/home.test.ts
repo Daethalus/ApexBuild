@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
 import type { AgentTool } from "@apex/agent";
 
-import { codexEnv, createCodexHome, refreshedAuthJson, removeCodexHome } from "../src/home.ts";
+import { codexEnv, createCodexHome, refreshedAuthJson, removeCodexHome, watchAuth } from "../src/home.ts";
 
 const AUTH = JSON.stringify({
   auth_mode: "chatgpt",
@@ -53,7 +53,7 @@ test("writes a private home with the provider, instructions and the ChatGPT sign
     // Unchanged: no reason to write it back.
     assert.equal(await refreshedAuthJson(home, AUTH), null);
     const refreshed = AUTH.replace("refresh", "rotated");
-    await (await import("node:fs/promises")).writeFile(home.authFile, refreshed);
+    await writeFile(home.authFile, refreshed);
     assert.equal(await refreshedAuthJson(home, AUTH), refreshed);
   } finally {
     await cleanup(home);
@@ -158,5 +158,27 @@ test("a Codex binary at APEX_CODEX_PATH finds its own search tool", async (t) =>
     assert.equal(codexEnv(home, "openai").PATH, [path.join(vendor, "codex-path"), process.env.PATH].join(path.delimiter));
   } finally {
     await cleanup(home);
+  }
+});
+
+test("a sign-in Codex refreshes during the run is given to be masked", async () => {
+  const saved = { key: process.env.OPENAI_API_KEY, auth: process.env.CODEX_AUTH_JSON };
+  delete process.env.OPENAI_API_KEY;
+  process.env.CODEX_AUTH_JSON = AUTH;
+  const home = await createCodexHome({ provider: "openai", model: "m", instructions: "hi", builtinSubagents: false });
+  try {
+    const masked: string[] = [];
+    const check = watchAuth(home, (value) => void masked.push(value));
+    check();
+    const refreshed = AUTH.replace("refresh", "rotated-token");
+    await writeFile(home.authFile, refreshed);
+    check();
+    check();
+    assert.deepEqual(masked, [AUTH, refreshed]);
+  } finally {
+    await removeCodexHome(home);
+    if (saved.key !== undefined) process.env.OPENAI_API_KEY = saved.key;
+    if (saved.auth === undefined) delete process.env.CODEX_AUTH_JSON;
+    else process.env.CODEX_AUTH_JSON = saved.auth;
   }
 });

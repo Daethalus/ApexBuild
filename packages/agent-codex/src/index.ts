@@ -43,6 +43,7 @@ import {
   createCodexHome,
   refreshedAuthJson,
   removeCodexHome,
+  watchAuth,
   type CodexHome,
 } from "./home.ts";
 import { PROFILE, sandboxProblem, unsupportedPlatform } from "./guarded.ts";
@@ -312,6 +313,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       ...(plan.provider.context !== undefined && { contextWindow: plan.provider.context }),
     });
     if (signal.aborted) return { status: "aborted" };
+    const maskRefreshed = watchAuth(home, context.maskSecret);
 
     if (guarded) {
       if (!home.guard) throw new Error("Codex has no confinement for this run.");
@@ -360,6 +362,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     const { events } = await thread.runStreamed(prompt, { signal });
     for await (const event of events) {
       if (signal.aborted) break;
+      // Before anything of this event is shown.
+      maskRefreshed();
       if (event.type === "thread.started" && !threadId) {
         // A new thread: from here on the transcript follows its rollout.
         writer.start(event.thread_id);

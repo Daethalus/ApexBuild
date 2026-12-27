@@ -3,7 +3,7 @@
 // ChatGPT sign-in when the workspace configured one. Codex reads its provider
 // and credential settings only from `$CODEX_HOME/config.toml` and
 // `$CODEX_HOME/auth.json`, so the runner never touches a host's `~/.codex`.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -268,6 +268,29 @@ export async function refreshedAuthJson(home: CodexHome, seeded: string | undefi
   } catch {
     return null;
   }
+}
+
+/**
+ * Tells `mask` the sign-in in the run's auth.json, now and whenever the
+ * returned function finds that Codex wrote a new one: an agent without a
+ * sandbox can read that file.
+ */
+export function watchAuth(home: CodexHome, mask: ((value: string) => void) | undefined): () => void {
+  let seen = "";
+  const check = () => {
+    if (!mask) return;
+    try {
+      const { mtimeMs, size, ino } = statSync(home.authFile);
+      const version = `${mtimeMs}:${size}:${ino}`;
+      if (version === seen) return;
+      mask(readFileSync(home.authFile, "utf8"));
+      seen = version;
+    } catch {
+      // No sign-in: the run uses a key.
+    }
+  };
+  check();
+  return check;
 }
 
 /** Stop the platform tools' listener and remove the run's home. */

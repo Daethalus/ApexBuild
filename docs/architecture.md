@@ -473,6 +473,40 @@ in the working directory. What does reach a run:
   before a command, so what they export and alias is there;
 - the user's own git, SSH and cloud sign-ins, for any program that looks for them.
 
-**Credentials in its shell.** The model secrets the runner has, of every provider:
-guarded mode hides them, full access doesn't. The run token and the worker token
-are never in the environment.
+**Credentials in its shell.** Commands get no model credentials, with full access
+or without, also those of subagents and background commands. The workspace's own
+environment variables do reach them; one can't have the name of a model
+credential (settings refuse it and the runner skips it). A runtime's own process
+gets only the credentials it can use. The same holds for external workers with
+isolation `container`.
+
+| | How | Tested |
+| --- | --- | --- |
+| Claude | reads its API key or OAuth token from a pipe, so it isn't in any environment | ✓ Linux, ◇ macOS |
+| Claude with `ANTHROPIC_AUTH_TOKEN`, or on Windows | the variable stays in Claude Code's environment; a hook unsets it at the start of each command | ✓ Bash on Linux, ◇ PowerShell |
+| Codex | `shell_environment_policy` in the run's `config.toml` | ✓ Linux, ◇ macOS and Windows |
+| Pi | a hook of its shell tools removes them | ✓ bash, ◇ PowerShell |
+
+That stops `env`, not an agent that goes looking. Nothing separates it from
+other processes and files of the same user, so with full access or in a container
+it can still read:
+
+- the run's `CODEX_HOME/auth.json`, when Codex signs in with ChatGPT;
+- `/proc/<pid>/environ` of Codex (its one key), of Claude Code with
+  `ANTHROPIC_AUTH_TOKEN`, and of the runner and the server (the credentials they
+  were started with, not the workspace's model secrets, which come over HTTP);
+- the user's own sign-ins (`~/.claude`, `~/.codex`, `~/.pi`, the keychain), the
+  memory of these processes, and in `local` mode ApexBuild's database and keys.
+
+The run token and the worker token are never in the environment.
+
+**Masking** (`packages/runner/src/redact.ts`) is the second line of defense, for
+events, titles, errors, logs, run issues, saved transcripts and what is passed to
+platform tools (there only model credentials). It knows the workspace's
+variables, the run's model secrets, the credentials in the runner's environment
+and in the three sign-in files above, and the tokens Codex refreshes during a run.
+16 characters in a row of a model credential are enough, also JSON-escaped,
+URL-encoded, in base64 or over several lines; a workspace variable has to appear
+as a whole. It doesn't recognise other encodings, shorter pieces, a sign-in Claude
+Code refreshed in the keychain or its file during the run, or what the agent
+writes to files, commits, uploads or sends over the network.

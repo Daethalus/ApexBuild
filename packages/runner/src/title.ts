@@ -9,6 +9,7 @@ import { type AssignedRuntime, MAX_SESSION_TITLE_CHARS } from "@apex/protocol/ru
 
 import { errorMessage } from "./backend.ts";
 import { runtimeLabel } from "./chain.ts";
+import { redactText } from "./redact.ts";
 import type { LoadedRuntime } from "./runtimes.ts";
 
 /** How long a title still on its way may hold up the end of a finished reply. */
@@ -56,7 +57,7 @@ export async function generateTitle(
         { signal, log, ...(saveSecret && { saveSecret }) }
       );
       if (signal.aborted) return undefined;
-      const title = cleanTitle(answer);
+      const title = cleanTitle(redactText(answer));
       if (title) return title;
       log(`${runtimeLabel(runtime)} gave no usable session title.`);
     } catch (err) {
