@@ -3,8 +3,13 @@
 // runs before model discovery and before any runtime runs. The runtimes' code
 // is already loaded by then (`preloadRuntimes`); their SDKs read credentials
 // per request, not at import.
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+
 import {
   isModelSecretName,
+  MODEL_CREDENTIAL_ENV,
   MODEL_PROVIDERS,
   type ModelSecretValues,
 } from "@apex/protocol/model-secrets";
@@ -32,4 +37,28 @@ export function applyModelSecrets(
   }
   for (const [name, value] of given) env[name] = value;
   return [...names];
+}
+
+/**
+ * Every model credential an agent could come across, to mask it: the ones the
+ * run was given, those of the runner's own environment (call this before
+ * `applyModelSecrets` replaces them), and the sign-ins the runtimes keep in
+ * the home directory, which they fall back to.
+ */
+export async function knownCredentials(
+  secrets: ModelSecretValues | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir()
+): Promise<string[]> {
+  const files = [
+    path.join(env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"), ".credentials.json"),
+    path.join(env.CODEX_HOME || path.join(home, ".codex"), "auth.json"),
+    path.join(env.PI_CODING_AGENT_DIR || path.join(home, ".pi", "agent"), "auth.json"),
+  ];
+  const values = [
+    ...Object.values(secrets ?? {}),
+    ...MODEL_CREDENTIAL_ENV.map((name) => env[name]),
+    ...(await Promise.all(files.map((file) => readFile(file, "utf8").catch(() => undefined)))),
+  ];
+  return values.filter((value): value is string => typeof value === "string" && value.trim().length > 0);
 }

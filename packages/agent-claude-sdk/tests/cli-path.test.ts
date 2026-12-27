@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { cliOptions, createAgent } from "../src/index.ts";
 
 test("without APEX_CLAUDE_PATH the SDK finds its own binary", () => {
-  assert.deepEqual(cliOptions(), {});
+  assert.equal(cliOptions().pathToClaudeCodeExecutable, undefined);
 });
 
 test("every query starts the binary at APEX_CLAUDE_PATH", {

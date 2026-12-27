@@ -8,7 +8,7 @@ import type { AgentTool } from "@apex/agent";
 import type { PlatformToolSpec } from "@apex/protocol/runner";
 
 import type { Backend } from "./backend.ts";
-import { redactText } from "./redact.ts";
+import { redactText, redactToolInput } from "./redact.ts";
 
 export function platformTools(specs: PlatformToolSpec[], backend: Backend): AgentTool[] {
   return specs.map((spec) => ({
@@ -19,7 +19,7 @@ export function platformTools(specs: PlatformToolSpec[], backend: Backend): Agen
       // Reused on retries inside `callTool`, so a timed-out call is not run twice.
       const result = await backend.callTool(
         spec.name,
-        { callId: randomUUID(), input },
+        { callId: randomUUID(), input: redactToolInput(input) },
         signal,
         // A tool that needs longer than 15 s says so.
         spec.timeoutMs

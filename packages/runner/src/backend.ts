@@ -29,6 +29,7 @@ import type { RunIssueReport, RunnerHealth } from "@apex/protocol/run-issues";
 import { RUNNER_HEALTH_INTERVAL_MS } from "@apex/protocol/run-issues";
 
 import { log } from "./log.ts";
+import { redactDeep } from "./redact.ts";
 
 /** How long deltas are held to be sent together. */
 const LINGER_MS = 40;
@@ -156,7 +157,8 @@ export class Backend {
   async reportIssue(report: RunIssueReport, windowMs = ISSUE_REPORT_WINDOW_MS): Promise<boolean> {
     try {
       const res = await withRetries(
-        () => this.#request("POST", "/issues", report),
+        // Errors and command lines, straight from the agent's processes.
+        () => this.#request("POST", "/issues", redactDeep(report)),
         undefined,
         windowMs,
         { quiet: true }

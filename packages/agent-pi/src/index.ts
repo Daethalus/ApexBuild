@@ -3,10 +3,13 @@
 // streamed reasoning and text, and the tool calls made along the way.
 import {
   createAgentSession,
+  createBashToolDefinition,
+  createPowerShellToolDefinition,
   DefaultResourceLoader,
   defineTool,
   type ModelRuntime,
   SettingsManager,
+  type ToolDefinition,
   type AgentSession,
   type AgentSessionEvent,
 } from "@earendil-works/pi-coding-agent";
@@ -28,6 +31,7 @@ import type {
 } from "@apex/agent";
 // A new session gets the earlier turns as text with its prompt; a resumed one
 // only what its transcript hasn't seen.
+import { withoutModelCredentials } from "@apex/agent/credentials";
 import { buildPrompt, buildResumePrompt } from "@apex/agent/history";
 import type { RuntimeModel } from "@apex/protocol/agents";
 
@@ -386,7 +390,7 @@ async function runTurn(
       // own web tools, and the backend's platform tools.
       tools: [...builtinTools, ...WEB_TOOL_NAMES, ...request.tools.map((t) => t.name)],
       customTools: [
-        ...(guarded ? guardedToolDefinitions(context.workdir) : []),
+        ...(guarded ? guardedToolDefinitions(context.workdir) : shellTools(context.workdir)),
         ...webTools({ publicOnly: guarded }),
         ...platformTools(request.tools, signal),
       ],
@@ -476,6 +480,26 @@ function describeError(message: string) {
     return `${first}. Add the provider's key in Settings → Model secrets.`;
   }
   return message;
+}
+
+/**
+ * What Pi's shell tools start commands with: everything but the model
+ * credentials. Pi runs in the runner's process, so nothing else keeps them
+ * apart.
+ */
+export const shellToolOptions = {
+  spawnHook: (spawn: { command: string; cwd: string; env: NodeJS.ProcessEnv }) => ({
+    ...spawn,
+    env: withoutModelCredentials(spawn.env),
+  }),
+};
+
+/** Pi's own shell tools, in place of the built-in ones with the same names. */
+function shellTools(workdir: string): ToolDefinition<any, any, any>[] {
+  return [
+    createBashToolDefinition(workdir, shellToolOptions),
+    ...(process.platform === "win32" ? [createPowerShellToolDefinition(workdir, shellToolOptions)] : []),
+  ];
 }
 
 /** The backend's platform tools as Pi custom tools. */

@@ -171,6 +171,11 @@ export type AgentContext = {
    * Best effort: a failure must not fail the run. Absent: nothing is kept.
    */
   saveSecret?(name: string, value: string): Promise<void>;
+  /**
+   * Mask a credential in what the run sends out, in addition to those the
+   * runner knows: one the runtime found or refreshed itself.
+   */
+  maskSecret?(value: string): void;
   /** Aborted when the run must stop: cancelled, out of time, or abandoned by the backend. */
   signal: AbortSignal;
   /** Diagnostics for whoever operates the worker; never shown to the user. */

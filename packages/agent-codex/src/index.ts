@@ -43,6 +43,7 @@ import {
   createCodexHome,
   refreshedAuthJson,
   removeCodexHome,
+  watchAuth,
   type CodexHome,
 } from "./home.ts";
 import { PROFILE, sandboxProblem, unsupportedPlatform } from "./guarded.ts";
@@ -119,7 +120,7 @@ function codexFor(home: CodexHome, plan: Plan): Codex {
   const file = codexPath();
   return new Codex({
     ...(file && { codexPathOverride: file }),
-    env: codexEnv(home),
+    env: codexEnv(home, plan.provider.id),
     // On the command line too: a resumed thread keeps the permissions it was
     // saved with (another run's paths, or none at all) unless they are given there.
     ...(home.guard && { config: { default_permissions: PROFILE } }),
@@ -312,11 +313,12 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       ...(plan.provider.context !== undefined && { contextWindow: plan.provider.context }),
     });
     if (signal.aborted) return { status: "aborted" };
+    const maskRefreshed = watchAuth(home, context.maskSecret);
 
     if (guarded) {
       if (!home.guard) throw new Error("Codex has no confinement for this run.");
       // Codex would start without a working sandbox and only fail each command.
-      const problem = await sandboxProblem(codexBinary(), home.guard, codexEnv(home), signal);
+      const problem = await sandboxProblem(codexBinary(), home.guard, codexEnv(home, plan.provider.id), signal);
       if (signal.aborted) return { status: "aborted" };
       if (problem) return refused(problem);
     }
@@ -360,6 +362,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     const { events } = await thread.runStreamed(prompt, { signal });
     for await (const event of events) {
       if (signal.aborted) break;
+      // Before anything of this event is shown.
+      maskRefreshed();
       if (event.type === "thread.started" && !threadId) {
         // A new thread: from here on the transcript follows its rollout.
         writer.start(event.thread_id);

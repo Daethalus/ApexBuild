@@ -7,6 +7,8 @@ import type { AgentProgress, AgentReply } from "@apex/agent";
 import type { AgentSession, AgentStatus, ChatTool } from "@apex/protocol/sessions";
 import type { RunnerEventBody } from "@apex/protocol/runner";
 
+import { redactText, StreamRedactor } from "./redact.ts";
+
 /** Tool results are cut to this length for display; the model sees them in full. */
 const MAX_TOOL_OUTPUT_CHARS = 4_000;
 
@@ -27,6 +29,9 @@ export class ReplyWriter implements AgentReply {
   /** A reasoning phase was closed; the next one starts a new paragraph. */
   #reasoningEnded = false;
   readonly #tools = new Map<string, ChatTool>();
+  /** What was streamed last: text and reasoning are masked as one stream each. */
+  readonly #stream = new StreamRedactor();
+  #streaming: "text-delta" | "reasoning-delta" = "text-delta";
 
   constructor(emit: Emit) {
     this.#emit = emit;
@@ -51,12 +56,13 @@ export class ReplyWriter implements AgentReply {
       this.#reasoningEnded = false;
     }
     this.#reasoningChars += delta.length;
-    this.#emit({ type: "reasoning-delta", messageId: this.messageId, delta });
+    this.#write("reasoning-delta", delta);
   }
 
   beginText() {
     if (this.#finished) return;
     this.#endThinking();
+    this.#flush();
     if (this.#hasText) this.#separate = true;
   }
 
@@ -69,20 +75,23 @@ export class ReplyWriter implements AgentReply {
       this.#separate = false;
     }
     this.#hasText = true;
-    this.#emit({ type: "text-delta", messageId: this.messageId, delta });
+    this.#write("text-delta", delta);
   }
 
   tool(tool: ChatTool) {
     if (this.#finished) return;
     this.#start();
     this.#endThinking();
+    this.#flush();
     this.#tools.set(tool.id, tool);
     this.#emit({ type: "tool-updated", messageId: this.messageId, tool });
   }
 
-  toolResult(id: string, output: string, isError: boolean) {
+  toolResult(id: string, result: string, isError: boolean) {
     const tool = this.#tools.get(id);
     if (!tool) return;
+    // Before it is cut, which could leave a part of a secret nobody recognises.
+    const output = redactText(result);
     this.tool(
       isError
         ? { ...tool, state: "output-error", errorText: truncate(output) || "The tool failed." }
@@ -94,6 +103,7 @@ export class ReplyWriter implements AgentReply {
   attach(fileId: string) {
     if (this.#finished) return;
     this.#start();
+    this.#flush();
     this.#emit({ type: "file-attached", messageId: this.messageId, fileId });
   }
 
@@ -104,6 +114,7 @@ export class ReplyWriter implements AgentReply {
   finish() {
     if (this.#finished) return;
     this.#endThinking();
+    this.#flush();
     if (this.#started) {
       for (const tool of this.#tools.values()) {
         if (tool.state === "input-streaming" || tool.state === "input-available") {
@@ -115,6 +126,20 @@ export class ReplyWriter implements AgentReply {
     this.#finished = true;
   }
 
+  /** Emit streamed text, except an end that may be the start of a secret value. */
+  #write(type: "text-delta" | "reasoning-delta", delta: string) {
+    if (this.#streaming !== type) this.#flush();
+    this.#streaming = type;
+    const safe = this.#stream.push(delta);
+    if (safe) this.#emit({ type, messageId: this.messageId, delta: safe });
+  }
+
+  /** Emit what `#write` held back: nothing follows it. */
+  #flush() {
+    const rest = this.#stream.flush();
+    if (rest) this.#emit({ type: this.#streaming, messageId: this.messageId, delta: rest });
+  }
+
   #endThinking() {
     if (this.#thinkingSince === null) return;
     this.#thinkingMs += Date.now() - this.#thinkingSince;
@@ -122,6 +147,7 @@ export class ReplyWriter implements AgentReply {
     // With thinking display omitted there is nothing to close.
     if (!this.#reasoningChars) return;
     this.#reasoningEnded = true;
+    this.#flush();
     this.#emit({
       type: "reasoning-end",
       messageId: this.messageId,
