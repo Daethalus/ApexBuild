@@ -64,6 +64,10 @@ use only erasable syntax and `.ts` import extensions in Node packages.
 | `apps/web` | `@apex/web` | Vite + React single-page app |
 | `apps/desktop` | `@apex/desktop` | Electron app |
 
+At the root, `npm run build` builds the runner, the web app and the server, in
+that order (not the desktop app); `npm run dev` runs the server and the web app
+together; `npm run dev:desktop` builds, then starts the desktop app.
+
 ## 4. Removed features
 
 Not ported, with their tables, routes, screens, tools, texts and tests:
