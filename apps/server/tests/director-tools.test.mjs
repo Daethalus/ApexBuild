@@ -1533,3 +1533,34 @@ test("list_run_issues hides issues of another member's chat", async (t) => {
   const bySession = JSON.parse(await call("listRunIssues", ctx, { session: ownChat.id }));
   assert.deepEqual(bySession.issues.map((issue) => issue.id), [ownIssue.id]);
 });
+
+test("the director's tools know their user's director runs, and nobody else's", async () => {
+  // Both can open workspace A, where both directors' sessions are anchored.
+  const [ctxA, ctxB] = [ctxFor(userA.id, workspaceA), ctxFor(userB.id, workspaceA)];
+  const { recordRunIssue } = await import("../src/server/run-issues.ts");
+  const counts = async (ctx) => {
+    const { activeRuns, failedRuns24h } = JSON.parse(await call("getPlatformOverview", ctx, {}));
+    return { activeRuns, failedRuns24h };
+  };
+  const before = [await counts(ctxA), await counts(ctxB)];
+  const mine = await insertSession({ workspaceId: workspaceA.id, userId: userA.id, title: "A's director" });
+  await sql`update sessions set kind = 'director' where id = ${mine.id}`;
+  const runId = `run-${randomUUID()}`;
+  await sql`
+    insert into runs (id, session_id, status, assignment, lease_expires_at, finished_at) values
+      (${`run-${randomUUID()}`}, ${mine.id}, 'running', '{}', now() + 60000, null),
+      (${runId}, ${mine.id}, 'failed', '{}', now(), now())`;
+  await recordRunIssue(null, { runId, source: "backend", kind: "run_failed", message: "Lost it" });
+
+  assert.deepEqual(await counts(ctxA), {
+    activeRuns: before[0].activeRuns + 1,
+    failedRuns24h: before[0].failedRuns24h + 1,
+  });
+  assert.deepEqual(await counts(ctxB), before[1]);
+
+  const lists = async (ctx, input) =>
+    JSON.parse(await call("listRunIssues", ctx, input)).issues.some((issue) => issue.runId === runId);
+  assert.equal(await lists(ctxA, {}), true);
+  assert.equal(await lists(ctxA, { workspace: workspaceA.id }), false, "it is in no workspace");
+  assert.equal(await lists(ctxB, {}), false);
+});

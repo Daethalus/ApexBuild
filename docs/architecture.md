@@ -842,13 +842,18 @@ Where this is in `apps/web/src`:
   `use-chat-session.ts` loads and follows it, `chat-composer.tsx` and
   `chat-header.tsx` are its parts.
 
+`WorkspacesProvider` reads the workspaces again when a request for one of them,
+a session, a task or a run answers 404, and when `GET /api/inbox`, which the app
+reads every half a minute and when the window gets the focus, counts other
+workspaces than it knows. So one lost or added elsewhere needs no reload. A new
+name shows with the next read.
+
 `/tasks` differs from a workspace's board in this:
 
 - Cards and rows show the workspace's tile (on a card in place of the assignee,
   who is always the user), and the filter has the workspaces in place of the
   assignees.
-- Its filter offers the labels in use, under their workspace's name. A label in
-  `GET /api/tasks` doesn't say whose it is; the tasks that have it do.
+- Its filter offers the labels in use, under their workspace's name.
 - The members and labels a task's menu offers are its workspace's, loaded once
   per workspace when a menu first needs them.
 - A task handed over or unassigned leaves the page, with a notice that links to
@@ -862,7 +867,8 @@ A session or task is found by its id. The guard loads it, checks that the
 caller can open its workspace *now*, then applies the rules it had before
 (`session-access.ts`). One the caller may not see is the same 404 as one that
 doesn't exist. A director session is only its owner's, and its anchor workspace
-is never shown: `workspace` is null.
+is never shown: `workspace` is null. Its runs are in no workspace's numbers, run
+issues or escalations: they count in the totals of its owner's overview.
 
 | Request | Body → response |
 | --- | --- |
@@ -874,7 +880,7 @@ is never shown: `workspace` is null.
 | `DELETE /api/sessions/:id` | 204 |
 | `…/:id/{events,files,progress,pull-requests,pull-requests/merge,queue/:messageId,runs,stop,subagents/:subId/cancel}` | as under a workspace before, for every kind of session that has it |
 | `POST /api/runs/:id/cancel`, `GET /api/files/:id` | as under a workspace before |
-| `GET /api/tasks?archived=` | `AccountTasksResponse`: the tasks assigned to the caller. `archived` as on the board |
+| `GET /api/tasks?archived=` | `AccountTasksResponse`: the tasks assigned to the caller, and their workspaces' labels, each with its `workspaceId`. `archived` as on the board |
 | `GET /api/tasks/:id` | `AccountTaskDetailResponse` |
 | `PATCH`, `DELETE /api/tasks/:id`, `…/:id/{comments,comments/:commentId,session}` | as under a workspace before |
 

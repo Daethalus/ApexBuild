@@ -154,6 +154,9 @@ const log = (page) => page.getByRole("log").filter({ visible: true });
 
 async function send(page, text) {
   await composer(page).fill(text);
+  // Enter does nothing until the page has loaded the session.
+  const submit = page.getByRole("button", { name: "Submit" }).filter({ visible: true });
+  await until(() => submit.isEnabled(), "the composer to be ready");
   await composer(page).press("Enter");
 }
 

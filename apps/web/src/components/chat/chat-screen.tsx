@@ -65,7 +65,7 @@ async function uploadFiles(sessionId: string, parts: FileUIPart[]): Promise<File
 export function ChatScreen({ chatId }: { chatId: string | null }) {
   const router = useRouter();
   const { createSession, queuePrompt, refresh: refreshSessions } = useSessions();
-  const { workspaces, refresh: refreshWorkspaces } = useWorkspaces();
+  const { workspaces } = useWorkspaces();
 
   const [input, setInput] = useState("");
   const chat = useChatSession(chatId, { onUnsent: setInput });
@@ -170,8 +170,6 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
       setError(err instanceof Error ? err.message : "Failed to create session");
       chat.showDraft(null);
       setSubmitting(false);
-      // The workspace may be gone: the select then says so.
-      void refreshWorkspaces();
       throw err;
     }
   };

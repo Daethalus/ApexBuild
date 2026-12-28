@@ -62,12 +62,13 @@ export async function recordRunIssue(tx: Tx | null, issue: NewRunIssue): Promise
     const conn = tx ?? db();
     let { sessionId, workspaceId } = issue;
     const [row] = await conn
-      .select({ run: runs, workspaceId: sessions.workspaceId })
+      .select({ run: runs, workspaceId: sessions.workspaceId, kind: sessions.kind })
       .from(runs)
       .leftJoin(sessions, eq(sessions.id, runs.sessionId))
       .where(eq(runs.id, issue.runId));
     sessionId ??= row?.run.sessionId ?? null;
-    workspaceId ??= row?.workspaceId ?? null;
+    // A director's problem is its user's, not that of the workspace its session is anchored to.
+    workspaceId = row?.kind === "director" ? null : (workspaceId ?? row?.workspaceId ?? null);
     // Mask the workspace's environment variable values in an issue's message
     // and details (sandbox console output can print the environment).
     const envValues = row?.run

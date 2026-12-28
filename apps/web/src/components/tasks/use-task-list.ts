@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { tasksApi } from "@/lib/tasks/client";
+import { TASK_CHANGE, tasksApi } from "@/lib/tasks/client";
 import { usePreference } from "@/lib/use-preference";
 import type { TaskSession, TaskStatus, UpdateTaskRequest } from "@apex/protocol/tasks";
 
@@ -74,6 +74,12 @@ export function useTaskList(load: (options: { includeArchived: boolean }) => Pro
       cancelled = true;
     };
   }, [load, reloadKey, showArchived]);
+
+  useEffect(() => {
+    const read = () => setReloadKey((key) => key + 1);
+    window.addEventListener(TASK_CHANGE, read);
+    return () => window.removeEventListener(TASK_CHANGE, read);
+  }, []);
 
   // The cards say what the managers do.
   const live = Object.values(sessions).some((session) => TASK_SESSION_META[session.state].active);

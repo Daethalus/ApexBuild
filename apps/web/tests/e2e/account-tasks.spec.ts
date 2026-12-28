@@ -155,6 +155,25 @@ test("the tasks of two workspaces on one page: create, move, comment, run, hand 
   });
 });
 
+test("a workspace lost or added while the app is open", async ({ ada, person }) => {
+  const { api } = ada;
+  const grace = await person("Grace Hopper");
+  const { user } = await grace.api.get<{ user: { id: string } }>("/api/auth/me");
+  const north = await workspaceApart(api, "North");
+  const south = await workspaceApart(api, "South");
+  await api.addMember(north, grace);
+  const { page } = grace;
+  await page.goto("/tasks");
+  const boards = (name: string) => shown(page).getByRole("link", { name, exact: true });
+  await expect(boards("North")).toBeVisible();
+
+  await api.send("DELETE", `/api/organizations/${north.organizationId}/members/${user.id}`);
+  await api.addMember(south, grace);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(boards("South")).toBeVisible();
+  await expect(page.getByRole("link", { name: "North", exact: true })).toHaveCount(0);
+});
+
 test("losing a workspace while its task is open", async ({ ada, person, allowed }) => {
   const { api } = ada;
   const grace = await person("Grace Hopper");

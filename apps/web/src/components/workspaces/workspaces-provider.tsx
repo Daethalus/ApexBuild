@@ -4,11 +4,13 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
-import { request } from "@/lib/api-client";
+import { request, setNotFoundHandler } from "@/lib/api-client";
 import type {
   WorkspaceMembership,
   WorkspacePatch,
@@ -64,17 +66,37 @@ export function WorkspacesProvider({
   const [workspaces, setWorkspaces] = useState(initialWorkspaces);
   const [error, setError] = useState<string | null>(null);
 
-  const refresh = useCallback(
-    () =>
-      request<WorkspacesResponse>("/api/workspaces").then(
-        (result) => {
-          setWorkspaces(result.workspaces);
-          setError(null);
-        },
-        (error) => setError(error instanceof Error ? error.message : "Could not load workspaces.")
-      ),
-    []
-  );
+  /** How often they were asked for: an earlier answer that arrives late doesn't count. */
+  const reads = useRef(0);
+  const refresh = useCallback(() => {
+    const read = ++reads.current;
+    return request<WorkspacesResponse>("/api/workspaces").then(
+      (result) => {
+        if (read !== reads.current) return;
+        setWorkspaces(result.workspaces);
+        setError(null);
+      },
+      (error) => {
+        if (read !== reads.current) return;
+        setError(error instanceof Error ? error.message : "Could not load workspaces.");
+      }
+    );
+  }, []);
+
+  // One the user lost answers 404, and so does everything in it. A session or
+  // a task doesn't say which workspace it was in.
+  const onNotFound = useEffectEvent((url: string) => {
+    const [, , kind, name] = url.split(/[/?]/);
+    const lost =
+      kind === "workspaces"
+        ? workspaces?.some(({ id, slug }) => slug === name || id === name)
+        : kind === "sessions" || kind === "tasks" || kind === "runs";
+    if (lost) void refresh();
+  });
+  useEffect(() => {
+    setNotFoundHandler((url) => onNotFound(url));
+    return () => setNotFoundHandler(null);
+  }, []);
 
   useEffect(() => {
     if (!initialWorkspaces) void refresh();

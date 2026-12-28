@@ -19,7 +19,7 @@ export type AllInboxResponse = {
   items: AllInboxItem[];
   /** Unread, non-archived items across every workspace the caller can open. */
   unread: number;
-  /** Unread, non-archived item counts by workspace id. */
+  /** Unread, non-archived item counts by workspace id: every workspace the caller can open, 0 included. */
   counts: Record<string, number>;
 };
 
