@@ -58,6 +58,15 @@ page shows this computer alone). The worker gets them with every heartbeat.
   `local` in the desktop app.
 - `slots` and `enabled` count at once. Any other change makes a new provider for
   the runs claimed from then on. The old one keeps its runs, and closes after the last.
+- Providers are made one at a time, whatever changes meanwhile, and only for the
+  newest settings; one that was overtaken is closed. So two providers of one
+  worker may be open at once, the old one with runs. The new one must leave the
+  old one's containers alone: what a predecessor left is removed only by the
+  first provider of a process.
+- Making a provider that failed is tried again after 5 seconds, then less often,
+  up to a minute, and at once when the settings or the capabilities change. A
+  capability the settings need that goes away (Docker stops) is a problem too;
+  the provider is made anew when it is back.
 - The worker reports `capabilities` (what its machine can do, each with a reason
   when it can't) and `status` (whether the settings are applied). The page offers
   a switch only where the capability is there, and shows the reason otherwise.
@@ -145,12 +154,17 @@ Each worker makes the image itself; ApexBuild has no registry.
    sends the log. For a Dockerfile it makes a fresh clone, with a token for that
    repository alone, of the person who saved the setting. The token never gets
    into the build.
+   A failure that sounds like the network's is tried again with growing pauses, a
+   build that got as far as its own commands at most three times. Any other
+   waits for a new commit, a new version, or the worker's next start.
 3. A run is claimed only by a worker that has an image of its workspace ready, the
    newest one it has. Until then the run waits and its session says why ("The
    workspace's image is being built", or how the build failed).
 4. Every 10 minutes the worker asks for the branch's newest commit and builds again
    when it changed. The engine's cache makes that quick when the Dockerfile's
-   files didn't. Runs use the old image meanwhile, also when the new build fails.
+   files didn't. Runs use the old image meanwhile, also when the new build fails:
+   the worker goes on reporting it as `ready`, with its old commit, and says in
+   `error` what went wrong with the new one.
 5. What the server no longer lists is deleted, but not while a run uses it.
 
 A build runs in the engine's own build containers, not in a sandbox, also when the
@@ -165,7 +179,10 @@ files are gone clones again.
 
 - One volume per session, mounted at `/workspace`. With the sandbox on, a
   directory in the sandbox's own volume (§6). The two aren't shared: after
-  switching, a session starts from its pushed branches.
+  switching, a session starts from its pushed branches. The other kind's files
+  stay until somebody switches back: only the provider in use lists its files, and
+  opening the other one just to look would start its helper on a machine where it
+  was turned off. A clean way is open (§8).
 - **The server decides, the worker carries out.** The worker lists what it keeps
   (`SessionDataReport`); the server compares that with its database and answers with
   actions. There is nothing to queue or acknowledge: what wasn't done is in the
@@ -183,6 +200,13 @@ files are gone clones again.
 session's next run unpacks it first, which must not count against the time a run has
 to start. An archive replaces the files only once it is complete and was read
 back; a crash at any point leaves one good copy.
+
+**The next run** in files that are kept brings the session's clones up to date
+and never drops what exists only there: uncommitted changes, unpushed commits and
+a merge in progress stay, and the agent is told. What is no usable clone any
+more is moved aside (`./name.old`) and cloned again. A new clone gets its name
+only when it is complete, so a killed run leaves no half one. Two runs of a session
+never overlap: the worker starts the next once the last one's sandbox is gone.
 
 Nothing is packed or deleted while a run holds it. An agent wrote these files, so
 only a helper container touches them, never the worker's own process.
@@ -228,6 +252,11 @@ docker run -d --name apexbuild --stop-timeout 60 -p 127.0.0.1:3000:3000 \
   the first time containers are turned on.
 
 ## 8. What was tried
+
+**Open:** after switching between containers and sandboxes, the other kind's
+session files stay on the disk (§5). Both kinds' volumes carry the worker's labels,
+so the container package could list and delete the other kind's by them,
+without starting BoxLite.
 
 Nothing yet on a machine with an engine, `/dev/kvm` or a GPU in this session's
 environment: agents' sandboxes here allow none of them. Tests use a fake engine.

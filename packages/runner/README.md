@@ -49,7 +49,10 @@ When the workspace has repositories, the assignment carries a `git` block: the s
 - The agent's shell has no git credentials: the runner sets `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` and an empty credential helper in the agent's environment. Its `git` can do local work (status, diff, commit, switch, rebase), while fetch and push go through the tools.
 - The runner never pushes a repository's default branch and never force-pushes. Each session works on a branch of its own (`apex/<first 8 characters of the session id>` unless the agent names another).
 - When a run ends, finalize commits leftovers, moves changes made on the default branch to the session branch, pushes it, and reports `git/state`. This also happens after a cancel or timeout, with its own budget, unless the backend already closed the run.
+- The working directory may still hold the session's clones from its last run (`src/git/existing-clone.ts`). They are brought up to date and nothing that exists only there is dropped; what is no usable clone any more is moved to `./name.old` and cloned again. A new clone gets its name once it is complete.
 - Every command the runner runs in a clone is no-shell and uses the safe environment from `@apex/git` (no inherited `GIT_*`, no credential helper, protocols limited to HTTPS plus `APEX_GIT_ALLOWED_PROTOCOLS`, no hooks or fsmonitor). `checkClone` refuses a `.git` that is a link or file, alternates, a `remote.origin.url` that differs, and config that could run code.
+
+After the final push every run reports what its working directory holds that exists nowhere else (`workspace` in `run-finished`, `src/workspace-state.ts`). The check has 30 seconds, never fails a run, and counts what it can't tell as something. The server decides by it how long the files are kept.
 
 To create tokens, see the GitHub fine-grained token page and GitLab's project or group access token page; the app's Settings → Repositories shows the required scopes. The tests use real git and a stub backend:
 
