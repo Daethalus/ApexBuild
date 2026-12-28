@@ -1,0 +1,982 @@
+# ApexBuild architecture
+
+ApexBuild is the thin successor of ApexAgent. This document is the contract
+between everyone working on it. If the code has to differ from it, change this
+document in the same commit and say so.
+
+ApexAgent (the `apexagent` repository) is the reference for behavior and UI.
+It is read-only: copy from it, never edit it.
+
+## 1. Goals
+
+1. A desktop app that works with no server and no internet connection of its
+   own. API, database, worker and MCP server ship inside it.
+2. The same code also runs online as one server, used from a browser or from
+   the desktop app.
+3. Deploying the online version is one container and one volume. There is no
+   separate worker, database or MCP service to set up, and no required
+   environment variable.
+4. The UI looks and behaves exactly like ApexAgent's: same layout, styles,
+   components and texts. Only removed features disappear, the product name
+   becomes ApexBuild, and sessions and tasks are on the account's pages (§11).
+
+"No internet" is about the app itself. An agent still calls its model
+provider, and git still calls its remote.
+
+Models are outside ApexBuild: it never downloads, starts or manages one. Agent
+settings may later take the address of a model server the user runs. That is
+not planned work now.
+
+## 2. One process
+
+```text
+apps/desktop (Electron) ──starts──▶ apps/server ◀── browser
+        │                             │  Hono HTTP API, SSE
+        └── window on the server URL  │  SQLite file
+                                      │  static files of apps/web
+                                      │  MCP endpoint at /mcp
+                                      │  worker loop (in process)
+                                      └──▶ runner: one child process per run
+```
+
+The runner stays a child process that talks to `/api/runner/*` over HTTP with
+its run token, as in ApexAgent. The worker loop runs inside the server process
+and uses `/api/worker/*` over loopback with a token generated at each start.
+The online version can have more workers on other machines, which use the same
+protocol with a token of their own (§5.6). OCI sandboxes can come later.
+
+| Mode (`APEX_MODE`) | Used by | Listens on | Sign-in |
+| --- | --- | --- | --- |
+| `local` | the desktop app | `127.0.0.1` only | automatic, one owner account |
+| `server` (default) | the online version | `0.0.0.0` | accounts, as in ApexAgent |
+
+## 3. Repository layout
+
+npm workspaces: `packages/*` and `apps/*`. Node 24. ES modules. TypeScript
+source is run directly by Node in development (`exports` point at `./src`), so
+use only erasable syntax and `.ts` import extensions in Node packages.
+
+| Path | npm name | What |
+| --- | --- | --- |
+| `packages/protocol` | `@apex/protocol` | Wire types, trimmed of removed features |
+| `packages/agent`, `agent-claude-sdk`, `agent-codex`, `agent-pi` | `@apex/agent…` | Agent runtimes |
+| `packages/git` | `@apex/git` | Git helpers |
+| `packages/runner` | `@apex/runner` | Runs one agent turn |
+| `packages/provider`, `provider-local` | `@apex/provider…` | Sandbox contract and the local provider |
+| `packages/worker` | `@apex/worker` | Worker loop, as a library |
+| `packages/mcp` | `@apex/mcp` | MCP server: HTTP handler and stdio command |
+| `apps/server` | `@apex/server` | API, database, everything in one process |
+| `apps/web` | `@apex/web` | Vite + React single-page app |
+| `apps/desktop` | `@apex/desktop` | Electron app |
+
+At the root, `npm run build` builds the runner, the web app and the server, in
+that order (not the desktop app); `npm run dev` runs the server and the web app
+together; `npm run dev:desktop` builds, then starts the desktop app.
+
+## 4. Removed features
+
+Not ported, with their tables, routes, screens, tools, texts and tests:
+
+- Deployments: `deploys`, deploy gateway, tickets, branch deploys, deployed MCP
+  servers, `.apex/deploy.yaml`.
+- Artifacts: `builds`, `build_artifacts`, public build links, `.apex/build.yaml`.
+- Executor (executor.sh). **Connectors and environment variables stay.**
+- Sandbox images, session disks, and the Railway, Firecracker, BoxLite and
+  Podman providers.
+- Worker extras: the Worker metrics page, priority, drain from the UI,
+  dismissals, metrics history. Several workers and a small Workers page stay
+  (§5.6).
+- The per-agent "sandbox" choice and run routing by sandbox. Every run is
+  claimable by every worker. A run must never wait for a sandbox.
+- S3 file storage. Files are stored in the data directory.
+- Data backfills from older ApexAgent versions.
+
+Protocol modules that go: `deploy-gateway`, `deploys`, `deploy-mcp`,
+`executor`, `builds`, `images`, and `configs`, which only read their YAML
+files. `RepositoryBranchesResponse` goes too: only the deploy and build dialogs
+listed branches. `workers` keeps `RuntimeAvailability` and gets the types of the
+Workers page (§5.6). The runner no
+longer reports the state of its working directory at the end of a run, which
+only served session disks. All other modules keep their type and field names,
+minus fields that only served a removed feature.
+
+The MCP tools `list_workers` and `dismiss_worker` go with the Workers page. The
+standalone MCP HTTP service goes too: the server mounts the handler at `/mcp`,
+and at `/.well-known/oauth-protected-resource` for the OAuth metadata.
+
+Everything else stays: sessions and chat, subagents, tasks, agents, inbox,
+workflows, knowledge, director, repositories, git access, GitHub App, pull
+requests and merge queue, connectors, environment variables, model secrets and
+usage, organizations and members, API keys, MCP and its OAuth sign-in, notifications.
+
+## 5. Server contract
+
+### 5.1 Environment
+
+Every variable is optional.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `APEX_MODE` | `server` | `local` or `server` |
+| `APEX_DATA_DIR` | `./data` | Everything the server stores |
+| `APEX_HOST` | by mode (§2) | Address to listen on; ignored in `local` mode |
+| `APEX_PORT` | `3000` | `0` picks a free port |
+| `APEX_PUBLIC_URL` | none | The URL in a browser, when behind a proxy |
+| `APEX_WEB_DIR` | the built `apps/web/dist` | Static files to serve |
+| `APEX_LAUNCH_TOKEN` | none | `local` mode: secret for the automatic sign-in |
+| `APEX_RUNNER_ENTRY` | `../runner/index.js` next to the bundle, or this checkout's runner | The runner's entry script, run with `process.execPath` |
+| `APEX_WORKER_SLOTS` | `4` | Runs at once in the built-in worker, up to 32; `0` starts no worker |
+| `APEX_SECRETS_KEY` | generated | 32 bytes in base64; overrides `secrets.key` |
+
+The server's (or external worker's) environment also reaches the agent runtimes, through the allowlist
+in `packages/provider-local/src/env.ts`: model credentials, proxy settings, and
+`APEX_CLAUDE_PATH`, `APEX_CODEX_PATH` and `PI_PACKAGE_DIR` (§7).
+
+An external worker (`node index.js worker`, §5.6) is another process with its
+own variables, and reads none of the server's above except
+`APEX_RUNNER_ENTRY`:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `APEX_SERVER_URL` | required | The server's URL |
+| `APEX_WORKER_TOKEN` | required | The token shown when the worker was added |
+| `APEX_WORKER_SLOTS` | `4` | Runs at once, 1 to 32 |
+| `APEX_WORKER_DRAIN_MS` | `25000` | How long the current runs may still take after SIGTERM |
+| `APEX_LOCAL_SANDBOXED` | off | `true` or `1`: this machine or container is itself the sandbox, so agents run without guards (§5.6). A server whose built-in worker is on refuses to start with it |
+
+Data directory: `apex.db`, `secrets.key` (generated on first start, mode
+0600), `files/`, `sandboxes/`, and `apex.lock` while a server runs: a second
+server on the same directory refuses to start. A run's temp directory is in the
+system's temp folder instead, because Claude Code's sandbox needs a short path.
+
+### 5.2 Start and stop
+
+When it is ready the server prints one line to stdout:
+
+```text
+APEX_READY {"url":"http://127.0.0.1:47800"}
+```
+
+If it was started with an IPC channel it also sends
+`{ "type": "ready", "url": "…" }`. It stops cleanly on SIGINT, on SIGTERM and
+on the IPC message `{ "type": "shutdown" }`: it ends its runs, closes the
+database and exits 0. It does the same when the IPC channel closes, so it
+never outlives the process that started it. A failed
+start prints the reason to stderr and exits 1.
+
+A run of the built-in worker that was working then fails. Its chat, the panel
+beside it and the inbox give the same reason: "This run stopped because
+ApexBuild was closed." in `local` mode, "… because the server was restarted."
+in `server` mode, and "… ended unexpectedly." when the server didn't stop
+cleanly. A runner that dies by itself reads as "The runner stopped
+unexpectedly: …".
+
+### 5.3 Local mode
+
+- The first start creates the owner account (a server admin). No password.
+  There is never a second one: registration and invites are refused, because
+  an API key could otherwise make an account with a browser session (§10.1).
+- `GET /api/auth/local?token=<APEX_LAUNCH_TOKEN>` sets the session cookie and
+  redirects to `/`. A wrong or missing token is a 403. Without
+  `APEX_LAUNCH_TOKEN` the route is a 404.
+- Requests whose `Host` isn't `127.0.0.1:<port>` or `localhost:<port>` are
+  refused, against DNS rebinding. ApexAgent's cross-site check stays, in both
+  modes.
+
+**Plan limits.** The usage icons, `list_agents` and the MCP tool
+`get_usage_limits` show the limits of the credential a run would use
+(`apps/server/src/server/model-usage-store.ts`). For each provider that is the
+account's model secret. In `local` mode without one it is the computer's own
+sign-in. In `server` mode the machine's sign-ins are never read or shown.
+
+The server doesn't read the computer's sign-ins itself. It starts the runner's
+entry as `model-usage <provider>` (`packages/runner/src/computer-usage.ts`), one
+short-lived process per provider, in an empty directory and with the environment
+a run gets, so it finds what a run finds, also in the packaged app. The process
+answers over its IPC channel with the finished `ProviderUsage`; its output is
+discarded, because nothing masks it. After 30 seconds it is killed with
+everything it started, and it ends with the server.
+
+| | In this order | How the limits are read |
+| --- | --- | --- |
+| Claude | `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` (billed per token), `CLAUDE_CODE_OAUTH_TOKEN`, Claude Code's sign-in | Claude Code is asked, in a session that never gets a message: only it can read the keychain and refresh its token. The SDK calls this API experimental, so an unknown answer reads as "unavailable" |
+| Codex | `OPENAI_API_KEY` or `CODEX_API_KEY` (billed per token), `CODEX_AUTH_JSON`, `~/.codex/auth.json` | With its access token, which is never refreshed here. An expired one is renewed by the next run or `codex` |
+| OpenCode Go | Pi's login, `OPENCODE_API_KEY` | With the key Pi's SDK resolves |
+
+Claude Code asks for no limits while `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
+is set, as it is for runs, and answers as if there were none. So this session
+turns off telemetry, error reports, updates and feature flags one by one instead.
+When it can't read them it repeats the ones it read within the last hour, without
+saying so; signed out, it doesn't.
+
+Answers are kept for 2 minutes (5 when reading them cost a request to a model, 1
+after an error). The sidebar's request returns after a second with the providers
+that are ready and asks again for the rest: a browser has six connections to a
+server, and a slow read mustn't hold them. A sign-in on the computer shows up when that ends, or at once
+with the refresh button.
+
+**Codex's refreshed sign-in.** A run works on a copy of `~/.codex/auth.json`, and
+when Codex refreshes that, the old refresh token is used up. So the runner puts
+the new sign-in back, in one step, if the file still holds what the run started
+with. Otherwise somebody else has a newer one, which stays.
+
+Cookies are `Secure` with the `__Host-` prefix only when `APEX_PUBLIC_URL` is
+https.
+
+### 5.4 HTTP API
+
+Paths, bodies and responses are ApexAgent's, except those of sessions and tasks
+(§11.4). Route handlers keep the Web
+standard signature `(request, { params: Promise<…> }) => Response` and are
+mounted on Hono, so they can be ported almost unchanged. `next/headers` is
+replaced by a request context in `AsyncLocalStorage`.
+
+ApexAgent's pages loaded some data on the server. The web app gets it from
+these instead (new routes marked *new*):
+
+| Request | Response |
+| --- | --- |
+| `GET /api/auth/me` | as before; 401 when signed out |
+| `GET /api/auth/options?next=<path>` *new* | `{ mode, canRegister, providers }`: what `AuthScreen` takes. Public. |
+| `GET /api/overview` | as before; `recentSessions` has the director's sessions too, whose `workspace` is null |
+| `GET /api/knowledge` | as before |
+| `GET /api/knowledge/:slug` *new* | `{ article }`: a built-in article, as `knowledge/[slug]/page.tsx` loads it; 404 otherwise |
+| `GET /api/registration/invites/preview?token=` *new* | `{ preview }`, or `{ preview: null }` for a dead link. Public. |
+| `GET /api/oauth/authorize?<query>` *new* | `{ appName, params, target }`, or 400 `{ error }`. Public. |
+| `GET /api/workspaces/:workspace/access` *new* | `{ workspaceId, role }`; 404 when unknown or not a member |
+| `PATCH /api/registration` *new* | `{ registrationOpen }` in and out: opens or closes registration. Server admins only. |
+
+| `GET /api/workers` *new* | `{ workers, organizations, serverUrl }`. Server admins only, like the rest of `/api/workers`; a 404 in `local` mode. |
+| `POST /api/workers` *new* | `{ name, organizationId? }` → 201 `{ worker, token }`. Signed in only, no API key. |
+| `POST /api/workers/:id/organization` | `{ organizationId }`, null for a public worker → the worker |
+| `DELETE /api/workers/:id` *new* | `{ failed, requeued }` |
+
+Gone with their features: the routes of builds, deploys, sandbox images and
+executor, and ApexAgent's worker routes that aren't in the table. ApexAgent's
+addresses of a session, a run, a file or a task under a workspace, and those
+under `/api/director/sessions`, are gone too (§11.4).
+
+Someone who isn't in a workspace gets the same 404 for it as for one that
+doesn't exist, on every route and in every tool.
+
+A repository's URL is `https://`. `http://` is accepted too when
+`APEX_GIT_ALLOWED_PROTOCOLS`, which the runners' git follows, lists `http`.
+
+The MCP endpoint's OAuth resource is `<origin>/mcp`, where the origin is
+`APEX_PUBLIC_URL` or else the request's own.
+
+The server keeps an idle connection open for 3 minutes. A request sent just as
+a server closes its connection is lost, so the client or the reverse proxy has
+to close first: a proxy's idle time towards the server must be shorter.
+
+An unknown `/api/*` path is a JSON 404. Any other GET without a matching file
+returns `index.html`, except under `/assets/`, where it is a 404.
+
+### 5.5 Database
+
+SQLite through Node's built-in `node:sqlite` and Drizzle. No native module, so
+the same code runs in Node and in Electron. WAL mode, foreign keys on, busy
+timeout set.
+
+- `db()`, `Db` and `Tx` keep their names and stay asynchronous.
+- One process owns the file. All writes go through one connection behind an
+  in-process mutex; a transaction is `BEGIN IMMEDIATE` and holds the mutex
+  until it ends. Reads outside a transaction use a second connection, so they
+  never see uncommitted data.
+- Using `db()` to write inside a transaction would deadlock. It must fail with
+  a clear error instead.
+- Because write transactions are serialized, `FOR UPDATE`, `SKIP LOCKED` and
+  advisory locks are dropped. A transaction must not wait for the network.
+- `signal(tx, …)` and `watch(…)` keep their API. They are an in-process event
+  hub, and a signal is delivered only after its transaction commits.
+- Column types: uuid is text with an application default; timestamps are
+  integer milliseconds in `timestamp_ms` mode; enums are text with `enum`;
+  jsonb and arrays are text in `json` mode; booleans are integers.
+- Raw `sql` in a select isn't decoded: a computed boolean or date needs
+  `.mapWith(Boolean)` or `.mapWith(column)`.
+- A platform tool's handler runs inside one write transaction. One that opens
+  its own transactions is marked `ownTransactions` in the registry.
+- Knowledge search uses FTS5.
+- **Until the first release there are no migrations**, because nobody has data
+  in ApexBuild yet: one script, `apps/server/database/schema.sql`, creates the
+  whole database. `npm run db:generate -w apps/server` writes it from
+  `schema.ts` and `database/search.sql`, the full-text index and its triggers,
+  which drizzle-kit can't describe. A test fails when it is out of date.
+- A new database is created at startup in one transaction, all of it or
+  nothing. Its `user_version` stands for the script, so every change to the
+  script, a comment in `search.sql` too, makes another version of it. A database
+  of another version is left as it is, and the server doesn't start and says
+  which folder to delete to start fresh, on stderr and on the desktop app's
+  error page. Nothing is ever deleted automatically.
+- **From the first release on, a change to the schema needs a migration that
+  keeps people's data**, applied at startup completely or not at all, and tested
+  on a filled database of every released version.
+
+### 5.6 Workers
+
+A worker never opens the database. It asks the server for work over HTTP
+(`/api/worker/*`), so there can be any number of them, on any machine, and
+SQLite is enough: a claim is one write transaction in the one server process,
+so two workers can't get the same run. The queue is the `runs` table. Queueing
+a run and updating its session commit together, which a separate broker such as
+RabbitMQ couldn't do, and it would be one more service to deploy.
+
+| | Built-in worker | External worker |
+| --- | --- | --- |
+| Where | in the server process | its own process or container, `server` mode only |
+| Token | generated at each start, never stored | created by a server admin, one per worker, stored as a hash, revocable |
+| When the server restarts | its runs end with it and are settled | its runs go on and reconnect |
+
+An external worker is the same image with another command
+(`node index.js worker`, or `node apps/server/dist/index.js worker` in a
+checkout), and needs two settings:
+
+```sh
+docker run -d --name apexbuild-worker --restart unless-stopped --stop-timeout 60 \
+  --cap-drop ALL --security-opt no-new-privileges \
+  -e APEX_SERVER_URL=https://apex.example.com \
+  -e APEX_WORKER_TOKEN=apexw_… \
+  -e APEX_LOCAL_SANDBOXED=true \
+  ghcr.io/daethalus/apexbuild worker
+```
+
+- It opens no database and needs no data directory or volume. Its runs work in
+  `apexbuild-worker-<uid>` in the system's temp folder (`TMPDIR`).
+- It waits for a server that can't be reached, at the start and later. It ends
+  with code 1 and says why when a setting is wrong or its token is refused.
+- On SIGTERM it takes no new runs and gives the current ones
+  `APEX_WORKER_DRAIN_MS` to end; runs still going then fail with a message. A
+  second signal stops it at once. The container's stop timeout must be longer
+  than the drain: Docker's default is 10 seconds.
+- The token names the worker, so there is no id to configure. A second process
+  with the same token takes over from the first, which ends its runs and exits
+  with code 0, so that a restart policy for failures doesn't take the worker
+  back. A process that is already draining keeps its runs until they end, so a
+  rolling update works. Two processes that are always restarted need two tokens.
+- A server restart, clean or after a crash, settles only the built-in worker's
+  runs. Leases are extended by the time the server was away, so the runs of
+  external workers go on; they keep their events and send them again for up to
+  5 minutes.
+- A worker that goes silent loses its lease after 30 seconds. Runs that had not
+  started go back in the queue; started ones fail with a message, as in
+  ApexAgent.
+- A worker receives the prompts, model secrets and git tokens of the runs it
+  takes. A public one can take any run in the queue, one given to an
+  organization only that organization's (§5.7), so it must be a machine the
+  organizations it works for trust. Use an `https` URL. It can only report on
+  attempts it was handed: heartbeats, exits and issues about any other run
+  change nothing, and the runner routes want the token of that one run.
+- With `APEX_WORKER_SLOTS=0` on the server and one external worker, agents run
+  in a container without the server's database and keys. They are still
+  guarded as on any machine, unless `APEX_LOCAL_SANDBOXED=true` says that the
+  container is the sandbox: agents then get isolation `container`, can read
+  everything in it, the worker's token included, and share it with the other
+  runs there. The worker logs a warning.
+
+Server settings → Workers lists the workers (name, organization, online or not,
+slots in use, last seen), adds one, for an organization or public (§5.7),
+showing the command above with its token once, and removes one. Neither the page nor its API exists in `local` mode, and an external
+worker's token is refused there.
+
+| API, server admins only | |
+| --- | --- |
+| `GET /api/workers` | `{ workers }`, the built-in one (`local`) included |
+| `POST /api/workers` | `{ name, organizationId? }` → `{ worker, token }`. The only time the token is shown. Needs a browser session: an API key can't create one |
+| `POST /api/workers/:id/organization` | `{ organizationId }`, null for public → the worker |
+| `DELETE /api/workers/:id` | Revokes the token at once. The worker's runs are handled as if it had gone silent |
+
+A name is the worker's id: up to 64 letters, digits, `.`, `_` and `-`, starting
+with a letter or digit, and not `local`.
+
+What SQLite can't do is several server processes on one database. The server
+locks its data directory and refuses to start when another one uses it. The
+lock is the operating system's, so a crash frees it; it needs a local disk, not
+a network file system. If one server is ever not enough, that is the point to
+add Postgres; nothing else needs it.
+
+The data directory's disk matters more than the CPU. SQLite waits for the disk
+(`fsync`) in the server's one thread, about once per 4 MB written, and nobody is
+answered meanwhile: unnoticeable on an ordinary SSD, seconds on a disk whose
+`fsync` takes seconds. `apps/server/scripts/load-test/index.ts` measures it:
+with 40 runs on 5 workers, each writing 20 pieces of text a second, watched by
+5 browsers, and the data in memory, the server used about 85 % of a core and
+text reached the browser in 60 ms (p50) and 130 ms (p95).
+
+### 5.7 Organizations
+
+As in ApexAgent: an organization owns workspaces, people and workers.
+
+- Every account gets an organization of its own, which can't be deleted. An
+  account can be in several. Someone who administers none gets a new one when
+  they need it. An invite link joins no organization: an admin adds the person
+  once they have an account.
+- Every workspace is in exactly one organization
+  (`workspaces.organization_id`). The organization's admins administer all its
+  workspaces, its members work in all of them. There are no rules per
+  workspace.
+- `workspace_members` says who can open what, and is derived: only
+  `syncWorkspaceAccess` writes it, in the transaction that changes members or
+  moves a workspace. Write transactions are serialized, so rules such as "the
+  last admin stays" need no locks.
+- Someone who loses a workspace loses it at once: open event streams check
+  again (`access:<user>` signal) and end with `event: gone`. Their director
+  sessions stay, without that workspace as anchor.
+- Moving a workspace takes an admin of both organizations.
+
+| Request | Response |
+| --- | --- |
+| `GET`, `POST /api/organizations` | the caller's organizations; create one |
+| `GET`, `PATCH`, `DELETE /api/organizations/:id` | one with its people, workspaces and workers; rename; delete an empty one |
+| `GET /api/organizations/:id/users?query=` | accounts to add, for its admins |
+| `POST /api/organizations/:id/members`, `PATCH`, `DELETE …/members/:userId` | add, change the role, remove or leave |
+
+They replace `POST /api/workspaces/:workspace/members`, its `/members/:userId`
+and its `/users`; `GET /api/workspaces/:workspace/members` stays.
+
+An external worker may belong to an organization
+(`external_workers.organization_id`), which a server admin chooses. The server
+then hands it only that organization's work, by the conditions in
+`worker-organizations.ts`:
+
+- runs and model checks of its workspaces, and model checks its members ask
+  for in their account settings;
+- a director's run only when its user can open no workspace of another
+  organization. The run would hand the worker the others' data. ApexAgent
+  allows it.
+
+A worker without an organization is public and takes everybody's work. The
+built-in worker always is; `APEX_WORKER_SLOTS=0` turns it off. A change
+applies to the next claim, and wakes the waiting ones; what a worker already
+runs goes on. An organization with workers can't be deleted. A run that waits
+while only others' workers are online says so.
+
+In `local` mode the owner's organization exists, and the web app shows no sign
+of it: no Organizations settings, no Members page, no choice of organization.
+
+## 6. Web contract
+
+A static single-page app: Vite, React, React Router (history mode), Tailwind 4.
+Same origin as the API, so requests use relative URLs.
+
+- Components are copied from ApexAgent with their markup and classes unchanged.
+- `@/lib/navigation` and `@/lib/link` replace `next/navigation` and
+  `next/link` with the same API, so component code barely changes.
+- URLs are the same as ApexAgent's, including its redirects, except where §11
+  says otherwise.
+- Nothing is loaded from another host: fonts, icons, syntax highlighting, math
+  and diagrams are bundled.
+- `vite dev` proxies `/api` and `/mcp` to the server on port 3000.
+- `npm run test:e2e -w apps/web` builds everything and tests it as users use it
+  (`apps/web/tests/e2e`): the built server with its worker and real runners on
+  the scripted runtime, in both modes. A test fails on a console error, an
+  unexpected 4xx or 5xx answer, or a request to another host.
+
+## 7. Desktop contract
+
+- The main process starts the server as a child process in `local` mode, with
+  Electron's own binary as Node (`ELECTRON_RUN_AS_NODE=1`), its data directory
+  under Electron's `userData`, and a fresh launch token.
+- It uses the same port on every start (47800, or the next free one, which is
+  then remembered). The page's origin includes the port, and preferences and
+  MCP client settings depend on it.
+- The window opens `/api/auth/local?token=…` on that server, again when the
+  local page lands on `/login`.
+- The app names no page of the web app: it opens the server's `/`, at the start,
+  after a restart of the server and from the menu. A reload stays on the page,
+  a session's in the middle of a run too.
+- It stops the server with the shutdown message, and kills its process tree
+  after 10 seconds. It gives the server the login shell's `PATH` and no
+  inherited `APEX_*`, `ELECTRON_*` or `NODE_OPTIONS` variables. Tests add
+  `APEX_ENABLE_SCRIPTED_RUNTIME` with `resources/test-env.json`, the only name
+  it may set.
+- When another server still holds the data directory (an app that was just
+  killed), the start is retried for 30 seconds.
+- Nothing stays behind a killed app or server: the server stops when its IPC
+  channel closes, and the bundled runner ends itself and its agent when the
+  process that started it is gone.
+- The local provider's isolation is `none`, so agents run guarded (§10):
+  Claude Code has a shell only where its OS sandbox works, Codex runs on macOS
+  and on Linux that allows its sandbox and refuses elsewhere, as on Windows, and
+  Pi has files but no shell. The user can give an agent full access to the
+  computer instead (§10.1); then all three run everywhere with every tool.
+- When the server can't start, the window shows its reason and the end of its
+  log, e.g. for a database made by another development version (§5.5).
+- The user can instead connect to an online ApexBuild server by URL. The window
+  then opens that server's own web app. The choice is remembered and can be
+  changed from the application menu.
+- Pages run with context isolation, sandbox and no Node integration. A remote
+  server's page gets no access to the machine through the preload script.
+- The window's title is the page's (§11.1). Away from the server, at a sign-in,
+  it is the host's name and the app's.
+- Links to other origins open in the system browser. A sign-in the server
+  starts (a redirect to a provider whose `redirect_uri` is on the server,
+  GitHub's App pages, or a redirect from an `/api/` route) stays in the window
+  until it returns, because its callback needs the window's cookies.
+- In the packaged app the server and the runner are bundled JavaScript (ES
+  modules), and the agent runtimes' native binaries are outside the asar
+  archive: `resources/server/index.js` (from `apps/server/dist`, with
+  everything it reads at run time, such as `database/`), `resources/web` (from
+  `apps/web/dist`) and `resources/runner` (from `packages/runner/dist`).
+- The runner's build bundles all its JavaScript into `index.js`, with the two
+  files Pi loads from beside it (`image-resize-worker.js`,
+  `photon_rs_bg.wasm`). Three packages can't be bundled and are copied to
+  `resources/runner/node_modules`: the building machine's
+  `@anthropic-ai/claude-agent-sdk-<platform>-<arch>` and
+  `@openai/codex-<platform>-<arch>` (the binaries) and
+  `@earendil-works/pi-coding-agent` (Pi's package folder, without its
+  dependencies and its own bundle). The app sets `APEX_CLAUDE_PATH`,
+  `APEX_CODEX_PATH` and `PI_PACKAGE_DIR` to them in the server's environment.
+  In a checkout they are unset and the runner finds all three in
+  `node_modules`. Codex's voice host and the source maps are left out.
+- `ELECTRON_RUN_AS_NODE` must not reach the commands an agent runs: the server
+  and runner remove it from those environments, and set it only when they start
+  `process.execPath` as Node.
+
+## 8. Online deployment
+
+```sh
+docker run -p 3000:3000 -v apexbuild:/data ghcr.io/daethalus/apexbuild
+```
+
+The steps for a person with a server are in [deploy.md](deploy.md). The first
+account to register becomes the server admin, and registration then closes unless
+an admin opens it.
+
+One image (`Dockerfile`) has two roles: without an argument it is the server, with
+`worker` an external worker (§5.6). It runs as the user `node` (1000), keeps
+everything in `/data`, and holds the same three bundles as the desktop app, with
+the runtimes' own files at `/app/agents`. `tini` is process 1: it passes the stop
+signal on and reaps what agents' commands leave behind. A stop with live runs can
+take longer than Docker's 10 seconds, so `compose.yaml` allows 60.
+
+**Agents run in a worker container.** The server's built-in worker works without
+one, but it runs beside the database and keys, so its agents are guarded (§10), and
+default Docker gives a guarded agent no shell. What would allow it takes away most of
+the container's own isolation, exactly where the keys are. So `compose.yaml` has a
+second container from the same image, with `APEX_LOCAL_SANDBOXED=true`, no volume and
+Docker's default confinement: that container is the sandbox. Setting
+`APEX_WORKER_TOKEN` turns the built-in worker off.
+
+Runs in one worker share its container and user: an agent can read other runs'
+files there and the worker's token, and with it receive other people's runs and
+their credentials. So an online server is for people who trust each other. A
+sandbox per run would be needed to change that.
+
+## 9. Plan
+
+| Wave | Work |
+| --- | --- |
+| 1 | In parallel: `packages/*`; the server's foundation and import of its modules; `apps/web`; `apps/desktop` |
+| 2 | Server areas finished and tested, in parallel, on the merged result |
+| 3 | End to end: a run in the packaged desktop app, the container, review against ApexAgent |
+
+In wave 1 each agent commits only inside its own directories. The packages
+agent alone owns the root files (`package.json`, `package-lock.json`,
+`tsconfig` base, `.gitignore`) and `packages/`.
+
+## 10. Guarded mode
+
+The local provider isn't a sandbox (isolation `none`), so the runner asks the
+runtimes for the confinement `workdir`: no writes outside the working directory
+and the run's temp folder, no reads of the home directory or `APEX_DENY_READ`,
+no credentials in shell commands, no private network addresses. A runtime that
+can't keep that on a host works without a shell or refuses the run; it never
+runs commands unconfined. In `local` mode the user can lift all of this for one
+agent (§10.1). Shell commands reach the sites in
+`APEX_SHELL_ALLOWED_DOMAINS` (default: npm, PyPI and GitHub) and no others.
+
+| Host | Claude | Codex | Pi |
+| --- | --- | --- | --- |
+| macOS | files, shell ◇ | files, shell ◇ | files ◇ |
+| Linux that allows user namespaces | files, shell ✓ | files, shell ✓ | files |
+| Ubuntu 24.04 as installed | files ✓ | refuses ✓ | files |
+| Windows | files, no shell ◇ | refuses ◇ | files ◇ |
+| Docker, default options | files; shell is offered but each command fails ✓ | refuses ✓ | files |
+| Docker, with the options below | files, shell ✓ | files, shell ✓ | files |
+
+✓ tried with the real binary and a fake model, on Ubuntu 24.04 (kernel 6.8) and
+Docker 29. In the row "Linux that allows user namespaces" (Ubuntu 24.04 with the
+profile below, as an ordinary user), `tests/guarded.test.ts` of each runtime's
+package also tries to break each guarantee; in the other rows it was only whether
+a command runs.
+◇ from the documentation and source of Claude Code and Codex 0.179; not tried.
+Unmarked: Pi's checks are in our own code and tested without a real host.
+
+Claude on Windows: Claude Code's documentation says its sandbox isn't supported
+on native Windows. Version 2.1.354 contains one, but its own messages say it is
+behind a feature gate and needs an administrator to install it. The PowerShell
+tool is never offered to a guarded run.
+
+What a host needs:
+
+- **macOS**: nothing. Both use Seatbelt, which is part of the system.
+- **Linux**: `bubblewrap`, and for Claude also `socat`. Codex ships a
+  `bubblewrap` of its own as a fallback.
+- **Ubuntu 24.04 and later** forbid user namespaces to programs without an
+  AppArmor profile. Install `bubblewrap`, write this to
+  `/etc/apparmor.d/bwrap` and run
+  `sudo apparmor_parser -r /etc/apparmor.d/bwrap`:
+
+  ```text
+  abi <abi/4.0>,
+  include <tunables/global>
+
+  profile bwrap /usr/bin/bwrap flags=(unconfined) {
+    userns,
+  }
+  ```
+
+  Ubuntu's own `bwrap-userns-restrict` profile is enough for Codex, but every
+  command of Claude's fails with it.
+- **Docker**: `bubblewrap` and `socat` in the image, the profile above on an
+  Ubuntu host, and all three of these options (or `--privileged`, which is
+  worse). They weaken the container's own isolation from its host.
+
+  ```sh
+  --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
+  ```
+
+Two things both share:
+
+- **Other programs' temporary files.** On Linux `/tmp` (and the server's temp
+  folder, if that is another) is on the deny list, except the run's own folder in
+  it. On macOS a command of either can still read the rest of the user's temp
+  folder (`$TMPDIR` in `/var/folders`): Apple's own `git` and compilers look for a
+  cache there, and nobody has tried whether they do without.
+  `/var/tmp` can be read everywhere.
+- **Git.** The runner turns credential helpers and prompts off with
+  `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0`. Guarded mode
+  shows commands that setting whole; any other git setting from the environment
+  may hold a password and is hidden, unless the workspace set it.
+
+How Codex is confined (`packages/agent-codex/src/guarded.ts`): a permission
+profile in the run's private `config.toml`, which its shell, patches, image
+reader and subagents all go through.
+
+- On Linux it lists what may be read: the system folders and every top-level
+  folder that holds nothing private. On macOS it allows reading and denies the
+  private paths.
+- It is also named on the command line. A resumed thread otherwise keeps the
+  permissions it was saved with.
+- Before the model is asked, a probe in the same sandbox has to show that it
+  starts and hides `CODEX_HOME`. If it doesn't, the run fails with the reason and
+  the chain falls back to the agent's next runtime.
+- `.git`, `.codex`, `.agents` and `.aws` directly in the working directory are
+  read-only, so `git init` fails there. Repositories in folders below it work.
+- On Windows its sandboxes either can't deny reads, can't block loopback, or need
+  an administrator to set them up.
+
+How Claude is confined (`confinementOptions` in
+`packages/agent-claude-sdk/src/index.ts`): the settings of Claude Code's own
+sandbox, bubblewrap on Linux. Tried there with Claude Code 2.1.354, the search for
+credentials once with each kind:
+
+- Before a command runs, Claude Code refuses a path outside that it can see in
+  it, and some shell constructs. What a script does only the sandbox stops,
+  so that is what the tests use, also with the request to leave the sandbox.
+- Everything is mounted read-only but the working directory and Claude Code's own
+  temp folder. In place of the home directory and each `APEX_DENY_READ` path a
+  command finds an empty folder. A write into that one reports success and is
+  gone with the command: nothing reaches the disk, but the model may think so.
+  The agent's environment text tells it to keep every file in its working directory.
+- Commands have a process list of their own, so there is no `/proc` entry of
+  Claude Code, the runner or the server, nor any of their descriptors.
+- A Unix socket of a program outside, such as the user's D-Bus, may be visible
+  but can't be connected to. The same holds for Codex.
+- Direct connections fail, and the sandbox's proxy answers 403 for a
+  loopback address.
+
+`packages/runner/tests/guarded-shell.test.ts` runs both through the local
+provider and a runner process, as the app does.
+
+To repeat these tests: `scripts/guarded-tests.sh --setup`, then
+`scripts/guarded-tests.sh`, on Linux as an ordinary user. It fails when the
+sandbox doesn't work, where `npm test` skips. The GitHub Actions workflow
+"Guarded mode", started by hand, does the same (written, not run yet).
+
+### 10.1 Full access
+
+In `local` mode the machine belongs to the one user, so each agent has a switch,
+"Full access to this computer" (`fullAccess`, off by default). Its runs get the
+confinement `sandbox`, in which runtimes offer every tool without approval,
+although nothing contains them. There is no global switch, no override per
+session and no list of folders.
+
+| Host | Claude | Codex | Pi |
+| --- | --- | --- | --- |
+| Linux | all tools, Bash ✓ | all tools, shell ✓ | all tools, bash ✓ |
+| macOS | all tools, Bash ◇ | all tools, shell ◇ | all tools, bash ◇ |
+| Windows | all tools; PowerShell, and Bash with Git for Windows ◇ | all tools, PowerShell ◇ | all tools; PowerShell, and bash if there is one ◇ |
+
+✓ the real runtime ran a command that wrote outside the working directory
+(`tests/full-access.test.ts` in each runtime's package; the model is fake).
+◇ from documentation and source, not tried.
+
+**Who gets it.** The server decides when a runner fetches its job. All of these
+must hold: `local` mode, isolation `none`, not a director, the agent had it when
+the run was queued, and the agent still has it. So turning it off reaches every
+run that hasn't started, and turning it on counts from the next run queued: a run
+already in the queue has instructions from before the user looked. A run that has
+started keeps what it got. The runner takes only `fullAccess: true`; anything
+else is guarded. Model checks and titles run no tools and don't change.
+
+**Who can turn it on.** Only a signed-in browser session. With an API key, an MCP
+client's token or a platform tool it is refused, and so is any other change to an
+agent that has it: whoever writes its instructions decides what it does. In
+`server` mode it is refused for everyone, reads as false, and a value left in the
+database ends with the agent's next edit.
+
+**What it doesn't stop.** Whoever may start the agent can use its access: a
+manager that delegates to it, the director, a workflow, an API key, an MCP client.
+ApexBuild itself hands merge conflicts to the user's oldest worker, with whatever
+access that one has. And an agent with full access can read and write ApexBuild's
+own database and keys, so it can give the same access to others.
+
+**The user's own setup.** None of it is loaded: Claude Code runs without setting
+sources, Codex with a private `CODEX_HOME`, and Pi with settings in memory, so
+settings, hooks, MCP servers, memory, instructions and skills stay out, also those
+in the working directory. What does reach a run:
+
+- the user's sign-in, when the workspace has no model secret for that provider
+  (one Codex refreshed goes back to its file, §5.3);
+- an organization's managed Claude Code settings, which can't be turned off;
+- the shell's startup files, such as `~/.bashrc`: Claude and Codex read them
+  before a command, so what they export and alias is there;
+- the user's own git, SSH and cloud sign-ins, for any program that looks for them.
+
+**Credentials in its shell.** Commands get no model credentials, with full access
+or without, also those of subagents and background commands. The workspace's own
+environment variables do reach them; one can't have the name of a model
+credential (settings refuse it and the runner skips it). A runtime's own process
+gets only the credentials it can use. The same holds for external workers with
+isolation `container`.
+
+| | How | Tested |
+| --- | --- | --- |
+| Claude | reads its API key or OAuth token from a pipe and closes it, so it is in no environment and no descriptor a command can open | ✓ Linux, ◇ macOS |
+| Claude with `ANTHROPIC_AUTH_TOKEN`, or on Windows | the variable stays in Claude Code's environment; a hook unsets it at the start of each command | ✓ Bash on Linux, ◇ PowerShell |
+| Codex | `shell_environment_policy` in the run's `config.toml` | ✓ Linux, ◇ macOS and Windows |
+| Pi | a hook of its shell tools removes them | ✓ bash, ◇ PowerShell |
+
+That stops `env`, not an agent that goes looking. Nothing separates it from
+other processes and files of the same user, so with full access or in a container
+it can still read:
+
+- the run's `CODEX_HOME/auth.json`, when Codex signs in with ChatGPT;
+- `/proc/<pid>/environ` of Codex (its one key), of Claude Code with
+  `ANTHROPIC_AUTH_TOKEN`, and of the runner and the server (the credentials they
+  were started with, not the workspace's model secrets, which come over HTTP);
+- the user's own sign-ins (`~/.claude`, `~/.codex`, `~/.pi`, the keychain), the
+  memory of these processes, and in `local` mode ApexBuild's database and keys.
+
+The run token and the worker token are never in the environment.
+
+**Masking** (`packages/runner/src/redact.ts`) is the second line of defense, for
+events, titles, errors, logs, run issues, saved transcripts and what is passed to
+platform tools (there only model credentials). It knows the workspace's
+variables, the run's model secrets, the credentials in the runner's environment
+and in the three sign-in files above, and the tokens Codex refreshes during a run.
+16 characters in a row of a model credential are enough, also JSON-escaped,
+URL-encoded, in base64 or over several lines; a workspace variable has to appear
+as a whole. It doesn't recognise other encodings, shorter pieces, a sign-in Claude
+Code refreshed in the keychain or its file during the run, or what the agent
+writes to files, commits, uploads or sends over the network.
+
+## 11. Account home: sessions and tasks across workspaces
+
+People work in several workspaces at once, so sessions and their own tasks are
+on the account's pages, not inside one workspace. This is where ApexBuild
+leaves ApexAgent's layout on purpose. The style stays: same components,
+classes, spacing and words.
+
+### 11.1 Pages
+
+A session and a task are named by their id alone. A page that shows a
+workspace itself still names it, because that is what the page is about.
+
+| URL | Page | Sidebar |
+| --- | --- | --- |
+| `/` | Overview | account |
+| `/sessions` | New session | account |
+| `/sessions/all` | All sessions, of every workspace and the director | account |
+| `/sessions/:id` | Any session the user may read: a chat, a director session, a task's conversation, a subagent's or workflow's transcript | account |
+| `/tasks` | Every task assigned to the user, of every workspace | account |
+| `/tasks/new` | New task, with a workspace select | account |
+| `/tasks/:id` | One task | account |
+| `/knowledge`, `/settings/…` | as before, plus `/settings/archived-sessions` | as before |
+| `/:workspace` | opens `/:workspace/tasks` | – |
+| `/:workspace/tasks` | The workspace's board, with everyone's tasks | workspace |
+| `/:workspace/{inbox,workflows,knowledge,agents,settings}/…` | as before, without archived sessions | workspace |
+
+- Gone: `/director/…`, `/:workspace/sessions/…`, `/:workspace/tasks/new`,
+  `/:workspace/tasks/:id` and `/:workspace/settings/archived-sessions`. No
+  redirects: nothing was released with them.
+- The slugs `sessions`, `tasks`, `inbox` and every other first segment the app
+  or the server uses are reserved.
+- Account sidebar: Overview, Tasks, Knowledge. On every page the list of
+  sessions follows (New session, Pinned, Recent, View all). New session, a
+  session's row and View all are marked while their page is shown.
+- Workspace sidebar: Account home, Inbox, Tasks, Workflows, Knowledge, Agents.
+  New session is only on the account's pages.
+- The top of both is one menu, named after the place the user is in:
+  "ApexBuild" on the account's pages, else the workspace. It is where the
+  workspaces are listed, by organization in `server` mode, each with its unread
+  count, and they open `/:workspace/tasks`. Account home is in it too. The
+  current place is marked, and picking the current workspace stays on the page.
+  On the account's pages the button has the unread count of all workspaces.
+- Both sidebars are the same shell with other content. Pages use one header and
+  one way to open the sidebar on a phone.
+- Desktop notifications cover the inboxes of all workspaces, on every page.
+- The browser's tab says what the page shows: `<what> · ApexBuild`, and
+  `<what> · <workspace> · ApexBuild` on a workspace's own pages. `<what>` is the
+  name of the session, task (`#4 Title`), article, workflow or agent, else the
+  page's.
+
+### 11.2 The workspace select
+
+The composer of a new session has a workspace select in front of the agent
+select, made of the same parts: same button, same dialog with a search field,
+same rows.
+
+- First the **Director**, "Works across every workspace you can open". Then the
+  workspaces, by organization in `server` mode. Last "Create workspace".
+- Picking a workspace loads its agents and picks its default manager. What the
+  user typed and attached stays.
+- Picking the Director replaces the agent select with the autonomy menu. The
+  director takes no files, so there is no paperclip, and with files attached the
+  message isn't sent and the composer says why.
+- The last choice is remembered in this browser, else it is the first
+  workspace, else the Director. A workspace the user loses while its form is
+  open leaves nothing chosen, never the next one: the message would go to a
+  workspace they didn't pick.
+- An existing session shows the same select, disabled: a session stays where it
+  was started.
+
+One screen shows every session, the director's too. What a kind of session
+can't do is hidden there (a director has no files, no queue, no repositories,
+no subagent panel). Rows of sessions say which workspace they belong to, or
+that they are the director's. `/sessions/all` filters by it.
+
+The new-task form has the same select, without the Director, among its other
+properties. Changing it keeps the title, description, status, priority and an
+assignee who is a member there too; labels are the workspace's, so they go.
+
+### 11.3 The workspace of a page
+
+`useWorkspaceSlug()` is still what components ask. It answers with the
+workspace the page provides (`WorkspaceScope`, filled from the loaded session or
+task, or from the select), else the URL's. Links to sessions and tasks come from
+`sessionHref(id)` and `taskHref(id)` in `lib/workspaces/links.ts`, and never
+name a workspace.
+
+Where this is in `apps/web/src`:
+
+- `pages/app-layout.tsx`: `AppLayout`, once for everything behind sign-in. It
+  holds what both sides share (user, workspaces, sessions, inbox).
+  `AccountLayout` is the account's sidebar. A new account page is a route under
+  it in `routes.tsx`; a first segment of its own goes in `ACCOUNT_SEGMENTS`.
+- `components/app-shell.tsx`: the one shell. `components/shell/` has its two
+  sidebars, `components/workspaces/workspace-switcher.tsx` the menu at the top.
+- `lib/page-title.tsx`: `useTitle`, the only thing that names the tab. Pages
+  use it through their `PageHeader` (`tabTitle` where the heading isn't just
+  text), those without one call it. It is an effect, so a page that is kept
+  alive but hidden doesn't name the tab, and does again when it is shown.
+- `components/workspaces/workspace-select.tsx` and
+  `lib/workspaces/workspace-choice.ts`: the select and its remembered choice.
+- `components/tasks/tasks-view.tsx`: the one board and list. `tasks-screen.tsx`
+  gives it a workspace's tasks, `my-tasks-screen.tsx` the user's own;
+  `use-task-list.ts` loads and changes them. While a manager works on one of
+  the tasks shown, the list is read again every few seconds.
+- `components/sessions/sessions-provider.tsx`: what the sidebar shows of the
+  sessions, not all of them: the pinned ones, the last 20 others and, for its
+  header, the one whose page is open. `/sessions/all` reads its own list, 50
+  more with each "Show more"; "Select all" ticks the ones shown, and says so.
+- `components/chat/drafts.ts`: what is written in a session and not sent, text
+  and files, in memory. It outlives the page, of which only the last few are
+  kept alive, and goes when the session is deleted, when someone signs out or
+  when the page is loaded again.
+- `lib/sessions/client.ts`, `subscribe`: a session's event stream. Over
+  HTTP/1.1 a browser has six connections per server for all its tabs, so a tab
+  hidden for five seconds closes its stream. Shown again it continues after the
+  last event it saw, or loads the session again when the log no longer goes back
+  that far.
+- `lib/tasks/opened-from.ts`: the list a task or the new-task form was opened
+  from. It is kept with the history entry, so the URL needs no workspace, and
+  says where Escape and the breadcrumb lead and which workspace the form starts
+  with. Without it (an address, a new tab) a task leads to its workspace's
+  board, and the form starts like one opened from `/tasks`.
+- `components/chat/chat-screen.tsx`: the screen of every session.
+  `use-chat-session.ts` loads and follows it, `chat-composer.tsx` and
+  `chat-header.tsx` are its parts.
+
+`WorkspacesProvider` reads the workspaces again when a request for one of them,
+a session, a task or a run answers 404, and when `GET /api/inbox`, which the app
+reads every half a minute and when the window gets the focus, counts other
+workspaces than it knows. So one lost or added elsewhere needs no reload. A new
+name shows with the next read.
+
+`/tasks` differs from a workspace's board in this:
+
+- Cards and rows show the workspace's tile and name (on a card in place of the
+  assignee, who is always the user), and the filter has the workspaces in place of the
+  assignees.
+- Its filter offers the labels in use, under their workspace's name.
+- The members and labels a task's menu offers are its workspace's, loaded once
+  per workspace when a menu first needs them.
+- A task handed over or unassigned leaves the page, with a notice that links to
+  it. "+" opens the form instead of adding in place. Labels aren't managed here.
+- Archiving a column is one request per workspace. When some fail, the message
+  says how many tasks were archived and in which workspaces they weren't.
+
+### 11.4 API
+
+A session or task is found by its id. The guard loads it, checks that the
+caller can open its workspace *now*, then applies the rules it had before
+(`session-access.ts`). One the caller may not see is the same 404 as one that
+doesn't exist. A director session is only its owner's, and its anchor workspace
+is never shown: `workspace` is null. Its runs are in no workspace's numbers, run
+issues or escalations: they count in the totals of its owner's overview.
+
+| Request | Body → response |
+| --- | --- |
+| `GET /api/sessions?workspace=&archived=` | `AccountSessionsResponse`: the caller's chats and director sessions, by last change. `workspace`: a slug or id, or `director`. `archived=true`: only the archived ones, last archived first |
+| `GET /api/sessions?limit=&workspace=&archived=` | the first `limit` of the same, and `total`: how many there are |
+| `GET /api/sessions?recent=&open=` | what the sidebar shows, by last change: every pinned session, the last `recent` others, and the session `open` when it is in the caller's list |
+| `POST /api/sessions` | `CreateAccountSessionRequest` → 201 `{ session: AccountSession }` |
+| `POST /api/sessions/bulk` | `BulkSessionsRequest` → `BulkSessionsResponse`, across workspaces |
+| `GET /api/sessions/:id` | `{ session: AccountSessionDetail }` |
+| `PATCH /api/sessions/:id` | `AccountSessionPatch`, one field at a time → 204. Replaces `/archive` and `/pin` |
+| `DELETE /api/sessions/:id` | 204 |
+| `…/:id/{events,files,progress,pull-requests,pull-requests/merge,queue/:messageId,runs,stop,subagents/:subId/cancel}` | as under a workspace before, for every kind of session that has it |
+| `POST /api/runs/:id/cancel`, `GET /api/files/:id` | as under a workspace before |
+| `GET /api/tasks?archived=` | `AccountTasksResponse`: the tasks assigned to the caller, and their workspaces' labels, each with its `workspaceId`. `archived` as on the board |
+| `GET /api/tasks/:id` | `AccountTaskDetailResponse` |
+| `PATCH`, `DELETE /api/tasks/:id`, `…/:id/{comments,comments/:commentId,session}` | as under a workspace before |
+
+- `POST …/:id/runs` in a director session answers like in a chat, but never
+  queues: while a run works it is a 409, as before. A message with files is a
+  400.
+- What a session of this kind can't do is a 409 that says so: files, the queue,
+  pull requests and subagents of a director session; `autonomy` of a chat;
+  pinning, archiving or deleting a task's conversation or a transcript; writing
+  in a transcript.
+- Someone who may only read a session (a task's conversation of another member,
+  a workflow's transcript) gets the 404 for every change, except `runs` on a
+  task's conversation: 403, as before.
+- Archiving and restoring are an `archive-updated` event of the session, for
+  whoever has it open. They are no change of the conversation: `updatedAt` stays.
+- An inbox item has the title of its session, `sessionTitle`, when the caller's
+  own list has that session.
+- Archiving stops the session's run, a director's too. Pinned sessions are not
+  first in the list: `pinnedAt` says which they are.
+- `workspace` naming one the caller can't open is a 404; an unknown value of
+  `archived` is a 400. `GET /api/tasks` is ordered by last change.
+- These stay under `/api/workspaces/:workspace`: `chat/options`, `tasks` (list
+  and create), `tasks/archive`, `tasks/labels/…`, and everything else.
+  `/api/director` keeps the director's settings.
+- These are the only addresses: nothing under `/api/workspaces/:workspace` or
+  `/api/director` answers for a session, a run, a file or one task.
+  `tests/access-by-id.test.mjs` has a rule for every route by id and fails for
+  one without, or for one under the old addresses.
+- Every link the server writes (tool results, escalations, inbox, the watchdog,
+  built-in articles and instructions) is `/sessions/:id` or `/tasks/:id`.

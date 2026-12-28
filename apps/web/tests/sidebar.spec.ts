@@ -1,0 +1,123 @@
+import type { Page } from "@playwright/test";
+
+import { expect, ids, openWorkspace, pathOf, test } from "./app.ts";
+import { fixtures } from "./mock/api.ts";
+
+const sidebar = (page: Page) =>
+  page.getByRole("complementary").filter({ hasText: "ApexBuild" }).filter({ visible: true });
+const link = (page: Page, name: string | RegExp) => sidebar(page).getByRole("link", { name });
+const current = (page: Page) => sidebar(page).locator('[aria-current="page"]');
+
+const chat = /Retry/;
+const archive = async (page: Page, title: RegExp) => {
+  await link(page, title).hover();
+  await sidebar(page).getByRole("button", { name: title }).click();
+  await page.getByRole("menuitem", { name: "Archive" }).click();
+};
+
+test("the session list is on every page of the account, and the page shown is marked", async ({ page }) => {
+  const pages: [string, string][] = [
+    ["/", "Overview"],
+    ["/tasks", "Tasks"],
+    [`/tasks/${ids.task}`, "Tasks"],
+    ["/knowledge", "Knowledge"],
+    ["/sessions", "New session"],
+    ["/sessions/all", "View all"],
+  ];
+  for (const [path, marked] of pages) {
+    await page.goto(path);
+    await expect(link(page, chat)).toBeVisible();
+    await expect(link(page, "New session")).toBeVisible();
+    await expect(link(page, "View all")).toBeVisible();
+    // The workspaces are in the menu at the top only.
+    await expect(link(page, /Research lab$/)).toHaveCount(0);
+    await expect(sidebar(page).getByRole("navigation").getByRole("link")).toHaveText(["Overview", "Tasks", "Knowledge"]);
+    await expect(current(page)).toHaveText([marked]);
+  }
+
+  await link(page, "Tasks").click();
+  await link(page, chat).click();
+  await expect(page.getByText(/The retry logic is in place/)).toBeVisible();
+  expect(pathOf(page)).toBe(`/sessions/${ids.chat}`);
+  await expect(current(page)).toHaveCount(1);
+  await expect(current(page)).toContainText(chat);
+});
+
+test("archiving leaves the session's own page only, and is said until the next page", async ({ page }) => {
+  const said = sidebar(page).getByText("Session archived.");
+  await page.goto(`/tasks/${ids.task}`);
+  await archive(page, /Compare queue/);
+  await expect(said).toBeVisible();
+  expect(pathOf(page)).toBe(`/tasks/${ids.task}`);
+  await link(page, "Overview").click();
+  await expect(said).toHaveCount(0);
+
+  await link(page, chat).click();
+  await expect.poll(() => pathOf(page)).toBe(`/sessions/${ids.chat}`);
+  await archive(page, chat);
+  await expect.poll(() => pathOf(page)).toBe("/sessions");
+  await expect(said).toBeVisible();
+  await link(page, "Tasks").click();
+  await expect(said).toHaveCount(0);
+
+  // Moved on before the answer: the page the user is on stays.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`**/api/sessions/${ids.subagents}`, async (route) => {
+    if (route.request().method() !== "GET") await released;
+    await route.fallback();
+  });
+  await link(page, /Audit/).click();
+  await expect.poll(() => pathOf(page)).toBe(`/sessions/${ids.subagents}`);
+  await archive(page, /Audit/);
+  await link(page, "Tasks").click();
+  await expect.poll(() => pathOf(page)).toBe("/tasks");
+  await expect(current(page)).toHaveText("Tasks");
+  release();
+  await expect(said).toBeVisible();
+  expect(pathOf(page)).toBe("/tasks");
+});
+
+test("the list is read again on another page, every 30 seconds, and not while the window is hidden", async ({ page }) => {
+  await page.clock.install();
+  let reads = 0;
+  page.on("request", (request) => void (new URL(request.url()).pathname === "/api/sessions" && reads++));
+  await page.goto("/knowledge");
+  await expect(link(page, chat)).toBeVisible();
+  let before = reads;
+  await link(page, "Tasks").click();
+  await expect.poll(() => reads).toBe(before + 1);
+  await page.clock.runFor(30_100);
+  await expect.poll(() => reads).toBe(before + 2);
+
+  const setHidden = (hidden: boolean) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "hidden", { configurable: true, value });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  await setHidden(true);
+  before = reads;
+  await page.clock.runFor(90_000);
+  expect(reads).toBe(before);
+  await setHidden(false);
+  await expect.poll(() => reads).toBe(before + 1);
+});
+
+test("a long list keeps its place while the user moves around", async ({ page }) => {
+  const { sessions } = fixtures["/api/sessions"] as { sessions: { id: string }[] };
+  const more = Array.from({ length: 30 }, (_, i) => ({ ...sessions[1], id: `more-${i}`, title: `More ${i}` }));
+  await page.route("**/api/sessions?*", (route) => route.fulfill({ json: { sessions: [...more, ...sessions] } }));
+  await page.setViewportSize({ width: 1440, height: 600 });
+  await page.goto("/");
+  await expect(link(page, "More 0")).toBeVisible();
+  const scroller = sidebar(page).locator(".overflow-y-auto");
+  await scroller.evaluate((element) => (element.scrollTop = 250));
+  await link(page, "Tasks").click();
+  await expect.poll(() => pathOf(page)).toBe("/tasks");
+  expect(await scroller.evaluate((element) => element.scrollTop)).toBe(250);
+  // Into a workspace, which has a sidebar of its own, and back.
+  await openWorkspace(page, "Acme");
+  await page.getByRole("link", { name: "Account home" }).click();
+  await expect(link(page, "Overview")).toBeVisible();
+  expect(await scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(200);
+});

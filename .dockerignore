@@ -1,0 +1,16 @@
+# Only what the build reads.
+**/node_modules
+**/dist
+**/data
+**/tests
+**/.env*
+**/*.db*
+**/*.tsbuildinfo
+.git
+.github
+.idea
+apps/desktop/release
+apps/desktop/stage
+docs
+Dockerfile
+compose.yaml
