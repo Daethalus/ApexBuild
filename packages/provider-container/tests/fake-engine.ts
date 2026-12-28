@@ -34,14 +34,14 @@ export type FakeContainer = {
   end(code: number): void;
 };
 
-type Result = { code: number; stdout?: string; stderr?: string };
+export type Result = { code: number; stdout?: string; stderr?: string };
 type Io = { input: NodeJS.ReadableStream; out(text: string): void; err(text: string): void; signal?: AbortSignal };
 
 const VALUED = new Set(
   ("--name --pull --user --workdir --network --hostname --shm-size --log-driver --log-opt --cpus --memory --memory-swap --gpus --device " +
-    "--security-opt --volume --mount --label --entrypoint").split(" ")
+    "--security-opt --volume --mount --label --entrypoint --cgroupns --pids-limit --ulimit --env").split(" ")
 );
-const PLAIN = new Set(["--interactive", "--init", "--no-healthcheck", "--rm"]);
+const PLAIN = new Set(["--interactive", "--init", "--no-healthcheck", "--rm", "--privileged"]);
 export const hex = (text: string): string => createHash("sha256").update(text).digest("hex");
 const FIXTURE_APP = path.join(import.meta.dirname, "fixtures/app");
 
@@ -62,6 +62,10 @@ export class FakeEngine implements ContainerEngine {
   before: ((args: readonly string[]) => Promise<Result | undefined> | Result | undefined) | undefined;
   /** Answers for a container instead of a process. */
   onStart: ((container: FakeContainer) => Promise<Result | undefined> | Result | undefined) | undefined;
+  /** Programs of ApexBuild's image that the fixture doesn't have: where their source is. */
+  readonly programs = new Map<string, string>();
+  /** What a build makes. */
+  built: Partial<FakeImage> = {};
   #count = 0;
 
   constructor(name: "docker" | "podman" = "docker") {
@@ -71,6 +75,9 @@ export class FakeEngine implements ContainerEngine {
     mkdirSync(bin);
     writeFileSync(path.join(bin, "cp"), '#!/bin/sh\nif [ "$1" = -L ]; then exec ln -s "$2" "$3"; fi\nexec /bin/cp "$@"\n');
     chmodSync(path.join(bin, "cp"), 0o755);
+    // Minutes on a busy disk, and nothing here outlives a power cut.
+    writeFileSync(path.join(bin, "sync"), "#!/bin/sh\n");
+    chmodSync(path.join(bin, "sync"), 0o755);
   }
 
   addImage(tag: string, image: Partial<FakeImage> = {}): FakeImage {
@@ -164,6 +171,10 @@ export class FakeEngine implements ContainerEngine {
       case "create":
         return { code: 0, stdout: `${this.#create(args.slice(1)).id}\n` };
       case "start":
+        if (!args.includes("--attach")) {
+          const started = this.#start(this.#container(args.at(-1)!), io);
+          return Promise.race([started, new Promise<Result>((resolve) => setTimeout(resolve, 50, { code: 0 }))]);
+        }
         return this.#start(this.#container(args.at(-1)!), io);
       case "rm":
         await this.#rm(args.at(-1)!);
@@ -193,6 +204,7 @@ export class FakeEngine implements ContainerEngine {
       case "build":
         return this.#build(args, io);
       case "container":
+        if (args.includes("{{.State.Running}}")) return { code: 0, stdout: `${this.#container(args.at(-1)!).status === "running"}\n` };
         return { code: 0, stdout: JSON.stringify([this.#describe(this.#container(args.at(-1)!))]) };
       case "image":
         return this.#image(args.slice(1));
@@ -283,7 +295,7 @@ export class FakeEngine implements ContainerEngine {
     }
     const image = this.images.get(container.image)!;
     if (image.env.APEX_RUNNER_ENTRY) symlinkSync(FIXTURE_APP, path.join(root, "app"));
-    const inside = (value: string) => (value.startsWith("/opt/apex/") ? root + value : value);
+    const inside = (value: string) => this.programs.get(value) ?? (value.startsWith("/opt/apex/") ? root + value : value);
     const child = spawn(container.entrypoint === "node" ? process.execPath : inside(container.entrypoint), container.args.map(inside), {
       env: { PATH: `${this.dir}/bin:${process.env.PATH}`, HOME: "/image-home", ...image.env, APEX_TEST_ROOT: root },
       stdio: ["pipe", "pipe", "pipe"],
@@ -341,10 +353,12 @@ export class FakeEngine implements ContainerEngine {
       const tags = [...this.images.values()].flatMap((image) => [...image.tags]);
       return { code: 0, stdout: tags.filter((tag) => tag.startsWith(`${name}:`)).map((tag) => `${tag}\n`).join("") };
     }
+    if (args[0] === "prune") return { code: 0 };
     if (args[0] === "rm") {
       const image = this.findImage(name);
       if (!image) throw new Error(`No such image: ${name}`);
-      const used = [...this.containers.values()].some((container) => container.image === image.id);
+      // Of several names one can always go.
+      const used = image.tags.size < 2 && [...this.containers.values()].some((container) => container.image === image.id);
       if (used) throw new Error("conflict: a container is using the image");
       image.tags.delete(name);
       if (!image.tags.size) this.images.delete(image.id);
@@ -390,7 +404,7 @@ export class FakeEngine implements ContainerEngine {
     args.forEach((arg, index) => {
       if (arg === "--label") labels[args[index + 1]!.split("=")[0]!] = args[index + 1]!.split("=").slice(1).join("=");
     });
-    this.addImage(tag, { labels });
+    this.addImage(tag, { labels, ...this.built });
     return { code: 0 };
   }
 }

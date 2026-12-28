@@ -1,5 +1,6 @@
 // Starts the runner in the box. The helper starts this with `exec` and writes
-// one line of JSON to its stdin: { command, cwd, home, tmp, env, token }. That
+// one line of JSON to its stdin: { command, cwd, home, tmp, env, token,
+// certificates, extraCa }. That
 // way neither the token nor a credential is in an argument, in the environment
 // of the box or in BoxLite's logs.
 //
@@ -9,7 +10,7 @@
 //
 // Plain JavaScript without dependencies: it runs with the Node that was mounted.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 // A box whose token never comes must not wait for its deadline.
 const INPUT_TIMEOUT_MS = 30_000;
@@ -48,6 +49,31 @@ function readInput() {
   });
 }
 
+const CA_BUNDLES = [
+  "/etc/ssl/certs/ca-certificates.crt",
+  "/etc/pki/tls/certs/ca-bundle.crt",
+  "/etc/ssl/ca-bundle.pem",
+  "/etc/ssl/cert.pem",
+];
+
+/** As in a container (provider-container/guest/launch.mjs). */
+function environment(input) {
+  const env = {};
+  // The image's own variables. ApexBuild's image has settings of the server in
+  // it, and an image could otherwise set the runner's.
+  for (const [name, value] of Object.entries(process.env)) if (!name.startsWith("APEX_")) env[name] = value;
+  env.PATH ??= "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+  if (input.certificates && !CA_BUNDLES.some((file) => existsSync(file)) && existsSync(input.certificates)) {
+    for (const name of ["SSL_CERT_FILE", "GIT_SSL_CAINFO", "CURL_CA_BUNDLE"]) env[name] ??= input.certificates;
+  }
+  Object.assign(env, input.env);
+  if (input.extraCa) {
+    env.NODE_EXTRA_CA_CERTS = `${input.tmp}/apex-extra-ca.pem`;
+    writeFileSync(env.NODE_EXTRA_CA_CERTS, input.extraCa);
+  }
+  return env;
+}
+
 try {
   const input = await readInput();
   const [file, ...args] = input.command;
@@ -56,8 +82,7 @@ try {
   const before = oomKills();
   const child = spawn(file, args, {
     cwd: input.cwd,
-    // On top of the image's own, which has its PATH.
-    env: { ...process.env, ...input.env },
+    env: environment(input),
     stdio: ["pipe", "pipe", "pipe"],
   });
   for (const stream of ["stdout", "stderr"]) {

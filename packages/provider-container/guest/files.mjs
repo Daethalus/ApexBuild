@@ -2,15 +2,16 @@
 // an agent wrote them.
 //
 //   node files.mjs state              /archive → {"complete": boolean}
-//   node files.mjs pack               /files → /archive, → {"bytes": number}
+//   node files.mjs pack               /files → /archive, → {"bytes": number, "free": number}
 //   node files.mjs unpack             /archive → /files
-//   node files.mjs measure <n>        /measure/0 … /measure/<n-1> → [bytes, …]
+//   node files.mjs measure <n>        /measure/0 … /measure/<n-1> → {"sizes": [bytes, …], "free": number}
 //
+// `free` is what the volumes' disk has left.
 // Exit status 4: the archive is damaged.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
-import { open, rename, rm, stat } from "node:fs/promises";
+import { open, rename, rm, stat, statfs } from "node:fs/promises";
 import { Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { constants, createZstdCompress, createZstdDecompress } from "node:zlib";
@@ -41,6 +42,11 @@ const hashing = (hash) =>
       done(null, chunk);
     },
   });
+
+async function free(path) {
+  const { bavail, bsize } = await statfs(path);
+  return bavail * bsize;
+}
 
 async function sync(path) {
   const handle = await open(path, "r");
@@ -79,7 +85,7 @@ async function pack() {
   // Only a complete archive has the name.
   await rename(part, archive);
   await sync(`${root}/archive`);
-  console.log(JSON.stringify({ bytes: (await stat(archive)).size }));
+  console.log(JSON.stringify({ bytes: (await stat(archive)).size, free: await free(archive) }));
 }
 
 async function unpack() {
@@ -111,7 +117,7 @@ async function measure(count) {
     const bytes = Number.parseInt(text, 10);
     sizes.push(Number.isFinite(bytes) ? bytes : null);
   }
-  console.log(JSON.stringify(sizes));
+  console.log(JSON.stringify({ sizes, free: await free(`${root}/measure/0/`) }));
 }
 
 const [command, argument] = process.argv.slice(2);

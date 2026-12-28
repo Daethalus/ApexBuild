@@ -56,7 +56,7 @@ function setup(settings: Partial<WorkerSettings>, extra: Partial<WorkerOptions> 
   // A test may replace them.
   const replaceable: ProviderSource = {
     detect: (engine) => source.detect(engine),
-    create: (config, detected) => source.create(config, detected),
+    create: (...args) => source.create(...args),
   };
   const times = { retryMinMs: 20, retryMaxMs: 40, ...extra.times };
   const { worker, logs } = makeWorker(backend, replaceable, 4, { heartbeatMs: 30, ...extra, times });
@@ -252,6 +252,39 @@ test("a stop or drain while a provider is made leaves none open", { timeout: 20_
   }
 });
 
+test("a provider nobody wants any more is told to stop, also when its settings come back", { timeout: 10_000 }, async () => {
+  const { backend, source, worker, ready, status } = setup({ ...CONTAINER, cpus: 1 });
+  const { create } = source;
+  const signals: AbortSignal[] = [];
+  let slow = true;
+  source.create = async (config, detected, signal) => {
+    signals.push(signal);
+    // A download that only ends when it is told to.
+    if (slow) await new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("Stopped."))));
+    return create(config, detected, signal);
+  };
+  worker.start();
+  await waitFor("the first", () => signals.length === 1);
+  backend.set({ cpus: 2 });
+  await waitFor("the second", () => signals.length === 2);
+  assert.equal(signals[0].aborted, true);
+  backend.set({ cpus: 1 });
+  await waitFor("the first settings again", () => signals.length === 3);
+  assert.deepEqual(signals.map((signal) => signal.aborted), [true, true, false]);
+  assert.notEqual(status()?.state, "problem", "being stopped isn't a problem");
+  slow = false;
+  backend.set({ cpus: 3 });
+  await ready();
+  assert.deepEqual(source.open, ["container/3"]);
+  slow = true;
+  backend.set({ cpus: 4 });
+  await waitFor("one more", () => signals.length === 5);
+  const begun = Date.now();
+  await worker.stop();
+  assert.ok(Date.now() - begun < 2_000);
+  assert.deepEqual(source.open, []);
+});
+
 test("heartbeats stay on time whatever a provider does", { timeout: 10_000 }, async () => {
   const never = new Promise<never>(() => {});
   const { backend, worker, source } = setup({ runtime: "local" });
@@ -288,6 +321,7 @@ test("a session's files: reported, acted on in the background, never under a run
     const provider = (await create(...args)) as FakeProvider;
     provider.sessionData = {
       list: async () => [...kept].map((sessionId) => ({ sessionId, state: "ready" as const, bytes: sessionId.length })),
+      freeBytes: () => 12_345,
       apply: async (actions) => {
         for (const { sessionId } of actions) {
           applied.push(sessionId);
@@ -309,6 +343,7 @@ test("a session's files: reported, acted on in the background, never under a run
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(reports().length, 1, "not with every heartbeat");
   assert.deepEqual(reports()[0].items.map((item) => item.sessionId), ["s-busy", "s-old"], "the largest first");
+  assert.equal(reports()[0].freeBytes, 12_345);
 
   backend.answer = {
     sessionData: [

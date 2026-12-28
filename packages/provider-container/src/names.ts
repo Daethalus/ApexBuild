@@ -3,12 +3,10 @@
 // removed; names alone are only a way to find things.
 import { createHash, randomBytes } from "node:crypto";
 
-import { INSTALL_LABEL, INSTANCE_ID, INSTANCE_LABEL, WORKER_LABEL, type ContainerEngine } from "@apex/provider/engine";
+import { INSTALL_LABEL, INSTANCE_ID, INSTANCE_LABEL, ROLE_LABEL, WORKER_LABEL, type ContainerEngine, type EngineRole } from "@apex/provider/engine";
 
 import { delay, errorText, inspect, isMissing } from "./engine.ts";
 
-/** What a thing is for: `run`, `helper`, `relay`, `runtime`, `session`, `archive`. */
-export const ROLE_LABEL = "build.apex.role";
 export const RUN_LABEL = "build.apex.run";
 export const SESSION_LABEL = "build.apex.session";
 export const SESSION_KIND_LABEL = "build.apex.session-kind";
@@ -34,8 +32,11 @@ export const ownerLabels = (owner: Owner, labels: Record<string, string> = {}): 
   labelArgs({ [INSTALL_LABEL]: owner.installId, [WORKER_LABEL]: owner.workerId, ...labels });
 
 /** For a container: it also says which process made it. */
-export const containerLabels = (owner: Owner, role: string, labels: Record<string, string> = {}): string[] =>
+export const containerLabels = (owner: Owner, role: EngineRole, labels: Record<string, string> = {}): string[] =>
   ownerLabels(owner, { [ROLE_LABEL]: role, [INSTANCE_LABEL]: INSTANCE_ID, ...labels });
+
+/** For a volume, which has no process: it outlives them. */
+export const volumeLabels = (role: EngineRole, labels: Record<string, string> = {}): Record<string, string> => ({ [ROLE_LABEL]: role, ...labels });
 
 export const ownerFilters = (owner: Owner): string[] => [
   "--filter",
@@ -52,23 +53,35 @@ export const lines = (text: string): string[] => text.split(/\r?\n/).map((line) 
 
 type ContainerJson = { Id: string; Created?: string; Config?: { Labels?: Record<string, string> | null } };
 
+/** This worker's containers, whichever process made them, of one role or all. */
+export async function ownContainers(engine: ContainerEngine, owner: Owner, role?: EngineRole): Promise<{ id: string; labels: Record<string, string>; created: number }[]> {
+  const { stdout } = await engine.run(["ps", "--all", "--no-trunc", ...ownerFilters(owner), "--format", "{{.ID}}"]);
+  const found = [];
+  for (const id of lines(stdout)) {
+    // One that can't be looked at isn't known to be ours.
+    const container = await inspect<ContainerJson>(engine, "container", id).catch(() => null);
+    const labels = container?.Config?.Labels;
+    if (!container || !labels || !isOwn(owner, labels) || (role && labels[ROLE_LABEL] !== role)) continue;
+    found.push({ id, labels, created: Date.parse(container.Created ?? "") });
+  }
+  return found;
+}
+
 /**
  * Remove the containers an earlier process of this worker left, whichever
- * provider made them. Those of this process stay: another provider may use them.
+ * provider made them: runs, helpers, relays and BoxLite's. Those of this
+ * process stay: another provider may use them.
  */
-export async function removeLeftovers(engine: ContainerEngine, owner: Owner, log: Log): Promise<void> {
-  const { stdout } = await engine.run(["ps", "--all", "--no-trunc", ...ownerFilters(owner), "--format", "{{.ID}}"]);
+export async function removeLeftovers(engine: ContainerEngine, owner: Owner, log: Log, signal?: AbortSignal): Promise<void> {
   const processStart = Date.now() - process.uptime() * 1000;
   let removed = 0;
-  for (const id of lines(stdout)) {
+  for (const { id, labels, created } of await ownContainers(engine, owner)) {
+    signal?.throwIfAborted();
+    const instance = labels[INSTANCE_LABEL];
+    if (instance === INSTANCE_ID) continue;
+    // Made without the label: only what is older than this process.
+    if (!instance && !(created < processStart)) continue;
     try {
-      const container = await inspect<ContainerJson>(engine, "container", id);
-      const labels = container?.Config?.Labels;
-      if (!container || !isOwn(owner, labels)) continue;
-      const instance = labels?.[INSTANCE_LABEL];
-      if (instance === INSTANCE_ID) continue;
-      // Made without the label: only what is older than this process.
-      if (!instance && !(Date.parse(container.Created ?? "") < processStart)) continue;
       await removeContainer(engine, id);
       removed++;
     } catch (error) {

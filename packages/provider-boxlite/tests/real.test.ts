@@ -4,21 +4,23 @@
 //   npm run build -w @apex/provider-boxlite
 //   APEX_REAL_KVM=1 npm test -w @apex/provider-boxlite
 //
-// APEX_REAL_ENGINE=podman takes Podman. .github/workflows/runtimes-kvm.yml runs it.
+// APEX_REAL_ENGINE=podman takes Podman. .github/workflows/runtimes.yml runs it.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { defaultWorkerSettings } from "@apex/protocol/worker-settings";
 import type { SandboxProvider } from "@apex/provider";
-import { type ContainerEngine, EngineError, type EngineProviderOptions } from "@apex/provider/engine";
+import type { ContainerEngine, EngineProviderOptions } from "@apex/provider/engine";
+import { createContainerProvider, detect, listVolumes, removeVolume } from "@apex/provider-container";
 
+import { printEngine, printState } from "../../provider-container/tests/real-help.ts";
 import { createBoxliteProvider } from "../src/index.ts";
 import { never, session, spec, until } from "./harness.ts";
 
@@ -29,44 +31,13 @@ const command = process.env.APEX_REAL_ENGINE === "podman" ? "podman" : "docker";
 const IMAGE = "localhost/apexbuild-boxlite-test:latest";
 const MEMORY_MIB = 1024;
 
-/** The engine's command line. provider-container has the real one. */
-const engine: ContainerEngine = {
-  name: command,
-  version: "test",
-  rootless: false,
-  run: (args, options = {}) =>
-    new Promise((resolve, reject) => {
-      const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], signal: options.signal, timeout: options.timeoutMs ?? 60_000 });
-      const out = { stdout: "", stderr: "" };
-      for (const name of ["stdout", "stderr"] as const) {
-        child[name].setEncoding("utf8").on("data", (text: string) => {
-          out[name] += text;
-          options.onOutput?.(text);
-        });
-      }
-      child.on("error", reject);
-      child.on("close", (code) => (code === 0 ? resolve(out) : reject(new EngineError(`${command} ${args[0]} failed: ${out.stderr}`, code, out.stderr))));
-      child.stdin.on("error", () => {});
-      child.stdin.end(options.input);
-    }),
-  start: (args) => {
-    const child = spawn(command, args, { stdio: "pipe" });
-    return {
-      stdin: child.stdin,
-      stdout: child.stdout,
-      stderr: child.stderr,
-      exited: new Promise((resolve) => child.on("close", (code, signal) => resolve({ code, signal }))),
-      kill: () => void child.kill("SIGKILL"),
-    };
-  },
-};
-
 const asked: string[] = [];
 const server = createServer((request, response) => {
   asked.push(request.url!);
   response.end("{}");
 });
-const workerId = `test-${process.pid}`;
+const owner = { installId: "test", workerId: `test-${process.pid}-${Date.now()}` };
+let engine: ContainerEngine;
 let provider: SandboxProvider;
 let options: EngineProviderOptions;
 
@@ -81,11 +52,12 @@ before(async () => {
   writeFileSync(
     path.join(context, "Dockerfile"),
     `FROM node:24-trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap ca-certificates tini && mkdir -p /app/agents
+RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap ca-certificates git tini
 COPY host /app/boxlite
 COPY modules /app/boxlite/node_modules/@boxlite-ai
 RUN cp /usr/bin/tini-static /app/boxlite/guest/init
 COPY index.js /app/runner/index.js
+ENV APEX_RUNNER_ENTRY=/app/runner/index.js
 RUN echo '{"type":"module"}' > /app/runner/package.json
 USER node
 `,
@@ -93,35 +65,48 @@ USER node
   execFileSync(command, ["build", "--tag", IMAGE, context], { stdio: "inherit" });
   rmSync(context, { recursive: true, force: true });
 
+  const log = (...args: unknown[]) => console.log(...args);
+  const detected = await detect({ engine: command, apexImage: IMAGE, release: null, env: process.env, log });
+  console.log(JSON.stringify(detected.capabilities, null, 2));
+  assert.ok(detected.engine, "the engine doesn't answer");
+  engine = detected.engine;
+  await printEngine(engine);
+  assert.ok(detected.capabilities.sandbox.available, detected.capabilities.sandbox.reason);
+  const certificates = path.join(mkdtempSync(path.join(tmpdir(), "apex-ca-")), "company.pem");
+  writeFileSync(certificates, "company\n");
+
   // On every address, so that only the rules keep a box from it.
   await new Promise<void>((resolve) => server.listen(0, "0.0.0.0", resolve));
   options = {
     engine,
-    installId: "test",
-    workerId,
+    ...owner,
     apexImage: IMAGE,
     settings: { ...defaultWorkerSettings("server"), sandbox: true, cpus: 1.5, memoryMib: MEMORY_MIB },
     backendUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    env: {},
-    log: (...args) => console.log(...args),
+    env: { NODE_EXTRA_CA_CERTS: certificates },
+    log,
   };
   provider = await createBoxliteProvider(options);
 }, { timeout: 15 * 60_000 });
+
+afterEach(async (context) => {
+  // The helper's log is where BoxLite says what is wrong.
+  if (engine && !(context as { passed?: boolean }).passed) await printState(engine, owner, context.name);
+});
 
 after(async () => {
   if (skip) return;
   await provider?.close?.();
   server.closeAllConnections();
   server.close();
-  const filter = ["--filter", `label=build.apex.worker=${workerId}`];
-  const { stdout: left } = await engine.run(["ps", "--all", "--quiet", ...filter]);
-  const { stdout: volumes } = await engine.run(["volume", "ls", "--quiet", ...filter]);
-  for (const name of volumes.split("\n").filter(Boolean)) await engine.run(["volume", "rm", name]);
-  assert.equal(left.trim(), "", "close() left the helper");
+  if (!engine) return;
+  const { stdout: left } = await engine.run(["ps", "--all", "--filter", `label=build.apex.worker=${owner.workerId}`]);
+  for (const name of await listVolumes(engine, owner)) await removeVolume(engine, owner, name);
+  assert.equal(left.trim().split("\n").length, 1, `close() left containers:\n${left}`);
 });
 
-async function report(more: Parameters<typeof spec>[1] = {}, targets: string[] = []) {
-  const sandbox = await provider.create(spec("", { ...more, env: { TEST_MODE: "report", TEST_TARGETS: targets.join(" ") } }), never());
+async function report(more: Parameters<typeof spec>[1] = {}, targets: string[] = [], from = provider) {
+  const sandbox = await from.create(spec("", { ...more, env: { TEST_MODE: "report", TEST_TARGETS: targets.join(" ") } }), never());
   const info = await sandbox.exited;
   assert.equal(info.ok, true, info.reason);
   const found = JSON.parse(sandbox.output!().trim().split("\n").at(-1)!);
@@ -140,6 +125,7 @@ test("a box runs the runner with its own kernel, size and files", { skip }, asyn
   assert.equal(found.tokenInEnvironment, false);
   assert.equal(found.script, "ran");
   assert.notEqual(found.runtimeWritable, true);
+  assert.equal(found.certificates, "company");
 });
 
 test("a box reaches the internet and the relay, and nothing else", { skip }, async () => {
@@ -156,7 +142,7 @@ test("a box reaches the internet and the relay, and nothing else", { skip }, asy
   const before = asked.length;
   const found = await report({}, targets);
   assert.equal(found.relay, 200);
-  assert.equal(found.relayOther, 404);
+  assert.equal(found.relayOther, 403);
   assert.notEqual(found.internet, null);
   assert.equal(found.dns, true);
   for (const [target, status] of Object.entries(found.blocked)) assert.equal(status, null, `${target} answered`);
@@ -194,4 +180,44 @@ test("a second provider starts without converting the image again", { skip }, as
   console.log(`Ready again after ${Date.now() - begun} ms.`);
   assert.ok(!lines.some((line) => /Converting/.test(line)));
   assert.equal((await report(session("s-files"))).notes.length, 2);
+});
+
+test("a sandbox that is given up while it starts leaves nothing", { skip }, async () => {
+  await provider.close!();
+  for (const ms of [500, 3_000]) {
+    const abort = new AbortController();
+    const making = createBoxliteProvider({ ...options, signal: abort.signal });
+    setTimeout(() => abort.abort(), ms);
+    const begun = Date.now();
+    await making.then((made) => made.close!(), (error) => console.log(`Given up after ${Date.now() - begun} ms: ${error.message}`));
+    const { stdout } = await engine.run(["ps", "--all", "--quiet", "--filter", `label=build.apex.worker=${owner.workerId}`]);
+    assert.equal(stdout.trim(), "");
+  }
+  provider = await createBoxliteProvider(options);
+  assert.equal((await report()).relay, 200);
+});
+
+test("sandbox → container → sandbox, with a box still running", { skip }, async () => {
+  const sleeping = await provider.create(spec("", { env: { TEST_MODE: "sleep" } }), never());
+  const containers = await createContainerProvider({ ...options, settings: { ...options.settings, sandbox: false } });
+  try {
+    await containers.images!.prune(new Set());
+    const inContainer = await report(session("s-files"), [], containers);
+    assert.equal(inContainer.kernel, execFileSync("uname", ["-r"], { encoding: "utf8" }).trim());
+    assert.equal(inContainer.notes.length, 1, "not the sandbox's files");
+    assert.ok(sleeping.output!().includes("sleeping"));
+    await sleeping.destroy();
+    await provider.close!();
+    // Now the sandboxes' files are the container provider's to look after.
+    const both = async () => (await containers.sessionData!.list()).filter((item) => item.state === "ready").length;
+    await until("the sandboxes' files", both);
+    await containers.sessionData!.apply([{ sessionId: "s-files", action: "delete" }]);
+    await containers.images!.prune(new Set());
+    assert.deepEqual((await listVolumes(engine, owner)).filter((name) => name.includes("-sandbox-home")), []);
+    // From nothing again: the image is converted anew.
+    provider = await createBoxliteProvider(options);
+    assert.equal((await report(session("s-files"))).notes.length, 1);
+  } finally {
+    await containers.close!();
+  }
 });

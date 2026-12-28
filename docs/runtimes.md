@@ -120,24 +120,38 @@ authorities come from ApexBuild's image when the image has none.
 - the working directory `/workspace` is the session's volume (§5). `HOME` and
   `TMPDIR` are outside it and go with the container;
 - CPU and memory limits as set; a limit that killed the run is named in its error;
-- it ends at the run's deadline, also when no worker is left to end it.
+- it ends at the run's deadline, also when no worker is left to end it;
+- what it shares with other runs, the runtime volume and the relay's directory, is
+  mounted read-only: an agent that is root could otherwise put its own socket in the
+  relay's place and collect the others' tokens;
+- it may have 32768 processes, so that a fork bomb ends at the container (not with
+  a rootless engine, which can't always set it).
 
 A worker doesn't take over a predecessor's containers: at its start it removes
 those with its labels. As before, a worker's runs end with it. After a change of
 settings two providers of one process live side by side, so containers also carry
-the process (`INSTANCE_LABEL`), and a provider leaves those of its own process alone.
+the process (`INSTANCE_LABEL`), and a provider leaves those of its own process alone. That
+holds for both kinds: whichever provider starts first in a process removes what an
+earlier process left of containers and sandboxes, and none removes what the other
+one of its own process uses. A provider that is given up while it is made (its
+`signal`: the settings changed, the worker stops) leaves nothing the next start
+doesn't remove.
 
-**Labels.** Everything carries the installation's id and the worker's
+**Labels.** They are defined once, in `packages/provider/src/engine.ts`. Everything carries the installation's id and the worker's
 (`INSTALL_LABEL`, `WORKER_LABEL`). Both must match before anything is removed: one
 Docker may serve several ApexBuilds and the user's own containers. A pulled image can't
 get labels: a workspace's image is known by the name `localhost/apex-<hash of
 both ids>:<image id>`, and deleting it only drops that name from an image the
-machine has under another one.
+machine has under another one. `build.apex.role` says what a thing is for (`EngineRole`).
 
 **Reaching the server.** Runs never need a route to it. The worker relays: every
 container finds a Unix socket at `/run/apex/relay.sock`, the launcher listens on the
 container's loopback and passes on to it. The relay forwards `/api/runner/*` and
-nothing else. Where the socket comes from depends on where the worker is:
+nothing else. It is one filter for containers and sandboxes (`relay-server.ts`), and
+written for hostile clients: it reads the path strictly, drops what claims to come from a
+proxy, limits the requests of one token and the connections without one, and never
+lets a client change how a request is framed on the connection to the server. Whose
+token it is, the server checks. Where the socket comes from depends on where the worker is:
 
 - a process on the engine's own Linux machine: the worker's socket, in a directory
   mounted into the container;
@@ -161,6 +175,21 @@ the networks the machine reaches.
 labels off, as NVIDIA's instructions say). The
 capability is checked by starting a container with it. When the GPU stops
 working the worker has a problem (rule 3), it doesn't go on without.
+
+**The build cache.** Dockerfile builds fill the engine's own cache, which everybody on
+that engine shares. Docker can't tell whose an entry is, so ApexBuild never prunes it: it
+would delete other people's. Docker does it itself, from Engine 28.2 on without being
+asked, before only when it is turned on. An admin limits it in
+`/etc/docker/daemon.json` and restarts Docker:
+
+```json
+{ "builder": { "gc": { "enabled": true, "defaultKeepStorage": "20GB" } } }
+```
+
+`docker system df` shows its size, `docker builder prune` empties it. With Podman's own
+command, ApexBuild labels the layers of its builds and deletes those older than 14
+days. Through Docker's client Podman can't label them; there `podman image prune` is
+left to the admin.
 
 ## 4. Images
 
@@ -213,11 +242,18 @@ the attachments and the pushed branches are on the server, and a run whose
 files are gone clones again.
 
 - One volume per session, mounted at `/workspace`. With the sandbox on, a
-  directory in the sandbox's own volume (§6). The two aren't shared: after
-  switching, a session starts from its pushed branches. The other kind's files
-  stay until somebody switches back: only the provider in use lists its files, and
-  opening the other one just to look would start its helper on a machine where it
-  was turned off. A clean way is open (§8).
+  directory in the sandboxes' volume (§6). The two aren't shared: after switching, a
+  session starts from its pushed branches.
+- **The provider in use looks after both kinds**, so files of the other kind don't stay
+  forever: they are listed, compacted and deleted by the same rules. A session with files
+  of both is one item in the report, with the sum of their sizes, and an action goes to both.
+  Sandboxes' files need no BoxLite for that: an ordinary helper container, without
+  privileges, KVM or network, runs their code on their volume. While a sandbox helper of the
+  same process still has that volume (its runs are ending), nobody else touches it. An empty
+  one is deleted, and so are the converted images once sandboxes are off.
+- Somebody who switches back in time finds the older files of that kind again, and the
+  next run updates them like any kept ones. With the runtime `local` nobody looks after either.
+- The report also says how much space is free where the files are (`freeBytes`).
 - **The server decides, the worker carries out.** The worker lists what it keeps
   (`SessionDataReport`); the server compares that with its database and answers with
   actions. There is nothing to queue or acknowledge: what wasn't done is in the
@@ -267,9 +303,12 @@ in its [README](../packages/provider-boxlite/README.md).
   all its boxes. The worker starts it through the engine when the sandbox is turned
   on, so its own deployment never changes. BoxLite in a container needs
   `--privileged` and `/dev/kvm`; only this helper gets them, and agents are in the
-  VMs inside it, not in the helper. It has a third label besides the two of §3,
-  `build.apex.role=sandbox-helper`. **Whoever removes containers by the two
-  labels has to leave this one alone.**
+  VMs inside it, not in the helper. It has §3's labels, with the role `sandbox-helper`.
+- **The rest is §3's**: the images (pulled, built and checked by the engine), the
+  runtime volume and the relay. The helper has the relay's Unix socket and the runtime
+  volume mounted read-only and passes both on. The same relay filter runs once more in
+  the helper, on the loopback that boxes reach. A worker needs no other way in for
+  sandboxes than for containers, in a container, on Linux or with Docker Desktop.
 - The helper is long-lived because BoxLite allows one process per home directory,
   and that holds the converted images: a run starts from a copy-on-write layer.
   Providers of one worker share it, so changed settings don't end runs. The last
@@ -278,7 +317,10 @@ in its [README](../packages/provider-boxlite/README.md).
   A run lasts as long as its request, so a worker that dies takes its boxes with it.
   A helper without a sign of life from a worker for 30 s ends its boxes and itself.
   When the helper crashes its boxes end, and the worker starts a new one.
-- It keeps its home directory and the sessions' directories in one volume.
+- It has two volumes: `…-sandbox-home` with BoxLite's home and the images, which can be
+  made again, and `…-sandbox-files` with the sessions' directories, which the container
+  provider can look after without the first (§5). In a process one helper alone has them
+  at a time; starting it isn't cut short, giving up removes it afterwards.
 - An image built or pulled by the engine reaches BoxLite as an OCI layout
   (`rootfsPath`), the output of the engine's `save`. It is known by the engine's
   id of it, copied and converted once, and then booted once to see that Node runs
@@ -287,6 +329,9 @@ in its [README](../packages/provider-boxlite/README.md).
   out of a VM is in a user namespace of its own, not root in the privileged helper.
   The price is that a box's files belong to root alone. `chown` to another user is
   expected to fail in `/workspace`, but not elsewhere in the box.
+- Model credentials, proxy settings and extra certificates (`NODE_EXTRA_CA_CERTS`) reach a
+  box as they reach a container. A proxy in a private network can't be reached (below); the
+  worker's log then says so.
 - A run's credentials and its token go in on standard input: never in an argument, an
   environment, a file or a log, of the helper or of BoxLite.
 - A box has whole or partial CPUs, its memory (nothing is swapped or shared) and a
@@ -338,12 +383,10 @@ docker run -d --name apexbuild --stop-timeout 60 -p 127.0.0.1:3000:3000 \
 
 ## 8. What was tried
 
-**Open:** after switching between containers and sandboxes, the other kind's
-session files stay on the disk (§5). Both kinds' volumes carry the worker's labels,
-so the container package could list and delete the other kind's by them,
-without starting BoxLite.
-
 Nothing yet on a machine with an engine, `/dev/kvm` or a GPU in this session's
-environment: agents' sandboxes here allow none of them. Tests use a fake engine.
-`tests/real.test.ts` in both packages runs against a real one. The GitHub Actions
-workflows "Runtimes" (Docker, Podman) and "Runtimes (KVM)", started by hand, run them.
+environment: agents' sandboxes here allow none of them. Tests use a fake engine;
+`packages/provider-boxlite/tests/connected.test.ts` has both providers on one, in every
+order. Against real ones there is `tests/real.test.ts` in both packages. The GitHub Actions
+workflow "Runtimes", started by hand, runs them with Docker, Podman, Podman's Docker
+socket and real micro-VMs, with the worker on the machine and in a container. It
+doesn't cover a GPU, SELinux, Docker Desktop or arm64.

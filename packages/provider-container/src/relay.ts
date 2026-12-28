@@ -1,6 +1,6 @@
 // How a sandbox reaches the server: through the worker (docs/runtimes.md §3,
 // "Reaching the server"). The worker listens, and forwards `/api/runner/*`
-// and nothing else. A sandbox always finds it as a Unix socket in a mounted
+// and nothing else (relay-server.ts). A sandbox always finds it as a Unix socket in a mounted
 // directory, /run/apex/relay.sock. That socket is
 //
 // - the worker's own, in a directory of this machine, where a container can
@@ -13,122 +13,30 @@
 // Which one works is tried with a container, never assumed.
 import { randomBytes } from "node:crypto";
 import { chmod, mkdtemp, rm } from "node:fs/promises";
-import http from "node:http";
-import https from "node:https";
+import type http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Duplex } from "node:stream";
 
 import { INSTANCE_ID, type ContainerEngine, type EngineProcess } from "@apex/provider/engine";
 
 import { findSelf, type SelfSources } from "./apex-image.ts";
 import { delay, errorText, failureText } from "./engine.ts";
 import { CREATE_TIMEOUT_MS, guestFile, runHelper, RUNTIME_NODE, type HelperContext } from "./helper.ts";
-import { containerLabels, createVolume, listVolumes, prefixOf, removeForSure, removeVolume, ROLE_LABEL, uniqueName } from "./names.ts";
+import { containerLabels, createVolume, listVolumes, prefixOf, removeForSure, removeVolume, uniqueName, volumeLabels } from "./names.ts";
+import { createRelayServer } from "./relay-server.ts";
 
 /** The directory in every container that mounts the relay, and the socket in it. */
 export const RELAY_MOUNT = "/run/apex";
 export const RELAY_SOCKET = `${RELAY_MOUNT}/relay.sock`;
 
-/** Headers that belong to one connection, not to the request (RFC 9110 §7.6.1). */
-const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade", "expect"]);
-
-/** The path to forward, or null when it isn't the runner API's. */
-export function runnerPath(target: string): string | null {
-  let url: URL;
-  try {
-    // Resolves "..", also as %2e%2e, and drops a host in the request line.
-    url = new URL(target, "http://relay");
-    // An encoded slash could still hide a step up from a server that decodes it.
-    if (decodeURIComponent(url.pathname).split(/[/\\]/).includes("..")) return null;
-  } catch {
-    return null;
-  }
-  return url.pathname.startsWith("/api/runner/") ? url.pathname + url.search : null;
-}
-
-function forwardable(headers: string[], drop: readonly string[] = []): string[] {
-  const named = new Set<string>(drop);
-  for (let index = 0; index < headers.length; index += 2) {
-    if (headers[index]!.toLowerCase() !== "connection") continue;
-    for (const name of headers[index + 1]!.split(",")) named.add(name.trim().toLowerCase());
-  }
-  const result: string[] = [];
-  for (let index = 0; index < headers.length; index += 2) {
-    const name = headers[index]!.toLowerCase();
-    if (!HOP_BY_HOP.has(name) && !named.has(name)) result.push(headers[index]!, headers[index + 1]!);
-  }
-  return result;
-}
-
-/** The worker's side: an HTTP server that isn't listening yet. */
-export function createRelayServer(backendUrl: string, word: string, log: (...args: unknown[]) => void): http.Server {
-  const backend = new URL(backendUrl);
-  const client = backend.protocol === "https:" ? https : http;
-  const agent = new client.Agent({ keepAlive: true, maxSockets: Infinity });
-  const base = backend.pathname.replace(/\/+$/, "");
-  let lastProblem = "";
-
-  const server = http.createServer((request, response) => {
-    if (request.url === "/apex-relay") return void response.end(word);
-    const target = runnerPath(request.url ?? "");
-    if (!target) return void response.writeHead(403).end("The relay only passes on the runner API.\n");
-    const headers = forwardable(request.rawHeaders, ["host"]);
-    headers.push("Host", backend.host);
-    const upstream = client.request(
-      {
-        protocol: backend.protocol,
-        // An IPv6 address without its brackets.
-        hostname: backend.hostname.replace(/^\[|\]$/g, ""),
-        port: backend.port,
-        path: base + target,
-        method: request.method,
-        headers,
-        agent,
-      },
-      (answer) => {
-        lastProblem = "";
-        response.writeHead(answer.statusCode ?? 502, answer.statusMessage, forwardable(answer.rawHeaders));
-        // An event stream's headers go out before its first event.
-        response.flushHeaders();
-        answer.pipe(response);
-        // Cut off: the runner must see that, not a short answer that looks whole.
-        answer.on("error", () => response.destroy());
-        answer.on("close", () => {
-          if (!answer.complete) response.destroy();
-        });
-      }
-    );
-    upstream.setNoDelay(true);
-    upstream.on("error", (error) => {
-      if (response.destroyed) return;
-      // Once per outage: every runner tries again and again.
-      if (error.message !== lastProblem) log(`The relay can't reach the server: ${error.message}`);
-      lastProblem = error.message;
-      if (response.headersSent) response.destroy();
-      // Without ApexBuild's own header, so the runner tries again.
-      else response.writeHead(502).end("The worker can't reach the server.\n");
-    });
-    // The runner went away: so does the request, and with it an event stream.
-    response.on("close", () => {
-      if (!response.writableFinished) upstream.destroy();
-    });
-    request.on("error", () => upstream.destroy());
-    request.pipe(upstream);
-  });
-  server.on("connection", (socket) => socket.setNoDelay(true));
-  server.on("clientError", (_error, socket: Duplex) => socket.destroy());
-  // An upload takes as long as it takes. Idle connections stay open for the
-  // runner's next request, longer than its own client keeps them.
-  server.requestTimeout = 0;
-  server.keepAliveTimeout = 60_000;
-  server.on("close", () => agent.destroy());
-  return server;
-}
-
 export type Relay = {
-  /** `create` options that mount it into a container at `RELAY_MOUNT`. */
+  /**
+   * `create` options that mount it into a container at `RELAY_MOUNT`,
+   * read-only. That doesn't keep anybody from connecting. But an agent is root
+   * in its container: in a writable directory it could put a socket of its own
+   * in this one's place, and all other runs would hand it their tokens.
+   */
   options: string[];
   /** For the log, e.g. "a socket shared with the containers". */
   description: string;
@@ -145,6 +53,7 @@ export type RelayOptions = HelperContext & {
   /** Tests replace how the worker finds its own container. */
   self?: SelfSources;
   platform?: string;
+  signal?: AbortSignal;
 };
 
 const listen = (server: http.Server, where: string | { host: string; port: number }) =>
@@ -165,9 +74,9 @@ const closeServer = (server: http.Server) =>
 
 /** Start it, and see that a container gets through. Rejects with a message for a person. */
 export async function startRelay(options: RelayOptions): Promise<Relay> {
-  const { engine, log } = options;
+  const { engine, log, signal } = options;
   const word = randomBytes(16).toString("hex");
-  const server = () => createRelayServer(options.backendUrl, word, log);
+  const server = () => createRelayServer({ target: { url: options.backendUrl }, word, log });
   const probe = async (relay: Relay) => {
     try {
       await runHelper(options, {
@@ -176,6 +85,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
         args: [guestFile("probe.mjs"), word],
         options: [...options.runtime, ...relay.options],
         timeoutMs: 45_000,
+        ...(signal && { signal }),
       });
       return relay;
     } catch (error) {
@@ -186,11 +96,13 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 
   const problems: string[] = [];
   const attempt = async (what: string, start: () => Promise<Relay>): Promise<Relay | null> => {
+    signal?.throwIfAborted();
     try {
       const relay = await probe(await start());
       log(`Runs reach the server through ${relay.description}.`);
       return relay;
     } catch (error) {
+      signal?.throwIfAborted();
       problems.push(`${what}: ${errorText(error)}`);
       return null;
     }
@@ -235,7 +147,7 @@ async function socketRelay(server: http.Server): Promise<Relay> {
   }
   return {
     // `--mount`, because `--volume` makes a directory that isn't there, e.g. on another machine.
-    options: ["--mount", `type=bind,source=${directory},target=${RELAY_MOUNT}`],
+    options: ["--mount", `type=bind,source=${directory},target=${RELAY_MOUNT},readonly`],
     description: "a socket shared with the containers",
     close,
   };
@@ -253,7 +165,6 @@ async function helperRelay(
 ): Promise<Relay> {
   const { engine, owner, log } = options;
   const volume = `${volumeStart(options)}${INSTANCE_ID}-${randomBytes(3).toString("hex")}`;
-  const mount = ["--volume", `${volume}:${RELAY_MOUNT}`];
   let closed = false;
   let current: { name: string; process: EngineProcess } | undefined;
 
@@ -279,7 +190,8 @@ async function helperRelay(
           ...(network ? ["--network", network] : []),
           ...containerLabels(owner, "relay"),
           ...options.runtime,
-          ...mount,
+          "--volume",
+          `${volume}:${RELAY_MOUNT}`,
           "--entrypoint",
           RUNTIME_NODE,
           options.image,
@@ -318,8 +230,11 @@ async function helperRelay(
 
   try {
     await listen(server, { host: "127.0.0.1", port: 0 });
-    await createVolume(engine, owner, volume, { [ROLE_LABEL]: "relay" });
+    await createVolume(engine, owner, volume, volumeLabels("relay"));
     await new Promise<void>((resolve, reject) => {
+      const stop = () => reject(new Error("Stopped."));
+      if (options.signal?.aborted) return stop();
+      options.signal?.addEventListener("abort", stop, { once: true });
       running = (async () => {
         let ready = false;
         while (!closed) {
@@ -339,7 +254,7 @@ async function helperRelay(
     await close();
     throw error;
   }
-  return { options: mount, description, close };
+  return { options: ["--volume", `${volume}:${RELAY_MOUNT}:ro`], description, close };
 }
 
 /** What earlier processes left. One that is still in use stays. */

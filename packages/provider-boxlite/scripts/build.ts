@@ -1,5 +1,6 @@
 // Bundles what runs in the helper container into `dist/host/`, which the image has
-// as /app/boxlite: the daemon, the client command and the box's two scripts.
+// as /app/boxlite: the daemon, the client command, the command for the sessions'
+// files while sandboxes are off, and the box's two scripts.
 // BoxLite itself stays outside of it, in a `node_modules` next to them: its
 // addon is one file per platform.
 import { cpSync, rmSync, writeFileSync } from "node:fs";
@@ -14,7 +15,7 @@ const out = path.join(root, "dist", "host");
 rmSync(out, { recursive: true, force: true });
 await build({
   absWorkingDir: root,
-  entryPoints: ["host/daemon.ts", "host/client.ts"],
+  entryPoints: ["host/daemon.ts", "host/client.ts", "host/session-files-command.ts"],
   outdir: out,
   bundle: true,
   platform: "node",

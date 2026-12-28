@@ -18,8 +18,10 @@ const provider = await createContainerProvider({ engine, installId, workerId, ap
 | `apex-image.ts` | Which image is ApexBuild's; the worker's own container |
 | `runtime-volume.ts` | Node, the runner and the agent runtimes in a read-only volume |
 | `relay.ts` | How runs reach the server: `/run/apex/relay.sock` in every container |
+| `relay-server.ts` | What the relay lets through. BoxLite's helper bundles it too, so it imports nothing else |
 | `provider.ts`, `container.ts` | Setting up, and one run's container |
-| `images.ts` | Workspace images |
+| `images.ts`, `default-image.ts` | Workspace images, and the default one |
+| `sandbox-volumes.ts` | What sandboxes keep: who may use it now, and looking after it without BoxLite |
 | `session-data.ts` | Session files; the table at its top says what counts after a crash |
 | `guest/` | What runs in containers. `npm run guest` embeds it in `src/guest-files.ts` after a change |
 
@@ -38,5 +40,7 @@ APEX_REAL_ENGINE=docker npm test -w @apex/provider-container   # or podman; APEX
 ```
 
 Everything a worker makes is named `apex-<hash>-…` and has the labels `build.apex.install` and `build.apex.worker`. To delete all of it: `docker ps -aq --filter label=build.apex.install | xargs docker rm -f`, and the same with `docker volume ls` and `docker volume rm`.
+
+The engine's build cache isn't ApexBuild's to prune; how to limit it is in docs/runtimes.md §3.
 
 Podman needs its package `catatonit` (the init in a container).

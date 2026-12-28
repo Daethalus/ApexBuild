@@ -33,6 +33,9 @@ export function runOptions(engine: ContainerEngine, settings: Pick<WorkerSetting
     // 64 MB, the default, is too little for a browser.
     "--shm-size",
     "1g",
+    // A fork bomb ends in its own run. Far above Podman's 2048, which a large
+    // build reaches. A rootless engine may not have the controller for it.
+    ...(engine.rootless ? [] : ["--pids-limit", "32768"]),
     // Podman reads this name as its own file format. We read the output as it
     // comes; the file is for a client that lost its connection.
     "--log-driver",

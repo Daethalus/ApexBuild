@@ -11,9 +11,12 @@
 // A session has one good copy at any time. Where both exist after a crash, the
 // directory is right: it is only moved away once its archive is complete, and an
 // archive is only deleted once the directory made from it is.
+//
+// The helper has them while there are sandboxes. When they are turned off, the
+// same code runs in an ordinary container (session-files-command.ts).
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readdir, rename, rm, stat, unlink } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, stat, statfs, unlink } from "node:fs/promises";
 import path from "node:path";
 import { PassThrough, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -39,7 +42,7 @@ export class SessionFiles {
   readonly #log: (...args: unknown[]) => void;
   readonly #entries = new Map<string, Entry>();
   #counter = 0;
-  #measuring = Promise.resolve();
+  #measuring: Promise<void> = Promise.resolve();
 
   private constructor(root: string, log: (...args: unknown[]) => void) {
     this.#root = root;
@@ -73,6 +76,17 @@ export class SessionFiles {
     }));
   }
 
+  /** Free space on the disk. */
+  async freeBytes(): Promise<number> {
+    const { bavail, bsize } = await statfs(this.#root);
+    return bavail * bsize;
+  }
+
+  /** Once every size that can be known is. */
+  measured(): Promise<void> {
+    return this.#measuring;
+  }
+
   /** The session's directory, for one run at a time. Unpacks it, or makes an empty one. */
   async acquire(id: string, signal: AbortSignal, progress: (text: string) => void): Promise<{ directory: string; release(): void }> {
     if (!SESSION_ID.test(id)) throw new Error("That isn't a session's id.");
@@ -90,7 +104,15 @@ export class SessionFiles {
     try {
       if (entry.state === "compacted") {
         progress("Unpacking the session's files");
-        await this.#unpack(id, signal);
+        try {
+          await this.#unpack(id, signal);
+        } catch (error) {
+          if (!(error instanceof DamagedArchive)) throw error;
+          // They are a cache: better to clone again than never to run again.
+          this.#log(`The packed files of session ${id} are damaged; it starts without them.`);
+          await mkdir(this.#live(id));
+          await unlink(this.#packed(id));
+        }
         entry.state = "ready";
       } else if (!known) {
         await mkdir(this.#live(id));
@@ -210,6 +232,7 @@ export class SessionFiles {
     } catch (error) {
       await remove(temporary).catch(() => {});
       signal.throwIfAborted();
+      if (/^(ZSTD|Z_|ERR_ZSTD)/.test((error as NodeJS.ErrnoException).code ?? "")) throw new DamagedArchive();
       throw new Error(`The session's files couldn't be unpacked: ${messageOf(error)}`);
     }
   }
@@ -228,6 +251,8 @@ export class SessionFiles {
     });
   }
 }
+
+class DamagedArchive extends Error {}
 
 function hashing(hash: ReturnType<typeof createHash>) {
   return new Transform({

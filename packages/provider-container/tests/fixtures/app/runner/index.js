@@ -1,6 +1,6 @@
 // A stand-in for the runner, also used in real containers (real.test.ts). It
 // writes what it saw to ./seen.json, then does what APEX_FAKE_MODE says.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 
 let token = "";
 for await (const chunk of process.stdin) token += chunk;
@@ -18,6 +18,17 @@ if (mode === "relay") {
   for (const path of ["/api/runner/hello", "/api/workers"]) {
     const response = await fetch(process.env.APEX_BACKEND_URL + path, { headers: { Authorization: `Bearer ${token}` } });
     console.log(`${path} ${response.status} ${await response.text()}`);
+  }
+}
+if (mode === "takeover") {
+  // A hostile agent: puts its own socket in the place of the relay's, which all runs share.
+  for (const act of [() => unlinkSync("/run/apex/relay.sock"), () => writeFileSync("/run/apex/x", ""), () => writeFileSync("/opt/apex/x", "")]) {
+    try {
+      act();
+      console.log("possible");
+    } catch (error) {
+      console.log(`refused ${error.code}`);
+    }
   }
 }
 if (mode === "memory") {

@@ -15,12 +15,15 @@ src/  ── engine exec -i ──►  host/client.ts ─ Unix socket ─ host/d
 | `src/protocol.ts` | What worker and helper say to each other. Shared by both |
 | `src/provider.ts`, `sandbox.ts`, `images.ts`, `session-data.ts` | The `SandboxProvider` |
 | `src/helper.ts`, `request.ts` | The helper's container, and one request to it |
-| `src/parts.ts` | **What is needed from provider-container**, behind an interface |
+| `src/parts.ts` | What comes from provider-container: ApexBuild's image, the runtime volume, the relay, images |
+| `src/proxies.ts` | Says which proxy settings can't work in a box |
 | `host/boxlite.ts` | The only file that imports BoxLite's SDK |
 | `host/boxes.ts` | A run's box, from its files to its end |
 | `host/images.ts`, `oci.ts` | Images: the engine's export, converted once, pruned |
 | `host/session-files.ts` | `/workspace` between runs: compact, restore, delete |
-| `host/network.ts`, `cidr.ts`, `relay.ts` | Where a box may connect to |
+| `host/session-files-command.ts` | The same for provider-container while the sandbox is off, in a container without privileges |
+| `host/network.ts`, `cidr.ts` | Where a box may connect to |
+| `host/relay.ts` | provider-container's relay filter, on the loopback boxes reach |
 | `guest/` | Two scripts that run in the box, with the Node that is mounted there |
 
 ## Tests
@@ -28,29 +31,13 @@ src/  ── engine exec -i ──►  host/client.ts ─ Unix socket ─ host/d
 `npm test -w @apex/provider-boxlite` runs the real client and daemon; BoxLite and
 the engine are fake, and a "box" is a local process. Linux only.
 
-With `/dev/kvm` and Docker, `tests/real.test.ts` boots real boxes (also as the
-GitHub Actions workflow "Runtimes (KVM)"):
+With `/dev/kvm` and Docker, `tests/real.test.ts` boots real boxes (also in the
+GitHub Actions workflow "Runtimes"):
 
 ```sh
 npm run build -w @apex/provider-boxlite
 APEX_REAL_KVM=1 npm test -w @apex/provider-boxlite     # APEX_REAL_ENGINE=podman for Podman
 ```
-
-## Connecting it with provider-container
-
-`createBoxliteProvider` uses `standaloneParts` (`src/parts.ts`), which does without
-provider-container. To connect them, write the three members of `ContainerParts`
-with provider-container's and pass that in `src/index.ts`. Nothing else changes.
-
-- `helper()`: `args` are the `run` arguments that mount the relay's directory and
-  the runtime volume (`--volume <runtime>:/opt/apex:ro`). `relay` is
-  `{ socket: "<path in the helper>" }`, or `{ url }` where the relay listens on
-  the machine's loopback. `runtime.mounts` is then
-  `[{ host: "/opt/apex", guest: "/opt/apex" }]`, with the paths of Node and the
-  runner on that volume and the variables for the agents' files.
-- `prepareImage()`: provider-container's pull or build. It resolves to the
-  engine's name of the image; `release()` is called once the helper has its copy.
-- `close()`: closes the relay, if it is this provider's own.
 
 ## What the image needs
 
@@ -75,6 +62,11 @@ COPY --from=boxlite /boxlite /app/boxlite/node_modules
 COPY --from=build /src/packages/provider-boxlite/dist/host /app/boxlite
 RUN cp /usr/bin/tini-static /app/boxlite/guest/init
 ```
+
+The code expects exactly these places: `/app/boxlite/daemon.js`, `client.js`,
+`session-files-command.js` and `package.json`; `guest/hold.mjs`, `launch.mjs` and `init`
+below it; the SDK in `/app/boxlite/node_modules/@boxlite-ai`. The rest is what
+provider-container needs of the image: `APEX_RUNNER_ENTRY` and the agents' files below `/app`.
 
 `bubblewrap` (BoxLite's jail) and `tini` are in the image already; `tar`, `du`,
 `rm` and `sync` are Debian's own. zstd is Node's. BoxLite brings its kernel and

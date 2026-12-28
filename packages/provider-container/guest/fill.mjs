@@ -1,10 +1,9 @@
 // Fills the runtime volume from ApexBuild's image, in a container of that
 // image. Everything is copied beside its place and then renamed, so `current`
-// is there completely or not at all: it may be interrupted, and two may do it
-// at once. Runs from stdin, because the volume isn't filled yet; `FILES` (the
+// is there completely or not at all: it may be interrupted. One runs at a time. Runs from stdin, because the volume isn't filled yet; `FILES` (the
 // other guest files) is put before this text.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const root = process.env.APEX_TEST_ROOT ?? "";
@@ -12,12 +11,11 @@ const volume = `${root}/opt/apex`;
 const current = `${volume}/current`;
 const APP = "/app/";
 
+// What an interrupted one left: hundreds of megabytes, also when another was quicker.
+for (const name of readdirSync(volume)) {
+  if (name.startsWith(".fill-")) rmSync(path.join(volume, name), { recursive: true, force: true });
+}
 if (!existsSync(current)) {
-  // What an interrupted one left. Younger than an hour: another may be at work.
-  for (const name of readdirSync(volume)) {
-    const file = path.join(volume, name);
-    if (name.startsWith(".fill-") && Date.now() - statSync(file).mtimeMs > 3_600_000) rmSync(file, { recursive: true, force: true });
-  }
   const work = `${volume}/.fill-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const entry = process.env.APEX_RUNNER_ENTRY;
   if (!entry?.startsWith(APP)) throw new Error("This isn't ApexBuild's image: APEX_RUNNER_ENTRY is missing.");

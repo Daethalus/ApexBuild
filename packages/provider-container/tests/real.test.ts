@@ -3,27 +3,30 @@
 //   APEX_REAL_ENGINE=docker|podman node --test tests/real.test.ts
 //
 // APEX_REAL_GPU=1 also needs an NVIDIA GPU. It downloads a Node image and
-// builds a small stand-in for ApexBuild's from it.
+// builds a small stand-in for ApexBuild's from it. What sandboxes left is only
+// tried after `npm run build -w @apex/provider-boxlite`.
 import assert from "node:assert/strict";
 import http from "node:http";
 import { randomBytes } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, before, describe, test } from "node:test";
+import { after, afterEach, before, describe, test } from "node:test";
 
 import type { SandboxProvider, SandboxSpec } from "@apex/provider";
 import type { ContainerEngine, EngineProviderOptions } from "@apex/provider/engine";
 import { defaultWorkerSettings, type WorkerSettings } from "@apex/protocol/worker-settings";
 
-import { listVolumes, ownerFilters, removeVolume } from "../src/names.ts";
-import { createContainerProvider, detect, inspectImage } from "../src/index.ts";
+import { createVolume, listVolumes, ownerFilters, removeVolume, volumeLabels } from "../src/names.ts";
+import { createContainerProvider, detect, inspectImage, sandboxVolumes } from "../src/index.ts";
 import { never, TOKEN } from "./helpers.ts";
+import { printEngine, printState } from "./real-help.ts";
 
 const wanted = process.env.APEX_REAL_ENGINE;
 const BASE = "docker.io/library/node:24-trixie-slim";
 const STAND_IN = "localhost/apex-real-test:stand-in";
+const SANDBOX_CODE = path.join(import.meta.dirname, "../../provider-boxlite/dist/host");
 const owner = { installId: `test-${randomBytes(4).toString("hex")}`, workerId: "real" };
 
 describe("a real engine", { skip: wanted !== "docker" && wanted !== "podman" && "APEX_REAL_ENGINE isn't set", timeout: 20 * 60_000 }, () => {
@@ -34,10 +37,11 @@ describe("a real engine", { skip: wanted !== "docker" && wanted !== "podman" && 
   const folder = mkdtempSync(path.join(tmpdir(), "apex-real-"));
   const log = (...args: unknown[]) => console.log("  ", ...args);
 
-  const start = (settings: Partial<WorkerSettings> = {}) => {
+  const start = (settings: Partial<WorkerSettings> = {}, signal?: AbortSignal) => {
     const options: EngineProviderOptions = {
       engine, ...owner, apexImage: STAND_IN, backendUrl, env: {}, log,
       settings: { ...defaultWorkerSettings("server"), ...settings },
+      ...(signal && { signal }),
     };
     return createContainerProvider(options);
   };
@@ -60,20 +64,27 @@ describe("a real engine", { skip: wanted !== "docker" && wanted !== "podman" && 
     console.log(JSON.stringify(detected.capabilities, null, 2));
     assert.ok(detected.engine, "the engine doesn't answer");
     engine = detected.engine;
+    await printEngine(engine);
     writeFileSync(
       path.join(folder, "Dockerfile"),
       `FROM ${BASE}
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git
 COPY app /app
+${existsSync(SANDBOX_CODE) ? "COPY boxlite /app/boxlite" : ""}
 ENV APEX_RUNNER_ENTRY=/app/runner/index.js
 `
     );
     cpSync(path.join(import.meta.dirname, "fixtures/app"), path.join(folder, "app"), { recursive: true });
+    if (existsSync(SANDBOX_CODE)) cpSync(SANDBOX_CODE, path.join(folder, "boxlite"), { recursive: true });
     await engine.run(["build", "--tag", STAND_IN, folder], { timeoutMs: 10 * 60_000, onOutput: (text) => void process.stdout.write(text) });
     server = http.createServer((request, response) => response.end(`${request.url} answered`));
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     backendUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     provider = await start();
+  });
+
+  afterEach(async (context) => {
+    if (engine && !(context as { passed?: boolean }).passed) await printState(engine, owner, context.name);
   });
 
   after(async () => {
@@ -94,6 +105,54 @@ ENV APEX_RUNNER_ENTRY=/app/runner/index.js
     assert.match(output, /\/api\/workers 403/);
   });
 
+  test("what all runs share, one can't change", async () => {
+    const { output } = await run(provider, "takeover");
+    assert.doesNotMatch(output, /possible/);
+    assert.equal(output.match(/refused EROFS/g)?.length, 3, output);
+    assert.equal((await run(provider, "relay")).info.ok, true);
+  });
+
+  test("a second provider beside a run of the first, and one that is given up", async () => {
+    const sleeping = await provider.create({ runId: "sleeping", attempt: 1, owner: owner.workerId, env: { APEX_FAKE_MODE: "sleep" }, runToken: TOKEN, timeoutMs: 300_000 }, never);
+    const second = await start({ cpus: 1 });
+    assert.match((await run(second, "relay")).output, /hello 200/);
+    await second.close!();
+    for (const ms of [50, 300, 1_000, 2_000]) {
+      const abort = new AbortController();
+      const making = start({ cpus: 2 }, abort.signal);
+      setTimeout(() => abort.abort(), ms);
+      await making.then((made) => made.close!(), () => {});
+    }
+    const { stdout } = await engine.run(["ps", "--all", ...ownerFilters(owner), "--filter", "label=build.apex.role=helper", "--format", "{{.Names}}"]);
+    assert.equal(stdout.trim(), "");
+    let ended = false;
+    void sleeping.exited.then(() => (ended = true));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(ended, false);
+    await sleeping.destroy();
+  });
+
+  test("what sandboxes left: images go, session files are listed, packed and deleted", { skip: !existsSync(SANDBOX_CODE) && "provider-boxlite isn't built" }, async () => {
+    const { home, files } = sandboxVolumes(owner);
+    await createVolume(engine, owner, home, volumeLabels("sandbox-home"));
+    await createVolume(engine, owner, files, volumeLabels("sandbox-files"));
+    await engine.run(["run", "--rm", "--user", "0:0", "--volume", `${files}:/x`, "--entrypoint", "sh", STAND_IN, "-c", "mkdir -p /x/live/boxed && echo hello > /x/live/boxed/file"]);
+    // A new one, which hasn't looked yet.
+    const made = await start();
+    try {
+      const boxed = async () => (await made.sessionData!.list()).find((item) => item.sessionId === "boxed");
+      for (let tries = 0; tries < 60 && !(await boxed()); tries++) await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal((await boxed())?.state, "ready");
+      await made.sessionData!.apply([{ sessionId: "boxed", action: "compact" }]);
+      assert.equal((await boxed())?.state, "compacted");
+      await made.sessionData!.apply([{ sessionId: "boxed", action: "delete" }]);
+      await made.images!.prune(new Set());
+      assert.deepEqual((await listVolumes(engine, owner)).filter((name) => name === home || name === files), []);
+    } finally {
+      await made.close!();
+    }
+  });
+
   test("a failure, the deadline, the memory limit", async () => {
     const failed = await run(provider, "fail");
     assert.deepEqual([failed.info.exitCode, failed.info.reason], [3, "the fake runner failed"]);
@@ -112,6 +171,7 @@ ENV APEX_RUNNER_ENTRY=/app/runner/index.js
     const data = provider.sessionData!;
     for (let tries = 0; tries < 60 && (await data.list())[0]?.bytes === undefined; tries++) await new Promise((resolve) => setTimeout(resolve, 500));
     assert.ok((await data.list())[0]!.bytes! > 0);
+    assert.ok(data.freeBytes!()! > 0);
     await data.apply([{ sessionId: "s", action: "compact" }]);
     assert.equal((await data.list())[0]!.state, "compacted");
     assert.match((await run(provider, "exit", session("s"))).output, /run 3/);

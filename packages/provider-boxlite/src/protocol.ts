@@ -26,6 +26,8 @@ export type RunRequest = {
   /** For the runner. May hold credentials, like `token`: neither is ever logged or written down. */
   env: Record<string, string>;
   token: string;
+  /** A company's own certificate authorities (PEM), which the runner trusts too. */
+  extraCa?: string;
 };
 
 export type SessionAction = { sessionId: string; action: "compact" | "delete" };
@@ -94,7 +96,7 @@ export type HelperResults = {
   "image.assign": boolean;
   "image.list": HelperImage[];
   "image.prune": null;
-  "session.list": HelperSession[];
+  "session.list": { sessions: HelperSession[]; freeBytes: number };
   "session.apply": null;
 };
 
@@ -104,12 +106,10 @@ export const HELPER_CONFIG_ENV = "APEX_BOXLITE_CONFIG";
 export type HelperConfig = {
   /** Addresses and ranges boxes must not reach besides the private ones: the machine's own. */
   deny: string[];
-  relay: RelayTarget;
+  /** The socket to which the helper passes on what runners ask of the server. */
+  relay: string;
   runtime: BoxRuntime;
 };
-
-/** Where the helper passes on what runners ask of the server. */
-export type RelayTarget = { socket: string } | { url: string };
 
 /** What a box gets to run the runner with, and where it is in the helper. */
 export type BoxRuntime = {
@@ -118,11 +118,13 @@ export type BoxRuntime = {
   /** Paths in the box. */
   node: string;
   runner: string;
+  /** Certificate authorities for an image that has none. */
+  certificates: string;
   /** More for the runner's environment, e.g. where the agents' files are. */
   env: Record<string, string>;
 };
 
-/** Places in the helper container. */
+/** Places in the helper container. The sessions' files are a volume of their own, in `sessions` below this one. */
 export const HELPER_VOLUME = "/boxlite";
 export const HELPER_SOCKET = "/run/apex-boxlite/helper.sock";
 export const HELPER_HOST_DIR = "/app/boxlite";
