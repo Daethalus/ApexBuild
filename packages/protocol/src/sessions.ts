@@ -525,7 +525,11 @@ export type AccountSession = SessionSummary & {
   autonomy: SessionAutonomy;
 };
 
-export type AccountSessionsResponse = { sessions: AccountSession[] };
+export type AccountSessionsResponse = {
+  sessions: AccountSession[];
+  /** With `?limit=`: how many there are, the ones left out included. */
+  total?: number;
+};
 
 /** `GET /api/sessions/:id`. `workspace` is `null` for a director session. */
 export type AccountSessionDetail = SessionDetail & { workspace: WorkspaceRef | null };

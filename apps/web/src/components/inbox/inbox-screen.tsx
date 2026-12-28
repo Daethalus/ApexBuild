@@ -29,7 +29,7 @@ import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 
 import { PageHeader } from "../page-header";
 import { INBOX_CHANGE } from "./inbox-provider";
-import { useSessions } from "../sessions/sessions-provider";
+
 
 const filters = [
   { id: "all", label: "All" },
@@ -456,8 +456,7 @@ function InboxDetail({
 }) {
   const meta = kindMeta[item.kind];
   const Icon = meta.icon;
-  const { sessions } = useSessions();
-  const session = sessions?.find((c) => c.id === item.sessionId);
+
 
   return (
     <>
@@ -499,12 +498,12 @@ function InboxDetail({
             </div>
           )}
 
-          {session && (
+          {item.sessionId && item.sessionTitle !== undefined && (
             <Link
               className={cn(buttonVariants({ size: "sm", variant: "link" }), "px-0")}
-              href={sessionHref(session.id)}
+              href={sessionHref(item.sessionId)}
             >
-              Open session: {session.title} →
+              Open session: {item.sessionTitle} →
             </Link>
           )}
         </article>

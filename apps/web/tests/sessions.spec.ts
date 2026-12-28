@@ -3,7 +3,7 @@ import type { Page, Route } from "@playwright/test";
 import type { OverviewResponse } from "@apex/protocol/director";
 
 import { expect, ids, pathOf, setCookies, test } from "./app.ts";
-import { fixtures, newSessions } from "./mock/api.ts";
+import { fixtures, type Listed, newSessions, sessionList } from "./mock/api.ts";
 
 const visible = { visible: true };
 const composer = (page: Page) =>
@@ -376,6 +376,11 @@ test("all sessions are filtered, and only the shown ones are archived", async ({
   await expect(main.getByRole("listitem")).toContainText("What is Acme working on?");
   await main.getByLabel("Select all").check();
   const sent = sentTo(page, "/api/sessions/bulk");
+  const { sessions } = fixtures["/api/sessions"] as { sessions: Listed[] };
+  const left = { sessions: sessions.filter(({ id }) => id !== ids.director) };
+  await page.route("**/api/sessions?*", (route) =>
+    route.fulfill({ json: sessionList(new URL(route.request().url()).searchParams, left) })
+  );
   await main.getByRole("button", { name: "Archive selected" }).click();
   expect(await sent).toEqual({ action: "archive", ids: [ids.director] });
   await main.getByRole("button", { name: "Director" }).click();
@@ -509,11 +514,11 @@ test("a list read before a session was archived doesn't bring it back", async ({
   let archived = false;
   let release = () => {};
   const released = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/api/sessions", async (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
+  await page.route("**/api/sessions?limit=*", async (route) => {
     reads += 1;
     const { sessions } = fixtures["/api/sessions"] as { sessions: { id: string }[] };
-    const json = { sessions: archived ? sessions.filter((session) => session.id !== id) : sessions };
+    const shown = archived ? sessions.filter((session) => session.id !== id) : sessions;
+    const json = { sessions: shown, total: shown.length };
     if (reads === 1) await released;
     await route.fulfill({ json });
   });

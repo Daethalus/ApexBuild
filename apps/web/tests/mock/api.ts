@@ -57,6 +57,20 @@ function newSession(target: string, autonomy = "ask_first") {
   };
 }
 
+export type Listed = { id: string; kind: string; pinnedAt: string | null; workspace: Workspace | null };
+
+/** `GET /api/sessions`: the sidebar's (`recent`), or the first `limit` of a workspace's. */
+export function sessionList(params: URLSearchParams, { sessions }: { sessions: Listed[] } = fixtures["/api/sessions"] as { sessions: Listed[] }) {
+  const recent = params.get("recent");
+  if (recent) {
+    const last = sessions.filter(({ pinnedAt }) => !pinnedAt).slice(0, Number(recent));
+    return { sessions: sessions.filter((session) => session.pinnedAt || last.includes(session) || session.id === params.get("open")) };
+  }
+  const of = params.get("workspace");
+  const found = sessions.filter(({ kind, workspace }) => !of || (of === "director" ? kind === of : workspace?.slug === of));
+  return { sessions: found.slice(0, Number(params.get("limit") ?? Infinity)), total: found.length };
+}
+
 type Task = Record<string, unknown> & { id: string; assigneeId: string | null; archivedAt: string | null };
 const tasksOf = (slug: string) =>
   (fixtures[`/api/workspaces/${slug}/tasks`] as { tasks: Task[]; sessions?: Record<string, unknown> } | undefined) ?? { tasks: [] };
@@ -229,6 +243,7 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
         session: { ...newSession(created[0]), messages: [], subagents: [], repositories: [], queued: [], agent: null, agentId: null, cursor: 0 },
       });
     }
+    if (path === "/api/sessions" && !url.searchParams.has("archived")) return send(200, sessionList(url.searchParams));
     if (path === "/api/tasks") return send(200, accountTasks(url.searchParams.get("archived")));
     const task = Object.entries(newTasks).find(([, id]) => path === `/api/tasks/${id}`);
     if (task) {

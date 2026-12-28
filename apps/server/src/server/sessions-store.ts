@@ -12,7 +12,7 @@
 // each batch shrinks to a few events. Without this a long reply could fill the
 // log's retention window by itself (forcing every reconnecting client into a
 // `reset`) and would cost one row per token.
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 
 import { applySessionEvent, endedAgent, type SessionState } from "../lib/sessions/reducer.ts";
 import {
@@ -174,9 +174,17 @@ export type AccountSessionFilter = {
   of?: { workspaceId: string } | "director";
   /** Only the archived ones, instead of the ones that aren't. */
   archived?: boolean;
-  /** At most this many; all of them when left out. */
-  limit?: number;
 };
+
+const inFilter = (userId: string, { of, archived = false }: AccountSessionFilter) =>
+  and(
+    listedFor(userId),
+    of === "director" ? eq(sessions.kind, "director") : undefined,
+    typeof of === "object"
+      ? and(eq(sessions.kind, "chat"), eq(sessions.workspaceId, of.workspaceId))
+      : undefined,
+    archived ? isNotNull(sessions.archivedAt) : isNull(sessions.archivedAt)
+  );
 
 /**
  * The user's chats and director sessions, by last change; archived ones by
@@ -184,9 +192,58 @@ export type AccountSessionFilter = {
  */
 export async function listAccountSessions(
   userId: string,
-  { of, archived = false, limit }: AccountSessionFilter = {}
+  { limit, ...filter }: AccountSessionFilter & {
+    /** At most this many; all of them when left out. */
+    limit?: number;
+  } = {}
 ): Promise<AccountSession[]> {
-  const query = db()
+  const { archived = false } = filter;
+  const query = accountSessions(db(), userId, inFilter(userId, filter)).orderBy(
+    desc(archived ? sessions.archivedAt : sessions.updatedAt),
+    asc(sessions.id)
+  );
+  return (await (limit === undefined ? query : query.limit(limit))).map(toAccountSession);
+}
+
+/** How many sessions `listAccountSessions` has with this filter. */
+export async function countAccountSessions(userId: string, filter: AccountSessionFilter): Promise<number> {
+  const [row] = await db()
+    .select({ total: count() })
+    .from(sessions)
+    .leftJoin(workspaceMembers, membershipOf(userId))
+    .where(inFilter(userId, filter));
+  return row.total;
+}
+
+/**
+ * What the sidebar shows, by last change: every pinned session and the last
+ * `recent` others. `open`, the session of the page being shown, is there too
+ * when it is one of the user's lists, however old it is.
+ */
+export async function listSidebarSessions(
+  userId: string,
+  { recent, open }: { recent: number; open?: string }
+): Promise<AccountSession[]> {
+  // One snapshot, so a session unpinned meanwhile is not missed by both parts.
+  const rows = await db().transaction(
+    async (tx) => {
+      const of = (where: SQL) => accountSessions(tx, userId, and(inFilter(userId, {}), where));
+      return [
+        ...(await of(isNotNull(sessions.pinnedAt))),
+        ...(await of(isNull(sessions.pinnedAt)).orderBy(desc(sessions.updatedAt), asc(sessions.id)).limit(recent)),
+        ...(open && isSessionId(open) ? await of(eq(sessions.id, open)) : []),
+      ];
+    },
+    { accessMode: "read only" }
+  );
+  return [...new Map(rows.map((row) => [row.id, row])).values()]
+    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || (a.id < b.id ? -1 : 1))
+    .map(toAccountSession);
+}
+
+/** Rows of the user's lists; `where` includes `inFilter`. */
+const accountSessions = (from: Pick<Tx, "select">, userId: string, where: SQL | undefined) =>
+  from
     .select({
       id: sessions.id,
       kind: sessions.kind,
@@ -206,27 +263,21 @@ export async function listAccountSessions(
     .from(sessions)
     .leftJoin(workspaces, eq(workspaces.id, sessions.workspaceId))
     .leftJoin(workspaceMembers, membershipOf(userId))
-    .where(
-      and(
-        listedFor(userId),
-        of === "director" ? eq(sessions.kind, "director") : undefined,
-        typeof of === "object"
-          ? and(eq(sessions.kind, "chat"), eq(sessions.workspaceId, of.workspaceId))
-          : undefined,
-        archived ? isNotNull(sessions.archivedAt) : isNull(sessions.archivedAt)
-      )
-    )
-    .orderBy(desc(archived ? sessions.archivedAt : sessions.updatedAt), asc(sessions.id));
-  const rows = await (limit === undefined ? query : query.limit(limit));
-  return rows.map(({ kind, workspace, autonomy, ...row }) => ({
-    // Archived sessions clear the status, like `lastRun`.
-    ...toSessionSummary(row, !archived && row.waitingForSubagents),
-    kind: kind as AccountSession["kind"],
-    // A director session's workspace is only an anchor, and nobody's business.
-    workspace: kind === "director" ? null : workspace,
-    autonomy,
-  }));
-}
+    .where(where);
+
+const toAccountSession = ({
+  kind,
+  workspace,
+  autonomy,
+  ...row
+}: Awaited<ReturnType<typeof accountSessions>>[number]): AccountSession => ({
+  // Archived sessions clear the status, like `lastRun`.
+  ...toSessionSummary(row, !row.archivedAt && row.waitingForSubagents),
+  kind: kind as AccountSession["kind"],
+  // A director session's workspace is only an anchor, and nobody's business.
+  workspace: kind === "director" ? null : workspace,
+  autonomy,
+});
 
 /** The session with its messages and subagents, as of one point in its log (`cursor`). */
 export async function getSession(
@@ -520,15 +571,15 @@ export async function changeSessions(
     .from(sessions)
     .leftJoin(workspaceMembers, membershipOf(userId))
     .where(and(inArray(sessions.id, wanted), listedFor(userId)));
-  let count = 0;
+  let changed = 0;
   for (const { id, workspaceId } of own) {
     const result =
       action === "archive"
         ? await updateSession(id, userId, workspaceId, { archived: true })
         : await deleteSession(id, userId, workspaceId);
-    if (result === "updated" || result === "deleted") count++;
+    if (result === "updated" || result === "deleted") changed++;
   }
-  return count;
+  return changed;
 }
 
 /**

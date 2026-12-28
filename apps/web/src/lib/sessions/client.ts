@@ -51,8 +51,21 @@ export const fileUrl = (id: string, options?: { download?: boolean }) =>
   `/api/files/${encodeURIComponent(id)}${options?.download ? "?download=1" : ""}`;
 
 export const sessionsApi = {
-  /** The user's chats and director sessions, by last change. */
-  list: () => request<AccountSessionsResponse>(SESSIONS).then((r) => r.sessions),
+  /** What the sidebar shows: the pinned sessions, the last `recent` others, and the `open` one. */
+  listSidebar: (recent: number, open: string | null) =>
+    request<AccountSessionsResponse>(
+      `${SESSIONS}?recent=${recent}${open ? `&open=${encodeURIComponent(open)}` : ""}`
+    ).then((r) => r.sessions),
+
+  /**
+   * The first `limit` of the user's chats and director sessions, by last
+   * change, and how many there are. `of`: only a workspace's, by its slug, or
+   * the `director`'s.
+   */
+  listAll: (limit: number, of: string | null) =>
+    request<AccountSessionsResponse>(
+      `${SESSIONS}?limit=${limit}${of ? `&workspace=${encodeURIComponent(of)}` : ""}`
+    ).then(({ sessions, total = sessions.length }) => ({ sessions, total })),
 
   /** The archived ones, most recently archived first. */
   listArchived: () =>

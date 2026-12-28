@@ -833,6 +833,19 @@ Where this is in `apps/web/src`:
   gives it a workspace's tasks, `my-tasks-screen.tsx` the user's own;
   `use-task-list.ts` loads and changes them. While a manager works on one of
   the tasks shown, the list is read again every few seconds.
+- `components/sessions/sessions-provider.tsx`: what the sidebar shows of the
+  sessions, not all of them: the pinned ones, the last 20 others and, for its
+  header, the one whose page is open. `/sessions/all` reads its own list, 50
+  more with each "Show more"; "Select all" ticks the ones shown, and says so.
+- `components/chat/drafts.ts`: what is written in a session and not sent, text
+  and files, in memory. It outlives the page, of which only the last few are
+  kept alive, and goes when the session is deleted, when someone signs out or
+  when the page is loaded again.
+- `lib/sessions/client.ts`, `subscribe`: a session's event stream. Over
+  HTTP/1.1 a browser has six connections per server for all its tabs, so a tab
+  hidden for five seconds closes its stream. Shown again it continues after the
+  last event it saw, or loads the session again when the log no longer goes back
+  that far.
 - `lib/tasks/opened-from.ts`: the list a task or the new-task form was opened
   from. It is kept with the history entry, so the URL needs no workspace, and
   says where Escape and the breadcrumb lead and which workspace the form starts
@@ -873,6 +886,8 @@ issues or escalations: they count in the totals of its owner's overview.
 | Request | Body → response |
 | --- | --- |
 | `GET /api/sessions?workspace=&archived=` | `AccountSessionsResponse`: the caller's chats and director sessions, by last change. `workspace`: a slug or id, or `director`. `archived=true`: only the archived ones, last archived first |
+| `GET /api/sessions?limit=&workspace=&archived=` | the first `limit` of the same, and `total`: how many there are |
+| `GET /api/sessions?recent=&open=` | what the sidebar shows, by last change: every pinned session, the last `recent` others, and the session `open` when it is in the caller's list |
 | `POST /api/sessions` | `CreateAccountSessionRequest` → 201 `{ session: AccountSession }` |
 | `POST /api/sessions/bulk` | `BulkSessionsRequest` → `BulkSessionsResponse`, across workspaces |
 | `GET /api/sessions/:id` | `{ session: AccountSessionDetail }` |
@@ -894,6 +909,10 @@ issues or escalations: they count in the totals of its owner's overview.
 - Someone who may only read a session (a task's conversation of another member,
   a workflow's transcript) gets the 404 for every change, except `runs` on a
   task's conversation: 403, as before.
+- Archiving and restoring are an `archive-updated` event of the session, for
+  whoever has it open. They are no change of the conversation: `updatedAt` stays.
+- An inbox item has the title of its session, `sessionTitle`, when the caller's
+  own list has that session.
 - Archiving stops the session's run, a director's too. Pinned sessions are not
   first in the list: `pinnedAt` says which they are.
 - `workspace` naming one the caller can't open is a 404; an unknown value of

@@ -22,6 +22,10 @@ export const allSessionsHref = "/sessions/all";
 /** A session's page: a chat, the director's, a task's, or a transcript. */
 export const sessionHref = (id: string) => `/sessions/${encodeURIComponent(id)}`;
 
+/** The session whose page `pathname` is, if it is one. */
+export const sessionOfPath = (pathname: string) =>
+  /^\/sessions\/([0-9a-f-]{36})$/i.exec(pathname)?.[1] ?? null;
+
 /** The tasks assigned to the user. */
 export const tasksHref = "/tasks";
 

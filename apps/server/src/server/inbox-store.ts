@@ -2,13 +2,13 @@
 // two people in the same workspace never see each other's notifications.
 // Rows are only ever written by the backend's producers
 // (see `inbox-produce.ts`); there is no public create endpoint.
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 
 import type { AllInboxItem } from "../lib/inbox/all-inbox.ts";
 import type { InboxItem, InboxKind } from "../lib/inbox/types.ts";
 
 import { db, isUuid, type Tx } from "./db/index.ts";
-import { type InboxItemRow, inboxItems, workspaceMembers, workspaces } from "./db/schema.ts";
+import { type InboxItemRow, inboxItems, sessions, workspaceMembers, workspaces } from "./db/schema.ts";
 
 const toInboxItem = (row: InboxItemRow): InboxItem => ({
   id: row.id,
@@ -24,6 +24,15 @@ const toInboxItem = (row: InboxItemRow): InboxItem => ({
   actions: row.actions ?? undefined,
 });
 
+/** The item's session, when its workspace's member finds it in their own lists. */
+const sessionListedFor = (userId: string) =>
+  and(
+    eq(sessions.id, inboxItems.sessionId),
+    eq(sessions.userId, userId),
+    eq(sessions.kind, "chat"),
+    isNull(sessions.archivedAt)
+  );
+
 /**
  * This user's items in the workspace: the inbox itself, or — with
  * `{ archived: true }` — the items archiving moved out of it, most recently
@@ -36,8 +45,9 @@ export async function listInbox(
 ): Promise<InboxItem[]> {
   const archived = options.archived ?? false;
   const rows = await db()
-    .select()
+    .select({ item: inboxItems, sessionTitle: sessions.title })
     .from(inboxItems)
+    .leftJoin(sessions, sessionListedFor(userId))
     .where(
       and(
         eq(inboxItems.workspaceId, workspaceId),
@@ -50,7 +60,10 @@ export async function listInbox(
         ? [desc(inboxItems.archivedAt), desc(inboxItems.id)]
         : [desc(inboxItems.createdAt), desc(inboxItems.id)])
     );
-  return rows.map(toInboxItem);
+  return rows.map(({ item, sessionTitle }) => ({
+    ...toInboxItem(item),
+    ...(sessionTitle !== null && { sessionTitle }),
+  }));
 }
 
 export async function unreadInboxCount(workspaceId: string, userId: string): Promise<number> {

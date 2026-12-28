@@ -105,7 +105,7 @@ test("the list is read again on another page, every 30 seconds, and not while th
 test("a long list keeps its place while the user moves around", async ({ page }) => {
   const { sessions } = fixtures["/api/sessions"] as { sessions: { id: string }[] };
   const more = Array.from({ length: 30 }, (_, i) => ({ ...sessions[1], id: `more-${i}`, title: `More ${i}` }));
-  await page.route("**/api/sessions", (route) => route.fulfill({ json: { sessions: [...more, ...sessions] } }));
+  await page.route("**/api/sessions?*", (route) => route.fulfill({ json: { sessions: [...more, ...sessions] } }));
   await page.setViewportSize({ width: 1440, height: 600 });
   await page.goto("/");
   await expect(link(page, "More 0")).toBeVisible();

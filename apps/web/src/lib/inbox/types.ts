@@ -16,6 +16,8 @@ export type InboxItem = {
   archivedAt?: string;
   /** Session the item came from, if any. */
   sessionId?: string;
+  /** Its title, when it is in the user's own list of sessions. The lists of items have it. */
+  sessionTitle?: string;
   actions?: string[];
 };
 

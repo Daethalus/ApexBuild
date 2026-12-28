@@ -1,6 +1,6 @@
 import { ArchiveIcon, MessageSquareIcon, PinIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import Link from "@/lib/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { PageHeader } from "@/components/page-header";
 import { AutonomyIcon } from "@/components/director/autonomy-menu";
@@ -16,26 +16,38 @@ import {
 } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { ALL, WorkspaceSelect } from "@/components/workspaces/workspace-select";
+import { sessionsApi } from "@/lib/sessions/client";
+import { useLatestRead } from "@/lib/sessions/use-latest-read";
 import { cn } from "@/lib/utils";
 import { sessionHref, sessionsHref } from "@/lib/workspaces/links";
-import { DIRECTOR } from "@/lib/workspaces/workspace-choice";
+
 
 import { SessionOrigin } from "./session-origin";
 import { sessionState } from "./session-state";
 import { sortSessions, useSessions } from "./sessions-provider";
 
+/** Sessions shown at first, and added by each "Show more". */
+const PAGE_SIZE = 50;
+
 const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /**
  * Where the sidebar's **View all** goes: every session of the user, in any
- * workspace and with the director, with a filter for one of them and checkboxes for archiving or deleting many at once. The sidebar itself lists
- * only the last 20 recent sessions; nothing else about the sessions changes
- * here, so a row still opens its conversation.
+ * workspace and with the director, with a filter for one of them and checkboxes
+ * for archiving or deleting many at once. The sidebar itself lists only the
+ * last 20 recent sessions; here they come in pages, one below the other, and
+ * "Select all" ticks the ones shown. A row still opens its conversation.
  */
 export function AllSessionsScreen() {
-  const { sessions, error, refresh, archiveSessions, deleteSessions } = useSessions();
+  const { sessions: listed, archiveSessions, deleteSessions } = useSessions();
   /** The workspace (or director) whose sessions are listed; `ALL` lists every one. */
   const [filter, setFilter] = useState(ALL);
+  /** How many are asked for: one page, then one more each time. */
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const { data, error, refresh, change } = useLatestRead(
+    () => sessionsApi.listAll(limit, filter === ALL ? null : filter),
+    "Failed to load sessions"
+  );
   /** Ids the user ticked; an id that leaves the list is ignored, not acted on. */
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<"archive" | "delete" | null>(null);
@@ -51,20 +63,20 @@ export function AllSessionsScreen() {
   const [pendingDelete, setPendingDelete] = useState(0);
   const selectAllRef = useRef<HTMLInputElement>(null);
 
-  // Re-read the list when the screen opens, so the states behind the icons are
-  // current; the sidebar's poll keeps it fresh while it stays open.
+  // Another filter's sessions are never shown, not even by an answer still on its way.
+  useLayoutEffect(() => change(() => null), [change, filter]);
+
+  // Read when the screen opens, and again whenever the sidebar's list was read
+  // or changed, which keeps the states behind the icons current.
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+  }, [refresh, limit, filter, listed]);
 
-  const list = useMemo(() => {
-    if (!sessions) return null;
-    const shown = sessions.filter((session) =>
-      filter === ALL ||
-      (filter === DIRECTOR ? session.kind === "director" : session.workspace?.slug === filter)
-    );
-    return sortSessions(shown);
-  }, [filter, sessions]);
+  const total = data?.total ?? 0;
+  const list = useMemo(() => data && sortSessions(data.sessions), [data]);
+  /** There are more than the ones shown. */
+  const more = list !== null && list.length < total;
+  const loadingMore = more && !error && list.length < limit;
   const selectedCount = list ? list.filter((s) => selected.has(s.id)).length : 0;
   const allSelected = (list?.length ?? 0) > 0 && selectedCount === (list?.length ?? 0);
   const someSelected = selectedCount > 0 && !allSelected;
@@ -87,6 +99,18 @@ export function AllSessionsScreen() {
     setSelected(allSelected ? new Set() : new Set(list?.map((s) => s.id) ?? []));
   };
 
+  /** They were archived or deleted: they go now, and older ones take their places. */
+  const drop = (ids: string[]) => {
+    const gone = new Set(ids);
+    change(
+      (prev) =>
+        prev && {
+          sessions: prev.sessions.filter((s) => !gone.has(s.id)),
+          total: prev.total - ids.length,
+        }
+    );
+  };
+
   /** Only ids still on the list: a session that left it is never acted on. */
   const selectedIds = () =>
     (list ?? []).filter((s) => selected.has(s.id)).map((s) => s.id);
@@ -104,6 +128,7 @@ export function AllSessionsScreen() {
     setNotice(null);
     try {
       const count = await archiveSessions(ids);
+      drop(ids);
       setSelected(new Set());
       setNotice({ count, action: "archived" });
     } catch (err) {
@@ -121,6 +146,7 @@ export function AllSessionsScreen() {
     setNotice(null);
     try {
       const count = await deleteSessions(ids);
+      drop(ids);
       clearSelection();
       setNotice({ count, action: "deleted" });
     } catch (err) {
@@ -178,7 +204,7 @@ export function AllSessionsScreen() {
             </p>
           )}
 
-          {sessions !== null && sessions.length > 0 && (
+          {listed !== null && listed.length > 0 && (
             <WorkspaceSelect
               all="All sessions"
               className="border-border"
@@ -187,6 +213,7 @@ export function AllSessionsScreen() {
               disabled={busy !== null}
               onChange={(next) => {
                 setFilter(next);
+                setLimit(PAGE_SIZE);
                 setSelected(new Set());
                 setNotice(null);
               }}
@@ -194,7 +221,7 @@ export function AllSessionsScreen() {
             />
           )}
 
-          {list === null ? (
+          {list === null || (list.length === 0 && more) ? (
             !error && (
               <div className="flex items-center justify-center gap-2 py-12 text-muted-foreground text-sm">
                 <Spinner />
@@ -223,10 +250,10 @@ export function AllSessionsScreen() {
                     ref={selectAllRef}
                     type="checkbox"
                   />
-                  Select all
+                  {more ? `Select all ${list.length} shown` : "Select all"}
                 </label>
                 <span className="text-muted-foreground text-xs tabular-nums">
-                  {selectedCount > 0 ? `${selectedCount} selected` : `${list.length} total`}
+                  {selectedCount > 0 ? `${selectedCount} selected of ${total}` : `${total} total`}
                 </span>
                 {selectedCount > 0 && (
                   <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -311,6 +338,19 @@ export function AllSessionsScreen() {
                   );
                 })}
               </ul>
+              {more && (
+                <div className="flex justify-center">
+                  <Button
+                    disabled={loadingMore}
+                    onClick={() => (error ? void refresh() : setLimit(limit + PAGE_SIZE))}
+                    size="sm"
+                    variant="outline"
+                  >
+                    {loadingMore && <Spinner className="size-3.5" />}
+                    Show more
+                  </Button>
+                </div>
+              )}
             </>
           )}
         </div>

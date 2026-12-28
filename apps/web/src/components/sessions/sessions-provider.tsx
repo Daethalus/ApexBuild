@@ -11,6 +11,10 @@ import {
 
 import { sessionsApi } from "@/lib/sessions/client";
 import type { FileAttachment } from "@apex/protocol/files";
+import { useLatestRead } from "@/lib/sessions/use-latest-read";
+import { sessionOfPath } from "@/lib/workspaces/links";
+import type { FileUIPart } from "ai";
+
 import type {
   AccountSession,
   ChatOptions,
@@ -40,8 +44,9 @@ const NO_OPTIONS: WorkspaceChatOptions = { options: null, error: null };
 
 type SessionsContextValue = {
   /**
-   * The user's sessions of every workspace, and the director's; `null` until
-   * the first load completes.
+   * What the sidebar shows of the user's sessions, of every workspace and the
+   * director: the pinned ones, the last others, and the one whose page is
+   * open. `null` until the first load completes.
    */
   sessions: AccountSession[] | null;
   error: string | null;
@@ -92,46 +97,17 @@ export function useChatOptions(workspace: string | null): WorkspaceChatOptions {
 
 /** The user's sessions, for the account's pages and every workspace's. */
 export function SessionsProvider({ children }: { children: ReactNode }) {
-  const [sessions, setSessions] = useState<AccountSession[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { data: sessions, error, refresh, change } = useLatestRead<AccountSession[]>(
+    readSidebar,
+    "Failed to load sessions"
+  );
   const [options, setOptions] = useState<Record<string, WorkspaceChatOptions>>({});
+/** The open page's session is read too, however old: its header shows the list's copy. */
+const readSidebar = () =>
+  sessionsApi.listSidebar(RECENT_SESSIONS_LIMIT, sessionOfPath(window.location.pathname));
+
   const pending = useRef(new Map<string, PendingPrompt>());
 
-  /**
-   * The list is read often, and answers can arrive in another order than they
-   * were asked for: one from before the last change here (an archive, a pin)
-   * would undo it on the screen.
-   */
-  const reads = useRef({ started: 0, shown: 0, changes: 0 });
-  const refresh = useCallback(async () => {
-    const state = reads.current;
-    for (;;) {
-      const turn = ++state.started;
-      const { changes } = state;
-      let list: AccountSession[];
-      try {
-        list = await sessionsApi.list();
-      } catch (err) {
-        if (turn > state.shown) {
-          setError(err instanceof Error ? err.message : "Failed to load sessions");
-        }
-        return;
-      }
-      if (turn < state.shown) return;
-      if (changes === state.changes) {
-        state.shown = turn;
-        setSessions(list);
-        setError(null);
-        return;
-      }
-    }
-  }, []);
-
-  /** Show a change the server has made, without waiting for the next read. */
-  const change = useCallback((next: (prev: AccountSession[] | null) => AccountSession[] | null) => {
-    reads.current.changes += 1;
-    setSessions(next);
-  }, []);
 
   useEffect(() => {
     void refresh();
@@ -170,12 +146,16 @@ export function SessionsProvider({ children }: { children: ReactNode }) {
     change(
       (prev) => prev && sortSessions(prev.map((s) => (s.id === id ? { ...s, pinnedAt } : s)))
     );
-  }, [change]);
+    // Older ones take their places.
+    void refresh();
+  }, [change, refresh]);
 
   const drop = useCallback((ids: string[]) => {
     const gone = new Set(ids);
     change((prev) => prev?.filter((s) => !gone.has(s.id)) ?? null);
-  }, [change]);
+    // Another one takes its place among the recent ones, or it was too old for them.
+    void refresh();
+  }, [change, refresh]);
 
   const archiveSession = useCallback(
     async (id: string) => {
