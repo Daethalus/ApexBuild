@@ -1,6 +1,6 @@
 import type { ChatStatus, FileUIPart } from "ai";
 import { PaperclipIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
-import { type ReactNode, type Ref, useEffect, useState } from "react";
+import type { Dispatch, ReactNode, Ref, SetStateAction } from "react";
 
 import {
   PromptInput,
@@ -21,6 +21,7 @@ import { type FileLimits, formatBytes } from "@apex/protocol/files";
 import type { SessionAutonomy } from "@apex/protocol/sessions";
 
 import { ComposerAttachments } from "./attachments";
+import type { ComposerFile } from "./drafts";
 
 /** A friendly explanation of a file the composer refused. */
 function fileErrorMessage(
@@ -39,13 +40,6 @@ function fileErrorMessage(
   }
 }
 
-/** Reports the composer's attachment count: the submit button needs it. */
-function AttachmentCount({ onChange }: { onChange: (count: number) => void }) {
-  const { files } = usePromptInputAttachments();
-  const count = files.length;
-  useEffect(() => onChange(count), [count, onChange]);
-  return null;
-}
 
 /** The composer's paperclip: opens the enclosing `PromptInput`'s file dialog. */
 function AttachFilesButton() {
@@ -71,6 +65,7 @@ export type DirectorComposer = {
 export function ChatComposer({
   value,
   onChange,
+  attachments,
   onSend,
   onStop,
   onError,
@@ -85,6 +80,8 @@ export function ChatComposer({
 }: {
   value: string;
   onChange: (text: string) => void;
+  /** The files it holds, and what changes them. */
+  attachments: [ComposerFile[], Dispatch<SetStateAction<ComposerFile[]>>];
   /** Rejects when the message didn't go out: the text and files then stay. */
   onSend: (text: string, files: FileUIPart[]) => Promise<void>;
   onStop: () => void;
@@ -101,8 +98,7 @@ export function ChatComposer({
   director: DirectorComposer | null;
   textareaRef: Ref<HTMLTextAreaElement>;
 }) {
-  /** Files the composer holds; the submit button is enabled when there are any. */
-  const [attachedCount, setAttachedCount] = useState(0);
+  const attachedCount = attachments[0].length;
   const cannotSend = director
     ? !value.trim() || attachedCount > 0 || !ready
     : (!value.trim() && attachedCount === 0) || !ready;
@@ -110,6 +106,7 @@ export function ChatComposer({
   return (
     <>
       <PromptInput
+        attachments={attachments}
         globalDrop
         maxFiles={files?.maxPerMessage ?? 10}
         maxFileSize={files?.maxBytes}
@@ -117,7 +114,7 @@ export function ChatComposer({
         onError={(err) => onError(fileErrorMessage(err, files))}
         onSubmit={(message) => onSend(message.text, message.files)}
       >
-        <AttachmentCount onChange={setAttachedCount} />
+
         {attachedCount > 0 && (
           <PromptInputHeader className="px-2.5 pt-2 pb-0">
             <ComposerAttachments />

@@ -31,7 +31,7 @@ const formatWhen = (iso?: string | null) => (iso ? WHEN.format(new Date(iso)) : 
  * this page is where an archived session is restored or deleted for good.
  */
 export function ArchivedSessionsSettings() {
-  const { refresh } = useSessions();
+  const { refresh, deleteSession } = useSessions();
   const [sessions, setSessions] = useState<AccountSession[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** The session whose restore or delete request is in flight. */
@@ -79,7 +79,7 @@ export function ArchivedSessionsSettings() {
     setBusy(id);
     setError(null);
     try {
-      await sessionsApi.remove(id);
+      await deleteSession(id);
       setSessions((prev) => prev?.filter((s) => s.id !== id) ?? null);
       setConfirmDelete(null);
     } catch (err) {

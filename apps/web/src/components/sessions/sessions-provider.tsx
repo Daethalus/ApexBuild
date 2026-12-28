@@ -9,12 +9,13 @@ import {
   useState,
 } from "react";
 
+import { createDrafts, type Drafts } from "@/components/chat/drafts";
 import { sessionsApi } from "@/lib/sessions/client";
-import type { FileAttachment } from "@apex/protocol/files";
 import { useLatestRead } from "@/lib/sessions/use-latest-read";
 import { sessionOfPath } from "@/lib/workspaces/links";
 import type { FileUIPart } from "ai";
 
+import type { FileAttachment } from "@apex/protocol/files";
 import type {
   AccountSession,
   ChatOptions,
@@ -29,6 +30,8 @@ export type PendingPrompt = {
   agentId?: string;
   /** Files uploaded already, so the session page doesn't upload them again. */
   attachments?: FileAttachment[];
+  /** The same files as the composer had them, which get them back when the message doesn't go out. */
+  files?: FileUIPart[];
   /** The session it starts, so its page is that kind's before the session loads. */
   session?: AccountSession;
 };
@@ -72,6 +75,8 @@ type SessionsContextValue = {
   takePrompt: (sessionId: string) => PendingPrompt | undefined;
   /** Like `takePrompt`, but leaves the prompt queued. */
   peekPrompt: (sessionId: string) => PendingPrompt | undefined;
+  /** What is written in the composers and not sent: see `useDraft`. */
+  drafts: Drafts;
 };
 
 const SessionsContext = createContext<SessionsContextValue | null>(null);
@@ -95,6 +100,10 @@ export function useChatOptions(workspace: string | null): WorkspaceChatOptions {
   return (workspace && options[workspace]) || NO_OPTIONS;
 }
 
+/** The open page's session is read too, however old: its header shows the list's copy. */
+const readSidebar = () =>
+  sessionsApi.listSidebar(RECENT_SESSIONS_LIMIT, sessionOfPath(window.location.pathname));
+
 /** The user's sessions, for the account's pages and every workspace's. */
 export function SessionsProvider({ children }: { children: ReactNode }) {
   const { data: sessions, error, refresh, change } = useLatestRead<AccountSession[]>(
@@ -102,11 +111,8 @@ export function SessionsProvider({ children }: { children: ReactNode }) {
     "Failed to load sessions"
   );
   const [options, setOptions] = useState<Record<string, WorkspaceChatOptions>>({});
-/** The open page's session is read too, however old: its header shows the list's copy. */
-const readSidebar = () =>
-  sessionsApi.listSidebar(RECENT_SESSIONS_LIMIT, sessionOfPath(window.location.pathname));
-
   const pending = useRef(new Map<string, PendingPrompt>());
+  const [drafts] = useState(createDrafts);
 
 
   useEffect(() => {
@@ -146,14 +152,14 @@ const readSidebar = () =>
     change(
       (prev) => prev && sortSessions(prev.map((s) => (s.id === id ? { ...s, pinnedAt } : s)))
     );
-    // Older ones take their places.
+    // Another one takes its place among the recent ones, or it was too old for them.
     void refresh();
   }, [change, refresh]);
 
   const drop = useCallback((ids: string[]) => {
     const gone = new Set(ids);
     change((prev) => prev?.filter((s) => !gone.has(s.id)) ?? null);
-    // Another one takes its place among the recent ones, or it was too old for them.
+    // Older ones take their places.
     void refresh();
   }, [change, refresh]);
 
@@ -177,18 +183,20 @@ const readSidebar = () =>
   const deleteSession = useCallback(
     async (id: string) => {
       await sessionsApi.remove(id);
+      drafts.forget([id]);
       drop([id]);
     },
-    [drop]
+    [drafts, drop]
   );
 
   const deleteSessions = useCallback(
     async (ids: string[]) => {
       const count = await sessionsApi.removeMany(ids);
+      drafts.forget(ids);
       drop(ids);
       return count;
     },
-    [drop]
+    [drafts, drop]
   );
 
   const queuePrompt = useCallback((id: string, prompt: PendingPrompt) => {
@@ -219,6 +227,7 @@ const readSidebar = () =>
       queuePrompt,
       takePrompt,
       peekPrompt,
+      drafts,
     }),
     [
       sessions,
@@ -235,6 +244,7 @@ const readSidebar = () =>
       queuePrompt,
       takePrompt,
       peekPrompt,
+      drafts,
     ]
   );
 

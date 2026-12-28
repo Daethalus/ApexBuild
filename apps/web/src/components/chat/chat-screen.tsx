@@ -37,6 +37,7 @@ import { AgentSelect, runnableAgent } from "./agent-select";
 import { ChatComposer, DirectorIssue } from "./chat-composer";
 import { ChatBanners, ChatHeader } from "./chat-header";
 import { ConversationMessages } from "./conversation-messages";
+import { useDraft } from "./drafts";
 import { QueuedMessages } from "./queued-messages";
 import { newMessageId, useChatSession } from "./use-chat-session";
 
@@ -66,11 +67,19 @@ async function uploadFiles(sessionId: string, parts: FileUIPart[]): Promise<File
  */
 export function ChatScreen({ chatId }: { chatId: string | null }) {
   const router = useRouter();
-  const { createSession, queuePrompt, refresh: refreshSessions } = useSessions();
+  const { createSession, deleteSession, queuePrompt, refresh: refreshSessions, drafts } = useSessions();
   const { workspaces } = useWorkspaces();
 
-  const [input, setInput] = useState("");
-  const chat = useChatSession(chatId, { onUnsent: setInput });
+  const { text: input, setText: setInput, files, setFiles } = useDraft(drafts, chatId);
+  const onUnsent = useCallback(
+    (prompt: PendingPrompt) => {
+      setInput(prompt.text);
+      const back = (prompt.files ?? []).map((file) => ({ ...file, id: crypto.randomUUID() }));
+      setFiles((attached) => [...back, ...attached]);
+    },
+    [setFiles, setInput]
+  );
+  const chat = useChatSession(chatId, { onUnsent });
   const { session, meta, loadState, status, submitting, setSubmitting, setError } = chat;
 
   // Where a new session starts. An existing one stays where it was started.
@@ -151,8 +160,9 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
     chat.showDraft(null);
     setSubmitting(true);
     setError(null);
+    let created: AccountSession | undefined;
     try {
-      const created = await createSession(
+      created = await createSession(
         isDirector ? { kind: "director", autonomy: draftAutonomy } : { workspace: workspace! }
       );
       const attachments = await uploadFiles(created.id, parts);
@@ -167,14 +177,26 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
         return;
       }
       chat.showDraft({ ...prompt, attachments });
-      queuePrompt(created.id, { ...prompt, attachments, session: created });
+      queuePrompt(created.id, { ...prompt, attachments, files: parts, session: created });
       setDraftAutonomy(DEFAULT_SESSION_AUTONOMY);
       router.push(sessionHref(created.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create session");
       chat.showDraft(null);
       setSubmitting(false);
+      // The message is back in the box, and the next try starts a session of its own.
+      if (created) void discardEmpty(created.id);
       throw err;
+    }
+  };
+
+  /** Delete a session whose first message didn't go out, unless it did and only the answer was lost. */
+  const discardEmpty = async (id: string) => {
+    try {
+      const { messages, activeRun } = await sessionsApi.get(id);
+      if (!messages.length && !activeRun) await deleteSession(id);
+    } catch {
+      // Out of reach: it stays in the list.
     }
   };
 
@@ -344,6 +366,7 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
                 withdrawing={chat.withdrawing}
               />
               <ChatComposer
+                attachments={[files, setFiles]}
                 agentSelect={
                   // No agents to pick from before a workspace is.
                   (!draft || workspace) && (
@@ -431,6 +454,15 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
   );
 }
 
+/** Who wrote a transcript: the agent that ran, not one that could reply. `undefined` until it starts. */
+const transcriptAgent = (agent: AgentSession | null | undefined) =>
+  agent
+    ? {
+        name: agent.manager.name,
+        runtimes: [{ runtime: agent.manager.runtime ?? "", model: agent.manager.model }],
+      }
+    : undefined;
+
 /**
  * The director's name, and whether it can run. A failure is cosmetic: the
  * session shows without them.
@@ -454,15 +486,6 @@ function useStable<A extends unknown[]>(fn: (...args: A) => void) {
 
 /** The page of a session that isn't there (for this user), or didn't load. */
 function SessionUnavailable({
-/** Who wrote a transcript: the agent that ran, not one that could reply. `undefined` until it starts. */
-const transcriptAgent = (agent: AgentSession | null | undefined) =>
-  agent
-    ? {
-        name: agent.manager.name,
-        runtimes: [{ runtime: agent.manager.runtime ?? "", model: agent.manager.model }],
-      }
-    : undefined;
-
   failure,
   onRetry,
 }: {

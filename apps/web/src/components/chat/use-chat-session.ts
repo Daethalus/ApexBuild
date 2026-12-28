@@ -80,10 +80,10 @@ export function useChatSession(
     onUnsent,
   }: {
     /** A first prompt handed over from "New session" didn't go out. Stable. */
-    onUnsent: (text: string) => void;
+    onUnsent: (prompt: PendingPrompt) => void;
   }
 ) {
-  const { sessions, refresh, pinSession, takePrompt, peekPrompt } = useSessions();
+  const { sessions, refresh, pinSession, takePrompt, peekPrompt, drafts } = useSessions();
 
   // A first prompt handed over from "New session" is shown (with its pending
   // reply) straight away, so the composer doesn't flash back to idle and the
@@ -350,28 +350,27 @@ export function useChatSession(
           listChangedRef.current = true;
           break;
 
-        case "message-added":
-          // Delivered without a wake run (auto-wake cap, no manager): the
-          // session is no longer waiting for subagents.
-          if (event.message.kind === "subagent-report") void refresh();
-          break;
         case "archive-updated": {
           // Archived or restored in another tab, or on another device.
           const { archivedAt } = event;
-        case "message-added":
-          // Delivered without a wake run (auto-wake cap, no manager): the
-          // session is no longer waiting for subagents.
-          if (event.message.kind === "subagent-report") listChangedRef.current = true;
-          break;
           setLoaded((meta) => meta && { ...meta, archivedAt });
           listChangedRef.current = true;
           break;
         }
 
+        case "message-added":
+          // Delivered without a wake run (auto-wake cap, no manager): the
+          // session is no longer waiting for subagents.
+          if (event.message.kind === "subagent-report") listChangedRef.current = true;
+          break;
       }
     };
 
     const reload = () => setReloadKey((k) => k + 1);
+    const gone = () => {
+      drafts.forget([chatId]);
+      setLoadState("not-found");
+    };
 
     sessionsApi.get(chatId).then(
       (detail) => {
@@ -405,7 +404,7 @@ export function useChatSession(
         close = sessionsApi.subscribe(chatId, detail.cursor, {
           onEvent,
           onReset: reload,
-          onGone: () => setLoadState("not-found"),
+          onGone: gone,
           onFailed: () => {
             retryTimer = setTimeout(reload, STREAM_FAILURE_RETRY_MS);
           },
@@ -415,13 +414,14 @@ export function useChatSession(
         const pending = takePrompt(chatId);
         if (pending) {
           void startTurn(chatId, pending).then((sent) => {
-            if (!sent) onUnsent(pending.text);
+            if (!sent) onUnsent(pending);
           });
         }
       },
       (err) => {
         if (cancelled) return;
-        setLoadState(err instanceof ApiError && err.status === 404 ? "not-found" : "error");
+        if (err instanceof ApiError && err.status === 404) gone();
+        else setLoadState("error");
       }
     );
     return () => {
@@ -429,7 +429,7 @@ export function useChatSession(
       clearTimeout(retryTimer);
       close();
     };
-  }, [chatId, onUnsent, putRepository, refresh, reloadKey, runEnded, startTurn, takePrompt]);
+  }, [chatId, drafts, onUnsent, putRepository, refresh, reloadKey, runEnded, startTurn, takePrompt]);
 
   /** Load it again, after it couldn't be. */
   const retry = useCallback(() => {

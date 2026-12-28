@@ -53,6 +53,7 @@ import type {
   ChangeEventHandler,
   ClipboardEventHandler,
   ComponentProps,
+  Dispatch,
   FormEvent,
   FormEventHandler,
   HTMLAttributes,
@@ -60,6 +61,7 @@ import type {
   PropsWithChildren,
   ReactNode,
   RefObject,
+  SetStateAction,
 } from "react";
 import {
   Children,
@@ -506,6 +508,11 @@ export type PromptInputProps = Omit<
     message: PromptInputMessage,
     event: FormEvent<HTMLFormElement>
   ) => void | Promise<void>;
+  // The attachments, when their owner keeps them: they then outlive this input.
+  attachments?: [
+    (FileUIPart & { id: string })[],
+    Dispatch<SetStateAction<(FileUIPart & { id: string })[]>>,
+  ];
 };
 
 export const PromptInput = ({
@@ -518,6 +525,7 @@ export const PromptInput = ({
   maxFileSize,
   onError,
   onSubmit,
+  attachments: kept,
   children,
   ...props
 }: PromptInputProps) => {
@@ -530,7 +538,9 @@ export const PromptInput = ({
   const formRef = useRef<HTMLFormElement | null>(null);
 
   // ----- Local attachments (only used when no provider)
-  const [items, setItems] = useState<(FileUIPart & { id: string })[]>([]);
+  const local = useState<(FileUIPart & { id: string })[]>([]);
+  const [items, setItems] = kept ?? local;
+  const isKept = !!kept;
   const files = usingProvider ? controller.attachments.files : items;
 
   // ----- Local referenced sources (always local to PromptInput)
@@ -620,7 +630,7 @@ export const PromptInput = ({
         return [...prev, ...next];
       });
     },
-    [matchesAccept, maxFiles, maxFileSize, onError]
+    [matchesAccept, maxFiles, maxFileSize, onError, setItems]
   );
 
   const removeLocal = useCallback(
@@ -632,7 +642,7 @@ export const PromptInput = ({
         }
         return prev.filter((file) => file.id !== id);
       }),
-    []
+    [setItems]
   );
 
   // Wrapper that validates files before calling provider's add
@@ -691,7 +701,7 @@ export const PromptInput = ({
             }
             return [];
           }),
-    [usingProvider, controller]
+    [usingProvider, controller, setItems]
   );
 
   const clearReferencedSources = useCallback(
@@ -786,7 +796,7 @@ export const PromptInput = ({
 
   useEffect(
     () => () => {
-      if (!usingProvider) {
+      if (!usingProvider && !isKept) {
         for (const f of filesRef.current) {
           if (f.url) {
             URL.revokeObjectURL(f.url);
@@ -794,7 +804,7 @@ export const PromptInput = ({
         }
       }
     },
-    [usingProvider]
+    [usingProvider, isKept]
   );
 
   const handleChange: ChangeEventHandler<HTMLInputElement> = useCallback(
