@@ -440,6 +440,7 @@ test.describe("the desktop app", () => {
     await expect(box).toHaveAccessibleDescription(/Every agent can read, change and delete anything you can/);
     await save(page).click();
     await expect.poll(() => state.sent).toEqual([{ fullAccess: true }]);
+    await expect(page.getByText("Changes saved").last()).toBeVisible();
 
     // Containers have no use for it: choosing them turns it off.
     await page.getByRole("radio", { name: /Containers/ }).check({ force: true });
@@ -447,7 +448,9 @@ test.describe("the desktop app", () => {
     await expect(page.getByText(/so saving turns it off too/)).toBeVisible();
     await save(page).click();
     await expect.poll(() => state.sent[1]).toEqual({ runtime: "container", fullAccess: false });
-    await page.getByRole("radio", { name: /Directly on this computer/ }).check({ force: true });
+    const direct = page.getByRole("radio", { name: /Directly on this computer/ });
+    await expect(direct).toBeEnabled();
+    await direct.check({ force: true });
     await expect(box).not.toBeChecked();
   });
 });
