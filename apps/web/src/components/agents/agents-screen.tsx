@@ -7,6 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { agentsApi } from "@/lib/agents/client";
 import { useAppMode } from "@/lib/app-mode";
 import { cn } from "@/lib/utils";
+import { useLocalRuntime } from "@/lib/workers/use-workers";
 import { workspaceHref } from "@/lib/workspaces/links";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 import type { AgentDefinition, RuntimeInfo, WorkspaceAgentRole } from "@apex/protocol/agents";
@@ -26,6 +27,9 @@ export function AgentsScreen() {
   const [agents, setAgents] = useState<AgentDefinition[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { runtimes } = useRuntimes();
+  const local = useAppMode() === "local";
+  /** Full access counts only for agents that run directly on the user's computer. */
+  const fullAccess = useLocalRuntime() !== "container" && local;
 
   /** Bumped to retry after a failed load. */
   const [reloadKey, setReloadKey] = useState(0);
@@ -97,6 +101,7 @@ export function AgentsScreen() {
                 agents={agents.filter((a) => a.role === role)}
                 canManage={canManage}
                 key={role}
+                fullAccess={fullAccess}
                 role={role}
                 runtimes={runtimes}
               />
@@ -108,11 +113,14 @@ export function AgentsScreen() {
 }
 
 function RoleSection({
+  fullAccess,
   role,
   agents,
   runtimes,
   canManage,
 }: {
+  /** Whether full access means something here. */
+  fullAccess: boolean;
   role: WorkspaceAgentRole;
   agents: AgentDefinition[];
   runtimes: RuntimeInfo[] | null;
@@ -136,6 +144,7 @@ function RoleSection({
               <AgentCard
                 agent={agent}
                 canManage={canManage}
+                fullAccess={fullAccess}
                 runtimes={runtimes}
               />
             </li>
@@ -163,15 +172,16 @@ function RoleSection({
 
 function AgentCard({
   agent,
+  fullAccess,
   runtimes,
   canManage,
 }: {
   agent: AgentDefinition;
+  fullAccess: boolean;
   runtimes: RuntimeInfo[] | null;
   canManage: boolean;
 }) {
   const workspace = useWorkspaceSlug();
-  const local = useAppMode() === "local";
   const Icon = roleMeta[agent.role].icon;
   const company = agentCompany(agent);
   const content = (
@@ -200,7 +210,7 @@ function AgentCard({
           <div className="flex items-center gap-2">
             <p className="truncate font-medium text-sm">{agent.name}</p>
             {agent.isDefault && <Badge variant="secondary">Default</Badge>}
-            {local && agent.fullAccess && (
+            {fullAccess && agent.fullAccess && (
               <Badge
                 className="bg-sky-500/10 text-sky-700 dark:text-sky-400"
                 title="It can read, change and delete anything you can on this computer."

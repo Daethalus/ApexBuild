@@ -27,6 +27,8 @@ export type Step =
   | { thinking: string }
   | { sleep: number }
   | { waitForFile: string }
+  | { shell: string }
+  | { environment: true }
   | { error: string }
   | { errorUnlessRetry: string }
   | { resume: true }
@@ -198,6 +200,8 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       const api = new Api(request, server.url);
       await api.post("/api/auth/register", { name: "Admin", email: "admin@example.com", password: PASSWORD });
       await api.patch("/api/registration", { registrationOpen: true });
+      // Agents as processes, without Docker. Containers have tests of their own (`containers.spec.ts`).
+      await api.patch("/api/workers/local/settings", { runtime: "local" });
       await use(request);
       await request.dispose();
     },

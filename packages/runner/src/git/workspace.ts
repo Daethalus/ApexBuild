@@ -2,7 +2,7 @@
 // the clone/fetch/push tools, and finalize (commit and push what is left)
 // before the run ends. Network git runs here, in the runner, never in the
 // agent's shell: the agent's shell has no credentials.
-import { lstat, mkdtemp, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -26,6 +26,7 @@ import {
 import type { GitAssignment } from "@apex/protocol/runner";
 
 import { type Backend, errorMessage } from "../backend.ts";
+import { BrokenCloneError, updateClone } from "./existing-clone.ts";
 import { gitTools } from "./tools.ts";
 
 const CLONE_TIMEOUT_MS = 5 * 60_000;
@@ -34,6 +35,9 @@ const PUSH_TIMEOUT_MS = 2 * 60_000;
 const FINALIZE_TIMEOUT_MS = 3 * 60_000;
 /** What an agent sees from one git tool result (the spec caps it at 4,000). */
 const MAX_TOOL_OUTPUT_CHARS = 4_000;
+
+/** Clones in the making. One that a killed run left is removed by the next. */
+const UNFINISHED = ".apex-clone-";
 
 type NetworkAuth = ({ origin: string } & GitAuth) | undefined;
 
@@ -100,7 +104,7 @@ export class GitWorkspace {
       options.log?.(`${found} is not available; git tools are off.`);
       const workspace = new GitWorkspace(options, false, null);
       workspace.#notes.push(
-        "git isn't available in this sandbox, so repositories can't be cloned. Tell the user if the request needs one."
+        "git isn't available here, so repositories can't be cloned. Tell the user if the request needs one."
       );
       return workspace;
     }
@@ -128,13 +132,18 @@ export class GitWorkspace {
     });
   }
 
-  /** Clone (or update) the session's repositories before the agent starts. */
+  /**
+   * Clone the session's repositories before the agent starts, or bring the
+   * clones its last run left up to date without losing local work.
+   */
   async restore(signal: AbortSignal): Promise<void> {
     if (!this.available) return;
+    for (const name of await readdir(this.#workdir).catch(() => [])) {
+      if (name.startsWith(UNFINISHED)) await rm(path.join(this.#workdir, name), { recursive: true, force: true }).catch(() => {});
+    }
     for (const entry of this.#git.restore) {
       if (signal.aborted) break;
       await this.#withLock(entry.repository, async () => {
-        this.#onStep(`Cloning ${entry.repository}`);
         try {
           const access = await this.#backend.gitAccess(
             { repository: entry.repository, access: "read" },
@@ -143,49 +152,103 @@ export class GitWorkspace {
           if (!access.ok) throw new Error(access.error);
           const { url, defaultBranch } = access.repository;
           const dir = path.join(this.#workdir, entry.repository);
-          const existing = await exists(dir);
-          if (existing) {
-            const check = await checkClone(dir, {
-              workdir: this.#workdir,
-              url,
-              ...(this.#hooksDir && { hooksDir: this.#hooksDir }),
-            });
-            if (!check.ok) {
-              throw new Error(`./${entry.repository} exists and isn't a clone of ${url}.`);
-            }
-            await this.#run(
-              ["fetch", "--prune", "origin"],
-              dir,
-              FETCH_TIMEOUT_MS,
-              signal,
-              this.#auth(access)
-            );
-            await this.#checkout(dir, entry.branch, entry.baseBranch, defaultBranch, signal, this.#auth(access));
-          } else {
-            const state = await this.#clone(
-              entry.repository,
-              url,
-              defaultBranch,
-              entry.branch,
-              entry.baseBranch,
-              signal,
-              this.#auth(access)
-            );
-            this.#clones.set(entry.repository, state);
+          const state = { url, defaultBranch, branch: entry.branch, baseBranch: entry.baseBranch };
+          if ((await exists(dir)) && (await this.#restoreExisting(entry.repository, state, signal, this.#auth(access)))) {
+            return;
           }
-          await this.#configureUser(dir);
-          this.#clones.set(entry.repository, {
+          await this.#clone(
+            entry.repository,
             url,
             defaultBranch,
-            branch: entry.branch,
-            baseBranch: entry.baseBranch,
-          });
+            entry.branch,
+            entry.baseBranch,
+            signal,
+            this.#auth(access)
+          );
+          await this.#configureUser(dir);
+          this.#clones.set(entry.repository, state);
         } catch (err) {
           const message = shortError(err);
           this.#notes.push(`Couldn't restore ${entry.repository}: ${message}.`);
           this.#log(`Couldn't restore ${entry.repository}:`, message);
         }
       });
+    }
+  }
+
+  /**
+   * Go on with what the last run left at `./name`. False when that is no
+   * usable clone: it was moved aside then, and a new one can take its place.
+   */
+  async #restoreExisting(name: string, state: CloneState, signal: AbortSignal, auth: NetworkAuth): Promise<boolean> {
+    const dir = path.join(this.#workdir, name);
+    const check = await checkClone(dir, {
+      workdir: this.#workdir,
+      url: state.url,
+      ...(this.#hooksDir && { hooksDir: this.#hooksDir }),
+    });
+    let problem = check.ok ? null : check.problem;
+    if (problem && (await this.#isCloneOf(dir, state.url))) {
+      // Whole, with the agent's work in it, but with settings that could run code here.
+      this.#clones.set(name, state);
+      this.#notes.push(
+        `./${name} is there from this session's last run, but it wasn't updated and can't be pushed as it is: ${problem}`
+      );
+      return true;
+    }
+    if (!problem) {
+      this.#onStep(`Updating ${name}`);
+      try {
+        const note = await updateClone({
+          dir,
+          branch: state.branch,
+          run: (args, options) =>
+            this.#run(args, dir, FETCH_TIMEOUT_MS, signal, options?.network ? auth : undefined),
+          checkOutFresh: () => this.#checkout(dir, state.branch, state.baseBranch, state.defaultBranch, signal, auth),
+          signal,
+        });
+        // The local default branch, for comparing with it. Only when it can simply move on.
+        const { defaultBranch } = state;
+        await this.#run(
+          ["fetch", ".", `refs/remotes/origin/${defaultBranch}:refs/heads/${defaultBranch}`],
+          dir,
+          FETCH_TIMEOUT_MS,
+          signal
+        ).catch(() => {});
+        await this.#configureUser(dir);
+        this.#clones.set(name, state);
+        if (note) this.#notes.push(`./${name} is there from this session's last run. ${note}`);
+        return true;
+      } catch (err) {
+        // Unknown how far it came, so the run's end commits nothing there by itself.
+        if (!(err instanceof BrokenCloneError)) throw err;
+        problem = shortError(err);
+      }
+    }
+    const aside = await this.#freeName(`${name}.old`);
+    await rename(dir, path.join(this.#workdir, aside));
+    this.#log(`Moved ./${name} to ./${aside}: ${problem}`);
+    this.#notes.push(
+      `What earlier runs left at ./${name} is no usable clone of ${state.url} any more, so it was moved to ./${aside} and the repository is cloned again. Nothing in it was deleted: look there for work that is missing.`
+    );
+    return false;
+  }
+
+  /** By its own word. Reading that can't run anything. */
+  async #isCloneOf(dir: string, url: string): Promise<boolean> {
+    const real = (target: string) => lstat(target).then((info) => info.isDirectory(), () => false);
+    if (!(await real(dir)) || !(await real(path.join(dir, ".git")))) return false;
+    const { signal } = new AbortController();
+    const read = (key: string) =>
+      this.#run(["config", "--local", "--get-all", key], dir, 10_000, signal).then(({ stdout }) => stdout.trim(), () => "");
+    const plain = (value: string) => value.replace(/\/+$/, "");
+    return plain(await read("remote.origin.url")) === plain(url);
+  }
+
+  async #freeName(wanted: string): Promise<string> {
+    for (let i = 1; ; i++) {
+      const name = i === 1 ? wanted : `${wanted}-${i}`;
+      if (!(await exists(path.join(this.#workdir, name)))) return name;
     }
   }
 
@@ -472,8 +535,11 @@ export class GitWorkspace {
     signal: AbortSignal,
     auth: NetworkAuth
   ): Promise<CloneState> {
-    const dir = path.join(this.#workdir, name);
-    await this.#onStep(`Cloning ${name}`);
+    this.#onStep(`Cloning ${name}`);
+    // It gets its name when it is complete: the directory may outlive a run
+    // that is killed here, and half a clone looks like one with deleted files.
+    const parent = await mkdtemp(path.join(this.#workdir, UNFINISHED));
+    const dir = path.join(parent, name);
     try {
       await this.#run(
         ["clone", "--filter=blob:none", "--no-checkout", "--", url, dir],
@@ -483,11 +549,9 @@ export class GitWorkspace {
         auth
       );
       await this.#checkout(dir, branch, baseBranch, defaultBranch, signal, auth);
-    } catch (err) {
-      // The directory didn't exist before the clone; a partial clone must not
-      // look like a usable one on the next attempt.
-      await rm(dir, { recursive: true, force: true }).catch(() => {});
-      throw err;
+      await moveTo(dir, path.join(this.#workdir, name));
+    } finally {
+      await rm(parent, { recursive: true, force: true }).catch(() => {});
     }
     return { url, defaultBranch, branch, baseBranch };
   }
@@ -736,6 +800,19 @@ const exists = (target: string) =>
     () => true,
     () => false
   );
+
+/** `rename`, again when Windows still looks at the new files. */
+async function moveTo(from: string, to: string): Promise<void> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await rename(from, to);
+    } catch (err) {
+      const { code } = err as NodeJS.ErrnoException;
+      if (process.platform !== "win32" || tries > 10 || !["EPERM", "EACCES", "EBUSY"].includes(code ?? "")) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 100 * tries));
+    }
+  }
+}
 
 /** Error text for a log line or the environment: redacted and bounded. */
 const shortError = (err: unknown) => {

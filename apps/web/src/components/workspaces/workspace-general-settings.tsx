@@ -1,6 +1,7 @@
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { type FormEvent, type KeyboardEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 
+import { SaveBar, type SaveStatus, submitOnSave } from "@/components/settings/save-bar";
 import { SettingsGroup, SettingsPageHeader, SettingsRow } from "@/components/settings/settings-page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,8 +28,6 @@ export function WorkspaceGeneralSettings() {
   );
 }
 
-type SaveStatus = "idle" | "saving" | "saved";
-
 function GeneralForm({ workspace }: { workspace: WorkspaceMembership }) {
   const local = useAppMode() === "local";
   const { updateWorkspace } = useWorkspaces();
@@ -39,12 +38,7 @@ function GeneralForm({ workspace }: { workspace: WorkspaceMembership }) {
   const dirty = name !== workspace.name || description !== workspace.description;
   const saving = status === "saving";
 
-  // Let the "saved" confirmation linger briefly before the bar slides away.
-  useEffect(() => {
-    if (status !== "saved") return;
-    const timer = setTimeout(() => setStatus("idle"), 2000);
-    return () => clearTimeout(timer);
-  }, [status]);
+  const idle = useCallback(() => setStatus("idle"), []);
 
   const edit = (apply: () => void) => {
     apply();
@@ -73,15 +67,8 @@ function GeneralForm({ workspace }: { workspace: WorkspaceMembership }) {
     }
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-      event.preventDefault();
-      event.currentTarget.requestSubmit();
-    }
-  };
-
   return (
-    <form className="space-y-10" onKeyDown={onKeyDown} onSubmit={submit}>
+    <form className="space-y-10" onKeyDown={submitOnSave} onSubmit={submit}>
       <SettingsGroup title="Profile">
         <SettingsRow description="Appears in the workspace switcher." htmlFor="workspace-name" label="Name">
           <Input
@@ -127,28 +114,7 @@ function GeneralForm({ workspace }: { workspace: WorkspaceMembership }) {
         </SettingsRow>
       </SettingsGroup>
 
-      <p aria-live="polite" className="sr-only">
-        {error ?? (status === "saved" ? "Changes saved" : "")}
-      </p>
-      {(dirty || status !== "idle" || error) && (
-        <div className="fade-in-0 slide-in-from-bottom-2 sticky bottom-6 z-10 flex animate-in items-center gap-3 rounded-xl border bg-popover py-2 pr-2 pl-4 text-popover-foreground shadow-lg duration-200">
-          {status === "saved" && !dirty ? (
-            <p className="flex items-center gap-2 py-1 text-sm">
-              <CheckIcon className="size-4 text-emerald-600 dark:text-emerald-400" />Changes saved
-            </p>
-          ) : (
-            <>
-              <p className={error ? "min-w-0 flex-1 text-destructive text-sm" : "min-w-0 flex-1 text-sm"}>
-                {error ?? "You have unsaved changes"}
-              </p>
-              <Button disabled={saving || !dirty} onClick={discard} type="button" variant="ghost">Discard</Button>
-              <Button disabled={saving || !dirty || !name.trim()} type="submit">
-                {saving && <Spinner />}{saving ? "Saving…" : "Save changes"}
-              </Button>
-            </>
-          )}
-        </div>
-      )}
+      <SaveBar dirty={dirty} error={error} onDiscard={discard} onIdle={idle} status={status} />
     </form>
   );
 }

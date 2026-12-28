@@ -19,6 +19,7 @@ import {
   ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
 import { Message, MessageContent } from "@/components/ai-elements/message";
+import { WaitingNotice } from "@/components/chat/waiting-notice";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { useCurrentUser } from "@/components/auth/current-user-provider";
 import { ConversationMessages } from "@/components/chat/conversation-messages";
@@ -566,15 +567,7 @@ function LiveTaskSession({
             />
           )}
           {activeRun?.waiting ? (
-            // No worker has claimed the run yet, e.g. every slot is busy. It
-            // never fails for that: it starts once one claims it.
-            <Message from="assistant">
-              <MessageContent>
-                <p className="text-muted-foreground text-sm" role="status">
-                  {activeRun.waiting}
-                </p>
-              </MessageContent>
-            </Message>
+            <WaitingNotice>{activeRun.waiting}</WaitingNotice>
           ) : (
             working &&
             lastMessage?.role !== "assistant" && (

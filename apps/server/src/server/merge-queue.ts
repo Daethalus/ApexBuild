@@ -268,7 +268,7 @@ function claimSteps(entry: MergeEntry) {
     entry.into === entry.source
       ? `clone ${entry.into}`
       : `clone ${entry.into} (clone_repository with branch "${entry.into}", and from "${entry.source}" when it doesn't exist on the host yet)`;
-  return `You hold the merge of ${entry.sha} (${entry.source}) into ${entry.into}. In your sandbox: ${clone}, merge ${entry.sha} into it, resolve any conflict there, push ${entry.into} with push_repository, then finish_merge with state "merged" and the merge commit. ApexBuild won't merge it again.`;
+  return `You hold the merge of ${entry.sha} (${entry.source}) into ${entry.into}. In your working directory: ${clone}, merge ${entry.sha} into it, resolve any conflict there, push ${entry.into} with push_repository, then finish_merge with state "merged" and the merge commit. ApexBuild won't merge it again.`;
 }
 
 const noteOrNull = (note: string | undefined, field: string) => {

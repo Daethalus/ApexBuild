@@ -2,6 +2,8 @@
 // is optional. Read on each call, so tests can set them; nothing here is hot.
 import path from "node:path";
 
+import { IMAGE_REFERENCE } from "@apex/protocol/worker-settings";
+
 export type Mode = "local" | "server";
 
 const value = (name: string): string | undefined => process.env[name]?.trim() || undefined;
@@ -34,15 +36,13 @@ function integer(name: string, fallback: number, min: number, max: number): numb
 /** `0` picks a free port. */
 export const listenPort = (): number => integer("APEX_PORT", 3000, 0, 65_535);
 
-/** Runs at once; `0` starts no worker. */
-export const workerSlots = (): number => integer("APEX_WORKER_SLOTS", 4, 0, 32);
-
-/** A switch: true/false, 1/0, yes/no or on/off. */
-function flag(name: string): boolean {
-  const raw = value(name)?.toLowerCase();
-  if (raw === undefined || ["false", "0", "no", "off"].includes(raw)) return false;
-  if (["true", "1", "yes", "on"].includes(raw)) return true;
-  throw new Error(`${name} must be true or false, not "${raw}".`);
+/** ApexBuild's own image, for a machine that can't get the public one. Null: the worker finds it. */
+export function apexImage(): string | null {
+  const image = value("APEX_IMAGE");
+  if (image && !IMAGE_REFERENCE.test(image)) {
+    throw new Error(`APEX_IMAGE must be an image name such as registry.example.com/apexbuild:1.2.0, not "${image}".`);
+  }
+  return image ?? null;
 }
 
 /** What the `worker` command reads. Throws when it can't work. */
@@ -57,11 +57,6 @@ export function externalWorkerConfig() {
   return {
     serverUrl: raw.replace(/\/+$/, ""),
     token,
-    slots: integer("APEX_WORKER_SLOTS", 4, 1, 32),
-    /** How long the current runs get to end after SIGTERM. */
-    drainMs: integer("APEX_WORKER_DRAIN_MS", 25_000, 0, 24 * 60 * 60_000),
-    /** This machine holds nothing else, so agents need no guard. */
-    sandboxed: flag("APEX_LOCAL_SANDBOXED"),
   };
 }
 
@@ -100,11 +95,6 @@ export const runnerEntry = (): string | null => {
 export function checkConfig(): void {
   mode();
   listenPort();
-  if (workerSlots() > 0 && flag("APEX_LOCAL_SANDBOXED")) {
-    throw new Error(
-      "APEX_LOCAL_SANDBOXED is for external workers only. This server's own worker runs next to its database and keys, " +
-        "so its agents stay guarded. Unset it, or set APEX_WORKER_SLOTS=0 and add a worker on another machine."
-    );
-  }
+  apexImage();
   publicUrl();
 }

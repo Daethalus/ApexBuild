@@ -17,6 +17,7 @@ import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 import { useCurrentUser } from "../auth/current-user-provider";
 import { useWorkspaces } from "../workspaces/workspaces-provider";
 import {
+  sectionLabel,
   SETTINGS_GROUPS,
   type SettingsArea,
   type SettingsSection,
@@ -31,8 +32,8 @@ const isActive = (workspace: string, pathname: string | null, section: SettingsS
   return pathname === href || pathname.startsWith(`${href}/`);
 };
 
-const matches = (section: SettingsSection, query: string) =>
-  [section.label, section.group, ...section.keywords].some((term) =>
+const matches = (section: SettingsSection, query: string, mode: AppMode) =>
+  [sectionLabel(section, mode), section.group, ...section.keywords].some((term) =>
     term.toLowerCase().includes(query)
   );
 
@@ -77,10 +78,11 @@ function useVisibleSections(area: SettingsArea) {
 export function SettingsSidebarNav({ area }: { area: SettingsArea }) {
   const router = useRouter();
   const { workspace, sections } = useVisibleSections(area);
+  const mode = useAppMode();
   const [query, setQuery] = useState("");
   const normalized = query.trim().toLowerCase();
   const results = normalized
-    ? sections.filter((section) => matches(section, normalized))
+    ? sections.filter((section) => matches(section, normalized, mode))
     : sections;
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -147,6 +149,7 @@ function SectionLinks({
   sections: readonly SettingsSection[];
   workspace: string;
 }) {
+  const mode = useAppMode();
   if (sections.length === 0) {
     return <p className="px-2 text-muted-foreground text-sm">No settings match your search.</p>;
   }
@@ -175,7 +178,7 @@ function SectionLinks({
                       href={settingsHref(workspace, section.slug)}
                     >
                       <Icon className="size-4 shrink-0" />
-                      {section.label}
+                      {sectionLabel(section, mode)}
                     </Link>
                   </li>
                 );
@@ -217,6 +220,7 @@ function MobileLinks({
   sections: readonly SettingsSection[];
   workspace: string;
 }) {
+  const mode = useAppMode();
   return (
     <nav
       aria-label="Settings"
@@ -239,7 +243,7 @@ function MobileLinks({
             ref={active ? (el) => el?.scrollIntoView({ block: "nearest", inline: "nearest" }) : undefined}
           >
             <Icon className="size-4 shrink-0" />
-            {section.label}
+            {sectionLabel(section, mode)}
           </Link>
         );
       })}

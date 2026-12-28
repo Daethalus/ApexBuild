@@ -1,0 +1,25 @@
+{
+  "name": "@apex/provider-container",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sandbox provider that runs each run in a Docker or Podman container.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./relay-server": "./src/relay-server.ts"
+  },
+  "scripts": {
+    "guest": "node scripts/embed-guest.ts",
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@apex/protocol": "*",
+    "@apex/provider": "*",
+    "@apex/provider-local": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^7.0.2"
+  }
+}

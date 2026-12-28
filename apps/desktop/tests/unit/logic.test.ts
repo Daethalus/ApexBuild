@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 
-import { fallbackPath, mergePaths, parseShellPath, readShellPath, serverEnv, testEnv, userPath } from "../../src/main/env.ts";
+import { enginePaths, fallbackPath, mergePaths, parseShellEnv, readShellEnv, serverEnv, testEnv, userEnv } from "../../src/main/env.ts";
 import { redact, RotatingLog } from "../../src/main/log.ts";
 import { decideNavigation } from "../../src/main/navigation.ts";
 import { agentEnv, bundledPaths } from "../../src/main/paths.ts";
@@ -170,30 +170,48 @@ describe("log", () => {
 });
 
 describe("environment", () => {
-  it("reads PATH between the markers, ignoring the shell's noise", () => {
-    assert.equal(parseShellPath("motd PATH=/no\n__APEX_ENV_START__\nA=1\nPATH=/a:/b\n__APEX_ENV_END__\n"), "/a:/b");
-    assert.equal(parseShellPath("nothing"), null);
+  it("reads PATH and the engine's variables between the markers, ignoring the shell's noise", () => {
+    assert.deepEqual(
+      parseShellEnv("motd PATH=/no\n__APEX_ENV_START__\nA=1\nDOCKER_HOST=unix:///x/docker.sock\nPATH=/a:/b\n__APEX_ENV_END__\n"),
+      { DOCKER_HOST: "unix:///x/docker.sock", PATH: "/a:/b" },
+    );
+    assert.equal(parseShellEnv("nothing"), null);
   });
   it("merges without duplicates", () => assert.equal(mergePaths("/a:/b", "/b:/c", ":"), "/a:/b:/c"));
   it("asks a real shell", { skip: process.platform === "win32" }, async () => {
-    const found = await readShellPath("/bin/bash", 5000, { HOME: dir, PATH: "/usr/bin:/bin" });
-    assert.ok(found?.split(":").includes("/usr/bin"), String(found));
+    const found = await readShellEnv("/bin/bash", 5000, { HOME: dir, PATH: "/usr/bin:/bin" });
+    assert.ok(found?.PATH?.split(":").includes("/usr/bin"), JSON.stringify(found));
   });
   it("gives up on a shell that hangs, and falls back", { skip: process.platform === "win32" }, async () => {
     const shell = path.join(dir, "slow-shell");
     writeFileSync(shell, "#!/bin/sh\nsleep 30\n", { mode: 0o755 });
     const started = Date.now();
-    const result = await userPath({ SHELL: shell, PATH: "/usr/bin:/bin" }, "linux", 300);
+    const result = await userEnv({ SHELL: shell, PATH: "/usr/bin:/bin" }, "linux", 300);
     assert.ok(Date.now() - started < 3000);
-    assert.equal(result, mergePaths("/usr/bin:/bin", fallbackPath(), ":"));
+    assert.deepEqual(result, { PATH: mergePaths(mergePaths("/usr/bin:/bin", fallbackPath(), ":"), enginePaths("linux").join(":"), ":") });
+  });
+  it("takes the engine's variables from the shell, unless the app has its own", { skip: process.platform === "win32" }, async () => {
+    const shell = path.join(dir, "engine-shell");
+    writeFileSync(shell, '#!/bin/sh\nexport DOCKER_HOST=unix:///shell.sock DOCKER_CONTEXT=shell SECRET=1 PATH=/shell/bin\neval "$2"\n', { mode: 0o755 });
+    const { PATH, ...rest } = await userEnv({ SHELL: shell, PATH: "/usr/bin:/bin", DOCKER_CONTEXT: "app", APEX_IMAGE: "mine:1", APEX_MODE: "server" }, "darwin", 5000);
+    assert.deepEqual(rest, { DOCKER_HOST: "unix:///shell.sock", DOCKER_CONTEXT: "app", APEX_IMAGE: "mine:1" });
+    assert.match(PATH!, /^\/shell\/bin:\/usr\/bin:\/bin:/);
+    for (const place of ["/opt/homebrew/bin", "/.docker/bin", "/Applications/Docker.app/Contents/Resources/bin", "/opt/podman/bin"]) assert.ok(PATH!.includes(place), place);
+  });
+  it("finds Docker Desktop and Podman on Windows without asking a shell", async () => {
+    const env = { PATH: "C:\\Windows;C:\\Program Files\\Docker\\Docker\\resources\\bin", ProgramFiles: "C:\\Program Files", DOCKER_HOST: "npipe:////./pipe/x" };
+    assert.deepEqual(await userEnv(env, "win32"), {
+      PATH: "C:\\Windows;C:\\Program Files\\Docker\\Docker\\resources\\bin;C:\\Program Files\\RedHat\\Podman",
+      DOCKER_HOST: "npipe:////./pipe/x",
+    });
   });
   it("builds the server's environment", () => {
     const env = serverEnv(
-      { HOME: "/h", PATH: "/old", APEX_PUBLIC_URL: "https://x", APEX_SECRETS_KEY: "k", NODE_OPTIONS: "--inspect", ELECTRON_ENABLE_LOGGING: "1" },
-      { path: "/p", dataDir: "/d", port: 47800, token: "t", webDir: "/w", runnerEntry: "/r" },
+      { HOME: "/h", PATH: "/old", XDG_RUNTIME_DIR: "/run/user/1", SSH_AUTH_SOCK: "/s", APEX_IMAGE: "dropped", APEX_PUBLIC_URL: "https://x", APEX_SECRETS_KEY: "k", NODE_OPTIONS: "--inspect", ELECTRON_ENABLE_LOGGING: "1" },
+      { user: { PATH: "/p", DOCKER_HOST: "unix:///x" }, dataDir: "/d", port: 47800, token: "t", webDir: "/w", runnerEntry: "/r" },
     );
     assert.deepEqual(env, {
-      HOME: "/h", PATH: "/p", ELECTRON_RUN_AS_NODE: "1", APEX_MODE: "local", APEX_DATA_DIR: "/d", APEX_PORT: "47800",
+      HOME: "/h", PATH: "/p", DOCKER_HOST: "unix:///x", XDG_RUNTIME_DIR: "/run/user/1", SSH_AUTH_SOCK: "/s", ELECTRON_RUN_AS_NODE: "1", APEX_MODE: "local", APEX_DATA_DIR: "/d", APEX_PORT: "47800",
       APEX_LAUNCH_TOKEN: "t", APEX_WEB_DIR: "/w", APEX_RUNNER_ENTRY: "/r",
     });
   });

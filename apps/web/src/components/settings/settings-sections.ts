@@ -16,6 +16,7 @@ import {
   UserPlusIcon,
   UsersIcon,
   VariableIcon,
+  ContainerIcon,
 } from "lucide-react";
 
 import type { AppMode } from "@/lib/app-mode";
@@ -44,6 +45,8 @@ type SettingsSectionDef = {
   scope: SettingsScope;
   icon: LucideIcon;
   description: string;
+  /** The label in the desktop app, where it differs. */
+  localLabel?: string;
   /** The description in the desktop app, where it differs. */
   localDescription?: string;
   /** Extra terms the settings search matches besides the label. */
@@ -135,6 +138,31 @@ export const settingsSections = [
     ],
   },
   {
+    // The image the workspace's runs start from (docs/runtimes.md §4). Members
+    // see it and how far each worker is with it; admins choose it.
+    slug: "image",
+    scope: "workspace",
+    label: "Image",
+    group: "Workspace",
+    icon: ContainerIcon,
+    members: true,
+    description: "What this workspace's agents start from: the system and the tools installed in it.",
+    keywords: [
+      "image",
+      "container",
+      "docker",
+      "dockerfile",
+      "registry",
+      "build",
+      "rebuild",
+      "log",
+      "tools",
+      "packages",
+      "sandbox",
+      "environment",
+    ],
+  },
+  {
     slug: "members",
     scope: "workspace",
     serverModeOnly: true,
@@ -179,14 +207,43 @@ export const settingsSections = [
     keywords: ["github", "app", "installation", "manifest", "server", "admin"],
   },
   {
+    // Every worker, each with a page of its own; in the desktop app only the
+    // one of this computer (docs/runtimes.md §2).
     slug: "workers",
     scope: "global",
-    serverModeOnly: true,
     label: "Workers",
+    localLabel: "This computer",
     group: "Server",
     icon: ServerIcon,
     description: "The processes that run agents, on this server and on other machines.",
-    keywords: ["workers", "slots", "queue", "runs", "docker", "container", "token", "machine", "server", "admin"],
+    localDescription: "How agents run on this computer, and what they may use of it.",
+    keywords: [
+      "workers",
+      "slots",
+      "queue",
+      "runs",
+      "runtime",
+      "docker",
+      "podman",
+      "container",
+      "sandbox",
+      "boxlite",
+      "micro-vm",
+      "isolation",
+      "gpu",
+      "nvidia",
+      "cpu",
+      "memory",
+      "image",
+      "session files",
+      "disk",
+      "space",
+      "token",
+      "computer",
+      "machine",
+      "server",
+      "admin",
+    ],
   },
   {
     slug: "account",
@@ -353,6 +410,10 @@ export const settingsHref = (workspace: string, slug: SettingsSlug) =>
 export function settingsSection(slug: SettingsSlug): SettingsSection {
   return settingsSections.find((section) => section.slug === slug)!;
 }
+
+/** What a section is called in the app. */
+export const sectionLabel = (section: SettingsSection, mode: AppMode): string =>
+  mode === "local" && "localLabel" in section ? section.localLabel : section.label;
 
 export const settingsArea = (section: SettingsSection): SettingsArea =>
   section.group === "Workspace"

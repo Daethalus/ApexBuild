@@ -2,6 +2,7 @@
 // the runner's bundle can't hold: the two native binaries' packages and Pi's
 // package folder. Only what is installed for this machine's platform is found,
 // so package each platform on that platform.
+import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,10 @@ import { agentFiles, BUNDLE } from "../src/main/paths.ts";
 
 const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const root = path.resolve(desktop, "../..");
+
+// The packaged server asks the registry for the image of its own version, which
+// has to be the app's. The script says so when they differ.
+if (spawnSync(process.execPath, [path.join(root, "scripts/version.mjs")], { stdio: ["ignore", "ignore", "inherit"] }).status !== 0) process.exit(1);
 
 for (const [name, part] of Object.entries(BUNDLE)) {
   const directory = path.resolve(process.env[`APEX_${name.toUpperCase()}_DIST`] ?? path.join(root, part.from));

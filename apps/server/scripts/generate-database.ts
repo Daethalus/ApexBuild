@@ -1,6 +1,7 @@
 // Writes `database/schema.sql`, the script that creates the database: the
 // tables and indexes of `schema.ts`, then what Drizzle can't describe
-// (`database/search.sql`). Run it after changing either:
+// (`database/search.sql`) and the row a new database starts with
+// (`database/installation.sql`). Run it after changing any of them:
 // `npm run db:generate -w apps/server`.
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -24,9 +25,10 @@ export async function databaseScript(): Promise<string> {
     await generateSQLiteDrizzleJson(schema)
   );
   return [
-    "-- Generated from src/server/db/schema.ts and database/search.sql by\n-- `npm run db:generate -w apps/server`. Don't edit it.\n",
+    "-- Generated from src/server/db/schema.ts, database/search.sql and database/installation.sql by\n-- `npm run db:generate -w apps/server`. Don't edit it.\n",
     ...statements.map((statement) => `${statement.trim()}\n`),
     readFileSync(path.join(folder, "search.sql"), "utf8"),
+    readFileSync(path.join(folder, "installation.sql"), "utf8"),
   ].join("\n");
 }
 

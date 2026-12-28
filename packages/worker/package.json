@@ -15,8 +15,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@apex/git": "*",
     "@apex/protocol": "*",
     "@apex/provider": "*",
+    "@apex/provider-boxlite": "*",
+    "@apex/provider-container": "*",
     "@apex/provider-local": "*"
   },
   "devDependencies": {

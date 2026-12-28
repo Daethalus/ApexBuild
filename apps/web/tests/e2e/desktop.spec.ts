@@ -36,7 +36,7 @@ test("the first workspace, an agent, a chat, a task and a workflow", async ({ br
   await expect(page.getByText("Tidied.", { exact: true })).toBeVisible();
 
   // Its whole server may be asked for one account's settings, and nothing about sign-ups or passwords.
-  for (const slug of ["account", "model-secrets", "git-access", "director", "notifications", "archived-sessions", "api-keys", "github-app"]) {
+  for (const slug of ["account", "model-secrets", "git-access", "director", "notifications", "archived-sessions", "api-keys", "github-app", "workers"]) {
     await page.goto(`/settings/${slug}`);
     await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
   }

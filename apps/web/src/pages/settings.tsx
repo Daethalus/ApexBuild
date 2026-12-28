@@ -1,5 +1,6 @@
 // The settings pages, of the account and of a workspace.
 import { OrganizationSettings } from "@/components/organizations/organization-settings";
+import { WorkerSettingsScreen } from "@/components/workers/worker-settings-screen";
 import { useParams } from "@/lib/navigation";
 
 export { AccountSettings } from "@/components/settings/account-settings";
@@ -15,7 +16,8 @@ export { NotificationSettings } from "@/components/settings/notification-setting
 export { OrganizationsSettings } from "@/components/organizations/organizations-settings";
 export { RegistrationSettings } from "@/components/registration/registration-settings";
 export { RepositoriesSettings } from "@/components/repositories/repositories-settings";
-export { WorkersScreen } from "@/components/workers/workers-screen";
+export { WorkersPage } from "@/components/workers/workers-page";
+export { WorkspaceImageSettings } from "@/components/workspace-image/workspace-image-settings";
 export { WorkspaceGeneralSettings } from "@/components/workspaces/workspace-general-settings";
 export { WorkspaceMembersSettings } from "@/components/workspaces/workspace-members-settings";
 
@@ -25,4 +27,9 @@ export { WorkspaceMembersSettings } from "@/components/workspaces/workspace-memb
  */
 export function OrganizationPage() {
   return <OrganizationSettings organizationId={useParams<{ organization: string }>().organization} />;
+}
+
+/** `/settings/workers/:worker`: how one worker runs agents. */
+export function WorkerPage() {
+  return <WorkerSettingsScreen id={useParams<{ worker: string }>().worker} />;
 }

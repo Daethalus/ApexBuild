@@ -66,7 +66,8 @@ async function startServer(env = {}) {
     APEX_DATA_DIR: data,
     APEX_PORT: String(port),
     APEX_HOST: "127.0.0.1",
-    APEX_WORKER_SLOTS: "0",
+    // No runner, so no worker of its own takes the runs.
+    APEX_RUNNER_ENTRY: path.join(root, "no-runner.js"),
     APEX_WORKER_LEASE_MS: "8000",
     APEX_RUN_LEASE_MS: "8000",
     APEX_QUEUE_CHECK_MS: "500",
@@ -94,7 +95,12 @@ async function api(path, { method = "GET", body, status = 200 } = {}) {
   return text ? JSON.parse(text) : undefined;
 }
 
-const addWorker = async (name) => (await api("/workers", { method: "POST", body: { name }, status: 201 })).token;
+/** Runs agents as processes: test machines have no Docker, which is what a new worker starts with. */
+async function addWorker(name) {
+  const { token } = await api("/workers", { method: "POST", body: { name }, status: 201 });
+  await api(`/workers/${name}/settings`, { method: "PATCH", body: { runtime: "local" } });
+  return token;
+}
 const removeWorker = (name) => api(`/workers/${name}`, { method: "DELETE" });
 const workerInfo = async (name) => (await api("/workers")).workers.find((worker) => worker.id === name);
 
@@ -159,8 +165,7 @@ test("settings that can't work and refused tokens end the worker with a clear me
     [{}, /Set APEX_SERVER_URL/],
     [{ APEX_SERVER_URL: "apex.example.com" }, /APEX_SERVER_URL must be an http/],
     [{ APEX_SERVER_URL: url }, /Set APEX_WORKER_TOKEN/],
-    [{ APEX_SERVER_URL: url, APEX_WORKER_TOKEN: "x", APEX_WORKER_SLOTS: "0" }, /APEX_WORKER_SLOTS must be .* from 1 to 32/],
-    [{ APEX_SERVER_URL: url, APEX_WORKER_TOKEN: "x", APEX_LOCAL_SANDBOXED: "ture" }, /APEX_LOCAL_SANDBOXED must be true or false/],
+    [{ APEX_SERVER_URL: url, APEX_WORKER_TOKEN: "x", APEX_IMAGE: "--privileged" }, /APEX_IMAGE must be an image name/],
     [{ APEX_SERVER_URL: url, APEX_WORKER_TOKEN: "wrong" }, /refused APEX_WORKER_TOKEN: The worker token isn't valid/],
   ]) {
     const worker = start(["worker"], env);
@@ -172,10 +177,8 @@ test("settings that can't work and refused tokens end the worker with a clear me
   assert.match(unknown.output(), /Unknown command "wroker"/);
 });
 
-test("the server's own worker refuses APEX_LOCAL_SANDBOXED", async () => {
-  const refused = start([], { APEX_PORT: "0", APEX_LOCAL_SANDBOXED: "true" });
-  assert.equal(await refused.exited, 1);
-  assert.match(refused.output(), /APEX_LOCAL_SANDBOXED is for external workers only/);
+test("a server without a runner serves, and says that it runs no agents", async () => {
+  assert.match(server.output(), /No runner found at .*no-runner\.js, so this server runs no agents itself/);
 });
 
 test("a second server on the data directory is refused, and a crash leaves no lock behind", async () => {
@@ -238,23 +241,26 @@ test("a worker waits for a server that isn't up yet", async () => {
 });
 
 test("SIGTERM drains: the current run ends well, no new one starts", async () => {
-  const worker = startWorker(await addWorker("drained"), { APEX_WORKER_SLOTS: "2" });
+  const worker = startWorker(await addWorker("drained"));
   await connected(worker);
-  const id = await send(slowly(30, 100));
+  // Long enough that the signal comes before its end, also on a busy machine.
+  const id = await send(slowly(100, 100));
   await saying(id, "part-2.");
   worker.child.kill("SIGTERM");
   await waitFor("the drain", () => worker.output().includes("Waiting up to 25 s for 1 run(s) to end."));
   const later = await send([{ reply: "Not on this one." }]);
   assert.equal(await worker.exited, 0);
-  assert.equal((await finished(id)).text, words(30).join("\n\n"));
+  assert.equal((await finished(id)).text, words(100).join("\n\n"));
   assert.equal((await reply(later)).run.status, "queued");
   await removeWorker("drained");
 
-  // What isn't done after APEX_WORKER_DRAIN_MS is ended, and says so.
-  const short = startWorker(await addWorker("short"), { APEX_WORKER_DRAIN_MS: "500" });
+  // A second signal doesn't wait: what isn't done is ended, and says so.
+  const short = startWorker(await addWorker("short"));
   assert.equal((await finished(later)).text, "Not on this one.");
   const cut = await send([{ reply: "Working." }, { sleep: 60_000 }]);
   await saying(cut, "Working.");
+  short.child.kill("SIGTERM");
+  await waitFor("the drain", () => short.output().includes("Waiting up to 25 s"));
   short.child.kill("SIGTERM");
   assert.equal(await short.exited, 0);
   const ended = await finished(cut);
@@ -307,27 +313,26 @@ test("a worker that goes silent: its started runs fail, the others go to another
   await other.exited;
 });
 
-test("APEX_LOCAL_SANDBOXED makes a run's isolation container, and warns", async () => {
-  const worker = startWorker(await addWorker("sandboxed"), { APEX_LOCAL_SANDBOXED: "true" });
+test("the environment can't take the guard off agents: APEX_LOCAL_SANDBOXED is gone", async () => {
+  const worker = startWorker(await addWorker("unguarded"), { APEX_LOCAL_SANDBOXED: "true" });
   await connected(worker);
-  assert.match(worker.output(), /agents run with full permissions and can read anything the worker can, including its token/);
   await finished(await send([{ reply: "Hi." }]));
   server.child.kill("SIGTERM");
   await server.exited;
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(path.join(data, "apex.db"), { readOnly: true });
-  const rows = db.prepare("select distinct worker_id, isolation from runs where worker_id in ('sandboxed', 'other')").all();
+  const rows = db.prepare("select distinct worker_id, isolation from runs where worker_id = 'unguarded'").all();
   db.close();
-  assert.deepEqual(new Map(rows.map((row) => [row.worker_id, row.isolation])), new Map([["other", "none"], ["sandboxed", "container"]]));
+  assert.deepEqual(rows.map((row) => row.isolation), ["none"]);
   worker.child.kill("SIGTERM");
   assert.equal(await worker.exited, 0);
 });
 
-test("local mode has no workers page API and refuses an external worker's token", async () => {
+test("local mode shows its built-in worker, and none can be added or removed", async () => {
   await startServer({ APEX_MODE: "local", APEX_LAUNCH_TOKEN: "launch" });
   const signedIn = await fetch(`${url}/api/auth/local?token=launch`, { redirect: "manual" });
   cookie = signedIn.headers.getSetCookie()[0].split(";")[0];
-  await api("/workers", { status: 404 });
+  assert.ok(await workerInfo("local"));
   await api("/workers", { method: "POST", body: { name: "x" }, status: 404 });
   await api("/workers/other", { method: "DELETE", status: 404 });
   server.child.kill("SIGTERM");

@@ -98,6 +98,11 @@ export type RunAssignment = {
    */
   isolation: SandboxIsolation;
   /**
+   * The session's last run worked somewhere else, and an earlier one here:
+   * files that are still in the working directory are older than the session.
+   */
+  filesOutdated?: boolean;
+  /**
    * The user gave this agent full access to their own computer (`local` mode
    * only), so with isolation `none` it runs unguarded all the same. The
    * backend decides; anything but `true` means guarded.
@@ -274,7 +279,32 @@ export type RunnerEventBody =
       type: "run-finished";
       status: "completed" | "cancelled" | "failed";
       error?: string;
+      /** What the working directory holds after the final push. Absent when there was none to check. */
+      workspace?: RunWorkspaceState;
     };
+
+/**
+ * Whether a run's working directory holds anything that exists nowhere else
+ * (docs/runtimes.md §5). Ignored files in a clone and output that can be made
+ * again outside one (`node_modules`, build directories) don't count.
+ */
+export type RunWorkspaceState = {
+  /** Nothing to lose: every clone is committed, pushed and without a stash, and nothing else is there. */
+  clean: boolean;
+  /** Why not, at most `MAX_WORKSPACE_DIRT` entries. Absent when clean. */
+  dirty?: RunWorkspaceDirt[];
+};
+
+export type RunWorkspaceDirt = {
+  /** Relative to the working directory: a clone, or the file outside any clone. Max 4096 chars. */
+  path: string;
+  /** `outside`: a file in no clone. `error`: the check failed or took too long, which counts as dirty. */
+  kind: "uncommitted" | "untracked" | "unpushed" | "stash" | "outside" | "error";
+  /** E.g. "3 files" or "2 commits". Max 200 chars. */
+  detail?: string;
+};
+
+export const MAX_WORKSPACE_DIRT = 20;
 
 export type RunnerEvent = RunnerEventBody & {
   /**

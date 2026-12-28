@@ -20,7 +20,7 @@
 // and no lock order is needed.
 import { createHash, timingSafeEqual } from "node:crypto";
 
-import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 
 import {
   type ChatMessage,
@@ -40,6 +40,7 @@ import type {
   AssignedAgent,
   PlatformToolSpec,
   RunAssignment,
+  RunWorkspaceState,
   RuntimeModelsReport,
   RunnerCommand,
   RunnerEvent,
@@ -52,7 +53,6 @@ import {
   ACTIVE_RUN_STATUSES,
   controlPlane,
   messages,
-  externalWorkers,
   modelDiscoveries,
   queuedMessages,
   type RunRow,
@@ -131,7 +131,7 @@ import {
   runIssueContext,
 } from "./run-issues.ts";
 import { SERVER_STOPPED_ISSUE } from "./watchdog-kinds.ts";
-import { directorNeedsPublicWorker, servesRun } from "./worker-organizations.ts";
+import { queueNotice } from "./queue-notice.ts";
 import { BUILT_IN_WORKER } from "./worker-token.ts";
 import type { RunIssueReport, RunIssueSource, RunnerHealth } from "@apex/protocol/run-issues";
 
@@ -708,6 +708,7 @@ export async function requeueRunInTx(
       claimedAt: null,
       sandboxId: null,
       isolation: null,
+      engine: null,
       tokenHash: null,
       leaseExpiresAt: leaseFor(QUEUE_CHECK_MS),
     })
@@ -721,58 +722,6 @@ const queuedInfo = (run: RunRow, waiting?: string): RunInfo => ({
   agentId: run.assignment.agent.id,
   ...(waiting && { waiting }),
 });
-
-/**
- * Why a run no worker has claimed still waits, in words for its session.
- * Never a reason to fail it.
- */
-async function queueNotice(tx: Tx, run: RunRow, userId: string | null): Promise<string> {
-  const everyone = await tx
-    .select({
-      slots: workers.slots,
-      active: workers.active,
-      organizationId: externalWorkers.organizationId,
-      serves: sql<number>`${servesRun(externalWorkers.organizationId)}`,
-    })
-    .from(workers)
-    .leftJoin(externalWorkers, eq(externalWorkers.id, workers.id))
-    .innerJoin(runs, eq(runs.id, run.id))
-    .innerJoin(sessions, eq(sessions.id, runs.sessionId))
-    .where(gt(workers.lastSeenAt, ago(WORKER_LEASE_MS)));
-  if (!everyone.length) return "No worker is running. It's queued and starts as soon as one is up.";
-  // A worker given to an organization takes only its runs (§5.7).
-  const online = everyone.filter((worker) => worker.serves);
-  if (!online.length) {
-    return run.assignment.role === "director" && userId && (await directorNeedsPublicWorker(tx, userId))
-      ? "Your director works across more than one organization, so only a public worker can run it, and none is online. It's queued and starts as soon as one connects."
-      : "The workers online belong to other organizations. It's queued and starts as soon as one of yours, or a public one, connects.";
-  }
-  const organizations = online.map((worker) => worker.organizationId);
-
-  const [{ ahead } = { ahead: 0 }] = await tx
-    .select({ ahead: sql<number>`count(*)` })
-    .from(runs)
-    .innerJoin(sessions, eq(sessions.id, runs.sessionId))
-    .where(
-      and(
-        eq(runs.status, "queued"),
-        isNull(runs.workerId),
-        eq(runs.cancelRequested, false),
-        lt(runs.createdAt, run.createdAt),
-        // Only what waits for the same workers is ahead of it.
-        organizations.includes(null) ? undefined : or(...[...new Set(organizations)].map(servesRun))
-      )
-    );
-  const slots = online.reduce((sum, worker) => sum + worker.slots, 0);
-  const active = online.reduce((sum, worker) => sum + worker.active, 0);
-  const queue = ahead ? `, ${ahead} ${ahead === 1 ? "run is" : "runs are"} ahead of it` : "";
-  if (active >= slots) {
-    return `All ${slots} worker ${slots === 1 ? "slot is" : "slots are"} in use${queue}. It's queued and starts as soon as one frees up.`;
-  }
-  return ahead
-    ? `Waiting for a free worker slot: ${ahead} ${ahead === 1 ? "run is" : "runs are"} ahead of it.`
-    : "Waiting for a worker to pick it up.";
-}
 
 /**
  * The sweeper's turn on a run no worker has claimed (its lease passed): tell
@@ -879,6 +828,7 @@ export async function getAssignment(
     const isolation: SandboxIsolation = isSandboxIsolation(run.isolation)
       ? run.isolation
       : "none";
+    const filesOutdated = await workedElsewhereSince(tx, run);
     const director = run.assignment.role === "director";
     // Full access needs the user's switch on twice: when the run was queued
     // (its instructions are from then) and now, so turning it off stops every
@@ -953,6 +903,7 @@ export async function getAssignment(
       value: {
         ...run.assignment,
         isolation,
+        ...(filesOutdated && { filesOutdated }),
         fullAccess,
         fullAccessOffered,
         git,
@@ -973,6 +924,22 @@ export async function getAssignment(
       },
     };
   });
+}
+
+/**
+ * Whether the session's last run worked in other files than an earlier one that
+ * worked where this run is: on another worker, on its other engine or in the
+ * other kind of sandbox. Files that are still here are then not where the session left off.
+ */
+async function workedElsewhereSince(tx: Tx, run: RunRow): Promise<boolean> {
+  const here = sql<number>`${runs.workerId} is ${run.workerId} and ${runs.isolation} is ${run.isolation} and ${runs.engine} is ${run.engine}`;
+  const earlier = await tx
+    .select({ here })
+    .from(runs)
+    .where(and(eq(runs.sessionId, run.sessionId), eq(runs.attached, true), lt(runs.createdAt, run.createdAt)))
+    .groupBy(here)
+    .orderBy(sql`max(${runs.createdAt}) desc`);
+  return earlier.length === 2 && !earlier[0].here;
 }
 
 /** The knowledge base section of a run's environment. */
@@ -1122,6 +1089,7 @@ function redactRunnerEvent(event: RunnerEvent, secrets: Record<string, string>):
       return {
         ...event,
         ...(event.error !== undefined && { error: redactSecrets(event.error, secrets)! }),
+        ...(event.workspace && { workspace: redactSecretsIn(event.workspace, secrets) }),
       };
     default:
       return event;
@@ -1182,7 +1150,7 @@ export async function ingestEvents(
 
     let status = run.status;
     let workerSeq = run.workerSeq;
-    let finish: { status: FinalStatus; error?: string } | undefined;
+    let finish: { status: FinalStatus; error?: string; workspace?: RunWorkspaceState } | undefined;
     /** What the parent's panel should hear about, once the child session is locked. */
     let subagentStarted = false;
     let lastAgent: AgentSession | undefined;
@@ -1288,6 +1256,7 @@ export async function ingestEvents(
             // A runner that was asked to cancel reports "cancelled"; trust only that.
             status: event.status === "cancelled" && !run.cancelRequested ? "failed" : event.status,
             ...(event.error && { error: event.error }),
+            ...(event.workspace && { workspace: event.workspace }),
           };
           break;
       }
@@ -1310,6 +1279,7 @@ export async function ingestEvents(
         attached: true,
         lastContactAt: sql`now()`,
         ...(health && { runnerHealth: health }),
+        ...(finish?.workspace && { workspaceState: finish.workspace }),
         // Once a cancel is pending the grace period is fixed; events don't extend it.
         ...(!run.cancelRequested && { leaseExpiresAt: leaseFor(LEASE_MS) }),
       })

@@ -38,7 +38,7 @@ function start(args: string[], env: Record<string, string>) {
 }
 
 function startServer(env: Record<string, string> = {}): Promise<string> {
-  const child = start([], { APEX_PORT: "0", APEX_HOST: "127.0.0.1", APEX_WORKER_SLOTS: "1", ...env });
+  const child = start([], { APEX_PORT: "0", APEX_HOST: "127.0.0.1", ...env });
   return new Promise((resolve, reject) => {
     let output = "";
     child.stdout!.on("data", (chunk) => {
@@ -50,6 +50,13 @@ function startServer(env: Record<string, string> = {}): Promise<string> {
   });
 }
 
+/** Runs without containers, so the test needs no Docker. */
+async function runLocally(page: Page, url: string, worker: string, slots: number) {
+  const data = { runtime: "local", slots };
+  const response = await page.request.patch(`${url}/api/workers/${worker}/settings`, { data });
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
 async function post(page: Page, url: string, data: unknown) {
   const response = await page.request.post(url, { data });
   expect(response.ok(), await response.text()).toBe(true);
@@ -59,6 +66,7 @@ async function post(page: Page, url: string, data: unknown) {
 test("a server admin adds a worker, starts it with the shown command and removes it", async ({ page }) => {
   const url = await startServer();
   await post(page, `${url}/api/auth/register`, { email: "ada@example.com", password: "test-password-123", name: "Ada" });
+  await runLocally(page, url, "local", 1);
   const { workspace } = await post(page, `${url}/api/workspaces`, { name: "Acme" });
   const base = `${url}/api/workspaces/${workspace.slug}`;
   await post(page, `${base}/agents`, {
@@ -73,7 +81,7 @@ test("a server admin adds a worker, starts it with the shown command and removes
   await expect(page).toHaveURL(`${url}/settings/workers`);
   const builtIn = page.getByRole("listitem").filter({ hasText: "Built-in worker" });
   await expect(builtIn).toContainText("Online", REPORTED);
-  await expect(builtIn).toContainText("0 / 1 slots");
+  await expect(builtIn).toContainText("0 / 1 runs");
   await expect(builtIn.getByRole("button")).toHaveCount(0);
 
   await page.getByLabel("Name").fill("not a name");
@@ -87,10 +95,8 @@ test("a server admin adds a worker, starts it with the shown command and removes
   expect(command).toContain(`-e APEX_SERVER_URL=${url} `);
   expect(command).toMatch(/apexbuild worker$/);
   expect(command).toContain("--restart unless-stopped --stop-timeout 60");
-  expect(command).toContain("--cap-drop ALL --security-opt no-new-privileges");
-  expect(command).toContain("-e APEX_LOCAL_SANDBOXED=true ");
-  await expect(dialog).toContainText("mount nothing into it");
-  await expect(dialog).toContainText("COMPOSE_PROFILES=worker");
+  expect(command).toContain("-v /var/run/docker.sock:/var/run/docker.sock ");
+  expect(command).not.toMatch(/SANDBOXED|SLOTS/);
   await dialog.getByRole("button", { name: "Copy the command" }).click();
   await expect(dialog).toContainText("Copied to the clipboard.");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command);
@@ -102,9 +108,10 @@ test("a server admin adds a worker, starts it with the shown command and removes
   await expect(row).toContainText("never connected");
   expect(await page.content()).not.toContain(token);
 
-  const worker = start(["worker"], { APEX_SERVER_URL: url, APEX_WORKER_TOKEN: token, APEX_WORKER_SLOTS: "2" });
+  await runLocally(page, url, "build-box", 2);
+  const worker = start(["worker"], { APEX_SERVER_URL: url, APEX_WORKER_TOKEN: token });
   await expect(row).toContainText("Online", REPORTED);
-  await expect(row).toContainText("0 / 2 slots", REPORTED);
+  await expect(row).toContainText("0 / 2 runs", REPORTED);
 
   const sessions: string[] = [];
   for (let i = 0; i < 3; i++) {
@@ -112,8 +119,8 @@ test("a server admin adds a worker, starts it with the shown command and removes
     await post(page, `${url}/api/sessions/${session.id}/runs`, { message: JSON.stringify([{ reply: "Hi." }, { sleep: 60_000 }]) });
     sessions.push(session.id);
   }
-  await expect(row).toContainText("2 / 2 slots", REPORTED);
-  await expect(builtIn).toContainText("1 / 1 slots", REPORTED);
+  await expect(row).toContainText("2 / 2 runs", REPORTED);
+  await expect(builtIn).toContainText("1 / 1 runs", REPORTED);
   // A run that hasn't started goes back in the queue instead of failing.
   for (const id of sessions) {
     const started = async () => (await page.request.get(`${url}/api/sessions/${id}`)).text();
@@ -144,12 +151,16 @@ test("someone who is no server admin gets no workers page", async ({ page }) => 
   await expect(page).toHaveURL(`${url}/settings/account`);
 });
 
-test("local mode has no workers page and no entry for it", async ({ page }) => {
+test("local mode has a page for this computer alone", async ({ page }) => {
   const url = await startServer({ APEX_MODE: "local", APEX_LAUNCH_TOKEN: "launch" });
   await page.goto(`${url}/api/auth/local?token=launch`);
   await page.goto(`${url}/settings/workers`);
-  await expect(page).toHaveURL(`${url}/settings/github-app`);
-  await expect(page.getByRole("link", { name: "GitHub App" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Workers" })).toHaveCount(0);
-  expect((await page.request.get(`${url}/api/workers`)).status()).toBe(404);
+  await expect(page.getByRole("heading", { name: "This computer" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add worker" })).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: /Directly on this computer/ })).toBeChecked();
+  await page.getByLabel("Runs at once").fill("3");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Changes saved").last()).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Runs at once")).toHaveValue("3");
 });

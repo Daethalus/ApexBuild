@@ -14,7 +14,8 @@ for (const name of Object.keys(process.env)) {
 
 export const dataDir = mkdtempSync(path.join(tmpdir(), "apexbuild-test-"));
 process.env.APEX_DATA_DIR = dataDir;
-process.env.APEX_WORKER_SLOTS = "0";
+// No built-in worker: tests claim the runs themselves.
+process.env.APEX_RUNNER_ENTRY = path.join(dataDir, "no-runner.js");
 
 /** Runs before the database closes, e.g. to stop a server. */
 export const cleanups: (() => unknown)[] = [];

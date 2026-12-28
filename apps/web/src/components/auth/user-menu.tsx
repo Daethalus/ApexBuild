@@ -1,4 +1,4 @@
-import { LogOutIcon, ServerCogIcon, SettingsIcon, SparklesIcon, UserIcon } from "lucide-react";
+import { LogOutIcon, MonitorIcon, ServerCogIcon, SettingsIcon, SparklesIcon, UserIcon } from "lucide-react";
 import Link from "@/lib/link";
 import { useState } from "react";
 
@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 
 import { initials } from "../landing/format";
-import { serverSettingsHref } from "../settings/settings-sections";
+import { serverSettingsHref, settingsHref } from "../settings/settings-sections";
 import { useWorkspaces } from "../workspaces/workspaces-provider";
 import { useCurrentUser } from "./current-user-provider";
 
@@ -74,6 +74,13 @@ export function UserMenu() {
           >
             <SettingsIcon />
             Workspace settings
+          </DropdownMenuItem>
+        )}
+        {/* How agents run on it: the desktop app's one worker. */}
+        {mode === "local" && (
+          <DropdownMenuItem className="py-2" render={<Link href={settingsHref("", "workers")} />}>
+            <MonitorIcon />
+            This computer
           </DropdownMenuItem>
         )}
         {/* The server's settings (accounts, GitHub App): server admins only. */}

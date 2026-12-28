@@ -20,7 +20,7 @@ import {
   type WebContents,
 } from "electron";
 
-import { serverEnv, testEnv, userPath } from "./env.ts";
+import { serverEnv, testEnv, userEnv } from "./env.ts";
 import { redact, RotatingLog } from "./log.ts";
 import { buildMenu } from "./menu.ts";
 import { decideNavigation } from "./navigation.ts";
@@ -53,7 +53,7 @@ else app.setAppLogsPath();
 
 let settings: Settings;
 let log: RotatingLog;
-let shellPath: Promise<string>;
+let user: Promise<Record<string, string>>;
 let server: ServerProcess | null = null;
 /** The launch token of the running local server. */
 let token = "";
@@ -249,7 +249,7 @@ async function startLocal(retried = false, lockDeadline = Date.now() + LOCK_WAIT
   } catch (error) {
     return startFailed((error as Error).message, "");
   }
-  const searchPath = await shellPath;
+  const userVariables = await user;
   // Nothing may be started once quitting: `stop` has already run.
   if (quitting) return;
 
@@ -259,7 +259,7 @@ async function startLocal(retried = false, lockDeadline = Date.now() + LOCK_WAIT
     execPath: process.execPath,
     entry: paths.serverEntry,
     env: serverEnv(process.env, {
-      path: searchPath,
+      user: userVariables,
       dataDir: DATA_DIR,
       port,
       token,
@@ -601,7 +601,7 @@ function main(): void {
     nativeTheme.themeSource = "dark";
     log = new RotatingLog(path.join(app.getPath("logs"), "desktop.log"));
     settings = loadSettings(SETTINGS_FILE);
-    shellPath = userPath();
+    user = userEnv();
     restrict(session.defaultSession);
     registerIpc();
     buildApplicationMenu();

@@ -56,6 +56,8 @@ import { loadRuntime, preloadRuntimes } from "./runtimes.ts";
 import { startTitling, TITLE_GRACE_MS } from "./title.ts";
 import { reportFatalSignals, RUNNER_TITLE, ToolActivity } from "./signals.ts";
 import { canContinueWith, restoreTranscript, transcriptDir, TranscriptSync } from "./transcript.ts";
+import { hasEarlierFiles, workdirNote } from "./workdir.ts";
+import { workspaceState } from "./workspace-state.ts";
 
 // First thing: under Electron this process is Node only because of an
 // environment variable, which no command the agent runs may inherit.
@@ -220,6 +222,7 @@ async function main() {
   // restored clones must still be there when the agent starts.
   const { dir: workdir, scratch } = await agentWorkdir();
   workdirForHealth = workdir;
+  const keptFiles = await hasEarlierFiles(workdir);
   const oomKillsAtStart = await oomKillCount();
 
   let stopReason: StopReason | undefined;
@@ -300,7 +303,7 @@ async function main() {
   const gitTools = gitWorkspace?.tools() ?? [];
   // Then the session's files, into ./attachments/. One that fails is skipped
   // and the agent is told.
-  const { missing } = await restoreFiles({
+  const { missing, restored } = await restoreFiles({
     files: job.files ?? [],
     workdir,
     backend,
@@ -341,6 +344,7 @@ async function main() {
   ];
   const environment = [
     job.environment ?? "",
+    workdirNote(keptFiles, job.history, job.filesOutdated),
     gitWorkspace?.environmentNote() ?? "",
     missingFilesNote(missing),
   ]
@@ -476,6 +480,10 @@ async function main() {
   if (outcome.status === "completed" && !stopReason) await titling?.settle(TITLE_GRACE_MS);
   titling?.cancel();
 
+  // The server keeps or deletes the session's files by this.
+  const workspace = reporter.closed ? undefined : await workspaceState(workdir, restored);
+  if (workspace) log(`Working directory: ${workspace.clean ? "clean" : workspace.dirty?.map(({ kind }) => kind).join(", ")}.`);
+
   // The backend has already closed the run (lease expired, session deleted):
   // there is nobody left to tell.
   if (!reporter.closed) {
@@ -484,19 +492,19 @@ async function main() {
         status: "completed",
         step: gitWorkspace?.finalStep ?? "Reply delivered",
       });
-      emit({ type: "run-finished", status: "completed" });
+      emit({ type: "run-finished", status: "completed", workspace });
     } else if (stopReason === "cancel") {
       tracker.update({
         status: "completed",
         step: gitWorkspace?.finalStep ?? "Stopped by user",
       });
-      emit({ type: "run-finished", status: "cancelled" });
+      emit({ type: "run-finished", status: "cancelled", workspace });
     } else {
       const error =
         outcome.status === "failed" ? outcome.error : "The agent was stopped.";
       log(`Run failed: ${error}`);
       tracker.update({ status: "failed", step: "Run failed" });
-      emit({ type: "run-finished", status: "failed", error });
+      emit({ type: "run-finished", status: "failed", error, workspace });
     }
     await reporter.drain();
   }

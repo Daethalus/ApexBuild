@@ -1,7 +1,8 @@
 // What a worker runs: one sandbox per claimed run. A provider package creates
-// the sandbox (a local process today; a container or a VM later) and starts
-// the runner inside it.
-import type { SandboxIsolation } from "@apex/protocol/dispatch";
+// the sandbox (a process, a container or a micro-VM) and starts the runner
+// inside it. Design: docs/runtimes.md.
+import type { SandboxIsolation, SessionDataAction, SessionDataItem } from "@apex/protocol/dispatch";
+import type { SessionKind } from "@apex/protocol/sessions";
 
 export type { SandboxIsolation };
 
@@ -19,6 +20,47 @@ export interface SandboxProvider {
    * The worker destroys every sandbox it holds when it stops.
    */
   create(spec: SandboxSpec, signal: AbortSignal): Promise<Sandbox>;
+  /** Present when runs can start from a workspace's own image. */
+  readonly images?: ImageStore;
+  /** Present when a session's files stay between its runs. */
+  readonly sessionData?: SessionDataStore;
+  /**
+   * Free what it holds besides the sandboxes (helper containers, timers).
+   * Images and session files stay. Called once, after the last sandbox is gone.
+   */
+  close?(): Promise<void>;
+}
+
+/** The workspace images on this worker. Ids are `WantedImage.id`. */
+export interface ImageStore {
+  /** What is ready. */
+  list(): Promise<{ id: string; commit?: string; sizeBytes?: number }[]>;
+  /**
+   * Pull or build an image and keep it under its id, replacing one it has.
+   * Rejects with a message for a person. Two at once are the caller's mistake.
+   */
+  prepare(request: ImageRequest, hooks: { log(text: string): void }, signal: AbortSignal): Promise<{ sizeBytes?: number }>;
+  /** Delete the images whose id isn't in `keep`, except those a sandbox uses. */
+  prune(keep: ReadonlySet<string>): Promise<void>;
+}
+
+export type ImageRequest = { id: string } & (
+  | { kind: "registry"; image: string }
+  /**
+   * `directory` is a checkout the worker made for this build. Both paths were
+   * checked to be inside it; `dockerfile` is relative to it.
+   */
+  | { kind: "dockerfile"; directory: string; dockerfile: string; context: string; commit: string }
+);
+
+/** The files of sessions between their runs. A sandbox with `spec.session` works on them. */
+export interface SessionDataStore {
+  /** Cheap enough for every minute: sizes may be old or missing. Never rejects. */
+  list(): Promise<SessionDataItem[]>;
+  /** Carry out what it can; an item in use is skipped. Never rejects. */
+  apply(actions: readonly SessionDataAction[]): Promise<void>;
+  /** Free space where the files are, as it was seen last. Undefined while it isn't known. */
+  freeBytes?(): number | undefined;
 }
 
 export type SandboxSpec = {
@@ -38,6 +80,10 @@ export type SandboxSpec = {
   runToken: string;
   /** Kill the sandbox after this long, whatever it is doing. */
   timeoutMs: number;
+  /** Whose files the sandbox works on. Absent for a model check: then nothing is kept. */
+  session?: { id: string; kind: SessionKind };
+  /** An image of `SandboxProvider.images`. Absent: the default image. */
+  imageId?: string;
 };
 
 export interface Sandbox {

@@ -468,7 +468,7 @@ test("dispatch", { timeout: 240_000 }, async (t) => {
       assert.equal(reported.status, 200);
       const { runId, sessionId } = await queuedRun(f);
       const slotsNotice =
-        /^All \d+ worker slots are in use(, \d+ runs? (is|are) ahead of it)?\. It's queued and starts as soon as one frees up\.$/;
+        /^All \d+ worker slots are in use(, \d+ runs? (is|are) ahead of it)?\. This run is queued and starts as soon as one frees up\.$/;
       const noticed = await waitFor(
         "the slots notice",
         async () => {

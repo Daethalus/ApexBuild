@@ -1,22 +1,29 @@
 # Run ApexBuild online
 
-For one person with a server and a domain. You need:
+For one person with a server. You need:
 
 - a Linux server with [Docker](https://docs.docker.com/engine/install/) and its
-  Compose plugin, about 2 GB of memory (each run takes a few hundred MB, plus what
-  its commands use) and 5 GB of disk;
-- a domain whose DNS points at the server, and ports 80 and 443 open.
+  Compose plugin ([Podman](#podman) works too), about 2 GB of memory and what the agents'
+  commands use on top, and 10 GB of disk and what their files take;
+- for more than a try on your own computer: a domain whose DNS points at the
+  server, and ports 80 and 443 open.
 
-ApexBuild is one container and one volume. Agents get a container of their own,
-from the same image, so that they can use a shell without being near your
-database and keys.
+ApexBuild is one container and one volume. It starts a container of its own for
+each agent, so agents work with full access inside it, away from your database.
 
 ## 1. Start it
 
-Put [`compose.yaml`](../compose.yaml) in a folder on the server, say `apexbuild`.
-Next to it, make two files:
+To try it on your own computer, at <http://localhost:3000>:
 
-`.env`, with your address:
+```sh
+docker run -d --name apexbuild --restart unless-stopped --stop-timeout 60 \
+  -p 127.0.0.1:3000:3000 -v apexbuild:/data \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  ghcr.io/daethalus/apexbuild
+```
+
+On a server, put [`compose.yaml`](../compose.yaml) in a folder, say `apexbuild`.
+Next to it, make two files. `.env`, with your address:
 
 ```sh
 APEX_PUBLIC_URL=https://apex.example.com
@@ -43,76 +50,149 @@ docker compose up -d
 ```
 
 If the image can't be downloaded, see [Build the image yourself](#build-the-image-yourself).
+The commands below are for Compose. Started with `docker run`, write
+`docker exec apexbuild` instead of `docker compose exec server`.
 
 ## 2. Create your account
 
 Open your address **right away**: whoever registers first becomes the admin.
 Registration then closes. Invite others under Server settings → Registration.
 
-## 3. Let agents use a shell
+That is all: agents work in containers from the first message on. How many at once,
+their CPUs and memory, and everything below that says "in the app" is under Server
+settings → Workers → Built-in worker.
 
-Until you do this, agents run next to your database, so they are restricted: in
-Docker, Claude and Pi can only work with files, and Codex doesn't run at all.
+## What the engine's socket means
 
-1. In Server settings → Workers, add a worker, for example `worker`. The page shows
-   a command with its token (`apexw_…`). You only need the token.
-2. Add two lines to `.env`:
+`compose.yaml` gives ApexBuild Docker's socket, `/var/run/docker.sock`. **Whoever can
+use it is root on the machine.** ApexBuild needs it to start containers. Agents never
+get it. But someone who breaks into the server has the machine, so don't put
+other important things on it.
 
-   ```sh
-   APEX_WORKER_TOKEN=apexw_…
-   COMPOSE_PROFILES=worker
-   ```
+To keep the socket away from the server that faces the internet:
 
-3. Run `docker compose up -d` again. The Workers page shows the worker as online.
+1. Add a [worker on another machine](#a-worker-on-another-machine).
+2. In the app, turn off "Take runs" of the built-in worker.
+3. Delete the line with `/var/run/docker.sock` from `compose.yaml` and run
+   `docker compose up -d`.
 
-**Who can see what.** A run can't reach the server's database, its keys or the
-host. But all runs share the worker container and its user, so an agent could read
-the files of other runs there and the worker's token, and with that token receive
-other people's runs with their model keys and git tokens. Agents can also reach
-the internet and your server's network. So give accounts only to people you trust
-with each other's keys.
+**Who can see what.** Agents don't see each other's files, the database or its
+keys. They share the machine's kernel, and reach the internet and every network the
+machine reaches. The [sandbox](#sandbox) is stronger in both. Who can push to a repository
+that a workspace builds its image from decides what is built on your machine.
+A worker sees the keys of all runs it takes.
 
-### A worker on another machine
+## A worker on another machine
 
-It needs Docker and nothing else; no port has to be open. Add a worker as above and
-use its own token:
+It needs Docker or Podman and nothing else; no port has to be open. In Server settings →
+Workers, add a worker. The page shows this command with its token, once:
 
 ```sh
 docker run -d --name apexbuild-worker --restart unless-stopped --stop-timeout 60 \
-  --cap-drop ALL --security-opt no-new-privileges \
+  -v /var/run/docker.sock:/var/run/docker.sock \
   -e APEX_SERVER_URL=https://apex.example.com \
   -e APEX_WORKER_TOKEN=apexw_… \
-  -e APEX_LOCAL_SANDBOXED=true \
   ghcr.io/daethalus/apexbuild worker
 ```
 
-`APEX_LOCAL_SANDBOXED=true` means "this container is the sandbox". Set it only
-where the container holds nothing you want to keep from agents: mount nothing into it.
+Its settings are in the app too, each worker's on its own.
 
-### More tools for agents
+## A workspace's own image
 
-The image has git, curl, jq, Node with npm, Python and the usual command line tools.
-Agents aren't root and can't install system packages. To add some, make a file
-`Dockerfile.worker` next to `compose.yaml`:
+Agents start with git, Node, Python, a compiler and the usual command line tools, as
+root in their container, so they can install more. What every run needs is better in
+an image: Workspace settings → Image takes one from a registry, or a Dockerfile
+in one of the workspace's repositories, which ApexBuild builds again after each commit.
+It has to be Linux with glibc (Debian, Ubuntu, Fedora; not Alpine) and have git.
 
-```dockerfile
-FROM ghcr.io/daethalus/apexbuild:latest
-USER root
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
-USER node
-```
-
-and in `compose.override.yaml`, under `services:`:
+**Private registries.** Sign in once. The volume keeps the sign-in, which isn't
+encrypted. In `compose.override.yaml`:
 
 ```yaml
-  worker:
-    image: apexbuild-worker
-    build:
-      context: .
-      dockerfile: Dockerfile.worker
+services:
+  server:
+    volumes: ["docker:/home/node/.docker"]
+volumes:
+  docker:
 ```
 
-Then `docker compose up -d --build worker`, again after each update.
+```sh
+docker compose up -d
+docker compose exec server sh /app/as-node.sh docker login registry.example.com
+```
+
+For another worker, add `-v apexbuild-login:/home/node/.docker` to its command, then
+`docker exec -it apexbuild-worker sh /app/as-node.sh docker login …`. If you mount a `config.json`
+you have instead, user 1000 must be able to read it, and it must hold the sign-in
+itself: programs it may name (`credsStore`) aren't in the container.
+
+## Sandbox
+
+Gives every run a small virtual machine instead of a container. Agents then have
+a kernel of their own, and reach the public internet but no private network, nor the
+machine itself. The machine needs `/dev/kvm`:
+
+```sh
+ls -l /dev/kvm
+```
+
+If it isn't there, turn on virtualization in the firmware, or nested virtualization
+at your provider when the server is a virtual machine itself. Then turn on "Sandbox"
+in the app. The page says when the machine can't do it. An engine without root needs
+`sudo setfacl -m u:$USER:rw /dev/kvm` first, after each restart of the machine: the group
+`kvm` isn't enough. The first start takes some
+minutes. One helper container with more rights (`--privileged`) runs the virtual machines;
+agents are never in it directly. Sandboxes have no GPU, and session files don't move between
+containers and sandboxes: after switching, a session goes on from its pushed branches.
+
+## GPU
+
+For NVIDIA GPUs, on the machine itself:
+
+1. Install NVIDIA's driver. `nvidia-smi` must work.
+2. Install the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+3. Tell the engine about it, and try it:
+
+   ```sh
+   # Docker
+   sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
+   docker run --rm --gpus all ubuntu nvidia-smi
+
+   # Podman; the first line again after each update of the driver
+   sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+   sudo podman run --rm --device nvidia.com/gpu=all ubuntu nvidia-smi
+   ```
+
+4. Turn on "GPU" in the app. All runs of that worker then get all its GPUs.
+
+## Podman
+
+Podman 4.9 or newer, with its package `catatonit`. Turn on its socket and name it in `.env`:
+
+```sh
+sudo systemctl enable --now podman.socket
+echo ENGINE_SOCKET=/run/podman/podman.sock >> .env
+sudo podman compose up -d
+```
+
+`podman compose` needs Docker's Compose plugin or `podman-compose`. With `podman run`, use
+`-v /run/podman/podman.sock:/var/run/docker.sock --security-opt label=disable`.
+
+Without root, the socket is `$XDG_RUNTIME_DIR/podman/podman.sock` after
+`systemctl --user enable --now podman.socket`, and `loginctl enable-linger` keeps it
+running when you sign out. Then the socket is only worth your user, not root. The same goes for
+Docker's rootless mode, with `$XDG_RUNTIME_DIR/docker.sock`.
+
+## Session files
+
+What an agent cloned, installed and built stays for the session's next message, in one
+volume per session (Docker keeps them in `/var/lib/docker/volumes`). It is a cache: the chat,
+uploaded files and pushed branches are in ApexBuild and in git. Only work that was
+never pushed exists there alone.
+
+By default they are packed after a day without a run and deleted after 30 (3 for
+subagents). Change that under "Session files" in the app; "At most" limits them all together. To see
+what they take: `docker system df -v`.
 
 ## Back up
 
@@ -124,13 +204,14 @@ docker compose exec -T server sh /app/backup.sh > apexbuild.tar
 
 The file holds the database, the uploaded files and `secrets.key`, which decrypts
 the saved tokens and model keys. Keep it as safe as a password. Don't
-copy `apex.db` by hand instead: the latest changes are in a second file.
+copy `apex.db` by hand instead: the latest changes are in a second file. Session
+files aren't in it and need no backup. Neither is a registry's sign-in.
 
 Restore, which **replaces everything** in the volume:
 
 ```sh
 docker compose down
-docker compose run --rm -T --no-deps --entrypoint sh server \
+docker compose run --rm -T --no-deps --user node --entrypoint sh server \
   -c 'find /data -mindepth 1 -delete; tar -x -C /data' < apexbuild.tar
 docker compose up -d
 ```
@@ -144,67 +225,123 @@ docker compose pull
 docker compose up -d
 ```
 
+Runs on the server itself end with a message. The first start copies the new runner
+into a volume, which takes a moment, and deletes the last version's. Workspaces' images stay.
+`docker image prune` then removes the old image, and every other one that has no name
+any more.
+
+Update other workers at the same time: `docker pull ghcr.io/daethalus/apexbuild`,
+`docker stop apexbuild-worker && docker rm apexbuild-worker`, then their command from above with the same
+token. Their runs get 25 seconds to finish. Restarting only the server doesn't stop them.
+
 Until ApexBuild's first release, a new version may not be able to use the database of
 an older one. The server then doesn't start, changes nothing and says so in
 `docker compose logs server`. Either go back to the version you had, or start again
-with an empty volume: `docker compose down -v` deletes **everything**.
+with an empty volume: `docker compose down -v` deletes **everything** in ApexBuild.
 A backup can only be restored to the version that made it.
 
-Runs on the server itself end with a message; runs in a worker get 25 seconds to finish.
-Restarting only the server doesn't stop a worker's runs.
+## Uninstall
 
-## Without Compose
-
-To try it on your own computer, at <http://localhost:3000>:
+What ApexBuild makes on the machine is named `apex-…` and labelled with
+`build.apex.install`, the id of this installation. One machine may have several.
+These commands delete what belongs to this one, session files included. Go on only when the
+first line printed an id:
 
 ```sh
-docker run -d --name apexbuild --restart unless-stopped --stop-timeout 60 \
-  -p 127.0.0.1:3000:3000 -v apexbuild:/data ghcr.io/daethalus/apexbuild
+id=$(docker compose exec -T server sh /app/install-id.sh); echo "$id"
+docker compose stop
+
+# Containers
+docker ps -aq --filter "label=build.apex.install=$id" | xargs -r docker rm -f
+# Workspaces' images: a pulled one has no label, but the name its volumes have
+for name in $(docker volume ls -q --filter "label=build.apex.install=$id" | grep -oE '^apex-[0-9a-f]{12}' | sort -u); do
+  docker image ls --format '{{.Repository}}:{{.Tag}}' "localhost/$name" | xargs -r docker image rm
+done
+docker image prune -f --filter "label=build.apex.install=$id"
+# Volumes
+docker volume ls -q --filter "label=build.apex.install=$id" | xargs -r docker volume rm
+```
+
+On another worker's machine, remove `apexbuild-worker` first, set `id=…` to the same
+id, and go on from "Containers". If the server is gone already, this shows the ids there are:
+
+```sh
+docker volume ls --filter label=build.apex.install --format '{{.Label "build.apex.install"}}  {{.Name}}'
+```
+
+Last, ApexBuild itself. This deletes the **database and all uploaded files**:
+
+```sh
+docker compose down -v
+docker image rm ghcr.io/daethalus/apexbuild
 ```
 
 ## Build the image yourself
 
-In a checkout of this repository, instead of downloading it:
+`ghcr.io/daethalus/apexbuild` may not be published yet: `docker pull` then says "denied",
+"not found" or "unauthorized". In a checkout of this repository:
 
 ```sh
-docker compose build
+docker compose build       # for the server; 5 GB of memory is enough
+docker compose up -d       # with .env and compose.override.yaml in the checkout
 ```
 
-5 GB of memory is enough for it. Afterwards run
-`docker compose up -d` there, with `.env` and `compose.override.yaml` in the checkout.
-To publish it on GitHub, start the workflow "Image" by hand under Actions. The package is
-private at first; either make it public or run `docker login ghcr.io` on the server.
+A worker in a container uses the image it was started from, so that is all it needs.
+A worker that isn't in a container, which is also the desktop app, looks for the
+published image of its own version. Give it yours in one of two ways:
+
+```sh
+npm run image                                                    # makes apexbuild:dev
+docker tag apexbuild:dev ghcr.io/daethalus/apexbuild:0.1.0       # the name it looks for
+export APEX_IMAGE=apexbuild:dev                                  # or: tell it another name
+```
+
+The app reads `APEX_IMAGE` from your login shell (`~/.zshrc`, `~/.bash_profile`) when it starts.
+`APEX_IMAGE` may also name an image in your own registry.
+
+### Publish the image
+
+For the repository's owner:
+
+1. Actions → Image → Run workflow, on the default branch. It builds the image for both
+   processors, tests it, and publishes it under the version in `apps/server/package.json`, `latest`
+   and the commit.
+2. **Once**: a new package is private. Open it on GitHub (your profile or organization →
+   Packages → `apexbuild`), then Package settings → Change visibility → Public. Until then only
+   machines with `docker login ghcr.io` get it.
+3. Check it, signed out: `docker logout ghcr.io && docker pull ghcr.io/daethalus/apexbuild`.
+
+Before each release, raise the version in `apps/server/package.json` and
+`apps/desktop/package.json` alike. An app asks for exactly its own version, and a machine that has it
+doesn't download it again.
 
 ## If something is wrong
 
-Look first at `docker compose ps` and `docker compose logs server` (or `worker`, `caddy`).
+Look at Server settings → Workers, which says what a worker lacks, then at
+`docker compose ps` and `docker compose logs server`.
 
 | What you see | Why, and what to do |
 | --- | --- |
+| "Docker is installed, but its service doesn't answer" | The socket isn't in the container. Is the line with `docker.sock` in `compose.yaml`, or `-v` in the command? With Podman, is `podman.socket` on? "Docker" here is the command in the container. |
+| "This user may not use Docker" | The container can't open the socket. With SELinux it needs `--security-opt label=disable`. With Docker's `userns-remap`, add `userns_mode: host` (`--userns=host`). With `--user`, that user needs the socket's group. |
+| "The group of … may not use it" (log) | Only the socket's owner may use it. Allow its group: `sudo chmod g+rw <socket>`. |
+| "This container needs the capabilities SETUID and SETGID" (log) | You dropped all capabilities. Add these two, as `compose.yaml` does. |
+| "Couldn't pull ApexBuild's image" | The image isn't public or the machine can't reach it: [Build the image yourself](#build-the-image-yourself). |
+| The disk fills up with builds | Docker's build cache isn't ApexBuild's to prune: [limit it](runtimes.md#3-containers-packagesprovider-container). |
+| "Couldn't pull …" for a workspace's image | Its name is wrong, or it is private: [sign in](#a-workspaces-own-image). |
+| "… is built on musl (Alpine)", "… has no git", "… is too old" | The workspace's image can't run agents. See [what it needs](#a-workspaces-own-image). |
+| "Containers can't reach this worker" | A firewall or a security module on the machine is in the way. The text in brackets says where it got stuck. |
+| "This machine has no /dev/kvm" | [Sandbox](#sandbox) |
+| "Docker can't pass on a GPU", "Podman knows no NVIDIA GPU" | [GPU](#gpu), step 2 and 3 |
+| "The NVIDIA driver was updated while the machine was running" | Restart the machine. |
+| "Podman can't start containers with an init process" | Install its package `catatonit`. |
+| A run stays queued | Its session says why. |
+| A run "used more than its … MiB of memory" | Raise "Memory" in the app, or leave it empty for no limit. |
+| The worker "refused APEX_WORKER_TOKEN" | The token is wrong or the worker was removed. Add a new one. |
 | Signed out again right after signing in | `APEX_PUBLIC_URL` is https but you opened it over http. Use the https address. |
 | "can't write to its data folder /data" | You use a folder instead of a volume and it, or a file in it, belongs to root: `sudo chown -R 1000:1000 <folder>`. |
 | "Another ApexBuild server is already using /data" | Two servers share a volume. Stop one. |
-| The worker "refused APEX_WORKER_TOKEN" | The token is wrong or the worker was removed. Add a new one. |
-| Runs stay queued | The worker isn't running. `docker compose ps` must list it; is `COMPOSE_PROFILES=worker` in `.env`? |
-| Claude says it can't start a command, or Codex refuses to run | Step 3 isn't done, or a worker lacks `APEX_LOCAL_SANDBOXED=true`. |
 | Replies appear only at the end | A different proxy is buffering. Switch that off for `text/event-stream` (nginx: `proxy_buffering off;`, not tried) and raise its read timeout. |
 | No certificate | DNS doesn't point here yet, or port 80 or 443 is closed. See `docker compose logs caddy`. |
 
-## Why agents need their own container
-
-Next to the database, agents are guarded by the runtimes' own sandboxes, and
-those need Linux user namespaces. Tried on Ubuntu 24.04 with Docker 29:
-
-| Setup | Claude | Codex |
-| --- | --- | --- |
-| Server alone, default Docker | files only; every command fails | refuses |
-| Server alone, with the options below | shell | shell |
-| **Worker container, default Docker** | full shell | full shell |
-
-The second row takes all of this: `--security-opt seccomp=unconfined`,
-`--security-opt apparmor=unconfined`, `--security-opt systempaths=unconfined`, and
-an AppArmor profile for `bwrap` on an Ubuntu host
-([how](architecture.md#10-guarded-mode)). On an Ubuntu host without that profile not even `--privileged` helps. It
-removes the filter on dangerous system calls, the rules against mounting and
-touching the kernel's settings, and the masks over parts of `/proc` and `/sys`, for the
-container that holds your database and keys. We don't recommend it.
+What was tried on real machines, and what wasn't, is in [runtimes.md](runtimes.md#8-what-was-tried).
