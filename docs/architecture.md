@@ -628,7 +628,8 @@ Same origin as the API, so requests use relative URLs.
   `APEX_ENABLE_SCRIPTED_RUNTIME` with `resources/test-env.json`, the only name
   it may set.
 - When another server still holds the data directory (an app that was just
-  killed), the start is retried for 30 seconds.
+  killed), the start is retried for 30 seconds. While something holds the usual
+  port, the start waits up to 10 seconds for it before it takes another one.
 - Nothing stays behind a killed app or server: the server stops when its IPC
   channel closes, and the bundled runner ends itself and its agent when the
   process that started it is gone. A container a killed server left is removed at the

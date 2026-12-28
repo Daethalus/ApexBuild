@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, it } from "node:test";
@@ -307,6 +308,40 @@ describe("desktop app", { timeout: 180_000 }, () => {
     assert.equal((await serverPage(app)).url(), first);
     assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize()), [1000, 700]);
     await quit(app);
+  });
+
+  it("waits for its usual port when the last server is still leaving it", async () => {
+    const user = profile();
+    let app = await launch(user);
+    const first = (await serverPage(app)).url();
+    await quit(app);
+
+    const last = createServer((socket) => socket.on("error", () => {}));
+    await new Promise((resolve, reject) => last.once("error", reject).listen(Number(new URL(first).port), "127.0.0.1", resolve));
+    try {
+      const servers = readdirSync(user.pids).length;
+      app = await launch(user);
+      await statusPage(app, "Starting");
+      await new Promise((r) => setTimeout(r, 1000));
+      assert.equal(readdirSync(user.pids).length, servers, "no server on another port");
+    } finally {
+      last.close();
+    }
+    assert.equal((await serverPage(app)).url(), first);
+    await quit(app);
+
+    // Quitting doesn't wait for the port.
+    const taken = createServer((socket) => socket.on("error", () => {}));
+    await new Promise((resolve, reject) => taken.once("error", reject).listen(Number(new URL(first).port), "127.0.0.1", resolve));
+    try {
+      app = await launch(user);
+      await statusPage(app, "Starting");
+      const start = Date.now();
+      await quit(app);
+      assert.ok(Date.now() - start < 5000, `it took ${Date.now() - start} ms`);
+    } finally {
+      taken.close();
+    }
   });
 
   /** `end` makes the app leave; then nothing of it may remain. */

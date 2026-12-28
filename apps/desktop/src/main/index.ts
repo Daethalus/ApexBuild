@@ -27,7 +27,7 @@ import { redact, RotatingLog } from "./log.ts";
 import { buildMenu } from "./menu.ts";
 import { decideNavigation } from "./navigation.ts";
 import { agentEnv, bundledPaths } from "./paths.ts";
-import { choosePort } from "./port.ts";
+import { choosePort, isPortFree } from "./port.ts";
 import { ServerProcess } from "./server.ts";
 import { addRecent, loadSettings, saveSettings, type Settings } from "./settings.ts";
 import { createTray } from "./tray.ts";
@@ -254,6 +254,12 @@ function readTestEnv(): Record<string, string> {
  * one of an app that was just killed is still ending its runs.
  */
 const LOCK_WAIT_MS = 30_000;
+/**
+ * How long a start waits for its usual port, which that server may still hold
+ * too. Another port would stay: it is remembered, and what was set up with the
+ * old address no longer finds the app.
+ */
+const PORT_WAIT_MS = 10_000;
 
 async function startLocal(retried = false, lockDeadline = Date.now() + LOCK_WAIT_MS): Promise<void> {
   settings.mode = "local";
@@ -271,7 +277,7 @@ async function startLocal(retried = false, lockDeadline = Date.now() + LOCK_WAIT
 
   let port: number;
   try {
-    port = await choosePort(settings.port);
+    port = await choosePort(settings.port, isPortFree, PORT_WAIT_MS);
     mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   } catch (error) {
     return startFailed((error as Error).message, "");

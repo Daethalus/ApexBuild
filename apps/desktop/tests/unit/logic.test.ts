@@ -24,6 +24,14 @@ describe("port", () => {
     assert.equal(await choosePort(null, free([47800, 47801])), 47802);
     assert.equal(await choosePort(47802, free([47802])), 47800);
   });
+  it("waits for the remembered port, but not forever", async () => {
+    let asked = 0;
+    assert.equal(await choosePort(50123, async (port) => port !== 50123 || ++asked === 3, 10_000), 50123);
+    assert.equal(asked, 3);
+    const start = Date.now();
+    assert.equal(await choosePort(50123, free([50123]), 300), DEFAULT_PORT);
+    assert.ok(Date.now() - start >= 300);
+  });
   it("fails when none is free", async () => {
     await assert.rejects(choosePort(null, async () => false), /No free port/);
   });
