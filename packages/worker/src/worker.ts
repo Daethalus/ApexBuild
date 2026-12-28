@@ -427,10 +427,27 @@ export class SandboxWorker {
       // not the provider's failure to report.
       if (tracked.destroyRequested) return;
       this.#options.log(`Creating the sandbox for ${tracked.runId} failed: ${errorMessage(err)}`);
+      await this.#checkAfterFailure(runtime);
+      if (tracked.destroyRequested) return;
       tracked.free();
       await this.#reportExited(tracked, "create", errorMessage(err));
       this.#untrack(tracked);
     }
+  }
+
+  /**
+   * The engine may have stopped: then the server hears that before it gets the
+   * run back, or this worker would claim it again and fail it.
+   */
+  async #checkAfterFailure(runtime: Runtime) {
+    const { signal } = this.#stopping;
+    if (signal.aborted) return;
+    const stopped = new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+    await Promise.race([this.#runtimes.check(runtime), stopped]);
+    if (this.#runtimes.current === runtime) return;
+    // The one in flight was written before.
+    await this.#heartbeat;
+    await this.heartbeat();
   }
 
   #watchExit(tracked: Tracked, sandbox: Sandbox) {

@@ -34,6 +34,8 @@ export type WorkerInfo = {
   /** ISO 8601. Null for one that never connected. */
   lastSeenAt: string | null;
   settings: WorkerSettings;
+  /** Which settings these are. The worker follows them once `status.revision` is as high. */
+  revision: number;
   /** As it last reported. Null for one that never connected. */
   capabilities: WorkerCapabilities | null;
   status: WorkerStatus | null;

@@ -57,6 +57,9 @@ type PodmanInfo = {
 
 const no = (reason: string): Availability => ({ available: false, reason: reason.length > 300 ? `${reason.slice(0, 299)}…` : reason });
 
+/** Until ApexBuild's image is here, a container can't try it. */
+const NOT_KNOWN: Availability = { ...no("Not known yet: it is tried with ApexBuild's image, which comes with the first use of containers."), unknown: true };
+
 /** Why an engine's client got no answer, and what to do. */
 export function engineProblem(name: "docker" | "podman", error: unknown, platform: string = process.platform): string {
   const title = name === "docker" ? "Docker" : "Podman";
@@ -147,7 +150,7 @@ async function tryDevice(engine: ContainerEngine, image: string, options: string
 }
 
 async function findSandbox(engine: ContainerEngine, image: string | null): Promise<Availability> {
-  if (!image) return no("Not known yet: it is tried with ApexBuild's image, which comes with the first use of containers.");
+  if (!image) return NOT_KNOWN;
   try {
     await tryDevice(engine, image, ["--device", "/dev/kvm"], "/bin/sh", ["-c", "exec 3<>/dev/kvm"]);
     return { available: true };
@@ -174,7 +177,7 @@ async function findGpu(engine: ContainerEngine, image: string | null, info: Dock
     const listed = "nvidia" in (info?.Runtimes ?? {}) || info?.DiscoveredDevices?.some((device) => device.ID?.startsWith("nvidia.com/gpu"));
     return listed
       ? { available: true, detail: "NVIDIA's toolkit is there. Not tried yet." }
-      : no("Not known yet: it is tried with ApexBuild's image, which comes with the first use of containers.");
+      : NOT_KNOWN;
   }
   try {
     const names = lines(await tryDevice(engine, image, gpuOptions(engine), "nvidia-smi", GPU_QUERY));

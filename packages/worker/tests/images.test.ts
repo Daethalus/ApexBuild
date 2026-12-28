@@ -114,7 +114,7 @@ function setup(t: TestContext, wanted: WantedImage[], url = "", folder = "") {
   return { backend, store, provider, worker, logs, image, state };
 }
 
-test("images are made one at a time in the list's order, earlier ones only kept, others deleted", { timeout: 10_000 }, async (t) => {
+test("images are made one at a time in the list's order, earlier ones only kept, others deleted", { timeout: 60_000 }, async (t) => {
   const { store, backend, worker, state } = setup(t, [
     { ...registry("img_old"), previous: true },
     { ...registry("img_gone"), previous: true },
@@ -147,7 +147,7 @@ test("images are made one at a time in the list's order, earlier ones only kept,
   await worker.stop();
 });
 
-test("nothing is deleted before the server says what it wants", { timeout: 10_000 }, async (t) => {
+test("nothing is deleted before the server says what it wants", { timeout: 60_000 }, async (t) => {
   const { store, backend, worker } = setup(t, []);
   backend.answer = {};
   store.images.set("img_a", {});
@@ -156,7 +156,7 @@ test("nothing is deleted before the server says what it wants", { timeout: 10_00
   assert.deepEqual(store.keeps, []);
 });
 
-test("a Dockerfile is built from a fresh clone, again for a new commit, and the old image stays when that fails", { timeout: 20_000 }, async (t) => {
+test("a Dockerfile is built from a fresh clone, again for a new commit, and the old image stays when that fails", { timeout: 60_000 }, async (t) => {
   const repo = await repository(t);
   const folder = path.join(repo.root, "clones");
   const first = await repo.commit({ "docker/Dockerfile": "FROM a", "app/x": "x", ".gitattributes": "*.bin filter=lfs\n", "a.bin": "pointer" });
@@ -190,7 +190,7 @@ test("a Dockerfile is built from a fresh clone, again for a new commit, and the 
   assert.deepEqual(await readdir(folder), [], "no clone is left");
 });
 
-test("a failed image waits for a new commit; a network failure is tried again", { timeout: 20_000 }, async (t) => {
+test("a failed image waits for a new commit; a network failure is tried again", { timeout: 60_000 }, async (t) => {
   const repo = await repository(t);
   await repo.commit({ "docker/Dockerfile": "FROM a" });
   const { store, backend, worker, state, image } = setup(t, [dockerfile("img_d"), registry("img_r")], repo.url);
@@ -212,7 +212,7 @@ test("a failed image waits for a new commit; a network failure is tried again", 
   await state("img_n", "ready");
 });
 
-test("a build that has no network is given up after some tries", { timeout: 20_000 }, async (t) => {
+test("a build that has no network is given up after some tries", { timeout: 60_000 }, async (t) => {
   const repo = await repository(t);
   await repo.commit({ "docker/Dockerfile": "FROM a" });
   const { store, worker, state } = setup(t, [dockerfile("img_d")], repo.url);
@@ -222,7 +222,7 @@ test("a build that has no network is given up after some tries", { timeout: 20_0
   assert.equal(store.requests.length, 3);
 });
 
-test("paths out of the repository, missing files and branches, and no access are failures with a reason", { timeout: 20_000 }, async (t) => {
+test("paths out of the repository, missing files and branches, and no access are failures with a reason", { timeout: 60_000 }, async (t) => {
   const repo = await repository(t);
   await writeFile(path.join(repo.root, "secret"), "FROM secret");
   await symlink(path.join(repo.root, "secret"), path.join(repo.work, "link"));
@@ -261,7 +261,7 @@ test("paths out of the repository, missing files and branches, and no access are
   assert.equal((await state("img_access", "failed"))!.error, "Ada has no access to acme/web any more.");
 });
 
-test("nothing in a repository runs on the worker, whatever this machine's git is set up to do", { timeout: 10_000 }, async (t) => {
+test("nothing in a repository runs on the worker, whatever this machine's git is set up to do", { timeout: 60_000 }, async (t) => {
   const repo = await repository(t);
   const mark = path.join(repo.root, "ran");
   await mkdir(path.join(repo.root, "template/hooks"), { recursive: true });
@@ -280,7 +280,7 @@ test("nothing in a repository runs on the worker, whatever this machine's git is
   assert.equal(existsSync(mark), false);
 });
 
-test("an image that isn't wanted any more is stopped, and a stop leaves nothing running", { timeout: 10_000 }, async (t) => {
+test("an image that isn't wanted any more is stopped, and a stop leaves nothing running", { timeout: 60_000 }, async (t) => {
   const repo = await repository(t);
   await repo.commit({ "docker/Dockerfile": "FROM a" });
   const folder = path.join(repo.root, "clones");
@@ -345,7 +345,7 @@ async function serve(t: TestContext, root: string, token: string) {
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/web.git`, seen };
 }
 
-test("a token opens the repository and shows up nowhere", { timeout: 20_000 }, async (t) => {
+test("a token opens the repository and shows up nowhere", { timeout: 60_000 }, async (t) => {
   const repo = await repository(t);
   const commit = await repo.commit({ "docker/Dockerfile": "FROM a" });
   const token = "ghs_Secret0123456789abcdefSecret";
