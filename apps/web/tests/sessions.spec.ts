@@ -550,7 +550,7 @@ test("a first message goes out without taking a user who left along", async ({ p
   expect(pathOf(page)).toBe("/knowledge");
 
   // The page it was written on is ready for the next one.
-  await page.getByRole("link", { name: "Sessions", exact: true }).click();
+  await page.getByRole("link", { name: "New session", exact: true }).click();
   await expect(composer(page)).toHaveValue("");
   await expect(page.getByRole("main").filter(visible)).not.toContainText("Read these notes");
   await expect(page.getByText("notes.txt").filter(visible)).toHaveCount(0);
@@ -559,7 +559,7 @@ test("a first message goes out without taking a user who left along", async ({ p
 test("a message being written stays, however many pages are read meanwhile", async ({ page }) => {
   const sidebar = page.getByRole("complementary").filter(visible).first();
   const back = async () => {
-    await sidebar.getByRole("link", { name: "Sessions", exact: true }).click();
+    await sidebar.getByRole("link", { name: "New session", exact: true }).click();
     await expect.poll(() => pathOf(page)).toBe("/sessions");
     await expect(composer(page)).toHaveValue("A half-written message");
   };
