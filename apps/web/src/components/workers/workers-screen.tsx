@@ -1,4 +1,4 @@
-import { CheckIcon, CopyIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, CopyIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -13,41 +13,42 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import Link from "@/lib/link";
 import { cn } from "@/lib/utils";
 import { workersApi } from "@/lib/workers/client";
+import {
+  displayName,
+  formatAgo,
+  runs,
+  runsWith,
+  workerHref,
+  workerState,
+} from "@/lib/workers/state";
+import { useWorkers } from "@/lib/workers/use-workers";
 import type { RemoveWorkerResponse, WorkerInfo, WorkersResponse } from "@apex/protocol/workers";
 
 import { SettingsPageHeader } from "../settings/settings-page";
 import { OrganizationSelect, PublicWorker, WorkerOrganization } from "./worker-organization";
+import { StateBadge } from "./worker-state";
 
-/** How often the page refreshes while it is visible. */
-const POLL_MS = 3_000;
 const IMAGE = "ghcr.io/daethalus/apexbuild";
 
 const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
-const displayName = (worker: WorkerInfo) => (worker.builtIn ? "Built-in worker" : worker.id);
-const runs = (count: number) => (count === 1 ? "1 run" : `${count} runs`);
-
-function formatAgo(at: number, now: number) {
-  const s = Math.floor((now - at) / 1000);
-  if (s < 5) return "just now";
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
-}
+/** Whose Docker the worker gets: its socket on the machine, and the command that talks to it. */
+const ENGINES = {
+  docker: { label: "Docker", command: "docker", socket: "/var/run/docker.sock" },
+  podman: { label: "Podman", command: "podman", socket: "/run/podman/podman.sock" },
+} as const;
+type Engine = keyof typeof ENGINES;
 
 /** What starts the worker: the command in docs/deploy.md. Docker's own 10 s would cut the drain short. */
-const dockerCommand = (serverUrl: string, token: string) =>
+const startCommand = (engine: Engine, serverUrl: string, token: string) =>
   [
-    "docker run -d --name apexbuild-worker",
+    `${ENGINES[engine].command} run -d --name apexbuild-worker`,
     "--restart unless-stopped --stop-timeout 60",
-    "--cap-drop ALL --security-opt no-new-privileges",
+    `-v ${ENGINES[engine].socket}:/var/run/docker.sock`,
     `-e APEX_SERVER_URL=${serverUrl}`,
     `-e APEX_WORKER_TOKEN=${token}`,
-    "-e APEX_LOCAL_SANDBOXED=true",
     `${IMAGE} worker`,
   ].join(" \\\n  ");
 
@@ -64,54 +65,17 @@ function removedNotice(name: string, { failed, requeued }: RemoveWorkerResponse)
  * token, once.
  */
 export function WorkersScreen() {
-  const [data, setData] = useState<WorkersResponse | null>(null);
-  const [loadedAt, setLoadedAt] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const { data, at: loadedAt, error, reload } = useWorkers();
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
   const [name, setName] = useState("");
   const [organizationId, setOrganizationId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const [added, setAdded] = useState<{ name: string; command: string } | null>(null);
+  const [added, setAdded] = useState<{ name: string; token: string } | null>(null);
+  const [engine, setEngine] = useState<Engine>("docker");
   const [copied, setCopied] = useState(false);
   const [removing, setRemoving] = useState<WorkerInfo | null>(null);
   const [removePending, setRemovePending] = useState(false);
-
-  // Poll while the tab is visible; refresh as soon as it is shown again.
-  useEffect(() => {
-    let cancelled = false;
-    let inFlight = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = async () => {
-      if (cancelled || inFlight) return;
-      inFlight = true;
-      clearTimeout(timer);
-      try {
-        const next = await workersApi.list();
-        if (!cancelled) {
-          setData(next);
-          setLoadedAt(Date.now());
-          setError(null);
-        }
-      } catch (err) {
-        if (!cancelled) setError(messageOf(err, "Failed to load the workers"));
-      } finally {
-        inFlight = false;
-      }
-      if (!cancelled && !document.hidden) timer = setTimeout(load, POLL_MS);
-    };
-    const onVisibility = () => {
-      if (!document.hidden) void load();
-    };
-    void load();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [reloadKey]);
 
   useEffect(() => {
     if (!copied) return;
@@ -119,7 +83,9 @@ export function WorkersScreen() {
     return () => clearTimeout(timer);
   }, [copied]);
 
-  const reload = () => setReloadKey((key) => key + 1);
+  const command = added
+    ? startCommand(engine, data?.serverUrl ?? window.location.origin, added.token)
+    : "";
 
   const add = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -129,10 +95,8 @@ export function WorkersScreen() {
     setNotice(null);
     try {
       const { worker, token } = await workersApi.add(name.trim(), organizationId);
-      setAdded({
-        name: worker.id,
-        command: dockerCommand(data?.serverUrl ?? window.location.origin, token),
-      });
+      setAdded({ name: worker.id, token });
+      setEngine("docker");
       setCopied(false);
       setName("");
       setOrganizationId(null);
@@ -147,7 +111,7 @@ export function WorkersScreen() {
   const copy = async () => {
     if (!added) return;
     try {
-      await navigator.clipboard.writeText(added.command);
+      await navigator.clipboard.writeText(command);
       setCopied(true);
     } catch {
       // Clipboard access can be denied; the command stays selectable as text.
@@ -176,10 +140,10 @@ export function WorkersScreen() {
 
       <div className="space-y-8">
         <p className="max-w-2xl text-muted-foreground text-sm">
-          A worker takes queued replies and runs an agent for each, up to its number of slots. Add
+          A worker takes queued replies and runs an agent for each, as many at once as you allow. Add
           one on another machine to run more agents at once, for one organization or for everybody.
-          It gets the model secrets and git
-          tokens of the runs it takes, so it must be a machine you trust.
+          Open one to choose how it runs
+          agents. It gets the model secrets and git tokens of the runs it takes, so it must be a machine you trust.
         </p>
 
         {error && (
@@ -281,9 +245,27 @@ export function WorkersScreen() {
                 server keeps just its hash.
               </DialogDescription>
             </DialogHeader>
+            <div aria-label="The machine has" className="flex w-fit items-center rounded-lg border p-0.5" role="group">
+              {(Object.keys(ENGINES) as Engine[]).map((name) => (
+                <Button
+                  aria-pressed={engine === name}
+                  className={cn("h-6", engine === name && "bg-muted text-foreground")}
+                  key={name}
+                  onClick={() => {
+                    setEngine(name);
+                    setCopied(false);
+                  }}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  {ENGINES[name].label}
+                </Button>
+              ))}
+            </div>
             <div className="flex min-w-0 items-start gap-2">
               <pre className="min-w-0 flex-1 select-all whitespace-pre-wrap break-all rounded-lg border bg-muted/40 p-3 font-mono text-xs">
-                {added.command}
+                {command}
               </pre>
               <Button
                 aria-label={copied ? "Copied" : "Copy the command"}
@@ -300,15 +282,10 @@ export function WorkersScreen() {
                 ? "Copied to the clipboard."
                 : "The machine must be able to reach the address in the command. Use each token for one worker only."}
             </p>
-            <div className="space-y-2 text-muted-foreground text-xs">
-              <p>The container is the agents&apos; sandbox, so mount nothing into it.</p>
-              <p>
-                Using the shipped <code className="font-mono">compose.yaml</code>? Put only the token in{" "}
-                <code className="font-mono">.env</code>, as{" "}
-                <code className="break-all font-mono">APEX_WORKER_TOKEN</code>, together with{" "}
-                <code className="break-all font-mono">COMPOSE_PROFILES=worker</code>.
-              </p>
-            </div>
+            <p className="text-muted-foreground text-xs">
+              It lets the worker, not the agents, control {ENGINES[engine].label} on that machine: it
+              starts a container of its own for each run.
+            </p>
             <DialogFooter>
               <DialogClose render={<Button />}>Done</DialogClose>
             </DialogFooter>
@@ -357,30 +334,45 @@ function WorkerRow({
   onSaved: () => void;
 }) {
   const { lastSeenAt } = worker;
+  const state = workerState(worker);
+  const how = runsWith(worker);
+  const message = state === "preparing" || state === "problem" ? worker.status?.message : undefined;
+  const slots = worker.settings?.slots ?? worker.slots;
   return (
-    <li className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <span
-          aria-hidden
-          className={cn(
-            "size-1.5 shrink-0 rounded-full",
-            worker.online ? "bg-emerald-500" : "bg-muted-foreground/40"
+    // The whole row opens the worker; what can be clicked in it lies above that link.
+    <li className="relative flex flex-col gap-1.5 px-4 py-3 transition-colors hover:bg-muted/50 sm:flex-row sm:items-center sm:gap-4">
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <Link
+            className="min-w-0 truncate font-medium text-sm after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-ring focus-visible:after:-outline-offset-2"
+            href={workerHref(worker.id)}
+          >
+            {displayName(worker)}
+          </Link>
+          <StateBadge state={state} />
+          {worker.builtIn ? (
+            <PublicWorker />
+          ) : (
+            <span className="relative z-10 inline-flex min-w-0">
+              <WorkerOrganization onSaved={onSaved} organizations={organizations} worker={worker} />
+            </span>
           )}
-        />
-        <span className="truncate font-medium text-sm">{displayName(worker)}</span>
-        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
-          {worker.online ? "Online" : "Offline"}
-        </span>
-        {worker.builtIn ? (
-          <PublicWorker />
-        ) : (
-          <WorkerOrganization onSaved={onSaved} organizations={organizations} worker={worker} />
+        </div>
+        {(how || message) && (
+          <p className="text-muted-foreground text-xs">
+            {how}
+            {state === "offline" && worker.settings?.enabled === false && " · turned off"}
+            {how && message && " · "}
+            {message && (
+              <span className={cn("break-words", state === "problem" && "text-destructive")}>{message}</span>
+            )}
+          </p>
         )}
       </div>
       <div className="flex h-7 shrink-0 items-center gap-x-3 text-muted-foreground text-xs tabular-nums">
-        {worker.slots !== null && (
+        {slots !== null && (
           <span title="Runs in progress, then the most it takes at once">
-            <span className="text-foreground">{worker.active}</span> / {worker.slots} slots
+            <span className="text-foreground">{worker.active}</span> / {slots} runs
           </span>
         )}
         {lastSeenAt ? (
@@ -391,11 +383,11 @@ function WorkerRow({
           <span>{worker.builtIn ? "not running" : "never connected"}</span>
         )}
         {worker.builtIn ? (
-          <span className="size-6" />
+          <span className="ml-auto size-6 sm:ml-0" />
         ) : (
           <Button
             aria-label={`Remove ${worker.id}`}
-            className="-mr-1 text-muted-foreground hover:text-foreground"
+            className="relative z-10 -mr-1 ml-auto text-muted-foreground hover:text-foreground sm:ml-0"
             onClick={onRemove}
             size="icon-sm"
             title="Remove this worker"
@@ -404,6 +396,7 @@ function WorkerRow({
             <Trash2Icon />
           </Button>
         )}
+        <ChevronRightIcon className="size-4 shrink-0" />
       </div>
     </li>
   );
