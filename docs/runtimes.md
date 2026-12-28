@@ -66,10 +66,15 @@ page shows this computer alone). The worker gets them with every heartbeat.
 - Making a provider that failed is tried again after 5 seconds, then less often,
   up to a minute, and at once when the settings or the capabilities change. A
   capability the settings need that goes away (Docker stops) is a problem too;
-  the provider is made anew when it is back.
+  the provider is made anew when it is back. The worker looks every 5 minutes,
+  every 30 seconds while there is no engine, right after a provider was made, and
+  when a run can't be created: then the server hears of a stopped engine before it
+  gets the run back, so the run waits instead of failing.
 - The worker reports `capabilities` (what its machine can do, each with a reason
   when it can't) and `status` (whether the settings are applied). The page offers
   a switch only where the capability is there, and shows the reason otherwise.
+  `WorkerInfo.revision` beside `status.revision` says whether the worker has the
+  newest settings.
 - Only a `ready` worker claims, and only when its status is about settings at least
   as new as the last change to how runs are made: until then it would still make
   them the old way. While none is ready, a waiting run says why in its session,
@@ -96,7 +101,8 @@ helper containers and the default image. It is `APEX_IMAGE`, else the image of
 the container this process runs in, else `ghcr.io/daethalus/apexbuild:<version>`,
 or `apexbuild:dev` in a checkout (`npm run image` builds it). `detect` finds it and
 never pulls it: until it is there, what only a container can tell (KVM, the GPU) is
-reported as not known yet.
+reported as not known yet (`Availability.unknown`). That is no fault: it doesn't
+stop the provider that finds it out, and the page says how to get there.
 
 **The runner isn't in the workspaces' images.** Node, the runner and the agent
 runtimes are in a read-only volume, filled from ApexBuild's image, one per worker
@@ -226,10 +232,18 @@ files are gone clones again.
 | The session | Its files |
 | --- | --- |
 | was deleted, or never existed here | are deleted |
-| is done: no run or queued message, its last run left a clean directory (`RunWorkspaceState`), and its branches are merged or it pushed none | are deleted after an hour for a subagent, a day for others |
+| is done: no run or queued message, the last run that worked in these files left them clean (`RunWorkspaceState`), and its branches are merged or it pushed none | are deleted after an hour for a subagent, a day for others |
 | is archived, or idle for `compactAfterHours` | are compacted |
 | is idle for `keepDays` (`subagentKeepDays`) | are deleted |
 | any, while the worker is over `maxGb` | longest idle first: compacted, then deleted |
+
+A session that ran in several places (another worker, or beside it with the sandbox
+on) has files in each. Each copy is judged by the runs that worked in it, so work
+that was never pushed isn't deleted because a later run elsewhere was clean. A run
+that finds a copy older than the session's last run is told so
+(`RunAssignment.filesOutdated`); its clones are brought up to date like any other.
+Docker and Podman count as one place: after switching between them a worker can't
+tell their copies apart.
 
 Never one with a queued or running run, a waiting message, or that the worker is
 busy with. Idle counts from the end of the last run. Over `maxGb`, packing is
