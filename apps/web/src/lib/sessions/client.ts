@@ -27,6 +27,12 @@ const SESSIONS = "/api/sessions";
 
 const sessionUrl = (id: string) => `${SESSIONS}/${encodeURIComponent(id)}`;
 
+/**
+ * How long a hidden tab keeps its event stream: switching to another tab and
+ * back costs nothing. Longer would hold up a quickly opened seventh tab.
+ */
+const HIDDEN_STREAM_MS = 5_000;
+
 /** Sessions per bulk request, so a whole-selection action stays a few quick calls. */
 const BULK_CHUNK = 100;
 
@@ -201,6 +207,10 @@ export const sessionsApi = {
    * Follow a session's events starting after `cursor` (from `get`). The
    * browser reconnects on its own after network drops and resumes from the
    * last event it received. Returns a function that closes the stream.
+   *
+   * Over HTTP/1.1 a browser has six connections per server, for all its tabs
+   * together, and a stream holds one. So a hidden tab closes it, and continues
+   * after the last event it got when it is shown again.
    */
   subscribe(
     id: string,
@@ -217,34 +227,62 @@ export const sessionsApi = {
       onConnectionChange?: (connected: boolean) => void;
     }
   ) {
-    const source = new EventSource(
-      `${sessionUrl(id)}/events?after=${cursor}`
-    );
-    source.onopen = () => handlers.onConnectionChange?.(true);
-    source.onmessage = (message) => {
-      let event: SessionEventEnvelope;
-      try {
-        event = JSON.parse(message.data);
-      } catch {
-        return; // Skip a malformed event rather than dropping the stream.
+    let last = cursor;
+    let source: EventSource | null = null;
+    let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const open = () => {
+      const opened = new EventSource(`${sessionUrl(id)}/events?after=${last}`);
+      source = opened;
+      opened.onopen = () => handlers.onConnectionChange?.(true);
+      opened.onmessage = (message) => {
+        let event: SessionEventEnvelope;
+        try {
+          event = JSON.parse(message.data);
+        } catch {
+          return; // Skip a malformed event rather than dropping the stream.
+        }
+        last = event.seq;
+        handlers.onEvent(event);
+      };
+      opened.addEventListener("reset", () => {
+        close();
+        handlers.onReset();
+      });
+      opened.addEventListener("gone", () => {
+        close();
+        reportNotFound(sessionUrl(id));
+        handlers.onGone();
+      });
+      opened.onerror = () => {
+        // CONNECTING: the browser is retrying by itself. CLOSED: the server
+        // refused the stream (non-200 response) and won't retry.
+        handlers.onConnectionChange?.(false);
+        if (opened.readyState !== EventSource.CLOSED) return;
+        close();
+        handlers.onFailed();
+      };
+    };
+    const onVisibility = () => {
+      clearTimeout(hiddenTimer);
+      if (!document.hidden) {
+        if (!source) open();
+      } else if (source) {
+        hiddenTimer = setTimeout(() => {
+          source?.close();
+          source = null;
+          // Closed on purpose: the tab doesn't come back "reconnecting".
+          handlers.onConnectionChange?.(true);
+        }, HIDDEN_STREAM_MS);
       }
-      handlers.onEvent(event);
     };
-    source.addEventListener("reset", () => {
-      source.close();
-      handlers.onReset();
-    });
-    source.addEventListener("gone", () => {
-      source.close();
-      reportNotFound(sessionUrl(id));
-      handlers.onGone();
-    });
-    source.onerror = () => {
-      // CONNECTING: the browser is retrying by itself. CLOSED: the server
-      // refused the stream (non-200 response) and won't retry.
-      handlers.onConnectionChange?.(false);
-      if (source.readyState === EventSource.CLOSED) handlers.onFailed();
+    const close = () => {
+      clearTimeout(hiddenTimer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      source?.close();
     };
-    return () => source.close();
+    document.addEventListener("visibilitychange", onVisibility);
+    if (!document.hidden) open();
+    return close;
   },
 };

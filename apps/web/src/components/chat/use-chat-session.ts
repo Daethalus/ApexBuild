@@ -160,6 +160,8 @@ export function useChatSession(
   const lastSeqRef = useRef(0);
   /** Runs that ended: the answer to the request that started one can come after its last event. */
   const finishedRunsRef = useRef(new Set<string>());
+  /** Events waiting to be shown change the sidebar's list. */
+  const listChangedRef = useRef(false);
   /** Subagents whose first (queued) event was already seen, for the list refresh. */
   const subagentIdsRef = useRef(new Set<string>());
   /** Runs whose repositories were already re-read for a status. */
@@ -277,6 +279,9 @@ export function useChatSession(
       const batch = queueRef.current;
       queueRef.current = [];
       if (batch.length) setSession((prev) => prev && batch.reduce(applySessionEvent, prev));
+      // Once, however many there are: a tab shown again gets all it missed.
+      if (listChangedRef.current) void refresh();
+      listChangedRef.current = false;
     };
 
     const reloadRepositories = () => {
@@ -317,11 +322,11 @@ export function useChatSession(
             finishedRunsRef.current.add(run.id);
             runEnded(run);
             // The status icon and the sidebar's order change.
-            void refresh();
+            listChangedRef.current = true;
           } else if (run.status === "queued") {
             // A wake run is queued when a subagent batch ends: that is when the
             // sidebar's "Waiting for subagents" icon must become the spinner.
-            void refresh();
+            listChangedRef.current = true;
           }
           break;
         }
@@ -335,14 +340,14 @@ export function useChatSession(
             !subagentIdsRef.current.has(event.subagent.id)
           ) {
             subagentIdsRef.current.add(event.subagent.id);
-            void refresh();
+            listChangedRef.current = true;
           }
           break;
 
         case "session-updated":
         // The queue moved the session's `updatedAt`, which orders the sidebar.
         case "queue-updated":
-          void refresh();
+          listChangedRef.current = true;
           break;
 
         case "message-added":
@@ -353,6 +358,11 @@ export function useChatSession(
         case "archive-updated": {
           // Archived or restored in another tab, or on another device.
           const { archivedAt } = event;
+        case "message-added":
+          // Delivered without a wake run (auto-wake cap, no manager): the
+          // session is no longer waiting for subagents.
+          if (event.message.kind === "subagent-report") listChangedRef.current = true;
+          break;
           setLoaded((meta) => meta && { ...meta, archivedAt });
           listChangedRef.current = true;
           break;
