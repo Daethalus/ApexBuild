@@ -21,7 +21,6 @@ import { useLatestRead } from "@/lib/sessions/use-latest-read";
 import { cn } from "@/lib/utils";
 import { sessionHref, sessionsHref } from "@/lib/workspaces/links";
 
-
 import { SessionOrigin } from "./session-origin";
 import { sessionState } from "./session-state";
 import { sortSessions, useSessions } from "./sessions-provider";
@@ -64,7 +63,12 @@ export function AllSessionsScreen() {
   const selectAllRef = useRef<HTMLInputElement>(null);
 
   // Another filter's sessions are never shown, not even by an answer still on its way.
-  useLayoutEffect(() => change(() => null), [change, filter]);
+  // Only then: a page that is shown again (`@/router/keep-alive`) keeps its list.
+  const readFilter = useRef(filter);
+  useLayoutEffect(() => {
+    if (readFilter.current !== filter) change(() => null);
+    readFilter.current = filter;
+  }, [change, filter]);
 
   // Read when the screen opens, and again whenever the sidebar's list was read
   // or changed, which keeps the states behind the icons current.

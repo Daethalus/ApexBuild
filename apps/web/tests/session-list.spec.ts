@@ -136,6 +136,29 @@ test("a workspace's sessions are found however old, and have pages of their own"
   await expect(rows(page)).toContainText("What is Acme working on?");
 });
 
+test("the pages read and the place in them stay while a session is looked at", async ({ page }) => {
+  const { list } = await withMany(page, 300);
+  await page.goto("/sessions/all");
+  await main(page).getByRole("button", { name: "Show more" }).click();
+  await expect(rows(page)).toHaveCount(100);
+  const scroller = main(page).locator(".overflow-y-auto");
+  await scroller.evaluate((element) => (element.scrollTop = 3_000));
+  await sidebar(page).getByRole("link", { name: /Compare queue/ }).click();
+  await expect(rows(page)).toHaveCount(0);
+  // Nothing new comes: what is there is what was kept.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/sessions?limit=*", async (route) => {
+    await released;
+    await route.fulfill({ json: sessionList(new URL(route.request().url()).searchParams, list) });
+  });
+  await page.goBack();
+  await expect(rows(page)).toHaveCount(100);
+  expect(await scroller.evaluate((element) => element.scrollTop)).toBe(3_000);
+  release();
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 test("another filter never shows the last one's sessions, even when they come late", async ({ page }) => {
   const { list } = await withMany(page, 300);
   await page.goto("/sessions/all");
