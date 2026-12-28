@@ -44,9 +44,6 @@ import type { WorkerInfo } from "@apex/protocol/workers";
 
 import { StateBadge } from "./worker-state";
 
-/** How long a worker that says nothing new may count as not having the settings yet. */
-const SENDING_MS = 30_000;
-
 /** `id` null: this computer, the desktop app's one worker. */
 export function WorkerSettingsScreen({ id }: { id: string | null }) {
   const { data, at, error, reload, putWorker } = useWorkers();
@@ -126,8 +123,6 @@ function SettingsForm({
   const [edits, setEdits] = useState<Partial<SettingsDraft>>({});
   const [status, setStatus] = useState<SaveStatus>("idle");
   const [error, setError] = useState<string | null>(null);
-  /** The last save, and the settings the worker had applied then. */
-  const [sent, setSent] = useState<{ at: number; revision: number | undefined } | null>(null);
 
   const stored = draftOf(settings);
   const draft = { ...stored, ...edits };
@@ -163,7 +158,6 @@ function SettingsForm({
     setError(null);
     try {
       onSaved(await workersApi.setSettings(worker.id, patch));
-      setSent({ at: Date.now(), revision: worker.status?.revision });
       setEdits({});
       setStatus("saved");
     } catch (err) {
@@ -172,16 +166,9 @@ function SettingsForm({
     }
   };
 
-  const sending =
-    worker.online &&
-    sent !== null &&
-    sent.revision !== undefined &&
-    worker.status?.revision === sent.revision &&
-    now - sent.at < SENDING_MS;
-
   return (
     <form className="space-y-10" noValidate onBlur={settle} onKeyDown={submitOnSave} onSubmit={submit}>
-      <Progress now={now} sending={sending} worker={worker} />
+      <Progress now={now} worker={worker} />
 
       <SettingsGroup title="Runs">
         <div className="py-4">
@@ -224,11 +211,7 @@ function SettingsForm({
               {settings.sandbox ? "The sandbox needs" : "The GPU needs"} containers and is turned off with them.
             </p>
           )}
-          {noEngine && (local ? <InstallHint capabilities={capabilities!} /> : !container && (
-            <p className="text-muted-foreground text-xs">
-              Containers need Docker or Podman. {capabilities!.docker.reason}
-            </p>
-          ))}
+          {noEngine && <InstallHint capabilities={capabilities!} local={local} />}
         </fieldset>
 
         {container && (
@@ -244,6 +227,7 @@ function SettingsForm({
               <CapabilityToggle
                 blockedBy={draft.gpu ? "A sandbox can't use the GPU. Turn the GPU off first." : null}
                 capability={capabilities?.sandbox}
+                containersOn={settings.runtime === "container"}
                 checked={draft.sandbox}
                 description="Each run gets a small virtual machine of its own (BoxLite) instead of a container. That separates agents from this machine more strongly."
                 disabled={saving}
@@ -255,6 +239,7 @@ function SettingsForm({
               <CapabilityToggle
                 blockedBy={draft.sandbox ? "A sandbox can't use the GPU. Turn the sandbox off first." : null}
                 capability={capabilities?.gpu}
+                containersOn={settings.runtime === "container"}
                 checked={draft.gpu}
                 description="Runs can use the machine's NVIDIA GPUs."
                 disabled={saving}
@@ -391,11 +376,13 @@ function sessionFilesNow({ sessionData, lastSeenAt }: WorkerInfo) {
 }
 
 /** What the worker is doing, and how far it is with the settings. */
-function Progress({ worker, sending, now }: { worker: WorkerInfo; sending: boolean; now: number }) {
+function Progress({ worker, now }: { worker: WorkerInfo; now: number }) {
   const local = useAppMode() === "local";
   const it = local ? "This computer" : "The worker";
   const state = workerState(worker);
   const message = worker.status?.message;
+  // Until its next heartbeat's answer it goes on with the settings before.
+  const sending = !!worker.status && worker.status.revision < worker.revision;
   let text: ReactNode;
   if (state === "offline") {
     text = worker.lastSeenAt
@@ -499,8 +486,8 @@ function RuntimeCard({
   );
 }
 
-/** What a person has to install before this computer can run containers. */
-function InstallHint({ capabilities }: { capabilities: WorkerCapabilities }) {
+/** What a person has to install before the machine can run containers, and what works without. */
+function InstallHint({ capabilities, local }: { capabilities: WorkerCapabilities; local: boolean }) {
   const { platform } = capabilities;
   return (
     <div className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
@@ -510,8 +497,11 @@ function InstallHint({ capabilities }: { capabilities: WorkerCapabilities }) {
           ? "Install Docker Desktop and start it. It needs WSL, the Linux inside Windows: when it asks to install or update WSL, agree."
           : platform === "darwin"
             ? "Install Docker Desktop or Podman Desktop and start it."
-            : "Install Docker or Podman and make sure your user may use it."}{" "}
-        This page notices it by itself after a few minutes.
+            : `Install Docker or Podman${local ? "" : " on the worker's machine"} and make sure ${local ? "your user" : "the worker"} may use it.`}{" "}
+        This page notices it by itself within a minute.
+      </p>
+      <p>
+        Without it, agents can run {local ? "directly on this computer" : "on the machine itself"}, with limited access.
       </p>
       {capabilities.docker.reason && (
         <p className="break-words text-muted-foreground text-xs">{capabilities.docker.reason}</p>
@@ -690,6 +680,7 @@ function Toggle({
 /** A switch for something not every machine can do. What is on can always be turned off. */
 function CapabilityToggle({
   capability,
+  containersOn,
   online,
   blockedBy,
   checked,
@@ -701,6 +692,8 @@ function CapabilityToggle({
   description: string;
   /** Undefined until the worker has looked. */
   capability: Availability | undefined;
+  /** The saved settings have them. Some things only a container can find out. */
+  containersOn: boolean;
   online: boolean;
   /** Why the other switch keeps this one off. */
   blockedBy: string | null;
@@ -711,7 +704,12 @@ function CapabilityToggle({
   const reason = capability?.available === false ? (capability.reason ?? "This machine can't do it.") : null;
   const missing = reason !== null && online;
   let note: ReactNode;
-  if (reason !== null) {
+  if (capability?.unknown) {
+    // Nothing is wrong, and there is a way to find out.
+    note = containersOn
+      ? "Whether this machine can do it is checked as soon as containers run."
+      : "Whether this machine can do it is checked once containers run. Save with containers first.";
+  } else if (reason !== null) {
     note = (
       <span className={checked ? "text-destructive" : "text-amber-700 dark:text-amber-400"}>
         {online ? reason : `When it was last online: ${reason}`}

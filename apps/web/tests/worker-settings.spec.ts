@@ -33,6 +33,7 @@ async function serve(page: Page, change: Change = {}, mode = "server") {
     state.worker = {
       ...state.worker,
       settings: { ...settings!, ...patch, sessionData: { ...settings!.sessionData, ...patch.sessionData } },
+      revision: state.worker.revision + 1,
     };
     return route.fulfill({ json: state.worker });
   });
@@ -116,6 +117,9 @@ test("a save sends only what changed, and the page follows the worker", async ({
     { slots: 8, sandbox: true, memoryMib: 1536, sessionData: { compactAfterHours: null, maxGb: 50 } },
   ]);
   await expect(page.getByText("The worker is getting the new settings. Runs that are going aren't cut off.")).toBeVisible();
+  // However long it takes: also on a page opened meanwhile.
+  await page.reload();
+  await expect(page.getByText("The worker is getting the new settings.")).toBeVisible();
   state.worker = { ...state.worker, status: { revision: 4, state: "preparing", message: "Starting the sandbox…" } };
   await expect(page.getByText("Starting the sandbox…")).toBeVisible();
   state.worker = { ...state.worker, status: { revision: 4, state: "problem", message: "It can't open /dev/kvm." } };
@@ -214,6 +218,35 @@ test("sandbox and GPU: what is missing, and that they exclude each other", async
   await expect(sandbox).toBeDisabled();
   await save(page).click();
   await expect.poll(() => state.sent).toEqual([{ sandbox: false }]);
+});
+
+test("what only a container can find out is no fault, and the page says how to get there", async ({ page }) => {
+  const unknown = { ...gone("Not known yet."), unknown: true as const };
+  const state = await serve(page, {
+    settings: { runtime: "local" },
+    capabilities: { ...capabilities, sandbox: unknown, gpu: unknown },
+  });
+  await page.goto("/settings/workers/local");
+  await page.getByRole("radio", { name: /Containers/ }).check({ force: true });
+  const sandbox = page.getByRole("checkbox", { name: "Sandbox" });
+  await expect(sandbox).toBeDisabled();
+  await expect(sandbox).toHaveAccessibleDescription(/is checked once containers run. Save with containers first.$/);
+  await save(page).click();
+  await expect(sandbox).toHaveAccessibleDescription(/is checked as soon as containers run.$/);
+  await expect(sandbox).toBeDisabled();
+  state.worker = { ...state.worker, status: { revision: 4, state: "ready" }, capabilities };
+  await expect(sandbox).toBeEnabled();
+});
+
+test("a server without Docker: what is missing, and what works without it", async ({ page }) => {
+  await serve(page, {
+    capabilities: { ...capabilities, docker: gone("Docker isn't installed."), podman: gone("Podman isn't installed.") },
+    status: { revision: 3, state: "problem", message: "Neither Docker nor Podman is installed." },
+  });
+  await page.goto("/settings/workers/local");
+  await expect(page.getByText("Neither Docker nor Podman is installed.")).toBeVisible();
+  await expect(page.getByText(/Install Docker or Podman on the worker's machine/)).toBeVisible();
+  await expect(page.getByRole("radio", { name: /This machine/ })).toBeEnabled();
 });
 
 test("without containers there is no sandbox, and it is said", async ({ page }) => {

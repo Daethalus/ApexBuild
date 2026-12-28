@@ -39,7 +39,8 @@ function parseAvailability(raw: unknown): Availability | null {
   if (!isObject(raw) || typeof raw.available !== "boolean") return null;
   const reason = line(raw.reason, MAX_MESSAGE_CHARS);
   const detail = line(raw.detail, MAX_DETAIL_CHARS);
-  return { available: raw.available, ...(reason && { reason }), ...(detail && { detail }) };
+  const unknown = !raw.available && raw.unknown === true;
+  return { available: raw.available, ...(reason && { reason }), ...(detail && { detail }), ...(unknown && { unknown }) };
 }
 
 export function parseCapabilities(raw: unknown): WorkerCapabilities | undefined {

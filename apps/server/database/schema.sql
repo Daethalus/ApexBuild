@@ -590,7 +590,7 @@ CREATE TABLE `runs` (
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade
 );
 
-CREATE INDEX `runs_session_idx` ON `runs` (`session_id`,`created_at`,`finished_at`,("workspace_state" ->> 'clean'));
+CREATE INDEX `runs_session_idx` ON `runs` (`session_id`,`created_at`,`finished_at`,`worker_id`,`isolation`,("workspace_state" ->> 'clean'));
 
 CREATE UNIQUE INDEX `runs_one_active_per_session_idx` ON `runs` (`session_id`) WHERE "runs"."status" in ('queued', 'running');
 

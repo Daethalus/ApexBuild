@@ -24,15 +24,26 @@ const NAMES: Record<UsageProviderId, string> = { anthropic: "Claude", openai: "C
 /** The processes at work, to end them with the server. */
 const running = new Set<number>();
 
-export function stopComputerUsage(): void {
+export async function stopComputerUsage(): Promise<void> {
   for (const pid of running) killTree(pid);
+  // Each deletes its folder at its end.
+  await Promise.allSettled(reads);
 }
 
+/** The reads that aren't over. */
+const reads = new Set<Promise<unknown>>();
+
 /** The usage behind the computer's own sign-in for `provider`. Never throws. */
-export async function readComputerUsage(
+export function readComputerUsage(
   provider: UsageProviderId,
   { timeoutMs = TIMEOUT_MS }: { timeoutMs?: number } = {}
 ): Promise<ComputerUsageAnswer> {
+  const reading = read(provider, timeoutMs).finally(() => reads.delete(reading));
+  reads.add(reading);
+  return reading;
+}
+
+async function read(provider: UsageProviderId, timeoutMs: number): Promise<ComputerUsageAnswer> {
   const failed = (message: string): ComputerUsageAnswer => ({
     usage: {
       provider,

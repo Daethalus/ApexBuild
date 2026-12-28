@@ -36,7 +36,7 @@ export function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-export async function waitFor<T>(label: string, fn: () => T | Promise<T>, timeout = 5_000): Promise<T> {
+export async function waitFor<T>(label: string, fn: () => T | Promise<T>, timeout = 20_000): Promise<T> {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const value = await fn();

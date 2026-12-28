@@ -39,6 +39,7 @@ const toInfo = (
     active: online ? row.active : 0,
     lastSeenAt: row?.lastSeenAt.toISOString() ?? null,
     settings: settings.value,
+    revision: settings.revision,
     capabilities: row?.capabilities ?? null,
     status: row?.status ?? null,
     sessionData: row?.sessionData?.sessions ? row.sessionData : null,
@@ -78,6 +79,9 @@ export async function listWorkers(): Promise<WorkersResponse> {
       .leftJoin(organizations, eq(organizations.id, externalWorkers.organizationId))
       .leftJoin(workers, eq(workers.id, externalWorkers.id))
       .leftJoin(workerSettings, eq(workerSettings.workerId, externalWorkers.id))
+      // `local` mode refuses them (`worker-token.ts`), also when the data
+      // directory was a server's before.
+      .where(isLocalMode() ? sql`false` : undefined)
       .orderBy(sql`lower(${externalWorkers.id})`),
     // `local` mode shows no sign of its one organization (§5.7).
     isLocalMode() ? [] : listServerOrganizations(),

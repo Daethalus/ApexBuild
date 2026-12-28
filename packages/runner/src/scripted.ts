@@ -16,8 +16,13 @@
 // `{"waitForFile": "/path"}` waits until the file exists: a test that must do
 // something during a run holds it there, instead of hoping a sleep is long enough.
 //
+// `{"shell": "command"}` runs a command in the working directory and replies with
+// its output: what an agent would find there, without a real agent's tools.
+// `{"environment": true}` replies with what the agent was told about it.
+//
 // Loaded only when APEX_ENABLE_SCRIPTED_RUNTIME=1, so it never appears in a
 // normal run.
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { appendFile, readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -40,6 +45,8 @@ type Step =
   | { resume: true }
   | { sleep: number }
   | { waitForFile: string }
+  | { shell: string }
+  | { environment: true }
   | { title: string };
 
 export function createAgent(): Agent {
@@ -111,6 +118,14 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       if (context.signal.aborted) return { status: "aborted" };
       continue;
     }
+    if ("shell" in step || "environment" in step) {
+      const output = "shell" in step ? await shell(step.shell, context) : request.environment;
+      if (context.signal.aborted) return { status: "aborted" };
+      context.reply.beginText();
+      context.reply.text(output);
+      context.reply.endBlock?.();
+      continue;
+    }
     if ("thinking" in step) {
       context.reply.beginThinking();
       context.reply.thinking(step.thinking);
@@ -134,6 +149,18 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     context.reply.toolResult(id, result.text, result.isError);
   }
   return { status: "completed" };
+}
+
+/** What the command printed, and its exit code when that isn't 0. */
+function shell(command: string, { workdir, signal }: AgentContext): Promise<string> {
+  return new Promise((resolve) => {
+    let output = "";
+    const child = spawn(command, { shell: true, cwd: workdir, signal, stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout.on("data", (chunk) => (output += chunk));
+    child.stderr.on("data", (chunk) => (output += chunk));
+    child.once("error", (err) => resolve(`${output}${err.message}`));
+    child.once("close", (code) => resolve(code ? `${output}(exit code ${code})` : output.trimEnd()));
+  });
 }
 
 /** `null` when the prompt isn't a script (e.g. a wake report). */

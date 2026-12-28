@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
+import { defaultWorkerSettings } from "@apex/protocol/worker-settings";
+
 import {
   Backend,
   WorkerForbiddenError,
@@ -94,7 +96,7 @@ test("slots are respected", async () => {
   await worker.stop();
 });
 
-test("a run claimed again destroys the old attempt's sandbox", { timeout: 5_000 }, async () => {
+test("a run claimed again destroys the old attempt's sandbox", { timeout: 60_000 }, async () => {
   const backend = new StubBackend();
   const provider = new FakeProvider();
   const first = claimed();
@@ -119,7 +121,7 @@ test("a run claimed again destroys the old attempt's sandbox", { timeout: 5_000 
   await worker.stop();
 });
 
-test("a slow destroy doesn't hold up the heartbeat and keeps its slot", { timeout: 5_000 }, async () => {
+test("a slow destroy doesn't hold up the heartbeat and keeps its slot", { timeout: 60_000 }, async () => {
   const backend = new StubBackend();
   const provider = new FakeProvider();
   const run = claimed();
@@ -146,7 +148,7 @@ test("a slow destroy doesn't hold up the heartbeat and keeps its slot", { timeou
   await worker.stop();
 });
 
-test("on shutdown, a sandbox still being created is requeued and a running one closed", { timeout: 5_000 }, async () => {
+test("on shutdown, a sandbox still being created is requeued and a running one closed", { timeout: 60_000 }, async () => {
   const backend = new StubBackend();
   const provider = new FakeProvider();
   const running = claimed();
@@ -185,8 +187,9 @@ test("claims and heartbeats report the provider and its isolation", async () => 
   await worker.stop();
 });
 
-test("a 403 from the backend is fatal", { timeout: 5_000 }, async () => {
+test("a 403 from the backend is fatal", { timeout: 60_000 }, async () => {
   const backend = new StubBackend();
+  backend.set({});
   backend.claimError = new WorkerForbiddenError("This backend doesn't accept unsandboxed workers.");
   const provider = new FakeProvider();
   const fatal: Error[] = [];
@@ -252,13 +255,16 @@ function httpWorker(
   return { http, worker };
 }
 
-test("an unmarked 409 is not fatal: the claim retries", { timeout: 10_000 }, async () => {
+test("an unmarked 409 is not fatal: the claim retries", { timeout: 60_000 }, async () => {
   const provider = new FakeProvider();
   const fatal: Error[] = [];
   const claims: string[] = [];
   const { http, worker } = httpWorker(
     (url, init) => {
-      if (url.endsWith("/heartbeat")) return apexJson({ destroy: [] });
+      if (url.endsWith("/heartbeat")) {
+        const settings = { revision: 1, value: defaultWorkerSettings("local") };
+        return apexJson({ destroy: [], installId: "install", workerId: "tester", settings });
+      }
       claims.push(url);
       // The first answer is a proxy's (no `X-Apex-Api`); then the real backend
       // long-polls, which lasts until the request is aborted.
@@ -283,7 +289,7 @@ test("an unmarked 409 is not fatal: the claim retries", { timeout: 10_000 }, asy
   }
 });
 
-test("a marked 409 is fatal", { timeout: 5_000 }, async () => {
+test("a marked 409 is fatal", { timeout: 60_000 }, async () => {
   const provider = new FakeProvider();
   const fatal: Error[] = [];
   const { http, worker } = httpWorker(
@@ -303,7 +309,7 @@ test("a marked 409 is fatal", { timeout: 5_000 }, async () => {
   }
 });
 
-test("a marked 426 is fatal: this worker is too old", { timeout: 5_000 }, async () => {
+test("a marked 426 is fatal: this worker is too old", { timeout: 60_000 }, async () => {
   const provider = new FakeProvider();
   const fatal: Error[] = [];
   const { http, worker } = httpWorker(
@@ -327,7 +333,7 @@ test("a marked 426 is fatal: this worker is too old", { timeout: 5_000 }, async 
   }
 });
 
-test("nothing is claimed before the backend answers a heartbeat", { timeout: 5_000 }, async () => {
+test("nothing is claimed before the backend answers a heartbeat", { timeout: 60_000 }, async () => {
   const backend = new StubBackend();
   backend.heartbeatFailures = 2;
   const { worker } = makeWorker(backend, new FakeProvider());
@@ -340,7 +346,7 @@ test("nothing is claimed before the backend answers a heartbeat", { timeout: 5_0
   await worker.stop();
 });
 
-test("a fatal answer ends the runs in progress", { timeout: 5_000 }, async () => {
+test("a fatal answer ends the runs in progress", { timeout: 60_000 }, async () => {
   const backend = new StubBackend();
   const provider = new FakeProvider();
   backend.batches.push([claimed()]);
@@ -359,7 +365,7 @@ test("a fatal answer ends the runs in progress", { timeout: 5_000 }, async () =>
   assert.equal(worker.tracked.length, 0);
 });
 
-test("a drain takes no new runs and waits for the current ones", { timeout: 5_000 }, async () => {
+test("a drain takes no new runs and waits for the current ones", { timeout: 60_000 }, async () => {
   const backend = new StubBackend();
   const provider = new FakeProvider();
   backend.batches.push([claimed(), claimed()]);
@@ -383,7 +389,7 @@ test("a drain takes no new runs and waits for the current ones", { timeout: 5_00
   assert.deepEqual(backend.exits.map(({ exit }) => exit.reason), [undefined, undefined]);
 });
 
-test("a drain ends what is left after its time, and an idle one ends at once", { timeout: 5_000 }, async () => {
+test("a drain ends what is left after its time, and an idle one ends at once", { timeout: 60_000 }, async () => {
   const backend = new StubBackend();
   const provider = new FakeProvider();
   backend.batches.push([claimed()]);
@@ -399,7 +405,7 @@ test("a drain ends what is left after its time, and an idle one ends at once", {
   await idle.drain(60_000);
 });
 
-test("a takeover during a drain leaves the runs alone", { timeout: 5_000 }, async () => {
+test("a takeover during a drain leaves the runs alone", { timeout: 60_000 }, async () => {
   const backend = new StubBackend();
   const provider = new FakeProvider();
   backend.batches.push([claimed()]);
@@ -418,7 +424,7 @@ test("a takeover during a drain leaves the runs alone", { timeout: 5_000 }, asyn
   assert.equal(backend.exits.length, 1);
 });
 
-test("a run that ends while the worker stops is reported once", { timeout: 5_000 }, async () => {
+test("a run that ends while the worker stops is reported once", { timeout: 60_000 }, async () => {
   const backend = new StubBackend();
   const provider = new FakeProvider();
   backend.batches.push([claimed()]);

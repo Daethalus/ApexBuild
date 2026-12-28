@@ -145,13 +145,18 @@ export function applyWorkerSettings(current: WorkerSettings, patch: unknown): Wo
 /** Whether a worker's machine can do something, and for a person why not. */
 export type Availability = {
   available: boolean;
+  /**
+   * Nobody could look yet, so `available: false` is no finding: it takes a
+   * container of ApexBuild's image, which comes with the first use of containers.
+   */
+  unknown?: true;
   /** Why not, and what to do about it. */
   reason?: string;
   /** What was found, e.g. "29.1.3" or "NVIDIA GeForce RTX 3090". */
   detail?: string;
 };
 
-/** What a worker found on its machine. Checked at the start and every few minutes. */
+/** What a worker found on its machine. Checked at the start, when containers got ready, and every few minutes. */
 export type WorkerCapabilities = {
   /** `process.platform` and `process.arch`. */
   platform: string;

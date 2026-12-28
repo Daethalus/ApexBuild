@@ -6,7 +6,7 @@
 // what it is at.
 import { setTimeout as sleep } from "node:timers/promises";
 
-import type { WorkerCapabilities, WorkerEngine, WorkerStatus } from "@apex/protocol/worker-settings";
+import type { Availability, WorkerCapabilities, WorkerEngine, WorkerStatus } from "@apex/protocol/worker-settings";
 import type { SandboxProvider } from "@apex/provider";
 import type { ContainerEngine } from "@apex/provider/engine";
 
@@ -14,6 +14,8 @@ import { errorMessage } from "./backend.ts";
 import { providerKey, type WorkerConfig } from "./settings.ts";
 
 const DETECT_MS = 5 * 60_000;
+/** While there is no engine: somebody may be installing or starting one. A look then costs next to nothing. */
+const DETECT_ENGINE_MS = 30_000;
 const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 60_000;
 /** An answer this old is good enough for the first try to make a provider. */
@@ -127,7 +129,7 @@ export class Runtimes {
   #state: Omit<WorkerStatus, "revision"> = { state: "preparing" };
   #detected: { engine: WorkerEngine; at: number; result: Detected } | null = null;
   #detecting: { engine: WorkerEngine; done: Promise<Detected> } | null = null;
-  #timer: ReturnType<typeof setInterval> | null = null;
+  #timer: ReturnType<typeof setTimeout> | null = null;
   /** Ends the pause before the next try. */
   #retry: (() => void) | null = null;
 
@@ -156,9 +158,30 @@ export class Runtimes {
   /** Look at the machine, now and every few minutes. */
   start(): void {
     if (this.#timer || this.#stopping.signal.aborted) return;
-    const detect = () => void this.#detect(this.#config?.settings.engine ?? "auto").catch(() => {});
-    this.#timer = setInterval(detect, this.#options.detectMs ?? DETECT_MS);
-    detect();
+    const wait = () => {
+      const every = this.#options.detectMs ?? DETECT_MS;
+      this.#timer = setTimeout(look, this.#detected?.result.engine ? every : Math.min(every, DETECT_ENGINE_MS));
+    };
+    const look = () => {
+      void this.#look();
+      wait();
+    };
+    look();
+  }
+
+  /**
+   * A container couldn't be made: look whether the machine still can. When it
+   * can't, there is no `current` provider afterwards, and the status says why.
+   */
+  async check(runtime: Runtime): Promise<void> {
+    if (runtime.engine && this.#current === runtime) await this.#look();
+  }
+
+  /** What the machine can do from now on, not what a look under way may have seen before. */
+  async #look(): Promise<void> {
+    await this.#detecting?.done.catch(() => {});
+    if (this.#stopping.signal.aborted) return;
+    await this.#detect(this.#config?.settings.engine ?? "auto").catch(() => {});
   }
 
   /** Follow these settings from now on. */
@@ -197,7 +220,7 @@ export class Runtimes {
       this.#stopping.abort();
       this.#superseded.abort();
       this.#abortMaking();
-      if (this.#timer) clearInterval(this.#timer);
+      if (this.#timer) clearTimeout(this.#timer);
       this.#retireCurrent();
     }
     while (this.#making.size) await Promise.allSettled([...this.#making.values()].map(({ done }) => done));
@@ -313,8 +336,11 @@ export class Runtimes {
     try {
       const provider = await this.#options.create(config, detected, signal);
       const runtime = new Runtime(key, provider, detected?.engine ?? null, this.#options.log);
-      if (this.#key === key && !this.#current && !this.#stopping.signal.aborted) this.#adopt(runtime);
-      else this.#dispose(runtime);
+      if (this.#key === key && !this.#current && !this.#stopping.signal.aborted) {
+        this.#adopt(runtime);
+        // ApexBuild's image is here now, so a container can try what wasn't known.
+        if (detected) void this.#look();
+      } else this.#dispose(runtime);
     } finally {
       if (this.#making.get(key)?.abort.signal === signal) this.#making.delete(key);
     }
@@ -391,14 +417,21 @@ function whatIsMissing(
   checked: string | undefined = engine?.name
 ): string | null {
   if (!engine || !capabilities[engine.name].available) {
-    const asked = settings.engine === "auto" ? (engine?.name ?? "docker") : settings.engine;
+    const { docker, podman } = capabilities;
+    const absent = ({ reason }: Availability) => /isn't installed/.test(reason ?? "");
+    if (!engine && settings.engine === "auto" && absent(docker) && absent(podman)) {
+      return "Neither Docker nor Podman is installed.";
+    }
+    const asked = settings.engine !== "auto" ? settings.engine : (engine?.name ?? (absent(docker) ? "podman" : "docker"));
     return capabilities[asked].reason ?? "Neither Docker nor Podman answers on this machine.";
   }
   if (checked !== engine.name) return null;
-  if (settings.sandbox && !capabilities.sandbox.available) {
+  // What nobody could look at yet the provider tries itself, and says what is wrong.
+  const lacks = ({ available, unknown }: Availability) => !available && !unknown;
+  if (settings.sandbox && lacks(capabilities.sandbox)) {
     return capabilities.sandbox.reason ?? "Sandboxes don't work on this machine.";
   }
-  if (settings.gpu && !capabilities.gpu.available) return capabilities.gpu.reason ?? "This machine has no GPU for containers.";
+  if (settings.gpu && lacks(capabilities.gpu)) return capabilities.gpu.reason ?? "This machine has no GPU for containers.";
   return null;
 }
 

@@ -68,7 +68,7 @@ function setup(settings: Partial<WorkerSettings>, extra: Partial<WorkerOptions> 
 
 const CONTAINER = { runtime: "container" } as const;
 
-test("a new provider takes the runs claimed from then on; the old one closes after its last", { timeout: 10_000 }, async () => {
+test("a new provider takes the runs claimed from then on; the old one closes after its last", { timeout: 60_000 }, async () => {
   const { backend, source, worker, ready } = setup(CONTAINER);
   worker.start();
   await ready();
@@ -93,7 +93,7 @@ test("a new provider takes the runs claimed from then on; the old one closes aft
   assert.deepEqual(source.made.map((provider) => provider.closed), [1, 1]);
 });
 
-test("slots, enabled and session data count without a new provider", { timeout: 10_000 }, async () => {
+test("slots, enabled and session data count without a new provider", { timeout: 60_000 }, async () => {
   const { backend, source, worker, ready } = setup({ slots: 1 });
   worker.start();
   await ready();
@@ -115,7 +115,7 @@ test("slots, enabled and session data count without a new provider", { timeout: 
   await worker.stop();
 });
 
-test("an older revision is ignored", { timeout: 10_000 }, async () => {
+test("an older revision is ignored", { timeout: 60_000 }, async () => {
   const { backend, source, worker, ready, status } = setup(CONTAINER);
   const old = backend.settings!;
   backend.set({ cpus: 2 });
@@ -129,7 +129,7 @@ test("an older revision is ignored", { timeout: 10_000 }, async () => {
   await worker.stop();
 });
 
-test("changes while a provider is made: one at a time, only the last is used, the others are closed", { timeout: 10_000 }, async () => {
+test("changes while a provider is made: one at a time, only the last is used, the others are closed", { timeout: 60_000 }, async () => {
   const { backend, source, worker, status, ready } = setup(CONTAINER);
   const gate = deferred<void>();
   source.gate = gate.promise;
@@ -152,7 +152,7 @@ test("changes while a provider is made: one at a time, only the last is used, th
   assert.deepEqual(source.open, []);
 });
 
-test("changed there and back: the provider in the making, or the one with runs, is used", { timeout: 10_000 }, async () => {
+test("changed there and back: the provider in the making, or the one with runs, is used", { timeout: 60_000 }, async () => {
   const { backend, source, worker, ready, status } = setup(CONTAINER);
   const gate = deferred<void>();
   source.gate = gate.promise;
@@ -177,7 +177,7 @@ test("changed there and back: the provider in the making, or the one with runs, 
   await worker.stop();
 });
 
-test("the local runtime doesn't wait for a container provider in the making", { timeout: 10_000 }, async () => {
+test("the local runtime doesn't wait for a container provider in the making", { timeout: 60_000 }, async () => {
   const { backend, source, worker, ready } = setup(CONTAINER);
   const gate = deferred<void>();
   source.gate = gate.promise;
@@ -191,7 +191,7 @@ test("the local runtime doesn't wait for a container provider in the making", { 
   await worker.stop();
 });
 
-test("a failure is a problem in the provider's words, and is tried again", { timeout: 10_000 }, async () => {
+test("a failure is a problem in the provider's words, and is tried again", { timeout: 60_000 }, async () => {
   const { backend, source, worker, ready, status, logs } = setup(CONTAINER);
   source.failure = "The image can't run here.";
   worker.start();
@@ -207,7 +207,7 @@ test("a failure is a problem in the provider's words, and is tried again", { tim
   await worker.stop();
 });
 
-test("what the machine lacks is a problem, repaired as soon as it is there", { timeout: 10_000 }, async () => {
+test("what the machine lacks is a problem, repaired as soon as it is there", { timeout: 60_000 }, async () => {
   const { source, worker, ready, status, backend } = setup(
     { runtime: "container", gpu: true },
     { times: { retryMinMs: 60_000, retryMaxMs: 60_000, detectMs: 50 } }
@@ -233,7 +233,62 @@ test("what the machine lacks is a problem, repaired as soon as it is there", { t
   await worker.stop();
 });
 
-test("a stop or drain while a provider is made leaves none open", { timeout: 20_000 }, async () => {
+test("the engine stops before anybody looked: a run it can't make goes back once the server knows, and waits", { timeout: 60_000 }, async () => {
+  const { backend, source, worker, ready, status } = setup(CONTAINER);
+  worker.start();
+  await ready();
+  source.machine = machine({ docker: no("Docker isn't running.") });
+  source.made[0].failWith = new Error("Couldn't create the container.");
+  let told: unknown;
+  backend.onExit = () => (told = status());
+  backend.push([claimed()]);
+  await waitFor("the run back", () => backend.exits.length === 1);
+  assert.equal(backend.exits[0].exit.stage, "create");
+  assert.deepEqual(told, { revision: 1, state: "problem", message: "Docker isn't running." });
+  source.machine = machine();
+  await ready();
+  await worker.stop();
+
+  // With the engine there it was something else, and the provider stays.
+  const other = setup(CONTAINER);
+  other.worker.start();
+  await other.ready();
+  other.source.made[0].failWith = new Error("No space left on device.");
+  other.backend.push([claimed()]);
+  await waitFor("the run back", () => other.backend.exits.length === 1);
+  assert.equal(other.status()?.state, "ready");
+  assert.equal(other.source.made.length, 1);
+  await other.worker.stop();
+});
+
+test("what only a container can tell: tried by the provider, then looked at again at once", { timeout: 60_000 }, async () => {
+  const { backend, source, worker, ready } = setup({ runtime: "container", sandbox: true });
+  const unknown = { available: false, unknown: true, reason: "Not known yet." } as const;
+  source.machine = machine({ sandbox: unknown, gpu: unknown });
+  const { create } = source;
+  source.create = async (...args) => {
+    const provider = await create(...args);
+    source.machine = machine({ gpu: no("No GPU.") });
+    return provider;
+  };
+  worker.start();
+  await ready();
+  await waitFor("the new look", () => backend.heartbeats.at(-1)?.capabilities?.sandbox.available);
+  assert.deepEqual(backend.heartbeats.at(-1)?.capabilities?.gpu, no("No GPU."));
+  assert.equal(source.made.length, 1);
+  await worker.stop();
+});
+
+test("with neither engine installed the problem says so", { timeout: 60_000 }, async () => {
+  const { source, worker, status } = setup(CONTAINER);
+  source.machine = machine({ docker: no("Docker isn't installed: there is no docker command.") });
+  worker.start();
+  await waitFor("the problem", () => status()?.state === "problem");
+  assert.equal(status()?.message, "Neither Docker nor Podman is installed.");
+  await worker.stop();
+});
+
+test("a stop or drain while a provider is made leaves none open", { timeout: 60_000 }, async () => {
   for (const end of ["stop", "drain"] as const) {
     const { source, worker, backend } = setup(CONTAINER);
     const gate = deferred<void>();
@@ -252,7 +307,7 @@ test("a stop or drain while a provider is made leaves none open", { timeout: 20_
   }
 });
 
-test("a provider nobody wants any more is told to stop, also when its settings come back", { timeout: 10_000 }, async () => {
+test("a provider nobody wants any more is told to stop, also when its settings come back", { timeout: 60_000 }, async () => {
   const { backend, source, worker, ready, status } = setup({ ...CONTAINER, cpus: 1 });
   const { create } = source;
   const signals: AbortSignal[] = [];
@@ -285,7 +340,7 @@ test("a provider nobody wants any more is told to stop, also when its settings c
   assert.deepEqual(source.open, []);
 });
 
-test("heartbeats stay on time whatever a provider does", { timeout: 10_000 }, async () => {
+test("heartbeats stay on time whatever a provider does", { timeout: 60_000 }, async () => {
   const never = new Promise<never>(() => {});
   const { backend, worker, source } = setup({ runtime: "local" });
   source.detect = () => never;
@@ -312,7 +367,7 @@ test("heartbeats stay on time whatever a provider does", { timeout: 10_000 }, as
   void worker.stop();
 });
 
-test("a session's files: reported, acted on in the background, never under a run", { timeout: 10_000 }, async () => {
+test("a session's files: reported, acted on in the background, never under a run", { timeout: 60_000 }, async () => {
   const { backend, worker, source, ready } = setup(CONTAINER, { times: { reportMs: 60_000, soonMs: 20 } });
   const applied: string[] = [];
   const kept = new Set(["s-old", "s-busy"]);

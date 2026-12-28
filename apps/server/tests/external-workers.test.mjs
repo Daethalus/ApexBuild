@@ -102,6 +102,7 @@ test("only a server admin's browser adds a worker, and its token is stored as a 
     builtIn: false,
     online: false,
     slots: null,
+    revision: 0,
     active: 0,
     lastSeenAt: null,
     settings: defaultWorkerSettings("server"),
@@ -277,13 +278,13 @@ test("the queue notice counts every online worker's slots", async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   };
-  await notice(/^No worker is running\. It's queued and starts as soon as one is up\.$/);
+  await notice(/^No worker is running\. This run is queued and starts as soon as one is up\.$/);
   await a.process().beat([], 2);
   await b.process().beat([], 3);
   await notice(/^Waiting for a worker to pick it up\.$/);
   await sql`update workers set active = slots where id = ${a.name}`;
   await notice(/^Waiting for a worker/);
   await sql`update workers set active = slots`;
-  await notice(/^All 5 worker slots are in use\. It's queued/);
+  await notice(/^All 5 worker slots are in use\. This run is queued/);
   assert.equal((await row(runId)).status, "queued");
 });

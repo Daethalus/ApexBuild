@@ -235,6 +235,8 @@ test("the agent is told whether the files of earlier runs are there", () => {
     { id: "2", role: "assistant", versions: ["Hello"] },
   ] as unknown as Parameters<typeof workdirNote>[1];
   assert.match(workdirNote(true, history), /still has the files/);
+  assert.match(workdirNote(true, history, true), /from an older run/);
+  assert.match(workdirNote(false, history, true), /set up anew/);
   assert.match(workdirNote(false, history), /set up anew/);
   assert.equal(workdirNote(false, history.slice(0, 1)), "", "a session's first run");
 });

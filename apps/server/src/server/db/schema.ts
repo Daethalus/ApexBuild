@@ -1245,12 +1245,14 @@ export const runs = sqliteTable(
     const active = sql`${t.status} in ('queued', 'running')`;
     return [
       // A session's runs, newest last. It holds everything the session files'
-      // rules ask of the last one (`session-files-store.ts`): the row itself is
+      // rules ask of the last ones (`session-files-store.ts`): the row itself is
       // slow to read, its long `assignment` comes before those columns.
       index("runs_session_idx").on(
         t.sessionId,
         t.createdAt,
         t.finishedAt,
+        t.workerId,
+        t.isolation,
         sql`(${t.workspaceState} ->> 'clean')`
       ),
       // At most one reply in progress per session.

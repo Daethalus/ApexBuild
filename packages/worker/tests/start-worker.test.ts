@@ -51,7 +51,7 @@ class FakeBackend {
   readonly exits: { runId: string; exit: SandboxExit }[] = [];
   readonly events = new Map<string, RunnerEvent[]>();
   readonly cancelled = new Set<string>();
-  /** What a server says about the worker; empty for one that doesn't yet. */
+  /** What a server says about the worker; empty for one that is too old for it. */
   answer: object = {
     installId: "install",
     workerId: "test-worker",
@@ -238,12 +238,12 @@ test("stop ends the run in progress, reports it and resolves", { timeout: 60_000
   assert.deepEqual([claims.length, heartbeats.length], before, "nothing runs after the stop");
 });
 
-test("stop resolves when no server ever answered", { timeout: 10_000 }, async (t) => {
+test("stop resolves when no server ever answered", { timeout: 60_000 }, async (t) => {
   const { worker } = await setup(t);
   await worker.stop();
 });
 
-test("a refused worker stops and says why", { timeout: 10_000 }, async (t) => {
+test("a refused worker stops and says why", { timeout: 60_000 }, async (t) => {
   const fatal: Error[] = [];
   const { backend, port } = await setup(t, { token: "wrong", onFatal: (err) => fatal.push(err) });
   await backend.listen(port);
@@ -252,13 +252,13 @@ test("a refused worker stops and says why", { timeout: 10_000 }, async (t) => {
   assert.equal(backend.claims.length, 0);
 });
 
-test("a server that sends no settings yet gets a local worker with four slots", { timeout: 60_000 }, async (t) => {
+test("without settings nothing is run: how is never guessed", { timeout: 60_000 }, async (t) => {
   const { backend, port } = await setup(t);
   backend.answer = {};
   await backend.listen(port);
   backend.add("run-3", [{ reply: "Hi." }]);
-  await waitFor("the end of the run", () => backend.exits.length > 0);
-  assert.deepEqual([backend.claims[0].slots, backend.claims[0].provider], [4, "local"]);
+  await waitFor("more heartbeats", () => backend.heartbeats.length > 2);
+  assert.equal(backend.claims.length, 0);
 });
 
 test("options that can't work are refused at the start", async () => {

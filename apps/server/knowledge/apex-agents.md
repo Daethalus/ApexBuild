@@ -70,7 +70,7 @@ runtimes' catalog (the editor lists them). With Claude:
 ## When a manager should delegate
 
 Managers usually hand work to workers with `spawn_subagents`. That isn't
-free: every subagent starts a new sandbox, clones the repositories, and its
+free: every subagent starts in an empty directory, clones the repositories, and its
 branch has to be merged back. So:
 
 **Do it yourself** when the task is simple: a question, a lookup, a small fix

@@ -119,7 +119,7 @@ export async function startServer(): Promise<RunningServer> {
     beginDrain();
     stopRunSweeper();
     stopWatchdog();
-    stopComputerUsage();
+    const usageStopped = stopComputerUsage();
     if (worker) {
       await within(worker.stop(), WORKER_STOP_MS, "Stopping the worker").catch((err) =>
         console.error("[shutdown] Stopping the worker failed:", err)
@@ -134,6 +134,7 @@ export async function startServer(): Promise<RunningServer> {
       // A request whose client is gone may still be writing.
       await within(Promise.allSettled(answering), REQUESTS_MS, "Finishing the last requests");
     }
+    await within(usageStopped, REQUESTS_MS, "Stopping the reads of model limits");
     // Not after a database that couldn't be opened: this would try it again.
     if (opened) {
       await settleRuns(serverStoppedReason()).catch((err) =>

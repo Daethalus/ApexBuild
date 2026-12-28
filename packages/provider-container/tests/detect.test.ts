@@ -79,6 +79,7 @@ test("without ApexBuild's image nothing is pulled, and what isn't known is said"
   const { capabilities } = await look(DOCKER, absent("podman"));
   assert.match(capabilities.sandbox.reason!, /Not known yet/);
   assert.match(capabilities.gpu.reason!, /Not known yet/);
+  assert.deepEqual([capabilities.sandbox.unknown, capabilities.gpu.unknown], [true, true]);
   const listed = await look({ ...DOCKER, info: JSON.stringify({ OSType: "linux", Runtimes: { nvidia: {}, runc: {} } }) }, absent("podman"));
   assert.match(listed.capabilities.gpu.detail!, /Not tried yet/);
 });

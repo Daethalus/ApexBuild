@@ -2,11 +2,17 @@
 // §5): reads what the rules in `session-files.ts` need to know. Read-only.
 import { sql } from "drizzle-orm";
 
-import type { SessionDataAction, SessionDataReport } from "@apex/protocol/dispatch";
+import type { SandboxIsolation, SessionDataAction, SessionDataReport } from "@apex/protocol/dispatch";
 import type { SessionDataSettings } from "@apex/protocol/worker-settings";
 
 import { db } from "./db/index.ts";
 import { decideSessionFiles, type SessionFacts } from "./session-files.ts";
+
+/**
+ * Whose files a report is about. A session that ran in more than one place has
+ * files in each: on another worker, and beside it in the other kind of sandbox.
+ */
+export type FilesPlace = { workerId: string; isolation: SandboxIsolation };
 
 type Row = {
   id: string;
@@ -22,9 +28,9 @@ type Row = {
 /**
  * One row per session of `ids` that exists. A report has up to 5000, every
  * minute from each worker, so each part is answered from an index:
- * `runs_session_idx` holds all that is asked of the last run.
+ * `runs_session_idx` holds all that is asked of the last runs.
  */
-export const sessionFactsQuery = (ids: string[]) => sql`
+export const sessionFactsQuery = (ids: string[], { workerId, isolation }: FilesPlace) => sql`
   select s.id, s.kind, s.created_at,
     s.archived_at is not null as archived,
     exists (select 1 from runs a where a.session_id = s.id and a.status in ('queued', 'running'))
@@ -35,12 +41,14 @@ export const sessionFactsQuery = (ids: string[]) => sql`
         and p.pull_request_state is not 'merged' and p.auto_merge_state is not 'merged'
     ) as merged,
     (select r.finished_at from runs r where r.session_id = s.id order by r.created_at desc limit 1) as finished_at,
-    (select r."workspace_state" ->> 'clean' from runs r where r.session_id = s.id order by r.created_at desc limit 1) as clean
+    (select r."workspace_state" ->> 'clean' from runs r
+      where r.session_id = s.id and r.worker_id = ${workerId} and r.isolation = ${isolation}
+      order by r.created_at desc limit 1) as clean
   from json_each(${JSON.stringify(ids)}) as reported
   join sessions s on s.id = reported.value`;
 
-export async function loadSessionFacts(ids: string[]): Promise<Map<string, SessionFacts>> {
-  const rows = ids.length ? await db().all<Row>(sessionFactsQuery(ids)) : [];
+export async function loadSessionFacts(ids: string[], place: FilesPlace): Promise<Map<string, SessionFacts>> {
+  const rows = ids.length ? await db().all<Row>(sessionFactsQuery(ids, place)) : [];
   return new Map(
     rows.map((row) => [
       row.id,
@@ -49,7 +57,8 @@ export async function loadSessionFacts(ids: string[]): Promise<Map<string, Sessi
         archived: !!row.archived,
         active: !!row.active,
         idleSince: row.finished_at ?? row.created_at,
-        // Null: the runner didn't say, so there may be something.
+        // Null: the runner didn't say, or none is known to have worked in
+        // them. So there may be something.
         clean: row.clean === 1,
         merged: !!row.merged,
       },
@@ -58,8 +67,10 @@ export async function loadSessionFacts(ids: string[]): Promise<Map<string, Sessi
 }
 
 export async function answerSessionData(
+  place: FilesPlace,
   report: SessionDataReport,
   settings: SessionDataSettings
 ): Promise<SessionDataAction[]> {
-  return decideSessionFiles(report, await loadSessionFacts(report.items.map((item) => item.sessionId)), settings);
+  const ids = report.items.map((item) => item.sessionId);
+  return decideSessionFiles(report, await loadSessionFacts(ids, place), settings);
 }

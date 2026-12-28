@@ -36,9 +36,6 @@ function integer(name: string, fallback: number, min: number, max: number): numb
 /** `0` picks a free port. */
 export const listenPort = (): number => integer("APEX_PORT", 3000, 0, 65_535);
 
-/** Only `workers-store.ts` still reads it: a worker's settings are in the database (docs/runtimes.md §2). */
-export const workerSlots = (): number => integer("APEX_WORKER_SLOTS", 4, 0, 32);
-
 /** ApexBuild's own image, for a machine that can't get the public one. Null: the worker finds it. */
 export function apexImage(): string | null {
   const image = value("APEX_IMAGE");

@@ -35,7 +35,7 @@ export type FakeContainer = {
 };
 
 export type Result = { code: number; stdout?: string; stderr?: string };
-type Io = { input: NodeJS.ReadableStream; out(text: string): void; err(text: string): void; signal?: AbortSignal };
+export type Io = { input: NodeJS.ReadableStream; out(text: string): void; err(text: string): void; signal?: AbortSignal };
 
 const VALUED = new Set(
   ("--name --pull --user --workdir --network --hostname --shm-size --log-driver --log-opt --cpus --memory --memory-swap --gpus --device " +
@@ -59,13 +59,15 @@ export class FakeEngine implements ContainerEngine {
   readonly volumes = new Map<string, { labels: Record<string, string>; dir: string }>();
   readonly containers = new Map<string, FakeContainer>();
   /** Runs before every command; it may wait, or return a result of its own. */
-  before: ((args: readonly string[]) => Promise<Result | undefined> | Result | undefined) | undefined;
+  before: ((args: readonly string[], io: Io) => Promise<Result | undefined> | Result | undefined) | undefined;
   /** Answers for a container instead of a process. */
   onStart: ((container: FakeContainer) => Promise<Result | undefined> | Result | undefined) | undefined;
   /** Programs of ApexBuild's image that the fixture doesn't have: where their source is. */
   readonly programs = new Map<string, string>();
   /** What a build makes. */
   built: Partial<FakeImage> = {};
+  /** What is at /app in ApexBuild's image. */
+  app = FIXTURE_APP;
   #count = 0;
 
   constructor(name: "docker" | "podman" = "docker") {
@@ -156,7 +158,7 @@ export class FakeEngine implements ContainerEngine {
     this.calls.push([...args]);
     let result: Result | undefined;
     try {
-      result = (await this.before?.(args)) ?? (await this.#command([...args], io));
+      result = (await this.before?.(args, io)) ?? (await this.#command([...args], io));
     } catch (error) {
       result = { code: 1, stderr: `Error: ${(error as Error).message}\n` };
     }
@@ -294,7 +296,7 @@ export class FakeEngine implements ContainerEngine {
       symlinkSync(volume ? this.volumes.get(source)!.dir : source, place);
     }
     const image = this.images.get(container.image)!;
-    if (image.env.APEX_RUNNER_ENTRY) symlinkSync(FIXTURE_APP, path.join(root, "app"));
+    if (image.env.APEX_RUNNER_ENTRY) symlinkSync(this.app, path.join(root, "app"));
     const inside = (value: string) => this.programs.get(value) ?? (value.startsWith("/opt/apex/") ? root + value : value);
     const child = spawn(container.entrypoint === "node" ? process.execPath : inside(container.entrypoint), container.args.map(inside), {
       env: { PATH: `${this.dir}/bin:${process.env.PATH}`, HOME: "/image-home", ...image.env, APEX_TEST_ROOT: root },

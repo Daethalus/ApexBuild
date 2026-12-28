@@ -1,5 +1,5 @@
 import type { FileUIPart } from "ai";
-import { HourglassIcon, SparklesIcon } from "lucide-react";
+import { SparklesIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
@@ -9,6 +9,7 @@ import {
   ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
 import { Message, MessageContent } from "@/components/ai-elements/message";
+import { WaitingNotice } from "@/components/chat/waiting-notice";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { WorkspaceSelect } from "@/components/workspaces/workspace-select";
@@ -304,19 +305,7 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
             )}
 
             {waiting ? (
-              // No worker has claimed the run yet, e.g. every slot is busy.
-              // It never fails for that: it starts once one claims it.
-              <Message from="assistant">
-                <MessageContent>
-                  <p
-                    className="flex items-start gap-2 text-muted-foreground text-sm"
-                    role="status"
-                  >
-                    <HourglassIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                    <span>{waiting}</span>
-                  </p>
-                </MessageContent>
-              </Message>
+              <WaitingNotice>{waiting}</WaitingNotice>
             ) : (
               status === "submitted" && (
                 <Message from="assistant">

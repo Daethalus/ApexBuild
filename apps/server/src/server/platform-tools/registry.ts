@@ -74,7 +74,7 @@ const AGENT_TOOLS: PlatformTool[] = [
   {
     name: "spawn_subagents",
     description:
-      "Start 1–5 subagents, each in its own sandbox, on one async batch. Returns immediately: end your turn after telling the user what you started. You are woken when every subagent in the batch has finished. To give a subagent files from ./attachments/, list their paths in its `files` (up to 10); they land in its own ./attachments/. Files it sends with send_file come back with its report.",
+      "Start 1–5 subagents, each in a working directory of its own, on one async batch. Returns immediately: end your turn after telling the user what you started. You are woken when every subagent in the batch has finished. To give a subagent files from ./attachments/, list their paths in its `files` (up to 10); they land in its own ./attachments/. Files it sends with send_file come back with its report.",
     roles: ["manager"],
     level: "workspace",
     input: toolSchemas.spawn_subagents,
