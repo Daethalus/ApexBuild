@@ -136,15 +136,15 @@ test("a workspace's sessions are found however old, and have pages of their own"
   await expect(rows(page)).toContainText("What is Acme working on?");
 });
 
-test("the pages read and the place in them stay while a session is looked at", async ({ page }) => {
+test("the pages read and the place in them stay while another page is looked at", async ({ page }) => {
   const { list } = await withMany(page, 300);
   await page.goto("/sessions/all");
   await main(page).getByRole("button", { name: "Show more" }).click();
   await expect(rows(page)).toHaveCount(100);
   const scroller = main(page).locator(".overflow-y-auto");
   await scroller.evaluate((element) => (element.scrollTop = 3_000));
-  await sidebar(page).getByRole("link", { name: /Compare queue/ }).click();
-  await expect(rows(page)).toHaveCount(0);
+  await sidebar(page).getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(page.getByText("Workspace activity")).toBeVisible();
   // Nothing new comes: what is there is what was kept.
   let release = () => {};
   const released = new Promise<void>((resolve) => (release = resolve));
