@@ -2,7 +2,7 @@ import type { Page, Route } from "@playwright/test";
 
 import type { OverviewResponse } from "@apex/protocol/director";
 
-import { expect, ids, pathOf, setCookies, test } from "./app.ts";
+import { expect, ids, openWorkspace, pathOf, placeButton, setCookies, test } from "./app.ts";
 import { fixtures, newSessions } from "./mock/api.ts";
 
 const visible = { visible: true };
@@ -451,8 +451,10 @@ test("each item of every inbox is notified once, wherever the user is", async ({
   await read();
   await expect.poll(titles).toEqual(["News from the lab"]);
   await page.getByRole("link", { name: "Back to app" }).click();
-  await expect(page.getByRole("link", { name: /^Research lab/ }).first()).toContainText("1");
-  await page.getByRole("link", { name: /^Acme/ }).first().click();
+  // The count of each workspace is in the menu.
+  await placeButton(page).click();
+  await expect(page.getByRole("menuitem", { name: /^Research lab/ })).toHaveAccessibleName("Research lab 1 unread");
+  await page.getByRole("menuitem", { name: /^Acme/ }).click();
   await expect(page.getByText("Add dark mode to invoices")).toBeVisible();
   await read();
   expect(await titles()).toEqual(["News from the lab"]);
@@ -586,7 +588,7 @@ test("a message being written stays, however many pages are read meanwhile", asy
 
   // Workspaces one after another, and the settings.
   await sidebar.getByRole("link", { name: "Overview", exact: true }).click();
-  await sidebar.getByRole("link", { name: /^Acme/ }).click();
+  await openWorkspace(page, "Acme");
   await page.getByRole("button", { name: "Acme, switch workspace" }).click();
   await page.getByRole("menuitem", { name: /Research lab/ }).click();
   await expect(page.getByRole("button", { name: "Research lab, switch workspace" })).toBeVisible();

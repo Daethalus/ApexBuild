@@ -15,12 +15,17 @@ import { ModelUsage } from "@/components/usage/model-usage";
 import { usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
-const SidebarContext = createContext<{ openSidebar: () => void; hasSidebar: boolean }>({
+const SidebarContext = createContext<{
+  openSidebar: () => void;
+  closeSidebar: () => void;
+  hasSidebar: boolean;
+}>({
   openSidebar: () => {},
+  closeSidebar: () => {},
   hasSidebar: false,
 });
 
-/** Lets page headers open the mobile sidebar drawer. */
+/** Lets page headers open the mobile sidebar drawer, and what is in it close it. */
 export const useAppSidebar = () => useContext(SidebarContext);
 
 /**
@@ -55,7 +60,7 @@ export function AppShell({
   }, [close, open]);
 
   return (
-    <SidebarContext value={{ openSidebar, hasSidebar: true }}>
+    <SidebarContext value={{ openSidebar, closeSidebar: close, hasSidebar: true }}>
       <div className="flex h-dvh w-full overflow-hidden bg-background">
         {open && (
           <div

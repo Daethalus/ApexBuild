@@ -15,6 +15,7 @@ import {
   safeNextPath,
 } from "@/lib/auth/types";
 import Link from "@/lib/link";
+import { useTitle } from "@/lib/page-title";
 import { isPageHref, redirect, useParams, useSearchParams } from "@/lib/navigation";
 import {
   type AuthOptions,
@@ -43,6 +44,7 @@ async function signInOptions(next: string | null): Promise<AuthOptions> {
 export const loginLoader = ({ request }: LoaderFunctionArgs) => signInOptions(nextOf(request));
 
 export function LoginPage() {
+  useTitle("Sign in");
   const { canRegister, mode, providers } = useRouteData<AuthOptions>();
   const params = useSearchParams();
   if (mode === "local") return <ReopenAppScreen />;
@@ -88,6 +90,7 @@ export async function registerLoader({ request }: LoaderFunctionArgs) {
 }
 
 export function RegisterPage() {
+  useTitle("Create your account");
   const { providers } = useRouteData<AuthOptions>();
   const next = safeNextPath(useSearchParams().get("next"));
   return <AuthScreen key="register" mode="register" next={next} providers={providers} />;
@@ -102,6 +105,7 @@ export async function inviteLoader({ params }: LoaderFunctionArgs) {
 }
 
 export function InvitePage() {
+  useTitle("Invite link");
   const { preview } = useRouteData<{ preview: RegistrationInvitePreview | null }>();
   const { token } = useParams<{ token: string }>();
   if (preview) return <RegistrationInviteScreen preview={preview} token={token} />;
@@ -127,6 +131,7 @@ export function InvitePage() {
 export const onboardingLoader = () => requireUser();
 
 export function OnboardingPage() {
+  useTitle("Welcome");
   const user = useRouteData<AuthUser>();
   return (
     <CurrentUserProvider initialUser={user}>
@@ -156,6 +161,7 @@ export async function authorizeLoader({ request }: LoaderFunctionArgs): Promise<
  * every time, whether the client may act as them.
  */
 export function AuthorizeAppPage() {
+  useTitle("Connect an app");
   const data = useRouteData<AuthorizeData>();
   if ("error" in data) {
     return (

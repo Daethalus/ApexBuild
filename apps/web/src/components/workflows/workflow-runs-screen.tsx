@@ -139,7 +139,7 @@ export function WorkflowRunsScreen({ workflowId }: { workflowId: string }) {
   if (loadState === "not-found" || loadState === "error") {
     return (
       <main className="flex min-w-0 flex-1 flex-col">
-        <PageHeader title={title} />
+        <PageHeader tabTitle={workflow ? `Runs of ${workflow.name}` : "Workflow runs"} title={title} />
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
           <p className="font-medium">
             {loadState === "not-found" ? "Workflow not found" : "Couldn't load the runs"}
@@ -162,7 +162,7 @@ export function WorkflowRunsScreen({ workflowId }: { workflowId: string }) {
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <PageHeader title={title}>
+      <PageHeader tabTitle={workflow ? `Runs of ${workflow.name}` : "Workflow runs"} title={title}>
         <Button
           disabled={starting}
           onClick={runAgain}

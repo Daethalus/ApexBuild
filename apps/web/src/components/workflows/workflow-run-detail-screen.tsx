@@ -232,7 +232,7 @@ export function WorkflowRunDetailScreen({
   if (loadState === "not-found" || loadState === "error") {
     return (
       <main className="flex min-w-0 flex-1 flex-col">
-        <PageHeader title={title} />
+        <PageHeader tabTitle="Workflow run" title={title} />
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
           <p className="font-medium">
             {loadState === "not-found" ? "Run not found" : "Couldn't load the run"}
@@ -252,7 +252,7 @@ export function WorkflowRunDetailScreen({
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <PageHeader title={title}>
+      <PageHeader tabTitle="Workflow run" title={title}>
         <Link
           className="hidden text-muted-foreground text-xs underline-offset-4 hover:text-foreground hover:underline sm:inline"
           href={workspaceHref(workspace, `/workflows/${workflowId}`)}

@@ -1,6 +1,8 @@
 import { type CSSProperties, useEffect } from "react";
 import { isRouteErrorResponse, useRouteError } from "react-router";
 
+import { useTitle } from "@/lib/page-title";
+
 const font =
   'system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif,"Apple Color Emoji","Segoe UI Emoji"';
 
@@ -31,19 +33,9 @@ const pageCss =
   "body{color:#000;background:#fff;margin:0}.error-h1{border-right:1px solid rgba(0,0,0,.3)}" +
   "@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.error-h1{border-right:1px solid rgba(255,255,255,.3)}}";
 
-function useTitle(title: string) {
-  useEffect(() => {
-    const before = document.title;
-    document.title = title;
-    return () => {
-      document.title = before;
-    };
-  }, [title]);
-}
-
 /** The not-found page: the one Next.js showed, which ApexAgent never replaced. */
 export function NotFoundPage() {
-  useTitle("404: This page could not be found.");
+  useTitle("Page not found");
   return (
     <div style={styles.error}>
       <div>
@@ -67,6 +59,7 @@ export function ErrorPage() {
 }
 
 function FailedPage({ error }: { error: unknown }) {
+  useTitle("This page couldn’t load");
   useEffect(() => {
     console.error(error);
   }, [error]);

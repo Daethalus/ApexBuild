@@ -31,6 +31,7 @@ test("create, rename and switch workspaces", async ({ ada: { page, api } }) => {
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.locator("form").getByText("Changes saved").last()).toBeVisible();
   await expect(page.getByText("You have unsaved changes")).toHaveCount(0);
+  await expect(page).toHaveTitle("Settings · Research & papers · ApexBuild");
   await page.goto("/");
   await expect(page.getByText("Research & papers").first()).toBeVisible();
 
