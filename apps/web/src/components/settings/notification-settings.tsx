@@ -18,12 +18,34 @@ import {
   useInboxNotifications,
 } from "@/lib/inbox/notifications";
 import { INBOX_KINDS } from "@/lib/inbox/types";
+import { mobileApp } from "@/lib/mobile";
+
+/** What the page calls the place that shows the notifications. */
+const BROWSER = {
+  title: "Show a desktop notification for new inbox items",
+  alerts: "desktop alerts",
+  how: "Keep Apex open in a tab to receive alerts. Your choices apply only to this browser, which asks for permission the first time you turn this on.",
+  on: "On for this browser.",
+  blocked: "Notifications are blocked for this site. Allow them in this browser's site settings, then turn this on again.",
+  denied: "This browser blocked notifications for this site. Allow them in the browser's site settings, then turn this on again.",
+  test: "Check that this browser shows Apex notifications.",
+};
+const PHONE: typeof BROWSER = {
+  title: "Show a notification for new inbox items",
+  alerts: "alerts",
+  how: "While the app is closed, the phone looks for new items about every 15 minutes, less often when it saves power. Your choices apply only to this phone, which asks for permission the first time you turn this on.",
+  on: "On for this phone.",
+  blocked: "Notifications are blocked for ApexBuild. Allow them in the phone's settings, then turn this on again.",
+  denied: "Notifications are blocked for ApexBuild. Allow them in the phone's settings, then turn this on again.",
+  test: "Check that this phone shows Apex notifications.",
+};
 
 /**
  * Settings → Notifications: the per-browser switch for desktop notifications
  * when an inbox item arrives, and a way to test them.
  */
 export function NotificationSettings() {
+  const text = mobileApp() ? PHONE : BROWSER;
   const [enabled, setEnabled] = useInboxNotifications();
   const [muted, setKindEnabled] = useInboxNotificationKinds();
   /** `null` until the effect reads it, so server and client markup match. */
@@ -67,7 +89,7 @@ export function NotificationSettings() {
         result === "unsupported"
           ? "This browser doesn't support notifications."
           : result === "denied"
-            ? "This browser blocked notifications for this site. Allow them in the browser's site settings, then turn this on again."
+            ? text.denied
             : "The browser didn't grant permission, so notifications stay off."
       );
     } finally {
@@ -101,28 +123,26 @@ export function NotificationSettings() {
             />
             <span className="min-w-0">
               <span className="flex items-center gap-2 font-medium text-sm">
-                Show a desktop notification for new inbox items
+                {text.title}
                 {pending && <Spinner />}
               </span>
               <span className="block text-muted-foreground text-sm">
                 Choose which approvals, reviews, failures, mentions, task completions and
-                workflow messages trigger desktop alerts for all your workspaces. Turning off a
-                type still sends those items to your inbox and counts them in the unread badge.
+                workflow messages trigger {text.alerts} for all your workspaces. Turning off a type
+                still sends those items to your inbox and counts them in the unread badge.
               </span>
               <span className="mt-1 block text-muted-foreground text-sm">
-                Keep Apex open in a tab to receive alerts. Your choices apply only to this
-                browser, which asks for permission the first time you turn this on.
+                {text.how}
               </span>
               {enabled && permission === "granted" && (
                 <span className="mt-1 flex items-center gap-1.5 text-emerald-600 text-sm dark:text-emerald-400">
                   <CheckIcon className="size-4" />
-                  On for this browser.
+                  {text.on}
                 </span>
               )}
               {permission === "denied" && !error && (
                 <span className="mt-1 block text-destructive text-sm" role="status">
-                  Notifications are blocked for this site. Allow them in this browser&apos;s site
-                  settings, then turn this on again.
+                  {text.blocked}
                 </span>
               )}
               {permission === "unsupported" && !error && (
@@ -139,7 +159,7 @@ export function NotificationSettings() {
           </label>
 
           <SettingsRow
-            description="Check that this browser shows Apex notifications."
+            description={text.test}
             label="Test notification"
           >
             <div className="flex flex-wrap items-center gap-2">

@@ -12,7 +12,7 @@ It is read-only: copy from it, never edit it.
 1. A desktop app that works with no server and no internet connection of its
    own. API, database, worker and MCP server ship inside it.
 2. The same code also runs online as one server, used from a browser or from
-   the desktop app.
+   the desktop app, or from the mobile app, which is only a client.
 3. Deploying the online version is one container and one volume, with the
    socket of Docker or Podman. There is no separate worker, database or MCP
    service to set up, and no required environment variable.
@@ -76,6 +76,7 @@ use only erasable syntax and `.ts` import extensions in Node packages.
 | `apps/server` | `@apex/server` | API, database, everything in one process |
 | `apps/web` | `@apex/web` | Vite + React single-page app |
 | `apps/desktop` | `@apex/desktop` | Electron app |
+| `apps/android` | – | Android app, a client of a server (§7.1). Kotlin and Gradle, not part of the npm workspaces |
 
 At the root, `npm run build` builds the runner, the web app and the server, in
 that order (not the desktop app); `npm run dev` runs the server and the web app
@@ -690,6 +691,42 @@ Same origin as the API, so requests use relative URLs.
 - `ELECTRON_RUN_AS_NODE` must not reach the commands an agent runs: the server
   and runner remove it from those environments, and set it only when they start
   `process.execPath` as Node.
+
+### 7.1 Mobile contract
+
+The mobile app is only a client. It shows the web app of an online server, as the desktop
+app does when it is connected to one, and runs no API, database, worker or MCP server. For
+now it is there for Android (`apps/android`): one WebView in a little Kotlin, without a
+second user interface to keep up with the first.
+
+- The first start asks for the server. It is checked with `GET /api/auth/options`, as in the
+  desktop app, and a server in `local` mode is refused. The last five are offered again.
+- Plain `http` is only allowed to an address in a private network, and after a warning.
+  Certificates the user installed on the phone are accepted, as in its browser.
+- A page may go where the desktop app's may (`Navigation.kt` and `navigation.ts` are the same
+  rules; change both). Away from the server, at a sign-in, a bar names the host and leads back.
+  Google's sign-in is the exception: Google refuses it inside apps, so the app says so.
+- What the web app opens in a new tab, a file for example, is a page in front of the first when
+  it is the server's, and else opens in the phone's browser.
+- A server that doesn't answer is a page of the app's own, which tries again by itself when the
+  user comes back to it.
+- Before the scripts of the server's own pages, and in no other page, the app runs
+  `src/main/assets/bridge.js`. It gives them:
+  - `window.apexMobile` (`MobileApp` in `apps/web/src/lib/mobile.ts`): `connect()`, which opens
+    the app's screen to choose a server, and `followInbox({ enabled, muted })`. A page can't name
+    the server to connect to.
+  - `Notification`, which a WebView hasn't got, as notifications of the phone.
+  - Saving a `blob:` with a `download` link, into Downloads.
+- The phone's back button sends the page a cancelable `apex-back` event. The web app closes the
+  dialog, menu or drawer in front and cancels it; else the app goes to the page before, or
+  leaves the page running and goes to the background.
+- While the app is closed, a job reads `GET /api/inbox` with the page's sign-in, about every 15
+  minutes (Android's minimum), and shows what arrived since, by the choices `followInbox` last
+  gave. It uses the tags of the web app's own notifications, so no item is shown twice. It ends
+  when the sign-in does.
+- In the app, Enter in a message is a new line, since a phone's keyboard has no Shift+Enter.
+- The app and the server have different versions sooner or later: whatever is above must stay
+  as it is, or be added to, once an app was released.
 
 ## 8. Online deployment
 

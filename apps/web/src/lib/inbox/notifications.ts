@@ -136,7 +136,7 @@ export function showTestNotification(): boolean {
   if (notificationPermission() !== "granted" || !readPreference()) return false;
   try {
     const notification = new Notification("Apex inbox notifications are on", {
-      body: "This is a test desktop notification from Apex.",
+      body: "This is a test notification from Apex.",
       icon: "/favicon.ico",
       tag: "apex-inbox-test",
     });

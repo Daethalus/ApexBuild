@@ -15,6 +15,11 @@ installed, agents can work in containers there too. There are no
 published installers yet: build one with
 [apps/desktop](apps/desktop/README.md). The app can also connect to an online server.
 
+## Use it on a phone
+
+The Android app is a client of a server that runs elsewhere, online or in your own
+network. Build it with [apps/android](apps/android/README.md).
+
 ## Run it online
 
 One container and one volume. With Docker, on your own computer:
