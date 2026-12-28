@@ -319,6 +319,39 @@ for (const { name, start, path, away } of [
   });
 }
 
+test("a thought stays collapsed, also while it streams, until it is clicked", async ({ page }) => {
+  const events = await controlEvents(page);
+  const path = `/sessions/${ids.chat}/events`;
+  await page.goto(`/sessions/${ids.chat}`);
+  await events.following(path);
+  let seq = 1000;
+  const emit = (event: object) => events.emit(path, { seq: ++seq, at: new Date().toISOString(), messageId: "live", ...event });
+  await emit({ type: "message-added", message: { id: "live", role: "assistant", versions: [""], blocks: [], streaming: true } });
+  const thoughts = page.locator(".is-assistant").last().getByRole("button", { name: /^(Thinking|Thought for)/ });
+
+  await emit({ type: "reasoning-delta", delta: "First idea." });
+  await expect(thoughts).toHaveText("Thinking...");
+  await expect(thoughts).toHaveAttribute("aria-expanded", "false");
+  await emit({ type: "reasoning-delta", delta: " And more of it." });
+  await expect(page.getByText("First idea.")).toHaveCount(0);
+
+  await thoughts.click();
+  await expect(page.getByText("First idea. And more of it.")).toBeVisible();
+  await emit({ type: "reasoning-end", duration: 3 });
+  await expect(thoughts).toHaveText("Thought for 3 seconds");
+  // The next one starts collapsed, and the opened one stays open.
+  await emit({ type: "text-delta", delta: "An answer." });
+  await emit({ type: "reasoning-delta", delta: "Second idea." });
+  await expect(thoughts).toHaveCount(2);
+  await expect(thoughts.last()).toHaveAttribute("aria-expanded", "false");
+  await page.waitForTimeout(1500);
+  await expect(page.getByText("First idea. And more of it.")).toBeVisible();
+  await expect(page.getByText("Second idea.")).toHaveCount(0);
+
+  await thoughts.first().click();
+  await expect(page.getByText("First idea.")).toHaveCount(0);
+});
+
 /** The recorded task has no manager yet: give it one, in the chat's session. */
 async function withManager(page: Page) {
   const detail = fixtures[`/api/tasks/${ids.task}`] as { task: { assigneeId: string } };

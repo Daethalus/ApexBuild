@@ -10,7 +10,6 @@ import type { ComponentProps, ReactNode } from "react";
 import {
   createContext,
   memo,
-  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -47,36 +46,25 @@ export type ReasoningProps = ComponentProps<typeof Collapsible> & {
   duration?: number;
 };
 
-const AUTO_CLOSE_DELAY = 1000;
 const MS_IN_S = 1000;
 
 /**
- * Set when the user collapses a thought while it is still streaming. New
- * streaming thoughts honor it (they mount collapsed, the "Thinking..."
- * trigger stays visible), so one click hides every thought of a run that
- * interleaves thinking with tool calls. Expanding any thought clears it,
- * restoring the auto-open default.
+ * A thought, collapsed until the user clicks its trigger, also while it is
+ * still streaming. Only the user opens or closes it.
  */
-let hideStreamingThoughts = false;
-
 export const Reasoning = memo(
   ({
     className,
     isStreaming = false,
     open,
-    defaultOpen,
+    defaultOpen = false,
     onOpenChange,
     duration: durationProp,
     children,
     ...props
   }: ReasoningProps) => {
-    const resolvedDefaultOpen =
-      defaultOpen ?? (isStreaming && !hideStreamingThoughts);
-    // Track if defaultOpen was explicitly set to false (to prevent auto-open)
-    const isExplicitlyClosed = defaultOpen === false;
-
     const [isOpen, setIsOpen] = useControllableState<boolean>({
-      defaultProp: resolvedDefaultOpen,
+      defaultProp: defaultOpen,
       onChange: onOpenChange,
       prop: open,
     });
@@ -85,21 +73,11 @@ export const Reasoning = memo(
       prop: durationProp,
     });
 
-    const hasEverStreamedRef = useRef(isStreaming);
     const startTimeRef = useRef<number | null>(null);
-    // True while the user collapsed this run's panel themselves; auto-open
-    // must not pop it back open behind their back. Starts from the sticky
-    // preference, so a thought that mounts mid-run stays hidden too.
-    const userCollapsedRef = useRef(hideStreamingThoughts);
-    // True once the user has clicked the trigger at all: they own the
-    // panel from then on, so the end-of-stream auto-close leaves it be.
-    const userToggledRef = useRef(false);
-    const wasStreamingRef = useRef(isStreaming);
 
     // Track when streaming starts and compute duration
     useEffect(() => {
       if (isStreaming) {
-        hasEverStreamedRef.current = true;
         if (startTimeRef.current === null) {
           startTimeRef.current = Date.now();
         }
@@ -108,64 +86,6 @@ export const Reasoning = memo(
         startTimeRef.current = null;
       }
     }, [isStreaming, setDuration]);
-
-    // A new streaming run on this block resets to the default posture:
-    // auto-open unless the user hid streaming thoughts, and auto-close
-    // armed again.
-    useEffect(() => {
-      if (isStreaming && !wasStreamingRef.current) {
-        userCollapsedRef.current = hideStreamingThoughts;
-        userToggledRef.current = false;
-      }
-      wasStreamingRef.current = isStreaming;
-    }, [isStreaming]);
-
-    // Auto-open when streaming starts (unless explicitly closed, or the
-    // user collapsed this run: their click wins while it is still streaming)
-    useEffect(() => {
-      if (
-        isStreaming &&
-        !isOpen &&
-        !isExplicitlyClosed &&
-        !userCollapsedRef.current
-      ) {
-        setIsOpen(true);
-      }
-    }, [isStreaming, isOpen, setIsOpen, isExplicitlyClosed]);
-
-    // Auto-close once when streaming ends, but only if the user never took
-    // the trigger: a panel they expand later must not snap shut again.
-    useEffect(() => {
-      if (
-        hasEverStreamedRef.current &&
-        !isStreaming &&
-        isOpen &&
-        !userToggledRef.current
-      ) {
-        const timer = setTimeout(() => {
-          setIsOpen(false);
-        }, AUTO_CLOSE_DELAY);
-
-        return () => clearTimeout(timer);
-      }
-    }, [isStreaming, isOpen, setIsOpen]);
-
-    const handleOpenChange = useCallback(
-      (newOpen: boolean) => {
-        // The trigger only fires on user clicks, so this is their explicit
-        // word on the panel: collapsing a live thought also sets the sticky
-        // preference, expanding any thought clears it.
-        userToggledRef.current = true;
-        userCollapsedRef.current = !newOpen;
-        if (isStreaming) {
-          hideStreamingThoughts = !newOpen;
-        } else if (newOpen) {
-          hideStreamingThoughts = false;
-        }
-        setIsOpen(newOpen);
-      },
-      [setIsOpen, isStreaming]
-    );
 
     const contextValue = useMemo(
       () => ({ duration, isOpen, isStreaming, setIsOpen }),
@@ -176,7 +96,7 @@ export const Reasoning = memo(
       <ReasoningContext.Provider value={contextValue}>
         <Collapsible
           className={cn("not-prose mb-4", className)}
-          onOpenChange={handleOpenChange}
+          onOpenChange={setIsOpen}
           open={isOpen}
           {...props}
         >
