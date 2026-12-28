@@ -414,6 +414,71 @@ test("a transcript names its workspace and the agent that wrote it", async ({ pa
   }
 });
 
+test("the panel adds up what every run used, and breaks it down", async ({ page }) => {
+  const { session } = fixtures[`/api/sessions/${ids.subagents}`] as {
+    session: { subagents: { title: string; sessionId: string }[] };
+  };
+  const run = (id: string, minutes: number, more: object = {}) => ({
+    id,
+    status: "completed",
+    trigger: "user",
+    agentName: "Coordinator",
+    model: "Claude Opus 5.6",
+    runtime: "Claude Agent SDK",
+    createdAt: "2026-12-01T10:00:00.000Z",
+    startedAt: "2026-12-01T10:00:00.000Z",
+    finishedAt: new Date(Date.parse("2026-12-01T10:00:00.000Z") + minutes * 60_000).toISOString(),
+    ...more,
+  });
+  const [first, second] = session.subagents;
+  const json = {
+    session: {
+      ...session,
+      runs: [
+        run("a", 2, { tokens: 900_000, costUsd: 1.25 }),
+        run("b", 3, { tokens: 150_000, costUsd: 0.5, status: "failed" }),
+        run("c", 1, { trigger: "wake", status: "cancelled" }),
+      ],
+      subagents: [
+        { ...first, runs: [run("d", 50, { tokens: 2_000_000, costUsd: 4, trigger: "subagent" })] },
+        {
+          ...second,
+          runs: [
+            run("e", 10, { tokens: 500, trigger: "subagent", status: "failed" }),
+            run("f", 5, { tokens: 1_500, costUsd: 0.0125, trigger: "subagent" }),
+          ],
+        },
+      ],
+    },
+  };
+  await page.route(`**/api/sessions/${ids.subagents}`, (route) => route.fulfill({ json }));
+  await page.goto(`/sessions/${ids.subagents}`);
+
+  const panel = page.getByRole("complementary", { name: "Session details" }).filter(visible);
+  const total = (label: string) => panel.locator("dl > div").filter({ hasText: label }).locator("dd");
+  await expect(total("Tokens")).toHaveText("3.05M");
+  await expect(total("Cost")).toHaveText("$5.76");
+  await expect(total("Elapsed")).toHaveText("1h 11m");
+  await expect(panel.getByRole("row", { name: "Manager" })).toHaveText("Manager1.05M$1.756m 00s");
+  await expect(panel.getByRole("row", { name: "Subagents" })).toHaveText("Subagents2.00M$4.011h 05m");
+  await expect(panel.getByRole("listitem").filter({ hasText: second.title })).toContainText("2.0k · $0.0125");
+
+  await panel.getByRole("button", { name: "Breakdown" }).click();
+  const dialog = page.getByRole("dialog", { name: "Usage breakdown" });
+  const row = (name: RegExp) => dialog.getByRole("row", { name });
+  await expect(row(/^Manager \(3\)/)).toContainText("1.05M$1.756m 00s");
+  await expect(row(/^1 ?Message/)).toContainText("900.0k$1.252m 00s");
+  await expect(row(/^2 ?Message/)).toContainText("Failed150.0k$0.50003m 00s");
+  await expect(row(/^3 ?Subagent reports/)).toContainText("Stopped——1m 00s");
+  await expect(row(/^Subagents \(2\)/)).toContainText("2.00M$4.011h 05m");
+  await expect(row(/attempt 1/)).toContainText("Failed500—10m 00s");
+  await expect(row(/attempt 2/)).toContainText("1.5k$0.01255m 00s");
+  await expect(row(/^Total/)).toContainText("3.05M$5.761h 11m");
+  await expect(dialog.getByText("The cost of 1 run isn't known, so the total leaves it out.")).toBeVisible();
+  await dialog.getByRole("link", { name: first.title }).click();
+  expect(pathOf(page)).toBe(`/sessions/${first.sessionId}`);
+});
+
 test("links to a session in an agent's message open in the app", async ({ page }) => {
   const recorded = fixtures[`/api/sessions/${ids.lab}`] as { session: { messages: object[] } };
   const text = `See [the audit](/sessions/${ids.subagents}) and [the task](/tasks/${ids.task}).`;

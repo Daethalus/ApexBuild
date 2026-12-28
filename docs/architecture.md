@@ -446,6 +446,16 @@ with 40 runs on 5 workers, each writing 20 pieces of text a second, watched by
 5 browsers, and the data in memory, the server used about 85 % of a core and
 text reached the browser in 60 ms (p50) and 130 ms (p95).
 
+**What runs used.** Each run keeps its own tokens, cost, start and end in `runs`,
+from its runner's `agent-updated` events. A session's snapshot lists its runs and
+each subagent's (`SessionRun`), the page follows them with the session's events, and
+the totals of the panel are sums of that list, made where they are shown.
+
+A runtime reports what its run alone used. Claude Code, Codex and Pi all go on
+counting from the saved session's total when they resume one, so each runtime takes
+off what the transcript says was used before. A stopped run counts too: Claude Code
+and Codex save what they used in the transcript, which is read once they have ended.
+
 ### 5.7 Organizations
 
 As in ApexAgent: an organization owns workspaces, people and workers.

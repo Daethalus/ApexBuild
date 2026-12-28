@@ -857,6 +857,7 @@
    "lastRun": null,
    "waitingForSubagents": false,
    "kind": "chat",
+   "runs": [],
    "subagents": [],
    "messages": [
     {
@@ -889,11 +890,7 @@
      "name": "Lead",
      "step": "Reply delivered",
      "model": "Scripted",
-     "stats": {
-      "cost": "—",
-      "tokens": "—",
-      "elapsed": "0s"
-     },
+     "stats": {},
      "status": "completed",
      "runtime": "Scripted (test)"
     }
@@ -926,6 +923,19 @@
    },
    "waitingForSubagents": false,
    "kind": "chat",
+   "runs": [
+    {
+     "id": "run-65791703-f313-4237-875f-3212a66371a4",
+     "status": "failed",
+     "trigger": "user",
+     "agentName": "Lead",
+     "model": "Scripted",
+     "runtime": "Scripted (test)",
+     "createdAt": "2026-12-27T15:24:50.364Z",
+     "startedAt": "2026-12-27T15:24:50.364Z",
+     "finishedAt": "2026-12-27T15:24:51.736Z"
+    }
+   ],
    "subagents": [],
    "messages": [
     {
@@ -944,11 +954,7 @@
      "name": "Lead",
      "step": "Run failed",
      "model": "Scripted",
-     "stats": {
-      "cost": "—",
-      "tokens": "—",
-      "elapsed": "0s"
-     },
+     "stats": {},
      "status": "failed",
      "runtime": "Scripted (test)"
     }
@@ -980,6 +986,19 @@
    },
    "waitingForSubagents": false,
    "kind": "chat",
+   "runs": [
+    {
+     "id": "run-b29fa8d8-7844-4a01-ac22-9745dfeae06e",
+     "status": "completed",
+     "trigger": "wake",
+     "agentName": "Lead",
+     "model": "Scripted",
+     "runtime": "Scripted (test)",
+     "createdAt": "2026-12-27T15:24:50.335Z",
+     "startedAt": "2026-12-27T15:24:50.335Z",
+     "finishedAt": "2026-12-27T15:24:58.880Z"
+    }
+   ],
    "subagents": [
     {
      "id": "e0d5135f-0d8d-4d57-9eab-f4ccf948315f",
@@ -994,13 +1013,22 @@
      "model": "Scripted",
      "runtime": "Scripted (test)",
      "task": null,
-     "stats": {
-      "cost": "—",
-      "tokens": "—"
-     },
      "createdAt": "2026-12-27T15:24:51.715Z",
      "startedAt": "2026-12-27T15:24:53.210Z",
-     "finishedAt": "2026-12-27T15:24:53.302Z"
+     "finishedAt": "2026-12-27T15:24:53.302Z",
+     "runs": [
+      {
+       "id": "run-e0d5135f-0d8d-4d57-9eab-f4ccf948315f",
+       "status": "completed",
+       "trigger": "subagent",
+       "agentName": "Developer",
+       "model": "Scripted",
+       "runtime": "Scripted (test)",
+       "createdAt": "2026-12-27T15:24:51.715Z",
+       "startedAt": "2026-12-27T15:24:53.210Z",
+       "finishedAt": "2026-12-27T15:24:53.302Z"
+      }
+     ]
     },
     {
      "id": "7260f44c-0557-4b21-ae2e-0a45e5d49162",
@@ -1016,13 +1044,22 @@
      "runtime": "Scripted (test)",
      "task": null,
      "error": "Could not open the PDF.",
-     "stats": {
-      "cost": "—",
-      "tokens": "—"
-     },
      "createdAt": "2026-12-27T15:24:51.736Z",
      "startedAt": "2026-12-27T15:24:54.172Z",
-     "finishedAt": "2026-12-27T15:24:57.163Z"
+     "finishedAt": "2026-12-27T15:24:57.163Z",
+     "runs": [
+      {
+       "id": "run-7260f44c-0557-4b21-ae2e-0a45e5d49162",
+       "status": "failed",
+       "trigger": "subagent",
+       "agentName": "Reviewer",
+       "model": "Scripted",
+       "runtime": "Scripted (test)",
+       "createdAt": "2026-12-27T15:24:51.736Z",
+       "startedAt": "2026-12-27T15:24:54.172Z",
+       "finishedAt": "2026-12-27T15:24:57.163Z"
+      }
+     ]
     }
    ],
    "messages": [
@@ -1144,11 +1181,7 @@
      "name": "Lead",
      "step": "Reply delivered",
      "model": "Scripted",
-     "stats": {
-      "cost": "—",
-      "tokens": "—",
-      "elapsed": "0s"
-     },
+     "stats": {},
      "status": "completed",
      "runtime": "Scripted (test)"
     }
@@ -1180,6 +1213,19 @@
    },
    "waitingForSubagents": false,
    "kind": "chat",
+   "runs": [
+    {
+     "id": "run-0a663daa-3740-41c4-bf4f-dba009a487cc",
+     "status": "completed",
+     "trigger": "user",
+     "agentName": "Lead",
+     "model": "Scripted",
+     "runtime": "Scripted (test)",
+     "createdAt": "2026-12-27T15:24:50.299Z",
+     "startedAt": "2026-12-27T15:24:50.299Z",
+     "finishedAt": "2026-12-27T15:24:51.787Z"
+    }
+   ],
    "subagents": [],
    "messages": [
     {
@@ -1321,11 +1367,7 @@
      "name": "Lead",
      "step": "Reply delivered",
      "model": "Scripted",
-     "stats": {
-      "cost": "—",
-      "tokens": "—",
-      "elapsed": "0s"
-     },
+     "stats": {},
      "status": "completed",
      "runtime": "Scripted (test)"
     }
@@ -1523,6 +1565,19 @@
    },
    "waitingForSubagents": false,
    "kind": "director",
+   "runs": [
+    {
+     "id": "run-fd0017ba-a4a9-4616-9381-43cd18baa83d",
+     "status": "completed",
+     "trigger": "user",
+     "agentName": "Director",
+     "model": "Claude Opus 5.6",
+     "runtime": "Claude Agent SDK",
+     "createdAt": "2026-12-27T15:24:50.616Z",
+     "startedAt": "2026-12-27T15:24:50.616Z",
+     "finishedAt": "2026-12-27T15:25:28.827Z"
+    }
+   ],
    "subagents": [],
    "messages": [
     {
@@ -1555,11 +1610,7 @@
      "name": "Director",
      "step": "Finished",
      "model": "Claude Opus 5.6",
-     "stats": {
-      "cost": "$0.0000",
-      "tokens": "0",
-      "elapsed": "1s"
-     },
+     "stats": {},
      "status": "done",
      "runtime": "Claude Agent SDK",
      "thinking": "adaptive"
@@ -2678,6 +2729,19 @@
    },
    "autonomy": "ask_first",
    "kind": "chat",
+   "runs": [
+    {
+     "id": "run-1f7a0c1e-9b0d-4f6c-8a63-5b1c0a4f7d20",
+     "status": "completed",
+     "trigger": "user",
+     "agentName": "Scholar",
+     "model": "Scripted",
+     "runtime": "Scripted (test)",
+     "createdAt": "2026-12-27T15:24:50.310Z",
+     "startedAt": "2026-12-27T15:24:50.310Z",
+     "finishedAt": "2026-12-27T15:24:52.900Z"
+    }
+   ],
    "subagents": [],
    "repositories": [],
    "messages": [
@@ -2709,11 +2773,7 @@
      "name": "Scholar",
      "step": "Reply delivered",
      "model": "Scripted",
-     "stats": {
-      "cost": "—",
-      "tokens": "—",
-      "elapsed": "0s"
-     },
+     "stats": {},
      "status": "completed",
      "runtime": "Scripted (test)"
     }

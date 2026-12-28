@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { AgentProgress, AgentReply } from "@apex/agent";
-import type { AgentSession, AgentStatus, ChatTool } from "@apex/protocol/sessions";
+import type { AgentSession, AgentStatus, ChatTool, RunStats } from "@apex/protocol/sessions";
 import type { RunnerEventBody } from "@apex/protocol/runner";
 
 import { redactText, StreamRedactor } from "./redact.ts";
@@ -173,8 +173,9 @@ export class ReplyWriter implements AgentReply {
 /** The session panel's view of the agent; sent whenever it changes. */
 export class AgentTracker {
   readonly #emit: Emit;
-  readonly #startedAt = Date.now();
   #agent: AgentSession;
+  /** What the run's earlier attempts used. */
+  #before: RunStats = {};
 
   constructor(agentName: string, emit: Emit) {
     this.#emit = emit;
@@ -184,9 +185,14 @@ export class AgentTracker {
         model: "—",
         status: "running",
         step: "Starting",
-        stats: { tokens: "—", cost: "—", elapsed: "0s" },
+        stats: {},
       },
     };
+  }
+
+  /** Another runtime or model secret takes over. It counts from zero, so keep what the run used until now. */
+  beginAttempt() {
+    this.#before = this.#agent.manager.stats;
   }
 
   update(patch: AgentProgress & { status?: AgentStatus; model?: string; runtime?: string }) {
@@ -199,9 +205,9 @@ export class AgentTracker {
       runtime: patch.runtime ?? m.runtime,
       thinking: patch.thinking ?? m.thinking,
       stats: {
-        tokens: patch.tokens === undefined ? m.stats.tokens : formatTokens(patch.tokens),
-        cost: patch.costUsd === undefined ? m.stats.cost : `$${patch.costUsd.toFixed(4)}`,
-        elapsed: formatElapsed(Date.now() - this.#startedAt),
+        ...m.stats,
+        ...(patch.tokens !== undefined && { tokens: (this.#before.tokens ?? 0) + patch.tokens }),
+        ...(patch.costUsd !== undefined && { costUsd: (this.#before.costUsd ?? 0) + patch.costUsd }),
       },
     };
     const unchanged =
@@ -211,7 +217,7 @@ export class AgentTracker {
       next.runtime === m.runtime &&
       next.thinking === m.thinking &&
       next.stats.tokens === m.stats.tokens &&
-      next.stats.cost === m.stats.cost;
+      next.stats.costUsd === m.stats.costUsd;
     if (unchanged && patch.status === undefined) return;
     this.#agent = { ...this.#agent, manager: next };
     this.#emit({ type: "agent-updated", agent: structuredClone(this.#agent) });
@@ -222,13 +228,4 @@ function truncate(text: string) {
   return text.length > MAX_TOOL_OUTPUT_CHARS
     ? `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n… (${text.length - MAX_TOOL_OUTPUT_CHARS} more characters)`
     : text;
-}
-
-function formatTokens(n: number) {
-  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
-}
-
-function formatElapsed(ms: number) {
-  const s = Math.round(ms / 1000);
-  return s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`;
 }

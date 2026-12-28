@@ -390,6 +390,7 @@ async function main() {
         log(`${runtimeLabel(runtime)} uses the model secret "${secret.label}" (${secret.name}).`);
       }
       reply = new ReplyWriter(emit);
+      tracker.beginAttempt();
       // Stopped while the runtime was loading: the abort listener closed the old reply.
       if (stop.signal.aborted) reply.finish();
       await transcript.begin(runtime.id, secret?.id);

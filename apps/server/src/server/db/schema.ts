@@ -48,6 +48,7 @@ import {
   index,
   integer,
   primaryKey,
+  real,
   sqliteTable,
   text,
   uniqueIndex,
@@ -1183,16 +1184,6 @@ export const runs = sqliteTable(
      * worker claims the run; replaced on every claim.
      */
     tokenHash: text("token_hash"),
-    assignment: jsonb("assignment").$type<StoredRunAssignment>().notNull(),
-    /**
-     * The workspace's environment variables as they were when the run was
-     * queued, encrypted JSON bound to the run.
-     * An empty string marks a run queued with no variables; null is a run
-     * from before the feature (snapshotted on its first assignment fetch).
-     * Never stored in `assignment`, so a queued run keeps its values even
-     * after an edit or deletion, without exposing them in the assignment.
-     */
-    environmentVariablesCiphertext: text("environment_variables_ciphertext"),
     /**
      * The model secret chosen for the run when its runner fetched it. Null:
      * none, so it uses the worker's own credentials. Not a FK: history
@@ -1230,8 +1221,16 @@ export const runs = sqliteTable(
      */
     leaseExpiresAt: timestamptz("lease_expires_at").notNull(),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
+    /** When its runner started. Null: it didn't. */
+    startedAt: timestamptz("started_at"),
     finishedAt: timestamptz("finished_at"),
     trigger: runTrigger("trigger").notNull().default("user"),
+    /** Who ran it and what it used, as its runner last reported (`SessionRun`). */
+    agentName: text("agent_name"),
+    model: text("model"),
+    runtime: text("runtime"),
+    tokens: integer("tokens"),
+    costUsd: real("cost_usd"),
     /** For a subagent's run: the manager run that spawned it. Not a FK. */
     parentRunId: text("parent_run_id"),
     /**
@@ -1246,13 +1245,24 @@ export const runs = sqliteTable(
     runnerHealth: jsonb("runner_health").$type<RunnerHealth>(),
     /** What the run left in its working directory. Null when its runner didn't say. */
     workspaceState: jsonb("workspace_state").$type<RunWorkspaceState>(),
+    // The long columns come last: SQLite reads a row up to the last column a
+    // query wants, and a session's list of runs wants none of these.
+    assignment: jsonb("assignment").$type<StoredRunAssignment>().notNull(),
+    /**
+     * The workspace's environment variables as they were when the run was
+     * queued, encrypted JSON bound to the run.
+     * An empty string marks a run queued with no variables; null is a run
+     * from before the feature (snapshotted on its first assignment fetch).
+     * Never stored in `assignment`, so a queued run keeps its values even
+     * after an edit or deletion, without exposing them in the assignment.
+     */
+    environmentVariablesCiphertext: text("environment_variables_ciphertext"),
   },
   (t) => {
     const active = sql`${t.status} in ('queued', 'running')`;
     return [
       // A session's runs, newest last. It holds everything the session files'
-      // rules ask of the last ones (`session-files-store.ts`): the row itself is
-      // slow to read, its long `assignment` comes before those columns.
+      // rules ask of the last ones (`session-files-store.ts`), so they read no row.
       index("runs_session_idx").on(
         t.sessionId,
         t.createdAt,
@@ -1860,11 +1870,10 @@ export const subagents = sqliteTable(
     /** Runs it has been given: 1, plus one per `retry_subagent` (at most `MAX_SUBAGENT_ATTEMPTS`). */
     attempts: integer("attempts").notNull().default(1),
     status: runStatus("status").notNull().default("queued"),
-    /** Mirrors the child run's agent panel: step, model, runtime, stats. */
+    /** Mirrors the child run's agent panel: step, model, runtime. What it used is on its runs. */
     step: text("step").notNull().default("Queued"),
     model: text("model"),
     runtime: text("runtime"),
-    stats: jsonb("stats").$type<{ tokens: string; cost: string }>(),
     /** Final reply text of the subagent's run, cut to `MAX_RESULT_CHARS` by `reportResult` (start and end kept). */
     result: text("result"),
     error: text("error"),

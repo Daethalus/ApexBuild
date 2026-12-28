@@ -7,6 +7,7 @@ import {
   CircleXIcon,
   ExternalLinkIcon,
   FolderGit2Icon,
+  GaugeIcon,
   GitBranchIcon,
   GitCommitHorizontalIcon,
   GitMergeIcon,
@@ -28,6 +29,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { formatCost, formatTokens, sumUsage } from "@/lib/sessions/usage";
 import { cn } from "@/lib/utils";
 import { sessionHref, taskHref } from "@/lib/workspaces/links";
 
@@ -36,11 +38,13 @@ import {
   type AgentSession,
   type AgentStatus,
   type RunStatus,
+  type SessionRun,
   type Subagent,
 } from "@apex/protocol/sessions";
 
 import { ModelLogo, modelCompany } from "../agents/model-icon";
-import { formatElapsed, useNow } from "./elapsed";
+import { formatDuration, useNow } from "./elapsed";
+import { UsageBreakdown } from "./usage-breakdown";
 
 /** The manager's badge: its run's status, or waiting for its subagents. */
 type ManagerStatus = AgentStatus | "waiting";
@@ -118,6 +122,7 @@ const isActive = (subagent: Subagent) =>
 
 export function AgentPanel({
   agent,
+  runs,
   repositories,
   subagents,
   open,
@@ -134,6 +139,8 @@ export function AgentPanel({
 }: {
   /** Agent run details for the session; `null` when nothing has run yet. */
   agent: AgentSession | null;
+  /** Every run of the session, for what it used in all. */
+  runs: SessionRun[];
   /** Repositories and branches this session works on: the session detail's
    *  list, primary first. */
   repositories: SessionRepository[];
@@ -224,6 +231,7 @@ export function AgentPanel({
             pullBusy={pullBusy}
             pullNotes={pullNotes}
             repositories={repositories}
+            runs={runs}
             stopping={stopping}
             subagents={subagents}
             waitingForSubagents={waitingForSubagents}
@@ -244,6 +252,7 @@ export function AgentPanel({
 
 function AgentDetails({
   agent,
+  runs,
   repositories,
   subagents,
   onCancelSubagent,
@@ -256,6 +265,7 @@ function AgentDetails({
   waitingForSubagents,
 }: {
   agent: AgentSession | null;
+  runs: SessionRun[];
   repositories: SessionRepository[];
   subagents: Subagent[];
   pullBusy?: string | null;
@@ -310,12 +320,17 @@ function AgentDetails({
                 ? "Waiting for subagents to finish. It is woken with their reports when the whole batch is done, or as soon as one fails."
                 : manager.step}
             </p>
-            <dl className="grid grid-cols-3 gap-2 text-center">
-              <Stat label="Tokens" value={manager.stats.tokens} />
-              <Stat label="Cost" value={manager.stats.cost} />
-              <Stat label="Elapsed" value={manager.stats.elapsed} />
-            </dl>
           </div>
+        </Section>
+      )}
+
+      {runs.length > 0 && (
+        <Section
+          action={<UsageBreakdown now={now} runs={runs} subagents={subagents} />}
+          icon={<GaugeIcon className="size-4" />}
+          title="Usage"
+        >
+          <SessionUsage now={now} runs={runs} subagents={subagents} />
         </Section>
       )}
 
@@ -376,6 +391,49 @@ function AgentDetails({
         </Section>
       )}
 
+    </div>
+  );
+}
+
+/** What the whole session used, and the manager's and the subagents' part of it. */
+function SessionUsage({
+  runs,
+  subagents,
+  now,
+}: {
+  runs: SessionRun[];
+  subagents: Subagent[];
+  now: number | null;
+}) {
+  const subagentRuns = subagents.flatMap((subagent) => subagent.runs);
+  const total = sumUsage([...runs, ...subagentRuns], now);
+  const parts = [
+    { label: "Manager", usage: sumUsage(runs, now) },
+    { label: "Subagents", usage: sumUsage(subagentRuns, now) },
+  ];
+  return (
+    <div className="space-y-2">
+      <dl className="grid grid-cols-3 gap-2 text-center">
+        <Stat label="Tokens" value={formatTokens(total.tokens)} />
+        <Stat label="Cost" value={formatCost(total.costUsd)} />
+        <Stat label="Elapsed" value={formatDuration(total.elapsedMs)} />
+      </dl>
+      {subagents.length > 0 && (
+        <table className="w-full text-xs tabular-nums">
+          <tbody>
+            {parts.map(({ label, usage }) => (
+              <tr key={label}>
+                <th className="py-0.5 text-left font-normal text-muted-foreground" scope="row">
+                  {label}
+                </th>
+                <td className="text-right">{formatTokens(usage.tokens)}</td>
+                <td className="text-right">{formatCost(usage.costUsd)}</td>
+                <td className="text-right">{formatDuration(usage.elapsedMs)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }
@@ -643,6 +701,7 @@ function SubagentRow({
 }) {
   const meta = subagentMeta[subagent.status];
   const active = isActive(subagent);
+  const usage = sumUsage(subagent.runs, now);
   return (
     <li className="rounded-lg border bg-background p-2.5">
       <div className="flex items-center gap-2">
@@ -671,7 +730,7 @@ function SubagentRow({
             !active && "ml-auto"
           )}
         >
-          {elapsed(subagent, now)}
+          {formatDuration(usage.elapsedMs)}
         </span>
       </div>
       <p className="mt-1 flex items-center gap-1.5 pl-6 text-muted-foreground text-xs">
@@ -719,9 +778,9 @@ function SubagentRow({
             {subagent.runtime && ` · ${subagent.runtime}`}
           </span>
         )}
-        {subagent.stats && (
+        {usage.tokens !== undefined && (
           <span className="ml-auto shrink-0 text-[10px] text-muted-foreground tabular-nums">
-            {subagent.stats.tokens} · {subagent.stats.cost}
+            {formatTokens(usage.tokens)} · {formatCost(usage.costUsd)}
           </span>
         )}
       </div>
@@ -776,9 +835,5 @@ function Stat({ label, value }: { label: string; value: string }) {
       <dd className="font-medium text-sm tabular-nums">{value}</dd>
     </div>
   );
-}
-
-function elapsed(subagent: Subagent, now: number | null) {
-  return formatElapsed(subagent.startedAt ?? subagent.createdAt, subagent.finishedAt, now);
 }
 
