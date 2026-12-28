@@ -196,11 +196,21 @@ test("expired: Claude Code renews its own, a refused sign-in says what to do", o
   fake.answers[CLAUDE_USAGE] = () => [401, {}];
   ({ claude } = await usage("?provider=anthropic&refresh=1")); // within the floor: still the good one
   assert.equal(claude.state, "ok");
+  // Claude Code repeats the limits it read within the hour when it can't read them; without those:
+  rmSync(path.join(home, ".claude.json"));
   globalThis.__apexModelUsage = undefined;
   ({ claude } = await usage("?provider=anthropic"));
   // Claude Code calls it signed out or only has no limits, depending on what it notices first.
   assert.match(claude.state, /^(not-configured|error)$/);
   assert.match(claude.message, /[Rr]un `claude`.* sign in/);
+});
+
+test("signing out hides the limits Claude Code still remembers", options, async () => {
+  signInClaude();
+  assert.equal((await usage("?provider=anthropic")).claude.state, "ok");
+  rmSync(path.join(home, ".claude/.credentials.json"));
+  globalThis.__apexModelUsage = undefined;
+  assert.equal((await usage("?provider=anthropic")).claude.state, "not-configured");
 });
 
 test("Claude's limits can't be read: an error, not an empty plan", options, async () => {

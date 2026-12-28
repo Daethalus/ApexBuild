@@ -183,6 +183,41 @@ unexpectedly: …".
   refused, against DNS rebinding. ApexAgent's cross-site check stays, in both
   modes.
 
+**Plan limits.** The usage icons, `list_agents` and the MCP tool
+`get_usage_limits` show the limits of the credential a run would use
+(`apps/server/src/server/model-usage-store.ts`). For each provider that is the
+account's model secret. In `local` mode without one it is the computer's own
+sign-in. In `server` mode the machine's sign-ins are never read or shown.
+
+The server doesn't read the computer's sign-ins itself. It starts the runner's
+entry as `model-usage <provider>` (`packages/runner/src/computer-usage.ts`), one
+short-lived process per provider, in an empty directory and with the environment
+a run gets, so it finds what a run finds, also in the packaged app. The process
+answers over its IPC channel with the finished `ProviderUsage`; its output is
+discarded, because nothing masks it. After 30 seconds it is killed with
+everything it started, and it ends with the server.
+
+| | In this order | How the limits are read |
+| --- | --- | --- |
+| Claude | `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` (billed per token), `CLAUDE_CODE_OAUTH_TOKEN`, Claude Code's sign-in | Claude Code is asked, in a session that never gets a message: only it can read the keychain and refresh its token. The SDK calls this API experimental, so an unknown answer reads as "unavailable" |
+| Codex | `OPENAI_API_KEY` or `CODEX_API_KEY` (billed per token), `CODEX_AUTH_JSON`, `~/.codex/auth.json` | With its access token, which is never refreshed here. An expired one is renewed by the next run or `codex` |
+| OpenCode Go | Pi's login, `OPENCODE_API_KEY` | With the key Pi's SDK resolves |
+
+Claude Code asks for no limits while `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
+is set, as it is for runs, and answers as if there were none. So this session
+turns off telemetry, error reports, updates and feature flags one by one instead.
+When it can't read them it repeats the ones it read within the last hour, without
+saying so; signed out, it doesn't.
+
+Answers are kept for 2 minutes (5 when reading them cost a request to a model, 1
+after an error). A sign-in on the computer shows up when that ends, or at once
+with the refresh button.
+
+**Codex's refreshed sign-in.** A run works on a copy of `~/.codex/auth.json`, and
+when Codex refreshes that, the old refresh token is used up. So the runner puts
+the new sign-in back, in one step, if the file still holds what the run started
+with. Otherwise somebody else has a newer one, which stays.
+
 Cookies are `Secure` with the `__Host-` prefix only when `APEX_PUBLIC_URL` is
 https.
 
@@ -698,7 +733,8 @@ sources, Codex with a private `CODEX_HOME`, and Pi with settings in memory, so
 settings, hooks, MCP servers, memory, instructions and skills stay out, also those
 in the working directory. What does reach a run:
 
-- the user's sign-in, when the workspace has no model secret for that provider;
+- the user's sign-in, when the workspace has no model secret for that provider
+  (one Codex refreshed goes back to its file, §5.3);
 - an organization's managed Claude Code settings, which can't be turned off;
 - the shell's startup files, such as `~/.bashrc`: Claude and Codex read them
   before a command, so what they export and alias is there;
