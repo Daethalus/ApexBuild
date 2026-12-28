@@ -6,6 +6,8 @@
 // Wire types only: safe to import from the browser, the backend and the
 // runner (the runner only sees the assignment, not these types).
 import type { AgentIssue, RuntimeChoice } from "./agents.ts";
+import type { WorkerSettings } from "./worker-settings.ts";
+import type { WorkerInfo } from "./workers.ts";
 import type { WorkspaceRole } from "./workspaces.ts";
 
 /** The signed-in user's director, as Settings → Director edits it. */
@@ -53,6 +55,30 @@ export type OverviewWorkspace = {
   unreadInbox: number;
 };
 
+/** A session a worker runs now, which the caller may open. */
+export type OverviewWorkerSession = {
+  id: string;
+  title: string;
+  /** Null for a director session. */
+  workspace: { id: string; name: string; slug: string } | null;
+  /** `starting`: the worker has the run, and its agent hasn't begun. */
+  status: "starting" | "running";
+  /** ISO 8601. When the agent began, or while `starting` when the worker took the run. */
+  since: string;
+};
+
+/** A worker as the overview lists it, for people who can't open the workers page too. */
+export type OverviewWorker = Pick<
+  WorkerInfo,
+  "id" | "organization" | "builtIn" | "online" | "slots" | "active" | "lastSeenAt" | "status" | "load" | "sessionData"
+> & {
+  settings: Pick<WorkerSettings, "enabled" | "slots" | "runtime" | "fullAccess" | "engine" | "sandbox" | "gpu">;
+  /** What it runs now, the longest running first. */
+  sessions: OverviewWorkerSession[];
+  /** Its runs in sessions the caller may not open: only how many. */
+  otherRuns: number;
+};
+
 /** What the landing page's dashboard shows. Every number is scoped to the
  *  caller's workspaces; nothing here names another account's private data. */
 export type PlatformOverview = {
@@ -63,10 +89,12 @@ export type PlatformOverview = {
     failedRuns24h: number;
     unreadInbox: number;
     tasksInReview: number;
-    /** Runs of the caller's workspaces that a shared worker is running now. */
+    /** Of `workers`. */
     onlineWorkers: number;
   };
   workspaces: OverviewWorkspace[];
+  /** The workers that take the caller's work, for a server admin every one. The built-in one first, then by name. */
+  workers: OverviewWorker[];
   /** The caller's most recently changed chats across workspaces, and director sessions. */
   recentSessions: {
     id: string;

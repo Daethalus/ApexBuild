@@ -12,6 +12,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Plugin } from "vite";
 
+import type { OverviewResponse } from "@apex/protocol/director";
 import { applyWorkerSettings } from "@apex/protocol/worker-settings";
 import type { WorkersResponse } from "@apex/protocol/workers";
 import type { ImageSource, WorkspaceImage } from "@apex/protocol/workspace-image";
@@ -157,6 +158,14 @@ export function workerList(mode = "server"): WorkersResponse {
   };
 }
 
+/** `GET /api/overview`, with the same workers. */
+export function overviewOf(mode = "server"): OverviewResponse {
+  const { overview } = fixtures["/api/overview"] as OverviewResponse;
+  if (mode !== "local") return { overview };
+  const [computer] = overview.workers;
+  return { overview: { ...overview, workers: [{ ...computer, settings: { ...computer.settings, runtime: "local" } }] } };
+}
+
 /** What changing a worker's settings or a workspace's image answers, or null when the path is neither's. */
 async function runtimeWrite(request: IncomingMessage, url: URL, mode?: string) {
   const settings = /^\/api\/workers\/([^/]+)\/settings$/.exec(url.pathname);
@@ -289,6 +298,7 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
     }
     if (path === "/api/sessions" && !url.searchParams.has("archived")) return send(200, sessionList(url.searchParams));
     if (path === "/api/workers") return send(200, workerList(cookies.get("mock-mode")));
+    if (path === "/api/overview") return send(200, overviewOf(cookies.get("mock-mode")));
     if (path === "/api/tasks") return send(200, accountTasks(url.searchParams.get("archived")));
     const task = Object.entries(newTasks).find(([, id]) => path === `/api/tasks/${id}`);
     if (task) {

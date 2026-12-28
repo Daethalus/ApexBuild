@@ -899,6 +899,7 @@ CREATE TABLE `workers` (
 	`last_seen_at` integer NOT NULL,
 	`capabilities` text,
 	`status` text,
+	`load` text,
 	`session_data` text
 );
 

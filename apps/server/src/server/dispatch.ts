@@ -46,7 +46,7 @@ import { SERVER_STOPPED_ISSUE } from "./watchdog-kinds.ts";
 import { hasImageForRun, hasOwnImage, organizationOfWorker, readyImageFor, syncWorkerImages } from "./worker-images.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
 import { servesRun } from "./worker-organizations.ts";
-import { ENGINE, parseCapabilities, parseImages, parseSessionData, parseStatus } from "./worker-report.ts";
+import { ENGINE, parseCapabilities, parseImages, parseLoad, parseSessionData, parseStatus } from "./worker-report.ts";
 import { installId, loadWorkerSettings, readinessOf } from "./worker-settings-store.ts";
 import {
   assertCurrentWorker,
@@ -149,6 +149,7 @@ export function parseHeartbeat(raw: unknown): Heartbeat | null {
   // The rest is dropped when it is malformed: it must not cost the worker its lease.
   const capabilities = parseCapabilities(raw.capabilities);
   const status = parseStatus(raw.status);
+  const load = parseLoad(raw.load);
   const images = parseImages(raw.images);
   const sessionData = parseSessionData(raw.sessionData);
   return {
@@ -159,6 +160,7 @@ export function parseHeartbeat(raw: unknown): Heartbeat | null {
     sandboxes,
     ...(capabilities && { capabilities }),
     ...(status && { status }),
+    ...(load && { load }),
     ...(images && { images }),
     ...(sessionData && { sessionData }),
   };
@@ -241,7 +243,7 @@ async function registerWorker(
   info: Partial<
     Pick<
       typeof workers.$inferInsert,
-      "provider" | "isolation" | "slots" | "active" | "capabilities" | "status" | "sessionData"
+      "provider" | "isolation" | "slots" | "active" | "capabilities" | "status" | "load" | "sessionData"
     >
   >
 ): Promise<void> {
@@ -273,6 +275,7 @@ async function registerWorker(
       startedAt: now,
       capabilities: null,
       status: null,
+      load: null,
       sessionData: null,
     };
     // Reports mostly repeat the last one: only what is new is written again.
@@ -466,6 +469,7 @@ export async function heartbeat(
     active: report.sandboxes.length,
     ...(report.capabilities && { capabilities: report.capabilities }),
     ...(report.status && { status: report.status }),
+    ...(report.load && { load: report.load }),
     ...(report.sessionData && {
       sessionData: {
         sessions: new Set(report.sessionData.items.map((item) => item.sessionId)).size,

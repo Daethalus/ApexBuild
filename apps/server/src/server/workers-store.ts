@@ -1,7 +1,7 @@
-// The workers of this server, for Server settings → Workers: list them, add an
-// external one, change its settings, give it to an organization and remove it
-// (docs/architecture.md §5.6, §5.7).
-import { eq, sql } from "drizzle-orm";
+// The workers of this server, for Server settings → Workers and the overview:
+// list them, add an external one, change its settings, give it to an
+// organization and remove it (docs/architecture.md §5.6, §5.7).
+import { and, eq, type SQL, sql } from "drizzle-orm";
 
 import {
   type CreateWorkerResponse,
@@ -20,6 +20,7 @@ import { settleWorkerInTx } from "./runs.ts";
 import { signal } from "./signals.ts";
 import { forgetWorkerImages } from "./worker-images.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
+import { servesUser } from "./worker-organizations.ts";
 import { loadWorkerSettings, patchWorkerSettings, type StoredSettings, toSettings } from "./worker-settings-store.ts";
 import { BUILT_IN_WORKER, hashWorkerToken, newWorkerToken, WorkerError } from "./worker-token.ts";
 
@@ -42,6 +43,7 @@ const toInfo = (
     revision: settings.revision,
     capabilities: row?.capabilities ?? null,
     status: row?.status ?? null,
+    load: (online && row.load) || null,
     ...((!row || row.sessionData) && { sessionData: row?.sessionData?.sessions || row?.sessionData?.copies ? row.sessionData : null }),
   };
 };
@@ -58,7 +60,7 @@ async function findOrganization(tx: Tx, id: string | null): Promise<WorkerOrgani
 
 /** One worker as the page shows it, by its id. */
 async function workerInfo(id: string): Promise<WorkerInfo> {
-  const found = (await listWorkers()).workers.find((worker) => worker.id === id);
+  const found = (await workerInfos()).find((worker) => worker.id === id);
   if (!found) throw new WorkerError("Worker not found", 404);
   return found;
 }
@@ -70,7 +72,21 @@ export async function changeWorkerSettings(id: string, patch: unknown): Promise<
 }
 
 export async function listWorkers(): Promise<WorkersResponse> {
-  const [[builtIn], builtInSettings, external, owners] = await Promise.all([
+  const [workers, organizations] = await Promise.all([
+    workerInfos(),
+    // `local` mode shows no sign of its one organization (§5.7).
+    isLocalMode() ? [] : listServerOrganizations(),
+  ]);
+  return { workers, organizations, serverUrl: publicUrl() };
+}
+
+/** The workers there for the user: public ones and their organizations'. */
+export const listWorkersFor = (userId: string): Promise<WorkerInfo[]> =>
+  workerInfos(servesUser(externalWorkers.organizationId, userId));
+
+/** The built-in worker, then the external ones that `which` picks, by name. */
+export async function workerInfos(which?: SQL): Promise<WorkerInfo[]> {
+  const [[builtIn], builtInSettings, external] = await Promise.all([
     db().select().from(workers).where(eq(workers.id, BUILT_IN_WORKER)),
     loadWorkerSettings(db(), BUILT_IN_WORKER),
     db()
@@ -81,19 +97,13 @@ export async function listWorkers(): Promise<WorkersResponse> {
       .leftJoin(workerSettings, eq(workerSettings.workerId, externalWorkers.id))
       // `local` mode refuses them (`worker-token.ts`), also when the data
       // directory was a server's before.
-      .where(isLocalMode() ? sql`false` : undefined)
+      .where(and(isLocalMode() ? sql`false` : undefined, which))
       .orderBy(sql`lower(${externalWorkers.id})`),
-    // `local` mode shows no sign of its one organization (§5.7).
-    isLocalMode() ? [] : listServerOrganizations(),
   ]);
-  return {
-    workers: [
-      toInfo(BUILT_IN_WORKER, null, builtIn ?? null, builtInSettings),
-      ...external.map(({ id, organization, row, settings }) => toInfo(id, organization, row, toSettings(settings))),
-    ],
-    organizations: owners,
-    serverUrl: publicUrl(),
-  };
+  return [
+    toInfo(BUILT_IN_WORKER, null, builtIn ?? null, builtInSettings),
+    ...external.map(({ id, organization, row, settings }) => toInfo(id, organization, row, toSettings(settings))),
+  ];
 }
 
 /**

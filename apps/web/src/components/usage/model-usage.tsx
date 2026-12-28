@@ -40,7 +40,7 @@ const PROVIDERS: Record<UsageProviderId, ProviderMeta> = {
   openai: { name: "Codex", Logo: OpenAILogo },
 };
 
-const level = (limit: Pick<UsageWindow, "limited" | "percent">): Level =>
+export const level = (limit: Pick<UsageWindow, "percent"> & { limited?: boolean }): Level =>
   limit.limited || limit.percent >= CRITICAL_PERCENT
     ? "critical"
     : limit.percent >= WARNING_PERCENT
@@ -85,7 +85,7 @@ const STROKE: Record<Level, string> = {
   critical: "text-destructive",
 };
 
-const FILL: Record<Level, string> = {
+export const FILL: Record<Level, string> = {
   normal: "bg-foreground/70",
   warning: "bg-amber-500 dark:bg-amber-400",
   critical: "bg-destructive",

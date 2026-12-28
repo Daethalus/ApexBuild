@@ -22,6 +22,8 @@ import { inboxHref, workspaceHome } from "@/lib/workspaces/links";
 import type { PlatformOverview } from "@apex/protocol/director";
 
 import { initials, roleLabel, totalTasks } from "./format";
+import { SectionHeading } from "./section-heading";
+import { WorkersSection } from "./workers-section";
 
 /** What the account's workspaces are doing, at a glance (docs/directors.md §7). */
 export function OverviewSections({ overview }: { overview: PlatformOverview }) {
@@ -65,6 +67,8 @@ export function OverviewSections({ overview }: { overview: PlatformOverview }) {
           />
         </div>
       </section>
+
+      <WorkersSection workers={overview.workers} />
 
       <section aria-labelledby="activity-heading" className="scroll-mt-20" id="activity">
         <SectionHeading
@@ -155,27 +159,6 @@ export function OverviewSections({ overview }: { overview: PlatformOverview }) {
         </div>
       </section>
     </>
-  );
-}
-
-function SectionHeading({
-  id,
-  title,
-  description,
-}: {
-  id: string;
-  title: string;
-  description: string;
-}) {
-  return (
-    <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-      <div className="space-y-0.5">
-        <h2 className="font-semibold text-lg tracking-tight" id={id}>
-          {title}
-        </h2>
-        <p className="text-muted-foreground text-sm">{description}</p>
-      </div>
-    </div>
   );
 }
 
