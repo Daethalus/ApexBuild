@@ -367,7 +367,7 @@ function StrategyChoice({
   onChange: (strategy: ModelSecretStrategy) => void;
 }) {
   return (
-    <fieldset className="py-4">
+    <fieldset className="pb-4">
       <legend className="font-medium text-sm">When a provider has several secrets</legend>
       <p className="mt-1 mb-3 text-muted-foreground text-sm">
         Keys that bill per token are only used when no plan has usage left.
@@ -572,7 +572,7 @@ function SecretForm({
           </p>
         </div>
         <div className="space-y-1.5 text-sm">
-          <label className="font-medium" htmlFor="model-secret-label">
+          <label className="block font-medium" htmlFor="model-secret-label">
             Name{!secret && <span className="font-normal text-muted-foreground"> (optional)</span>}
           </label>
           <Input

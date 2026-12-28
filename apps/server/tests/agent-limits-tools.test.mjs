@@ -59,7 +59,8 @@ async function listAgents(workspace) {
 test("list_agents reports the plan limits behind each worker agent", async (t) => {
   const workspace = await workspaceWithAgents();
   // A Claude subscription: the member's OAuth token makes the usage endpoint answer.
-  await secrets.setUserModelSecret(workspace.userId, "CLAUDE_CODE_OAUTH_TOKEN", {
+  await secrets.addUserModelSecret(workspace.userId, {
+    name: "CLAUDE_CODE_OAUTH_TOKEN",
     value: `sk-ant-oat01-${randomUUID()}`,
   });
 

@@ -184,10 +184,11 @@ unexpectedly: …".
   modes.
 
 **Plan limits.** The usage icons, `list_agents` and the MCP tool
-`get_usage_limits` show the limits of the credential a run would use
-(`apps/server/src/server/model-usage-store.ts`). For each provider that is the
-account's model secret. In `local` mode without one it is the computer's own
-sign-in. In `server` mode the machine's sign-ins are never read or shown.
+`get_usage_limits` show the limits of the credentials a run could use
+(`apps/server/src/server/model-usage-store.ts`). For each provider those are the
+account's model secrets, each with limits of its own (§5.8); an icon shows their
+average and lists them when it is opened. In `local` mode without one it is the
+computer's own sign-in. In `server` mode the machine's sign-ins are never read or shown.
 
 The server doesn't read the computer's sign-ins itself. It starts the runner's
 entry as `model-usage <provider>` (`packages/runner/src/computer-usage.ts`), one
@@ -209,8 +210,8 @@ turns off telemetry, error reports, updates and feature flags one by one instead
 When it can't read them it repeats the ones it read within the last hour, without
 saying so; signed out, it doesn't.
 
-Answers are kept for 2 minutes (5 when reading them cost a request to a model, 1
-after an error). The sidebar's request returns after a second with the providers
+Answers are kept per credential for 2 minutes (5 when reading them cost a request
+to a model, 1 after an error). The sidebar's request returns after a second with the providers
 that are ready and asks again for the rest: a browser has six connections to a
 server, and a slow read mustn't hold them. A sign-in on the computer shows up when that ends, or at once
 with the refresh button.
@@ -226,7 +227,7 @@ https.
 ### 5.4 HTTP API
 
 Paths, bodies and responses are ApexAgent's, except those of sessions and tasks
-(§11.4). Route handlers keep the Web
+(§11.4) and of model secrets (§5.8). Route handlers keep the Web
 standard signature `(request, { params: Promise<…> }) => Response` and are
 mounted on Hono, so they can be ported almost unchanged. `next/headers` is
 replaced by a request context in `AsyncLocalStorage`.
@@ -452,6 +453,52 @@ while only others' workers are online says so.
 
 In `local` mode the owner's organization exists, and the web app shows no sign
 of it: no Organizations settings, no Members page, no choice of organization.
+
+### 5.8 Model secrets
+
+ApexAgent keeps one value per account and variable. Here an account can have
+several secrets for the same provider (two Claude subscriptions, say), each a
+row of its own with a name. Adding one never changes another.
+
+| | |
+| --- | --- |
+| `GET /api/account/model-secrets` | `{ secrets, strategy, developmentKey }`, never a value |
+| `POST /api/account/model-secrets` | `{ name, value, label? }` adds one; `name` is the variable |
+| `PATCH /api/account/model-secrets` | `{ strategy }` |
+| `PATCH`, `DELETE /api/account/model-secrets/:id` | `{ value?, label? }` changes one, or removes it |
+
+Agents know nothing of this: they choose a provider's model, and the pickers
+list each provider once. A run's secret is chosen when its runner fetches it
+(`apps/server/src/server/model-secret-choice.ts`), among those the runtime can
+sign in with (only Claude Code takes a Claude Code token, only Codex a ChatGPT
+sign-in):
+
+1. plans with room, by the usage of the windows that limit the run's model;
+2. plans whose usage can't be read;
+3. keys that bill per token, because they cost extra;
+4. used-up plans, the one that resets first in front.
+
+Among equals the account's strategy decides. `in-order` takes the first in the
+list, so a plan is used until nothing is left. `round-robin`, the default, takes
+the least used plan. A run in progress counts as 5% more, because its usage shows
+up only later, so ten runs started at once are shared out. The secret a session
+already uses counts as 15% less, because another account has none of its prompt
+cached. Equal ones take turns.
+
+The choice needs the plans' usage, which may have to be read first. A run waits
+for that at most 3 seconds, then takes what was last known, and it doesn't wait
+at all when there is nothing to choose.
+
+What is known can be minutes old, so the runner gets all the candidates in order.
+When a runtime fails before it wrote any of the reply, the runner tries it with
+the next secret, and only then the agent's next runtime. A plan that runs out in
+the middle of a reply still ends the run; trying again chooses anew.
+
+Two things follow a secret by its id. A ChatGPT sign-in Codex refreshed goes back
+to the secret it came from. And a transcript of an OpenAI model is continued only
+with the secret that wrote it, because OpenAI encrypts the reasoning in it for
+that account and refuses another's; with another secret the session goes on from
+its text.
 
 ## 6. Web contract
 

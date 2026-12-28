@@ -12,6 +12,8 @@ Agent credentials may be in the server's environment; the local provider passes 
 
 Users can bring their own model credentials instead (Settings → Model secrets: a Claude Code OAuth token or Anthropic API key, an OpenAI API key or ChatGPT sign-in, an OpenCode Go key). They come with the run's assignment, and the runner sets them in its environment before any runtime runs. (It loads the runtimes' code before it fetches the job, because importing them can take a while and fetching the job starts the run's lease; the SDKs read credentials per request, not at import.) For each provider a workspace configured, the runner first clears its own credentials for that provider (`replaces` in `protocol/src/model-secrets.ts`), so the workspace's always win; other providers keep the runner's.
 
+A user can have several secrets for a provider. The assignment then has all those each runtime can use, best first (`secretChoices`), and the runner tries a runtime with the next one when it fails before replying ([Model secrets](../../docs/architecture.md#58-model-secrets)).
+
 ## Protocol
 
 The local provider (`provider-local/`) gives the runner `APEX_BACKEND_URL` and `APEX_RUN_ID` in its environment, and the run token on stdin (it sets `APEX_RUN_TOKEN_STDIN=1` to say so), then talks to the backend with `Authorization: Bearer <token>`. When starting a runner by hand, put the token in `APEX_RUN_TOKEN` instead. `APEX_AGENT_WORKDIR` (optional, see below) sets where the agents work.
@@ -26,8 +28,8 @@ The local provider (`provider-local/`) gives the runner `APEX_BACKEND_URL` and `
 | `POST /api/runner/runs/:id/git/state` | Remember the repositories and branches a session works on |
 | `GET /api/runner/runs/:id/commands` | Server-Sent Events stream of commands (`cancel`) |
 | `GET /api/runner/runs/:id/transcript` | Download the runtime transcript the assignment's `resume` continues (gzip) |
-| `PUT /api/runner/runs/:id/transcript?runtime=<id>` | Save the run's own transcript (gzip), every 2 minutes while it changes and once more at the end |
-| `POST /api/runner/runs/:id/model-secrets/:name` | Write back a secret a runtime refreshed (Codex's ChatGPT sign-in), if the run was given it |
+| `PUT /api/runner/runs/:id/transcript?runtime=<id>&secret=<id>` | Save the run's own transcript (gzip), every 2 minutes while it changes and once more at the end, with the model secret it was written with |
+| `POST /api/runner/runs/:id/model-secrets/:name` | Write back a secret a runtime refreshed (Codex's ChatGPT sign-in) and its id, if the run was given it |
 
 The wire types live in the shared `@apex/protocol` package (`protocol/src/runner.ts`, plus the message, tool and agent shapes in `protocol/src/sessions.ts`), which the server and the web app import too. The server validates every event it receives: update its validation when you add or change an event.
 
