@@ -33,6 +33,7 @@ const CONNECT_MAX_MS = 2_000;
 const STOP_REPORT_MS = 5_000;
 /** How long `stop` waits for providers to close. The next start cleans up what is left. */
 const STOP_CLOSE_MS = 8_000;
+const IMAGES_POLL_MS = 50;
 /** Several changes at once make one early heartbeat. */
 const NEWS_MS = 100;
 
@@ -343,6 +344,10 @@ export class SandboxWorker {
         await this.#change();
         continue;
       }
+      if (this.#stores?.images?.settled === false) {
+        await this.#pause(IMAGES_POLL_MS);
+        continue;
+      }
       if (this.#announced !== runtime) {
         if (!(await this.heartbeat())) await this.#pause(CLAIM_ERROR_MIN_MS);
         continue;
@@ -552,6 +557,7 @@ export class SandboxWorker {
     const files = this.#stores?.files ?? null;
     const sessionData = files?.report;
     const images = this.#stores?.images?.report();
+    const settled = this.#stores?.images?.settled !== false;
     try {
       const res = await backend.heartbeat(
         {
@@ -574,7 +580,7 @@ export class SandboxWorker {
       );
       if (this.#heartbeatFailing) log("The server answers again.");
       this.#heartbeatFailing = false;
-      this.#announced = current;
+      if (settled) this.#announced = current;
       if (sessionData) files?.delivered(sessionData);
       if (signal.aborted) return res;
       for (const { runId, attempt } of res.destroy) {

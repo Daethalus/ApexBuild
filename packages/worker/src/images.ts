@@ -41,6 +41,8 @@ const BUILD_TRIES = 3;
 /** The last of a log may take this long to be sent. */
 const LOG_END_MS = 10_000;
 const MAX_ERROR = 300;
+/** Runs without an image of their own don't wait longer for an engine that doesn't say what it has. */
+const KNOWN_WAIT_MS = 10_000;
 
 export type ImagesOptions = {
   runtime: Runtime;
@@ -84,6 +86,7 @@ export class Images {
   #storeRetries = 0;
   /** What the store has was read once, so the states are known. */
   #known = false;
+  readonly #since = Date.now();
   #working: { id: string; abort: AbortController } | null = null;
   #wake: (() => void) | null = null;
   readonly #loop: Promise<void>;
@@ -96,6 +99,15 @@ export class Images {
       .then(() => this.#run())
       .catch((err) => options.log(`Looking after the images stopped: ${errorMessage(err)}`))
       .finally(release);
+  }
+
+  /**
+   * Whether runs may be claimed. Until the server has heard what is here, it goes
+   * by what the last provider had, perhaps on another engine, and a run whose
+   * image is missing fails.
+   */
+  get settled(): boolean {
+    return this.#known || this.#wanted === null || Date.now() - this.#since >= KNOWN_WAIT_MS;
   }
 
   /** For heartbeats. Undefined while it isn't known. */

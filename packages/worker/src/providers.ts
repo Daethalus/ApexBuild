@@ -28,7 +28,7 @@ export function realProviders(options: ProviderSourceOptions): ProviderSource {
       const { engine, apexImage, capabilities } = await container.detect({ engine: name, apexImage: options.apexImage, release: options.release, env, log });
       const owner = { installId, workerId };
       const { reason } = capabilities[name];
-      if (!engine && !/isn't installed/.test(reason ?? "")) throw new Error(reason);
+      if (!engine && !/isn't installed|command here is Podman's/.test(reason ?? "")) throw new Error(reason);
       if (!engine || !free(engine)) return null;
       const volumes = await container.listVolumes(engine, owner);
       if (!volumes.length || !free(engine)) return null;
