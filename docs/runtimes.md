@@ -94,19 +94,25 @@ its own `docker` or `podman` is used.
 **ApexBuild's image** (`apexImage`) has three uses: the runner's files, the
 helper containers and the default image. It is `APEX_IMAGE`, else the image of
 the container this process runs in, else `ghcr.io/daethalus/apexbuild:<version>`,
-or `apexbuild:dev` in a checkout (`npm run image` builds it).
+or `apexbuild:dev` in a checkout (`npm run image` builds it). `detect` finds it and
+never pulls it: until it is there, what only a container can tell (KVM, the GPU) is
+reported as not known yet.
 
 **The runner isn't in the workspaces' images.** Node, the runner and the agent
-runtimes are in a read-only volume, filled from ApexBuild's image, one per
-version of it, mounted at `/opt/apex`. So a workspace's image needs nothing from
+runtimes are in a read-only volume, filled from ApexBuild's image, one per worker
+and version of it, mounted at `/opt/apex`. It is filled beside its place and
+renamed, so it is there completely or not at all. So a workspace's image needs nothing from
 ApexBuild, and an update doesn't rebuild it. It has to be Linux with glibc for
-the machine's processor: Alpine's musl can't run the agents' binaries. That is
-checked when the image is prepared, with a message that says so.
+the machine's processor: Alpine's musl can't run the agents' binaries. It also
+needs a shell, libstdc++, and git 2.31 or newer. That is checked in a container when
+the image is prepared, with a message that says what is missing. Certificate
+authorities come from ApexBuild's image when the image has none.
 
 **A run** is one container:
 
 - its command is a launcher on that volume, with an init as process 1. The token
-  goes in on stdin, never in the environment, a label or a file;
+  goes in on stdin, never in the container's configuration, a label or a file, and
+  so do the model credentials and proxy settings from the worker's environment;
 - the user is root inside the container, so an agent can install packages. No
   added capabilities, not privileged, and never the engine's socket. With a
   rootless engine that root is the ordinary user;
@@ -117,23 +123,42 @@ checked when the image is prepared, with a message that says so.
 - it ends at the run's deadline, also when no worker is left to end it.
 
 A worker doesn't take over a predecessor's containers: at its start it removes
-those with its labels. As before, a worker's runs end with it.
+those with its labels. As before, a worker's runs end with it. After a change of
+settings two providers of one process live side by side, so containers also carry
+the process (`INSTANCE_LABEL`), and a provider leaves those of its own process alone.
 
 **Labels.** Everything carries the installation's id and the worker's
 (`INSTALL_LABEL`, `WORKER_LABEL`). Both must match before anything is removed: one
-Docker may serve several ApexBuilds and the user's own containers.
+Docker may serve several ApexBuilds and the user's own containers. A pulled image can't
+get labels: a workspace's image is known by the name `localhost/apex-<hash of
+both ids>:<image id>`, and deleting it only drops that name from an image the
+machine has under another one.
 
-**Reaching the server.** Runs never need a route to it. The worker relays: it
-answers on a Unix socket in a directory mounted into the container, the launcher
-listens on the container's loopback and passes on. The relay forwards
-`/api/runner/*` and nothing else. Where a socket can't be shared (Docker Desktop
-with a worker outside of it), the relay listens on the machine's loopback, which
-containers reach as `host.docker.internal` or `host.containers.internal`.
+**Reaching the server.** Runs never need a route to it. The worker relays: every
+container finds a Unix socket at `/run/apex/relay.sock`, the launcher listens on the
+container's loopback and passes on to it. The relay forwards `/api/runner/*` and
+nothing else. Where the socket comes from depends on where the worker is:
+
+- a process on the engine's own Linux machine: the worker's socket, in a directory
+  mounted into the container;
+- in a container itself, which can't get new mounts while it runs: a small helper
+  container joins the worker's network (`--network container:<worker>`), answers on a
+  socket in a named volume, and passes on to a port on the worker's loopback;
+- outside of Docker Desktop's or Podman's virtual machine: the same helper, which
+  reaches the machine's loopback as `host.docker.internal` or
+  `host.containers.internal`;
+- where the first way is blocked (SELinux, Docker as a snap): the same helper in the
+  machine's own network.
+
+A container tries the way out at the start; when it doesn't get through, the worker
+has a problem that says so. The helper ends with the worker, and is started again
+when it ends before.
 
 **Network.** Open, as the default runtime promises full access: the internet, and
 the networks the machine reaches.
 
-**GPU.** `--gpus all` for Docker, `--device nvidia.com/gpu=all` for Podman. The
+**GPU.** `--gpus all` for Docker, `--device nvidia.com/gpu=all` for Podman (with SELinux's
+labels off, as NVIDIA's instructions say). The
 capability is checked by starting a container with it. When the GPU stops
 working the worker has a problem (rule 3), it doesn't go on without.
 
@@ -144,7 +169,9 @@ working the worker has a problem (rule 3), it doesn't go on without.
 - **Default**: the worker's default image, ApexBuild's own unless an admin set
   another. It has git, Node, Python, a compiler and the usual command line tools.
 - **From a registry**: any image the machine can pull. Private registries work with
-  the sign-in of the machine's engine; ApexBuild stores no registry passwords yet.
+  the sign-in of the engine's command, where the worker runs (`~/.docker/config.json`; a
+  worker in a container needs that file mounted); ApexBuild stores no registry
+  passwords yet.
 - **A Dockerfile** in one of the workspace's repositories, with its folder and branch.
 
 Each worker makes the image itself; ApexBuild has no registry.
@@ -215,6 +242,11 @@ session's next run unpacks it first, which must not count against the time a run
 to start. An archive replaces the files only once it is complete and was read
 back; a crash at any point leaves one good copy.
 
+Files and archive are volumes with different names, so what a crash left can be told
+apart: beside a complete archive the files don't count, because unpacking may have been
+cut off, and beside an incomplete one they do. A run therefore starts only after the
+archive is deleted. A damaged archive costs the session its files, not its next run.
+
 **The next run** in files that are kept brings the session's clones up to date
 and never drops what exists only there: uncommitted changes, unpushed commits and
 a merge in progress stay, and the agent is told. What is no usable clone any
@@ -222,7 +254,7 @@ more is moved aside (`./name.old`) and cloned again. A new clone gets its name
 only when it is complete, so a killed run leaves no half one. Two runs of a session
 never overlap: the worker starts the next once the last one's sandbox is gone.
 
-Nothing is packed or deleted while a run holds it. An agent wrote these files, so
+Nothing is packed or deleted while a run holds it; a run that starts stops the packing. An agent wrote these files, so
 only a helper container touches them, never the worker's own process.
 
 ## 6. Sandboxes (`packages/provider-boxlite`)

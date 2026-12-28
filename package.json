@@ -13,6 +13,7 @@
     "dev": "node scripts/root.mjs dev",
     "dev:desktop": "npm run build && npm run dev -w apps/desktop",
     "build": "node scripts/root.mjs build",
+    "image": "node scripts/image.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm test --workspaces --if-present",
     "mcp": "npm start -w @apex/mcp --"
