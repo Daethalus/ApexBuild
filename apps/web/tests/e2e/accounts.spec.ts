@@ -110,6 +110,9 @@ test.describe("the desktop app", () => {
     expect((await page.goto("/api/auth/local?token=wrong"))?.status()).toBe(403);
 
     await page.goto(`/api/auth/local?token=${server.launchToken}`);
+    await expect(page).toHaveURL(/\/onboarding$/);
+    await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Continue to dashboard" }).click();
     await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
     await page.getByRole("button", { name: /account menu/ }).click();
     await expect(page.getByRole("menuitem", { name: "Server settings" })).toBeVisible();
@@ -122,9 +125,6 @@ test.describe("the desktop app", () => {
     await page.goto("/settings/account");
     await expect(page.getByText("Your profile on this computer.")).toBeVisible();
     await expect(page.getByLabel("Current password")).toHaveCount(0);
-    await page.goto("/onboarding");
-    await expect(page.getByRole("heading", { name: "Welcome to ApexBuild" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
     expect(watch.problems).toEqual([]);
   });
 });

@@ -18,7 +18,12 @@ export type AuthUser = {
   providers: OAuthProvider[];
   /** Manages what belongs to the whole server, like its GitHub App and who may sign up. */
   serverAdmin: boolean;
+  /** False until they finish the welcome setup: signing in leads there (`homePath`). */
+  setupDone: boolean;
 };
+
+/** Where signing in leads when it wasn't asked from a page: the welcome setup until it is done, then the dashboard. */
+export const homePath = (user: AuthUser) => (user.setupDone ? "/" : "/onboarding");
 
 export type AuthMeResponse = { user: AuthUser };
 

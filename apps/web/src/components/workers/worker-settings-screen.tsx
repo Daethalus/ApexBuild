@@ -1,6 +1,6 @@
 // How one worker runs agents (docs/runtimes.md §2): Server settings → Workers
 // → a worker, and "This computer" in the desktop app.
-import { ArrowLeftIcon, ContainerIcon, MonitorIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useState } from "react";
 
 import { SaveBar, type SaveStatus, submitOnSave } from "@/components/settings/save-bar";
@@ -20,13 +20,7 @@ import Link from "@/lib/link";
 import { cn } from "@/lib/utils";
 import { workersApi } from "@/lib/workers/client";
 import { draftOf, patchOf, type SettingsDraft } from "@/lib/workers/settings-draft";
-import {
-  displayName,
-  ENGINE_LABEL,
-  formatAgo,
-  runs,
-  workerState,
-} from "@/lib/workers/state";
+import { displayName, ENGINE_LABEL } from "@/lib/workers/state";
 import { useWorkers } from "@/lib/workers/use-workers";
 import { formatBytes } from "@apex/protocol/files";
 import {
@@ -38,12 +32,12 @@ import {
   SANDBOX_DEFAULT_MEMORY_MIB,
   type WorkerCapabilities,
   type WorkerEngine,
-  type WorkerRuntime,
   type WorkerSettings,
 } from "@apex/protocol/worker-settings";
 import type { WorkerInfo } from "@apex/protocol/workers";
 
-import { StateBadge } from "./worker-state";
+import { RuntimeChoice, whyMissing } from "./runtime-choice";
+import { WorkerProgress } from "./worker-state";
 
 /** `id` null: this computer, the desktop app's one worker. */
 export function WorkerSettingsScreen({ id }: { id: string | null }) {
@@ -135,7 +129,6 @@ function SettingsForm({
   const capabilities = worker.capabilities ?? null;
   /** What the machine can't do now. An offline one may be set up for what it will have. */
   const missing = (found: Availability | undefined) => worker.online && found?.available === false;
-  const noEngine = missing(capabilities?.docker) && missing(capabilities?.podman);
 
   const idle = useCallback(() => setStatus("idle"), []);
   const edit = (change: Partial<SettingsDraft>) => {
@@ -170,7 +163,7 @@ function SettingsForm({
 
   return (
     <form className="space-y-10" noValidate onBlur={settle} onKeyDown={submitOnSave} onSubmit={submit}>
-      <Progress now={now} worker={worker} />
+      <WorkerProgress now={now} worker={worker} />
 
       <SettingsGroup title="Runs">
         <div className="py-4">
@@ -194,32 +187,21 @@ function SettingsForm({
       </SettingsGroup>
 
       <SettingsGroup title="Where agents run">
-        <fieldset className="space-y-3 py-4" disabled={saving}>
-          <legend className="sr-only">Where agents run</legend>
-          <div className="grid gap-2 @2xl:grid-cols-2">
-            {(["container", "local"] as const).map((runtime) => (
-              <RuntimeCard
-                disabled={runtime === "container" && noEngine && !container}
-                key={runtime}
-                local={local}
-                onChoose={() => edit({ runtime })}
-                runtime={runtime}
-                selected={draft.runtime === runtime}
-              />
-            ))}
-          </div>
-          {!container && (settings.sandbox || settings.gpu) && (
-            <p className="text-amber-700 text-xs dark:text-amber-400">
-              {settings.sandbox ? "The sandbox" : "The GPU"} works only with containers, so saving turns it off too.
-            </p>
-          )}
-          {noEngine && <InstallHint capabilities={capabilities!} container={container} local={local} />}
-          {container && !noEngine && settings.runtime === "local" && (
-            <p className="text-muted-foreground text-xs">
-              The first time, ApexBuild&apos;s image is downloaded: more than 600 MB. Runs start when that is done.
-            </p>
-          )}
-        </fieldset>
+        <div className="py-4">
+          <RuntimeChoice
+            disabled={saving}
+            onChange={(runtime) => edit({ runtime })}
+            saved={settings.runtime}
+            value={draft.runtime}
+            worker={worker}
+          >
+            {!container && (settings.sandbox || settings.gpu) && (
+              <p className="text-amber-700 text-xs dark:text-amber-400">
+                {settings.sandbox ? "The sandbox" : "The GPU"} works only with containers, so saving turns it off too.
+              </p>
+            )}
+          </RuntimeChoice>
+        </div>
 
         {container && (
           <>
@@ -386,161 +368,7 @@ function sessionFilesNow({ sessionData, lastSeenAt }: WorkerInfo) {
   return sessionData === null && lastSeenAt ? "Now: none." : "How much it keeps isn't known yet.";
 }
 
-/** What the worker is doing, and how far it is with the settings. */
-function Progress({ worker, now }: { worker: WorkerInfo; now: number }) {
-  const local = useAppMode() === "local";
-  const it = local ? "This computer" : "The worker";
-  const state = workerState(worker);
-  const message = worker.status?.message;
-  // Until its next heartbeat's answer it goes on with the settings before.
-  const sending = !!worker.status && worker.status.revision < worker.revision;
-  let text: ReactNode;
-  if (state === "offline") {
-    text = worker.lastSeenAt
-      ? `${it} is offline. It gets the settings as soon as it is back.`
-      : `${it} hasn't connected yet. You can set it up now: it gets the settings when it connects.`;
-  } else if (sending) {
-    text = `${it} is getting the new settings. Runs in progress aren't cut off.`;
-  } else if (state === "off") {
-    text = `${it} takes no new runs. Those in progress finish.`;
-  } else if (state === "preparing") {
-    text = (
-      <>
-        {message ?? "It is applying the settings."}{" "}
-        <span className="text-muted-foreground">
-          It takes new runs when it is done. Runs in progress aren&apos;t cut off.
-        </span>
-      </>
-    );
-  } else if (state === "problem") {
-    text = (
-      <>
-        <span className="text-destructive">{message ?? "It can't run agents with these settings."}</span>{" "}
-        <span className="text-muted-foreground">It takes no new runs until this is solved.</span>
-      </>
-    );
-  } else {
-    text = `${it} takes runs with these settings. Changes count from the next run on.`;
-  }
-
-  return (
-    <div
-      className={cn(
-        "space-y-2 rounded-lg border p-3 text-sm",
-        state === "problem" && !sending ? "border-destructive/30 bg-destructive/5" : "bg-muted/40"
-      )}
-    >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground text-xs tabular-nums">
-        <StateBadge state={sending && state !== "off" ? "preparing" : state} />
-        {worker.online && <span>{worker.active ? `${runs(worker.active)} in progress` : "No runs now"}</span>}
-        {!worker.online && worker.lastSeenAt && (
-          <span title={new Date(worker.lastSeenAt).toLocaleString()}>
-            seen {formatAgo(Date.parse(worker.lastSeenAt), now)}
-          </span>
-        )}
-      </div>
-      {/* Room for two lines on a narrow screen, so the form doesn't move while a save is applied. */}
-      <p aria-live="polite" className="min-h-10 break-words @2xl:min-h-0">
-        {text}
-      </p>
-    </div>
-  );
-}
-
-/** Full access inside containers, or a guarded process: one sentence each. */
-function RuntimeCard({
-  runtime,
-  local,
-  selected,
-  disabled,
-  onChoose,
-}: {
-  runtime: WorkerRuntime;
-  local: boolean;
-  selected: boolean;
-  disabled: boolean;
-  onChoose: () => void;
-}) {
-  const container = runtime === "container";
-  const Icon = container ? ContainerIcon : MonitorIcon;
-  return (
-    <label
-      className={cn(
-        "flex gap-3 rounded-lg border p-3 transition-colors has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50",
-        selected ? "border-primary bg-primary/5" : !disabled && "hover:bg-muted/50",
-        disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
-      )}
-    >
-      <input
-        checked={selected}
-        className="sr-only"
-        disabled={disabled}
-        name="worker-runtime"
-        onChange={onChoose}
-        type="radio"
-        value={runtime}
-      />
-      <Icon className={cn("mt-0.5 size-4 shrink-0", selected ? "text-primary" : "text-muted-foreground")} />
-      <span>
-        <span className="block font-medium text-sm">
-          {container ? "Containers" : local ? "Directly on this computer" : "This machine"}
-          {container && <span className="font-normal text-muted-foreground"> · recommended</span>}
-        </span>
-        <span className="block text-muted-foreground text-xs">
-          {container
-            ? "Each run gets a container of its own, in which the agent can use every tool and install what it needs."
-            : local
-              ? "Agents run as programs on this computer with limited access: some tools, such as the shell, may be missing."
-              : "Agents run as programs on the worker's machine with limited access: some tools, such as the shell, may be missing. For development."}
-        </span>
-      </span>
-    </label>
-  );
-}
-
-/** What a person has to install before the machine can run containers, and what works without. */
-function InstallHint({
-  capabilities,
-  container,
-  local,
-}: {
-  capabilities: WorkerCapabilities;
-  /** They are chosen, so what was found of each engine is shown below. */
-  container: boolean;
-  local: boolean;
-}) {
-  const { platform } = capabilities;
-  return (
-    <div className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
-      <p className="font-medium">Containers need Docker or Podman</p>
-      <p>
-        {platform === "win32"
-          ? "Install Docker Desktop, or start it if you have it. It needs WSL, the Linux inside Windows: when it asks to install or update WSL, agree."
-          : platform === "darwin"
-            ? "Install Docker Desktop or Podman Desktop, or start it if you have it."
-            : `Install Docker or Podman${local ? "" : " on the worker's machine"}, or start it if it is installed. ${local ? "Your user has to be allowed to use it." : "A worker that itself runs in a container also needs Docker's socket: start it with -v /var/run/docker.sock:/var/run/docker.sock."}`}{" "}
-        This page notices it by itself within a minute.
-      </p>
-      <p>
-        Without it, agents can run {local ? "directly on this computer" : "on the machine itself"}, with limited access.
-      </p>
-      {!container &&
-        (["docker", "podman"] as const).map((engine) => (
-          <p className="break-words text-muted-foreground text-xs" key={engine}>
-            {whyMissing(engine, capabilities[engine])}
-          </p>
-        ))}
-    </div>
-  );
-}
-
 const ENGINES = ["auto", "docker", "podman"] as const;
-
-/** Its reason, which mostly names the engine itself. */
-function whyMissing(engine: "docker" | "podman", { reason = "not found" }: Availability) {
-  const label = ENGINE_LABEL[engine];
-  return reason.includes(label) ? reason : `${label}: ${reason}`;
-}
 
 /** Docker or Podman, with what was found of each. */
 function EngineRow({

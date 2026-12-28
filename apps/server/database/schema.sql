@@ -820,6 +820,7 @@ CREATE TABLE `users` (
 	`git_author_name` text DEFAULT '' NOT NULL,
 	`git_author_email` text DEFAULT '' NOT NULL,
 	`model_secret_strategy` text DEFAULT 'round-robin' NOT NULL,
+	`setup_done_at` integer,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL
 );

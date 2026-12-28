@@ -5,12 +5,13 @@ import { requireUser } from "../../../../../server/auth-guard.ts";
 import { cookieAttributes } from "../../../../../server/auth-cookies.ts";
 import { GitStoreError } from "../../../../../server/git-store-error.ts";
 import {
-  connectReturnCookieValue,
-  connectReturnPath,
   connectStart,
+  GIT_ACCESS_PATH,
   GITHUB_CONNECT_COOKIE,
   GITHUB_RETURN_COOKIE,
   GITHUB_STATE_TTL_SECONDS,
+  gitHubReturnCookieValue,
+  gitHubReturnPath,
 } from "../../../../../server/github-app-store.ts";
 import { appOrigin } from "../../../../../server/oauth.ts";
 
@@ -28,8 +29,9 @@ export async function GET(request: Request) {
   const requested = url.searchParams.get("returnTo");
   // GitHub's setup URL resumes here without a query: keep the destination the
   // flow started with so installing on another account returns to it too.
-  const returnTo = connectReturnPath(
-    requested !== null ? requested : requestCookie(request, GITHUB_RETURN_COOKIE)
+  const returnTo = gitHubReturnPath(
+    requested !== null ? requested : requestCookie(request, GITHUB_RETURN_COOKIE),
+    GIT_ACCESS_PATH
   );
   const fail = (message: string) => {
     const destination = new URL(returnTo, origin);
@@ -51,7 +53,7 @@ export async function GET(request: Request) {
       ...cookieAttributes(),
       maxAge: GITHUB_STATE_TTL_SECONDS,
     });
-    response.setCookie(GITHUB_RETURN_COOKIE, connectReturnCookieValue(returnTo), {
+    response.setCookie(GITHUB_RETURN_COOKIE, gitHubReturnCookieValue(returnTo), {
       ...cookieAttributes(),
       maxAge: GITHUB_STATE_TTL_SECONDS,
     });

@@ -377,7 +377,7 @@ test.describe("the desktop app", () => {
     const state = await serve(page, {}, "local");
     await page.goto("/tasks");
     await page.getByRole("button", { name: /account menu/ }).click();
-    await page.getByRole("menuitem", { name: "This computer" }).click();
+    await page.getByRole("menuitem", { name: "Computer settings" }).click();
     await expect.poll(() => pathOf(page)).toBe("/settings/workers");
     await expect(page.getByRole("heading", { name: "This computer" })).toBeVisible();
     await expect(page.getByRole("link", { name: "This computer" }).first()).toBeVisible();
