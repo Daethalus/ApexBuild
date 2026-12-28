@@ -92,8 +92,8 @@ export function UserMenu() {
           </DropdownMenuItem>
         )}
         <ServerChoiceItems />
-        {/* The desktop app has one account, always signed in. */}
-        {mode !== "local" && (
+        {/* The desktop app has one account, always signed in at the computer itself. */}
+        {(mode !== "local" || user.viaDevice) && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem
@@ -102,7 +102,7 @@ export function UserMenu() {
               onClick={() => void signOut()}
             >
               <LogOutIcon />
-              Sign out
+              {user.viaDevice ? "Unpair this device" : "Sign out"}
             </DropdownMenuItem>
           </>
         )}

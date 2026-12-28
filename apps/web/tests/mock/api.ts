@@ -6,13 +6,15 @@
 //
 // The `mock` cookie picks who is asking: nothing or `admin` is the server
 // admin, `member` an ordinary member, `out` nobody. `mock-mode=local` makes it
-// the desktop app's server, `mock-closed=1` closes registration.
+// the desktop app's server, `mock-device=1` then makes the browser another device,
+// paired unless it is `out`, and `mock-closed=1` closes registration.
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Plugin } from "vite";
 
 import type { OverviewResponse } from "@apex/protocol/director";
+import type { RemoteAccess } from "@apex/protocol/remote-access";
 import { applyWorkerSettings } from "@apex/protocol/worker-settings";
 import type { WorkersResponse } from "@apex/protocol/workers";
 import type { ImageSource, WorkspaceImage } from "@apex/protocol/workspace-image";
@@ -193,6 +195,17 @@ async function runtimeWrite(request: IncomingMessage, url: URL, mode?: string) {
   return { status: 200, body };
 }
 
+/** `GET /api/remote-access` before anybody has touched it, on a computer in both networks. */
+export const remoteAccess = (): RemoteAccess => ({
+  settings: { enabled: false, tailscale: true, lan: false },
+  addresses: [
+    { network: "tailscale", url: "http://100.101.102.103:47800", open: false, error: null },
+    { network: "lan", url: "http://192.168.1.20:47800", open: false, error: null },
+  ],
+  pairing: null,
+  devices: [],
+});
+
 async function bodyOf(request: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(chunk as Buffer);
@@ -247,6 +260,7 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
       mode: cookies.get("mock-mode") ?? "server",
       canRegister: cookies.get("mock-closed") !== "1",
       providers: [],
+      ...(cookies.get("mock-device") && { pairing: true }),
     });
   }
   if (path === "/api/registration/invites/preview") {
@@ -275,7 +289,8 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
   if (who === "out") return send(401, { error: "Not signed in" });
 
   if (path === "/api/auth/me") {
-    return send(200, { user: { ...admin, serverAdmin: who === "admin" } });
+    const viaDevice = cookies.has("mock-device") && { viaDevice: true };
+    return send(200, { user: { ...admin, serverAdmin: who === "admin", ...viaDevice } });
   }
   const access = /^\/api\/workspaces\/([^/]+)\/access$/.exec(path);
   if (access) {
@@ -298,6 +313,7 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
     }
     if (path === "/api/sessions" && !url.searchParams.has("archived")) return send(200, sessionList(url.searchParams));
     if (path === "/api/workers") return send(200, workerList(cookies.get("mock-mode")));
+    if (path === "/api/remote-access" && cookies.get("mock-mode") === "local") return send(200, remoteAccess());
     if (path === "/api/overview") return send(200, overviewOf(cookies.get("mock-mode")));
     if (path === "/api/tasks") return send(200, accountTasks(url.searchParams.get("archived")));
     const task = Object.entries(newTasks).find(([, id]) => path === `/api/tasks/${id}`);

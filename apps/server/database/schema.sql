@@ -57,6 +57,7 @@ CREATE TABLE `auth_sessions` (
 	`id` text PRIMARY KEY NOT NULL,
 	`user_id` text NOT NULL,
 	`token_hash` text NOT NULL,
+	`device` text,
 	`expires_at` integer NOT NULL,
 	`created_at` integer NOT NULL,
 	`last_used_at` integer NOT NULL,
@@ -636,6 +637,7 @@ CREATE INDEX `runtime_models_reported_at_idx` ON `runtime_models` (`reported_at`
 CREATE TABLE `server_settings` (
 	`id` integer PRIMARY KEY DEFAULT 1 NOT NULL,
 	`registration_open` integer DEFAULT false NOT NULL,
+	`remote_access` text,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT "server_settings_single_row" CHECK("server_settings"."id" = 1)
 );

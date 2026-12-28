@@ -20,12 +20,18 @@ export type AuthUser = {
   serverAdmin: boolean;
   /** False until they finish the welcome setup: signing in leads there (`homePath`). */
   setupDone: boolean;
+  /** Signed in on a device paired with the desktop app (docs/architecture.md §5.9), which may do less than the computer. */
+  viaDevice?: true;
 };
 
 /** Where signing in leads when it wasn't asked from a page: the welcome setup until it is done, then the dashboard. */
 export const homePath = (user: AuthUser) => (user.setupDone ? "/" : "/onboarding");
 
 export type AuthMeResponse = { user: AuthUser };
+
+/** `POST /api/auth/pair`: the code shown on the computer. */
+export type PairRequest = { code: string };
+export type PairResponse = { user: AuthUser };
 
 export type LoginRequest = { email: string; password: string };
 export type RegisterRequest = {

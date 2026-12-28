@@ -40,6 +40,12 @@ class WebUrlTest {
     }
 
     @Test
+    fun `Tailscale's addresses are told from others`() {
+        for (host in listOf("100.64.0.1", "100.101.1.2", "100.127.255.254")) assertEquals(host, true, isTailnetHost(host))
+        for (host in listOf("100.63.0.1", "100.128.0.1", "192.168.0.9", "laptop.tail1234.ts.net", "laptop")) assertEquals(host, false, isTailnetHost(host))
+    }
+
+    @Test
     fun `what isn't an address says so`() {
         assertEquals("Enter the server’s URL.", error("  "))
         assertEquals("Use an https:// URL.", error("ftp://apex.example.com"))

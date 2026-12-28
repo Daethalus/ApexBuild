@@ -46,6 +46,12 @@ class ProbeTest {
     }
 
     @Test
+    fun `a computer's desktop app is a server once it takes other devices`() {
+        val origin = "http://100.101.1.2:47800"
+        assertEquals(Probe.Found(origin), probe(origin, "$origin/api/auth/options" to ok("""{"mode":"local","pairing":true}""")))
+    }
+
+    @Test
     fun `anything else says what it is`() {
         val url = "https://a.test/api/auth/options"
         assertEquals(Probe.Failed("https://a.test answered 404. Is it an ApexBuild server?"), probe("https://a.test", url to Answer(404, null, "", 0)))
@@ -53,7 +59,7 @@ class ProbeTest {
             assertEquals(body, Probe.Failed("https://a.test is not an ApexBuild server."), probe("https://a.test", url to ok(body)))
         }
         assertEquals(
-            Probe.Failed("https://a.test is a computer’s desktop app. It can’t be signed in to."),
+            Probe.Failed("https://a.test is a desktop app that doesn’t let other devices connect. Allow it there under Settings → This computer."),
             probe("https://a.test", url to ok("""{"mode":"local"}""")),
         )
         assertEquals(Probe.Failed("Could not reach https://a.test: nothing answers at that address and port."), probe("https://a.test"))

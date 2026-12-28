@@ -8,6 +8,7 @@ import { AuthorizeAppScreen } from "@/components/auth/authorize-app-screen";
 import { CurrentUserProvider } from "@/components/auth/current-user-provider";
 import { OnboardingScreen } from "@/components/auth/onboarding-screen";
 import { RegistrationInviteScreen } from "@/components/auth/registration-invite-screen";
+import { PairScreen } from "@/components/devices/pair-screen";
 import { buttonVariants } from "@/components/ui/button";
 import {
   type AuthUser,
@@ -45,8 +46,9 @@ export const loginLoader = ({ request }: LoaderFunctionArgs) => signInOptions(ne
 
 export function LoginPage() {
   useTitle("Sign in");
-  const { canRegister, mode, providers } = useRouteData<AuthOptions>();
+  const { canRegister, mode, pairing, providers } = useRouteData<AuthOptions>();
   const params = useSearchParams();
+  if (pairing) return <PairScreen next={safeNextPath(params.get("next"))} />;
   if (mode === "local") return <ReopenAppScreen />;
   return (
     <AuthScreen
@@ -60,7 +62,7 @@ export function LoginPage() {
   );
 }
 
-/** The desktop app signs its one account in when it opens the window: there is no form to show. */
+/** At the computer itself, the desktop app signs its one account in when it opens the window: there is no form to show. */
 function ReopenAppScreen() {
   return (
     <div className="w-full max-w-sm space-y-4 text-center">

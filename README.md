@@ -17,8 +17,13 @@ published installers yet: build one with
 
 ## Use it on a phone
 
-The Android app is a client of a server that runs elsewhere, online or in your own
-network. Build it with [apps/android](apps/android/README.md).
+A phone can use the ApexBuild on your computer. In the desktop app, open Settings → This
+computer → Other devices, allow them to connect, and choose Tailscale or your local network.
+Then open the address shown there on the phone, in its browser or the Android app, and enter
+the code from "Pair a device". [More about it](apps/desktop/README.md#from-other-devices).
+
+The Android app is a client for that, and for an online server. Build it with
+[apps/android](apps/android/README.md).
 
 ## Run it online
 

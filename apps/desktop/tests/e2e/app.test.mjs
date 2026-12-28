@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, it } from "node:test";
 
@@ -569,6 +569,34 @@ describe("desktop app", { timeout: 180_000 }, () => {
     assert.equal(settingsOf(user).mode, "local");
     assert.equal((await seen(again)).questions.length, 0);
     await quit(again);
+    await nothingLeft(user);
+  });
+
+  const lan = Object.values(networkInterfaces()).flat().find(({ family, address }) => family === "IPv4" && /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(address))?.address;
+  it("connects to another computer's desktop app, after a word about plain http", { skip: !lan && "no private network here" }, async () => {
+    const remote = await remoteServer({ APEX_MODE: "local", FAKE_PAIRING: "1" });
+    const url = `http://${lan}:${new URL(remote.url).port}`;
+    const user = profile();
+    const app = await launch(user);
+    const dialog = await openDialog(app, await serverPage(app));
+
+    await app.evaluate(() => (globalThis.seen.answer = 1));
+    await dialog.fill("#url", url.slice("http://".length));
+    await dialog.click("#submit");
+    await until(async () => (await seen(app)).questions.length === 1, "the question");
+    assert.match(JSON.stringify((await seen(app)).questions[0]), /isn't encrypted/);
+    await until(async () => (await dialog.locator("#submit").textContent()) === "Connect", "the dialog to be ready again");
+    assert.equal(await dialog.locator("#error").textContent(), "");
+
+    // The other question is whether to stop working on this computer.
+    await app.evaluate(() => (globalThis.seen.answer = 0));
+    await dialog.click("#submit");
+    const page = await serverPage(app, url);
+    assert.equal((await seen(app)).questions.length, 3);
+    // It is somebody else's "this computer".
+    assert.equal((await bridge(page)).local, false);
+    assert.deepEqual(settingsOf(user).recentServers, [url]);
+    await quit(app);
     await nothingLeft(user);
   });
 

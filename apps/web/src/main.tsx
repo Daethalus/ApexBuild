@@ -1,3 +1,4 @@
+import "./lib/insecure-context";
 import "./globals.css";
 
 import { createRoot } from "react-dom/client";

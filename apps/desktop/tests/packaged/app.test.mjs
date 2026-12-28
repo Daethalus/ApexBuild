@@ -540,7 +540,8 @@ describe("packaged app", { timeout: 600_000 }, () => {
       let session = await launch(userData, docker.env);
       const [worker] = (await session.api("GET", "/api/workers")).body.workers;
       docker.state.hangPulls = true;
-      const changed = await session.api("PATCH", `/api/workers/${worker.id}/settings`, { runtime: "container" });
+      // As Settings does it: full access, on since the test before, goes with it.
+      const changed = await session.api("PATCH", `/api/workers/${worker.id}/settings`, { runtime: "container", fullAccess: false });
       assert.equal(changed.status, 200, JSON.stringify(changed.body));
       // Quit while the image downloads: the app doesn't wait for it.
       await until(() => engine.calls.some(([command]) => command === "pull"), "the download to start");

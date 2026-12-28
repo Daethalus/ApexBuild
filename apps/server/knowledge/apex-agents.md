@@ -33,7 +33,8 @@ agent. It is under **Settings → This computer**: agents run in containers, or
 directly on the computer. Directly, they work only in their own working folders,
 and some tools, such as the shell, may be missing, unless the user turns on
 **Full access to this computer** there. That counts for every agent, and only the
-user can turn it on.
+user can turn it on, at the computer itself. **Other devices** on the same page
+lets the user's phone or another computer use this ApexBuild.
 
 Each member needs at least one manager and one worker of their own. Merge
 conflicts in their sessions are fixed by their **oldest** worker that can run,

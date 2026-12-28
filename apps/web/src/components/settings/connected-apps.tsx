@@ -1,6 +1,7 @@
 import { CheckIcon, CopyIcon, PlugIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useCurrentUser } from "@/components/auth/current-user-provider";
 import { SettingsGroup } from "@/components/settings/settings-page";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,6 +26,7 @@ const shortDate = (value: string) =>
  * without OAuth (`APEX_MCP_PUBLIC_URL`), where keys are the only way.
  */
 export function ConnectedApps() {
+  const { viaDevice } = useCurrentUser().user;
   const [data, setData] = useState<ConnectedAppsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -86,36 +88,38 @@ export function ConnectedApps() {
 
   return (
     <div className="space-y-6">
-      <div className="space-y-3 rounded-xl border bg-card p-4">
-        <div>
-          <p className="flex items-center gap-2 font-medium text-sm">
-            <PlugIcon className="size-4" />
-            Connect an MCP client
-          </p>
-          <p className="mt-1 text-muted-foreground text-sm">
-            Add this URL to Claude, Claude Code, Cursor or another MCP client. It opens ApexBuild
-            for you to sign in and allow it, so it needs no API key.
-          </p>
+      {!viaDevice && (
+        <div className="space-y-3 rounded-xl border bg-card p-4">
+          <div>
+            <p className="flex items-center gap-2 font-medium text-sm">
+              <PlugIcon className="size-4" />
+              Connect an MCP client
+            </p>
+            <p className="mt-1 text-muted-foreground text-sm">
+              Add this URL to Claude, Claude Code, Cursor or another MCP client. It opens ApexBuild
+              for you to sign in and allow it, so it needs no API key.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Input
+              aria-label="MCP server URL"
+              className="font-mono text-xs"
+              onFocus={(event) => event.currentTarget.select()}
+              readOnly
+              value={mcpUrl}
+            />
+            <Button
+              aria-label={copied ? "Copied" : "Copy MCP server URL"}
+              onClick={() => void copyUrl(mcpUrl)}
+              size="icon"
+              type="button"
+              variant="outline"
+            >
+              {copied ? <CheckIcon className="text-emerald-600 dark:text-emerald-400" /> : <CopyIcon />}
+            </Button>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Input
-            aria-label="MCP server URL"
-            className="font-mono text-xs"
-            onFocus={(event) => event.currentTarget.select()}
-            readOnly
-            value={mcpUrl}
-          />
-          <Button
-            aria-label={copied ? "Copied" : "Copy MCP server URL"}
-            onClick={() => void copyUrl(mcpUrl)}
-            size="icon"
-            type="button"
-            variant="outline"
-          >
-            {copied ? <CheckIcon className="text-emerald-600 dark:text-emerald-400" /> : <CopyIcon />}
-          </Button>
-        </div>
-      </div>
+      )}
 
       {errorNote}
 
