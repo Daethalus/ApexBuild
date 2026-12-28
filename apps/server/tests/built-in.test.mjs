@@ -11,7 +11,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 
 import { startTestServer } from "./helpers/server.mjs";
 
-process.env.APEX_WORKER_SLOTS = "2";
+// The checkout's runner, so the built-in worker starts.
+delete process.env.APEX_RUNNER_ENTRY;
 const server = await startTestServer();
 const { baseUrl } = server;
 

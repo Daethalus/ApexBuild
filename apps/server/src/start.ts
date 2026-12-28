@@ -18,7 +18,6 @@ import {
   listenPort,
   runnerEntry,
   webDirectory,
-  workerSlots,
 } from "./server/config.ts";
 import { explainDataDirectoryError } from "./server/data-directory.ts";
 import { stopComputerUsage } from "./server/computer-usage.ts";
@@ -184,14 +183,16 @@ export async function startServer(): Promise<RunningServer> {
     currentUrl = localUrl(listenHost(), port);
     startRunSweeper();
     startWatchdog();
-    const slots = workerSlots();
-    const runner = slots > 0 ? (runnerEntry() ?? findRunner()) : null;
-    if (slots > 0 && !runner) console.error("[worker] No runner found, so no agent can run. Set APEX_RUNNER_ENTRY.");
-    if (runner) {
+    // Turning it off is one of its settings (docs/runtimes.md §2).
+    const runner = runnerEntry() ?? findRunner();
+    if (!runner || !existsSync(runner)) {
+      // The server is of use without it: external workers have their own.
+      const where = runner ? ` at ${runner}` : "";
+      console.error(`[worker] No runner found${where}, so this server runs no agents itself. Set APEX_RUNNER_ENTRY.`);
+    } else {
       worker = await startWorker({
         url: currentUrl,
         token: workerToken(),
-        slots,
         dataDirectory: directory,
         runnerEntry: runner,
       });

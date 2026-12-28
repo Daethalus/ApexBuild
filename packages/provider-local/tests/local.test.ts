@@ -166,14 +166,10 @@ test("a runner that ends leaves no process of its group behind", { skip: process
   }
 });
 
-test("isolation is container only on a machine declared a sandbox, and the log warns", async () => {
-  const logs: string[] = [];
+test("isolation is always none, so agents run guarded", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "apex-local-"));
-  const log = (...args: unknown[]) => void logs.push(args.join(" "));
-  assert.equal((await providerWith(root, { log })).isolation, "none");
-  assert.deepEqual(logs, []);
-  assert.equal((await providerWith(root, { log, sandboxed: true })).isolation, "container");
-  assert.match(logs.join("\n"), /full permissions and can read anything the worker can, including its token/);
+  const env = { ...process.env, APEX_LOCAL_SANDBOXED: "true" };
+  assert.equal((await providerWith(root, { env })).isolation, "none");
 });
 
 test("the startup sweep removes old sandbox directories and keeps new ones", async () => {

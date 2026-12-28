@@ -1,12 +1,16 @@
 // The worker, as a library: it claims queued runs from the server and starts
-// a runner process for each on this machine. The server runs one in its own
+// a runner for each on this machine. The server runs one in its own
 // process, and `apexbuild worker` runs one elsewhere; both talk to the server
 // only through `/api/worker/*`.
+//
+// What it runs agents in, and how many at once, are settings the server sends
+// with its heartbeats' answers (docs/runtimes.md §2).
 import { randomUUID } from "node:crypto";
-
-import { createLocalProvider } from "@apex/provider-local";
+import { existsSync } from "node:fs";
+import path from "node:path";
 
 import { Backend } from "./backend.ts";
+import { realProviders } from "./providers.ts";
 import { SandboxWorker } from "./worker.ts";
 
 export { WorkerAuthError, WorkerForbiddenError, WorkerProtocolError, WorkerTakenOverError } from "./backend.ts";
@@ -16,24 +20,19 @@ export type StartWorkerOptions = {
   backendUrl: string;
   /** The bearer token of `/api/worker/*`. It also tells the server which worker this is. */
   token: string;
-  /** The folder in `sandboxRoot` for this worker's runs: `^[A-Za-z0-9._-]{1,64}$`. */
-  owner: string;
-  /** Runs at once, 1–32. */
-  slots: number;
-  /** Where each run gets its working directory. Created if missing. */
+  /** Where a run without a container gets its working directory, and images their clones. Created if missing. */
   sandboxRoot: string;
   /**
-   * The file that is started for each run: `@apex/runner`'s `src/index.ts`,
-   * or its bundled `.js` in a packaged app.
+   * The file that is started for a run without a container: `@apex/runner`'s
+   * `src/index.ts`, or its bundled `.js` in a packaged app.
    */
   runnerEntry: string;
   /** What agents must not read besides the home directory, e.g. the server's data directory. */
   denyRead?: readonly string[];
-  /**
-   * This machine is a sandbox that holds nothing else, so agents run with full
-   * permissions. Never for the server's own worker. Default false.
-   */
-  sandboxed?: boolean;
+  /** ApexBuild's own image, for a machine that can't get the public one (`APEX_IMAGE`). Null: found by itself. */
+  apexImage: string | null;
+  /** The version of a released build, whose image is used. Null in a checkout. */
+  release: string | null;
   /** Diagnostics, including every line the runners print. */
   log(...args: unknown[]): void;
   /**
@@ -64,32 +63,20 @@ export type RunningWorker = {
 /**
  * Start a worker. Rejects when the options can't work (no runner at
  * `runnerEntry`). Resolves without waiting for the server, which may start
- * listening afterwards.
+ * listening afterwards. What the settings then ask for may still not work
+ * here; the server hears why.
  */
 export async function startWorker(options: StartWorkerOptions): Promise<RunningWorker> {
-  const { backendUrl, token, owner, slots, log } = options;
-  if (!/^[A-Za-z0-9._-]{1,64}$/.test(owner) || owner === "." || owner === "..") {
-    throw new Error("owner must match ^[A-Za-z0-9._-]{1,64}$.");
-  }
-  if (!Number.isSafeInteger(slots) || slots < 1 || slots > 32) {
-    throw new Error("slots must be an integer from 1 to 32.");
-  }
-  const provider = await createLocalProvider({
-    runnerEntry: options.runnerEntry,
-    sandboxRoot: options.sandboxRoot,
-    owner,
-    ...(options.sandboxed && { sandboxed: true }),
-    ...(options.denyRead && { denyRead: options.denyRead }),
-    env: options.env ?? process.env,
-    log,
-  });
+  const { backendUrl, token, log } = options;
+  const runnerEntry = path.resolve(options.runnerEntry);
+  if (!existsSync(runnerEntry)) throw new Error(`No runner found at ${runnerEntry}.`);
   const worker = new SandboxWorker({
-    owner,
+    ...realProviders({ ...options, runnerEntry, env: options.env ?? process.env }),
     instanceId: randomUUID(),
-    slots,
     backendUrl,
     backend: new Backend(backendUrl, token, { log }),
-    provider,
+    // No worker can be named like this, so it is never a folder of runs.
+    imageFolder: path.join(options.sandboxRoot, ".images"),
     log,
     ...(options.onFatal && { onFatal: options.onFatal }),
   });

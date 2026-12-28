@@ -384,6 +384,12 @@ export function redactEvent<T extends RunnerEventBody>(event: T): T {
       safe = {
         ...event,
         ...(event.error !== undefined && { error: redactText(event.error) }),
+        ...(event.workspace?.dirty && {
+          workspace: {
+            ...event.workspace,
+            dirty: event.workspace.dirty.map((entry) => ({ ...entry, path: redactText(entry.path) })),
+          },
+        }),
       };
       break;
   }

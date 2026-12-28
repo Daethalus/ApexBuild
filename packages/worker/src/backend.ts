@@ -10,9 +10,12 @@ import type {
   ClaimResponse,
   Heartbeat,
   HeartbeatResponse,
+  ImageLogChunk,
   SandboxExit,
   SandboxIssueReport,
+  WorkerIdentity,
 } from "@apex/protocol/dispatch";
+import type { GitAccessResponse } from "@apex/protocol/git";
 import { PROTOCOL_HEADER, PROTOCOL_VERSION, isApexResponse } from "@apex/protocol/version";
 
 /** Heartbeats have to fit inside the worker's 5 s interval. */
@@ -27,7 +30,7 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const RETRY_DELAY_MS = 250;
 
 /** Network error, a page from something in front of the backend, 429 or 5xx: worth retrying. */
-class RetryableError extends Error {}
+export class RetryableError extends Error {}
 
 /** The worker token is wrong. */
 export class WorkerAuthError extends Error {}
@@ -53,6 +56,9 @@ export type WorkerBackend = {
    * run issue. Optional so test doubles can leave it out.
    */
   sandboxIssue?(runId: string, report: SandboxIssueReport, signal?: AbortSignal): Promise<void>;
+  /** Access to read the repository an image is built from. Not retried: the caller has pauses of its own. */
+  imageGit(id: string, identity: WorkerIdentity, signal: AbortSignal): Promise<GitAccessResponse>;
+  imageLog(id: string, chunk: ImageLogChunk, signal: AbortSignal): Promise<void>;
 };
 
 export type BackendOptions = {
@@ -100,6 +106,17 @@ export class Backend implements WorkerBackend {
     signal?: AbortSignal
   ): Promise<void> {
     await this.#report(`sandboxes/${encodeURIComponent(runId)}/issues`, report, signal);
+  }
+
+  async imageGit(id: string, identity: WorkerIdentity, signal: AbortSignal): Promise<GitAccessResponse> {
+    const res = await this.#request(`images/${encodeURIComponent(id)}/git`, identity, {
+      signal: withTimeout(signal, REQUEST_TIMEOUT_MS),
+    });
+    return (await res.json()) as GitAccessResponse;
+  }
+
+  async imageLog(id: string, chunk: ImageLogChunk, signal: AbortSignal): Promise<void> {
+    await this.#report(`images/${encodeURIComponent(id)}/log`, chunk, signal);
   }
 
   /** One request, retried with backoff while it is worth it, up to `GIVE_UP_MS`. */

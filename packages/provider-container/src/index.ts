@@ -7,16 +7,20 @@ export type Detected = {
   capabilities: WorkerCapabilities;
   /** The engine the setting chooses, when it answers. */
   engine: ContainerEngine | null;
+  /** ApexBuild's own image, for `EngineProviderOptions.apexImage`. */
+  apexImage: string;
 };
 
 /** What this machine can do. Never rejects. */
 export async function detect(options: {
   engine: WorkerEngine;
-  apexImage: string;
+  /** `APEX_IMAGE`. Null: found by itself (docs/runtimes.md §3). */
+  apexImage: string | null;
+  /** The version of a released build; null in a checkout. */
+  release: string | null;
   env: Readonly<Record<string, string | undefined>>;
   log(...args: unknown[]): void;
 }): Promise<Detected> {
-  void options;
   const missing = { available: false, reason: "Not implemented yet." };
   return {
     capabilities: {
@@ -28,6 +32,7 @@ export async function detect(options: {
       gpu: missing,
     },
     engine: null,
+    apexImage: options.apexImage ?? "apexbuild:dev",
   };
 }
 

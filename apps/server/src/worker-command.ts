@@ -12,8 +12,14 @@ import {
   WorkerTakenOverError,
 } from "@apex/worker";
 
-import { externalWorkerConfig, runnerEntry } from "./server/config.ts";
-import { findRunner } from "./worker.ts";
+import { apexImage, externalWorkerConfig, runnerEntry } from "./server/config.ts";
+import { findRunner, release } from "./worker.ts";
+
+/**
+ * How long the current runs get to end after SIGTERM. The container's stop
+ * timeout has to be longer.
+ */
+const DRAIN_MS = 25_000;
 
 /** A folder of this user's own for the runs' working directories. */
 function sandboxRoot(): string {
@@ -41,7 +47,7 @@ function explain(err: Error, serverUrl: string): string {
 
 /** Runs until it is stopped or the server refuses it; then exits the process. */
 export async function runWorker(): Promise<void> {
-  const { serverUrl, token, slots, drainMs, sandboxed } = externalWorkerConfig();
+  const { serverUrl, token } = externalWorkerConfig();
   const entry = runnerEntry() ?? findRunner();
   if (!entry) throw new Error("No runner found. Set APEX_RUNNER_ENTRY.");
 
@@ -57,21 +63,20 @@ export async function runWorker(): Promise<void> {
       return;
     }
     stopping = true;
-    await worker?.drain(drainMs);
+    await worker?.drain(DRAIN_MS);
     process.exit(0);
   };
   process.on("SIGINT", () => void stop());
   process.on("SIGTERM", () => void stop());
 
-  log(`Taking up to ${slots} run(s) at once from ${serverUrl}.`);
+  log(`Taking runs from ${serverUrl}.`);
   worker = await startWorker({
     backendUrl: serverUrl,
     token,
-    owner: "worker",
-    slots,
     sandboxRoot: sandboxRoot(),
     runnerEntry: entry,
-    sandboxed,
+    apexImage: apexImage(),
+    release: release(),
     log,
     onFatal: (err) => {
       console.error(`The worker stopped: ${explain(err, serverUrl)}`);
