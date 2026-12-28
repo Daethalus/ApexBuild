@@ -22,6 +22,7 @@ import type { SessionKind } from "@apex/protocol/sessions";
 
 import { AgentModelLogo } from "../agents/model-icon";
 import { PageHeader } from "../page-header";
+import { WorkspaceTile } from "../workspaces/workspace-tile";
 import type { ChatSession, SessionMeta } from "./use-chat-session";
 
 const CHIP =
@@ -31,6 +32,18 @@ const CHIP =
 function subagentHeading(title: string) {
   const at = title.indexOf(": ");
   return at > 0 ? `${title.slice(0, at)} — ${title.slice(at + 2)}` : title;
+}
+
+/** A transcript's workspace, as on a task's page. The other sessions have a composer that names it. */
+function TranscriptWorkspace({ meta }: { meta: SessionMeta }) {
+  if (!meta.workspace) return null;
+  const { name } = meta.workspace;
+  return (
+    <span title={name}>
+      <WorkspaceTile name={name} />
+      <span className="sr-only">{name}</span>
+    </span>
+  );
 }
 
 /** The session's title; a task's or a subagent's leads back to where it came from. */
@@ -51,6 +64,7 @@ function HeaderTitle({ title, meta }: { title: string; meta: SessionMeta | null 
   if (meta?.kind === "subagent" && meta.parent) {
     return (
       <span className="flex min-w-0 items-center gap-1.5">
+        <TranscriptWorkspace meta={meta} />
         <Link
           className="shrink-0 text-muted-foreground hover:text-foreground"
           href={sessionHref(meta.parent.sessionId)}
@@ -59,6 +73,14 @@ function HeaderTitle({ title, meta }: { title: string; meta: SessionMeta | null 
         </Link>
         <span className="text-muted-foreground">·</span>
         <span className="truncate">Subagent: {subagentHeading(title)}</span>
+      </span>
+    );
+  }
+  if (meta?.kind === "workflow") {
+    return (
+      <span className="flex min-w-0 items-center gap-1.5">
+        <TranscriptWorkspace meta={meta} />
+        <span className="truncate">{title}</span>
       </span>
     );
   }
@@ -76,8 +98,8 @@ export function ChatHeader({
   chat: ChatSession;
   title: string;
   kind: SessionKind;
-  /** The manager that replies here. */
-  agent: AgentDefinition | undefined;
+  /** The manager that replies here, or the agent that wrote the transcript. */
+  agent: Pick<AgentDefinition, "name" | "runtimes"> | undefined;
   onTogglePanel: () => void;
 }) {
   const { meta, pinned, pinning } = chat;

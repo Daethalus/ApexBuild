@@ -388,6 +388,32 @@ test("all sessions are filtered, and only the shown ones are archived", async ({
   await expect(main.getByRole("listitem")).toHaveCount(5);
 });
 
+test("a transcript names its workspace and the agent that wrote it", async ({ page }) => {
+  const { session } = fixtures[`/api/sessions/${ids.lab}`] as {
+    session: { agent: { manager: object }; workspace: object };
+  };
+  const agent = { ...session.agent, manager: { ...session.agent.manager, name: "Researcher" } };
+  const parent = { sessionId: ids.chat, title: "The manager's session", subagentId: "s" };
+  const kinds = [
+    { kind: "subagent", title: "Researcher: Compare SDK pricing", parent },
+    { kind: "workflow", title: "Nightly report" },
+  ];
+  for (const kind of kinds) {
+    await page.route(`**/api/sessions/${ids.lab}`, (route) =>
+      route.fulfill({ json: { session: { ...session, ...kind, agent } } })
+    );
+    // Not in the sidebar's list: it has no transcripts.
+    await page.route("**/api/sessions?*", (route) => route.fulfill({ json: { sessions: [] } }));
+    await page.goto(`/sessions/${ids.lab}`);
+    const header = page.locator("main:visible header");
+    await expect(header).toContainText(kind.title.split(": ").at(-1)!);
+    await expect(header.getByTitle("Research lab")).toBeVisible();
+    await expect(header.getByText("Researcher", { exact: true })).toBeVisible();
+    // The workspace's manager, who could reply if anyone could write here.
+    await expect(header).not.toContainText("Scholar");
+  }
+});
+
 test("links to a session in an agent's message open in the app", async ({ page }) => {
   const recorded = fixtures[`/api/sessions/${ids.lab}`] as { session: { messages: object[] } };
   const text = `See [the audit](/sessions/${ids.subagents}) and [the task](/tasks/${ids.task}).`;

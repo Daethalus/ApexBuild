@@ -23,6 +23,8 @@ import { DIRECTOR, useWorkspaceChoice } from "@/lib/workspaces/workspace-choice"
 import type { DirectorAgent } from "@apex/protocol/director";
 import type { FileAttachment } from "@apex/protocol/files";
 import {
+  type AccountSession,
+  type AgentSession,
   DEFAULT_SESSION_AUTONOMY,
   isManagerSessionKind,
   type SessionAutonomy,
@@ -82,7 +84,9 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
       : choice
     : (meta?.workspace?.slug ?? null);
 
-  const { options, error: optionsError } = useChatOptions(workspace);
+  // Chats, task sessions and the director's take messages; transcripts don't.
+  const readOnly = !isDirector && !isManagerSessionKind(kind);
+  const { options, error: optionsError } = useChatOptions(readOnly ? null : workspace);
   /** The manager the user picked, in the workspace they picked it in. */
   const [picked, setPicked] = useState<{ workspace: string | null; agentId: string } | null>(null);
   // Else the session's last one.
@@ -228,8 +232,6 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
     return <SessionUnavailable failure={loadState} onRetry={chat.retry} />;
   }
 
-  // Chats, task sessions and the director's take messages; transcripts don't.
-  const readOnly = !isDirector && !isManagerSessionKind(kind);
   const messages = session?.messages ?? [];
   const waiting = session?.activeRun?.waiting;
 
@@ -237,7 +239,7 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
     <WorkspaceScope workspace={workspace}>
       <main className="flex min-w-0 flex-1 flex-col">
         <ChatHeader
-          agent={agent}
+          agent={readOnly ? transcriptAgent(session?.agent) : agent}
           chat={chat}
           kind={kind}
           onTogglePanel={togglePanel}
@@ -452,6 +454,15 @@ function useStable<A extends unknown[]>(fn: (...args: A) => void) {
 
 /** The page of a session that isn't there (for this user), or didn't load. */
 function SessionUnavailable({
+/** Who wrote a transcript: the agent that ran, not one that could reply. `undefined` until it starts. */
+const transcriptAgent = (agent: AgentSession | null | undefined) =>
+  agent
+    ? {
+        name: agent.manager.name,
+        runtimes: [{ runtime: agent.manager.runtime ?? "", model: agent.manager.model }],
+      }
+    : undefined;
+
   failure,
   onRetry,
 }: {
