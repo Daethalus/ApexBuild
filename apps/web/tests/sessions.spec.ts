@@ -441,8 +441,11 @@ test("each item of every inbox is notified once, wherever the user is", async ({
   };
 
   // Settings have no sidebar, and a page of another workspace isn't the item's.
+  const first = page.waitForResponse("**/api/inbox");
   await page.goto("/settings/account");
   await expect(page.getByText("ada@example.com")).toBeVisible();
+  // What is there at first isn't news.
+  await (await first).finished();
   expect(await titles()).toEqual([]);
   arrived = true;
   await read();
