@@ -92,7 +92,7 @@ test("a workspace's image from a registry: the run waits for it, then runs in it
   await m.chooseImage(team, { kind: "registry", image: "node:24" });
   const session = await m.session(team);
   await session.send(IMAGE);
-  await session.waits("The workspace's image is being pulled. It's queued and starts when that is done.");
+  await session.waits("The workspace's image is being pulled. This run is queued and starts when that is done.");
   pull();
   expect(await session.reply()).toBe("image=node");
   // Another workspace's runs stay in ApexBuild's.
@@ -115,7 +115,7 @@ test("a workspace's image from a Dockerfile: built, built again for a new commit
     await m.chooseImage(team, { kind: "dockerfile", repository: "web", dockerfile: "Dockerfile", context: ".", branch: null });
     const session = await m.session(team);
     await session.send(IMAGE);
-    await session.waits("The workspace's image is being built. It's queued and starts when that is done.");
+    await session.waits("The workspace's image is being built. This run is queued and starts when that is done.");
     await expect.poll(() => m.imageLog(team), SLOW).toContain("Installing things");
     await hold.open();
     expect(await session.reply()).toBe("image=first");

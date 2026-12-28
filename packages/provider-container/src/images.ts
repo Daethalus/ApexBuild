@@ -196,7 +196,6 @@ export class ContainerImages implements ImageStore {
   ): Promise<void> {
     const { engine, owner } = this.#context;
     const command = await this.#buildCommand();
-    hooks.log(`Building ${request.dockerfile} at ${request.commit}\n`);
     try {
       await engine.run(
         [
@@ -211,7 +210,8 @@ export class ContainerImages implements ImageStore {
         { timeoutMs: BUILD_TIMEOUT_MS, signal, onOutput: (text) => hooks.log(text) }
       );
     } catch (error) {
-      throw new Error(`The build failed: ${errorText(error)}`);
+      // BuildKit's own words for it come before the reason.
+      throw new Error(`The build failed: ${errorText(error).replace(/^(ERROR: )?(failed to build: )?(failed to solve: )?/, "")}`);
     }
   }
 

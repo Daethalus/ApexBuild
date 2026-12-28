@@ -138,7 +138,7 @@ test("only a worker that is on and ready by its settings claims; the session say
   assert.deepEqual(await worker.claim(), []);
   assert.equal(
     await notice(workspace, run, /turned off/),
-    "The worker is turned off. It's queued and starts as soon as a server admin turns one on in Server settings → Workers."
+    "The worker is turned off. This run is queued and starts as soon as a server admin turns one on in Server settings → Workers."
   );
   await settings(admin, worker.name, { enabled: true });
 
@@ -146,13 +146,13 @@ test("only a worker that is on and ready by its settings claims; the session say
   assert.deepEqual(await worker.claim(), []);
   assert.equal(
     await notice(workspace, run, /getting ready/),
-    "The worker is getting ready: Pulling the image. It's queued and starts when that is done."
+    "The worker is getting ready: Pulling the image. This run is queued and starts when that is done."
   );
   await worker.beat({ status: { revision: 2, state: "problem", message: "Docker doesn't answer. Is it running?" } });
   assert.deepEqual(await worker.claim(), []);
   assert.equal(
     await notice(workspace, run, /problem/),
-    "The worker has a problem and takes no runs: Docker doesn't answer. Is it running? It's queued and starts as soon as that is solved. A server admin can change how agents run in Server settings → Workers."
+    "The worker has a problem and takes no runs: Docker doesn't answer. Is it running? This run is queued and starts as soon as that is solved. A server admin can change how agents run in Server settings → Workers."
   );
 
   // Ready, but by settings that would have run it without the sandbox.

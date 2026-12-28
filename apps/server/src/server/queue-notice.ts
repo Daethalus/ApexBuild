@@ -38,28 +38,28 @@ function notReady(all: WorkerReadiness[]): string {
   const preparing = find("preparing");
   if (preparing && "message" in preparing) {
     const what = preparing.message ? `: ${sentence(preparing.message)}` : ".";
-    return `${one ? "The worker" : "A worker"} is getting ready${what} It's queued and starts when that is done.`;
+    return `${one ? "The worker" : "A worker"} is getting ready${what} This run is queued and starts when that is done.`;
   }
   const problem = find("problem");
   if (problem && "message" in problem) {
     const what = problem.message ? `: ${sentence(problem.message)}` : ".";
-    return `${one ? "The worker" : "A worker"} has a problem and takes no runs${what} It's queued and starts as soon as that is solved. ${settingsHint()}`;
+    return `${one ? "The worker" : "A worker"} has a problem and takes no runs${what} This run is queued and starts as soon as that is solved. ${settingsHint()}`;
   }
-  if (isLocalMode()) return "Running agents is turned off. It's queued and starts as soon as you turn it on in Settings → This computer.";
-  return `${one ? "The worker is" : "All workers are"} turned off. It's queued and starts as soon as a server admin turns one on in Server settings → Workers.`;
+  if (isLocalMode()) return "Running agents is turned off. This run is queued and starts as soon as you turn it on in Settings → This computer.";
+  return `${one ? "The worker is" : "All workers are"} turned off. This run is queued and starts as soon as a server admin turns one on in Server settings → Workers.`;
 }
 
 /** Why no worker has the workspace's image, when every one of `states` was asked for it. */
 function noImage(kind: string, states: (WorkerImageRow | undefined)[]): string {
   const built = kind === "dockerfile";
-  const starts = "It's queued and starts when that is done.";
+  const starts = "This run is queued and starts when that is done.";
   if (states.some((image) => image?.state === "preparing")) {
     return `The workspace's image is being ${built ? "built" : "pulled"}. ${starts}`;
   }
   const failed = states.find((image) => image?.state === "failed");
   if (failed && states.every((image) => image?.state === "failed")) {
     const why = failed.error ? `: ${sentence(failed.error)}` : ".";
-    return `The workspace's image couldn't be ${built ? "built" : "pulled"}${why} It's queued and starts once the image is ready. A workspace admin can change or rebuild it in Workspace settings → Image.`;
+    return `The workspace's image couldn't be ${built ? "built" : "pulled"}${why} This run is queued and starts once the image is ready. A workspace admin can change or rebuild it in Workspace settings → Image.`;
   }
   return `The workspace's image is waiting to be ${built ? "built" : "pulled"}. ${starts}`;
 }
@@ -82,7 +82,7 @@ export async function queueNotice(tx: Tx, run: RunRow, userId: string | null): P
     .innerJoin(sessions, eq(sessions.id, runs.sessionId))
     .where(gt(workers.lastSeenAt, ago(WORKER_LEASE_MS)))
     .orderBy(workers.id);
-  if (!everyone.length) return "No worker is running. It's queued and starts as soon as one is up.";
+  if (!everyone.length) return "No worker is running. This run is queued and starts as soon as one is up.";
   // A worker given to an organization takes only its runs (§5.7).
   const online = everyone
     .filter((worker) => worker.serves)
@@ -92,8 +92,8 @@ export async function queueNotice(tx: Tx, run: RunRow, userId: string | null): P
     });
   if (!online.length) {
     return run.assignment.role === "director" && userId && (await directorNeedsPublicWorker(tx, userId))
-      ? "Your director works across more than one organization, so only a public worker can run it, and none is online. It's queued and starts as soon as one connects."
-      : "The workers online belong to other organizations. It's queued and starts as soon as one of yours, or a public one, connects.";
+      ? "Your director works across more than one organization, so only a public worker can run it, and none is online. This run is queued and starts as soon as one connects."
+      : "The workers online belong to other organizations. This run is queued and starts as soon as one of yours, or a public one, connects.";
   }
   let able = online.filter((worker) => worker.readiness.state === "ready");
   if (!able.length) return notReady(online.map((worker) => worker.readiness));
@@ -110,7 +110,7 @@ export async function queueNotice(tx: Tx, run: RunRow, userId: string | null): P
     if (!withImages.length) {
       const turnedOff = online.find((worker) => worker.runtime === "container" && worker.readiness.state !== "ready");
       if (turnedOff) return notReady([turnedOff.readiness]);
-      return "This workspace has its own image, and no worker online runs agents in containers. It's queued and starts as soon as one does. A server admin can change that in Server settings → Workers.";
+      return "This workspace has its own image, and no worker online runs agents in containers. This run is queued and starts as soon as one does. A server admin can change that in Server settings → Workers.";
     }
     const images = await tx.select().from(workerImages).where(eq(workerImages.workspaceId, own.workspaceId));
     able = withImages.filter((worker) => images.some((image) => image.workerId === worker.id && image.state === "ready"));
@@ -141,7 +141,7 @@ export async function queueNotice(tx: Tx, run: RunRow, userId: string | null): P
   const active = able.reduce((sum, worker) => sum + worker.active, 0);
   const queue = ahead ? `, ${ahead} ${ahead === 1 ? "run is" : "runs are"} ahead of it` : "";
   if (active >= slots) {
-    return `All ${slots} worker ${slots === 1 ? "slot is" : "slots are"} in use${queue}. It's queued and starts as soon as one frees up.`;
+    return `All ${slots} worker ${slots === 1 ? "slot is" : "slots are"} in use${queue}. This run is queued and starts as soon as one frees up.`;
   }
   return ahead
     ? `Waiting for a free worker slot: ${ahead} ${ahead === 1 ? "run is" : "runs are"} ahead of it.`

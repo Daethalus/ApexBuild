@@ -143,12 +143,12 @@ test("a run waits for its workspace's image and goes to a worker that has it", a
   assert.match(await notice(workspace, run, /image/), /^The workspace's image is waiting to be pulled\./);
 
   await a.beat({ status: ready(), images: [{ id, state: "preparing" }] });
-  assert.equal(await notice(workspace, run, /being/), "The workspace's image is being pulled. It's queued and starts when that is done.");
+  assert.equal(await notice(workspace, run, /being/), "The workspace's image is being pulled. This run is queued and starts when that is done.");
   await a.beat({ status: ready(), images: [{ id, state: "failed", error: "manifest unknown" }] });
   await b.beat({ status: ready(), images: [{ id, state: "failed", error: "manifest unknown." }] });
   assert.equal(
     await notice(workspace, run, /couldn't/),
-    "The workspace's image couldn't be pulled: manifest unknown. It's queued and starts once the image is ready. A workspace admin can change or rebuild it in Workspace settings → Image."
+    "The workspace's image couldn't be pulled: manifest unknown. This run is queued and starts once the image is ready. A workspace admin can change or rebuild it in Workspace settings → Image."
   );
   assert.equal((await imageOf(workspace)).workers.find((w) => w.workerId === a.name).error, "manifest unknown");
 
