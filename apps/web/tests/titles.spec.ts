@@ -64,7 +64,7 @@ test("it follows a new name", async ({ page }) => {
   const list = fixtures["/api/sessions"] as { sessions: { id: string }[] };
   await page.getByRole("link", { name: /^Audit/ }).click();
   await expect(page).toHaveTitle("Audit the invoice exports · ApexBuild");
-  await page.route("**/api/sessions", (route) =>
+  await page.route("**/api/sessions?*", (route) =>
     route.fulfill({
       json: { sessions: list.sessions.map((s) => (s.id === ids.subagents ? { ...s, title: "Exports, audited" } : s)) },
     })
