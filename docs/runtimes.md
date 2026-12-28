@@ -120,7 +120,8 @@ authorities come from ApexBuild's image when the image has none.
   goes in on stdin, never in the container's configuration, a label or a file, and
   so do the model credentials and proxy settings from the worker's environment;
 - the user is root inside the container, so an agent can install packages. No
-  added capabilities, not privileged, and never the engine's socket. With a
+  added capabilities, no raw network packets (`NET_RAW`, with which it could pass for
+  another container), not privileged, and never the engine's socket. With a
   rootless engine that root is the ordinary user;
 - isolation is `container`, so agents run with every tool (architecture.md §10);
 - the working directory `/workspace` is the session's volume (§5). `HOME` and
@@ -129,7 +130,8 @@ authorities come from ApexBuild's image when the image has none.
 - it ends at the run's deadline, also when no worker is left to end it;
 - what it shares with other runs, the runtime volume and the relay's directory, is
   mounted read-only: an agent that is root could otherwise put its own socket in the
-  relay's place and collect the others' tokens;
+  relay's place and collect the others' tokens. And with `nocopy`: should such a volume be
+  gone, the engine would otherwise fill the new one from the run's image;
 - it may have 32768 processes, so that a fork bomb ends at the container (not with
   a rootless engine, which can't always set it).
 
@@ -329,7 +331,8 @@ in its [README](../packages/provider-boxlite/README.md).
   one to close removes it. A worker that starts always replaces what it finds.
 - The worker talks to it with `exec` and standard input and output. It has no port.
   A run lasts as long as its request, so a worker that dies takes its boxes with it.
-  A helper without a sign of life from a worker for 30 s ends its boxes and itself.
+  A helper without a sign of life from a worker for 30 s ends its boxes and itself, also
+  when a box doesn't stop.
   When the helper crashes its boxes end, and the worker starts a new one.
 - It has two volumes: `…-sandbox-home` with BoxLite's home and the images, which can be
   made again, and `…-sandbox-files` with the sessions' directories, which the container
@@ -351,7 +354,8 @@ in its [README](../packages/provider-boxlite/README.md).
 - A box has whole or partial CPUs, its memory (nothing is swapped or shared) and a
   disk that grows to 64 GB. `/tmp` is in its memory; `TMPDIR` isn't.
 - **Network.** A sandbox reaches the public internet over IPv4 and the relay, and
-  nothing else: not the host, also not by its public address, nor private,
+  nothing else: not the host, also not by its public address (unless the machine doesn't
+  know that itself, behind NAT: then a sandbox reaches what everybody on the internet does), nor private,
   link-local, carrier-grade NAT or metadata addresses, nor other boxes. The rules are on
   addresses. Names are looked up by the helper, so a resolver in a private network
   works, and a box can learn internal names it can't reach. A proxy in a private

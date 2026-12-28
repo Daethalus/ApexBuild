@@ -71,7 +71,11 @@ test("Podman behind Docker's client counts as Podman; podman-docker isn't Docker
   assert.equal(shim.engine?.name, "podman");
   assert.equal(shim.engine?.rootless, true);
   assert.match(shim.capabilities.docker.reason!, /Podman's/);
-  assert.match((await look(absent("docker"), { "info --format json": JSON.stringify({ version: { Version: "3.4.4" } }) })).capabilities.podman.reason!, /too old/);
+  for (const Version of ["3.4.4", "4.3.1"]) {
+    assert.match((await look(absent("docker"), { "info --format json": JSON.stringify({ version: { Version } }) })).capabilities.podman.reason!, /too old/);
+    const server = JSON.stringify({ Server: { Version, Components: [{ Name: "Podman Engine", Version }] } });
+    assert.match((await look({ ...DOCKER, version: server }, absent("podman"))).capabilities.docker.reason!, /too old/);
+  }
   assert.equal((await look(DOCKER, PODMAN, { engine: "podman" })).engine?.name, "podman");
 });
 
@@ -94,6 +98,8 @@ test("why there is no KVM or GPU", async () => {
   assert.match((await gpu("Failed to initialize NVML: Driver/library version mismatch")).capabilities.gpu.reason!, /Restart/);
   assert.match((await gpu('exec: "nvidia-smi": executable file not found in $PATH')).capabilities.gpu.reason!, /no NVIDIA driver/);
   assert.match((await look({ "/dev/kvm": kvm, ...base }, absent("podman"), {}, { platform: "darwin" })).capabilities.sandbox.reason!, /on a Mac there is none/);
+  const denied = refused("/bin/sh: 1: cannot create /dev/kvm: Permission denied");
+  assert.match((await look({ "/dev/kvm": denied, ...base }, absent("podman"))).capabilities.sandbox.reason!, /setfacl/);
 });
 
 test("ApexBuild's image: the override, this container's, the release's, the checkout's", async () => {

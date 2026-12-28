@@ -14,6 +14,13 @@ const inUse = new Map<string, number>();
 /** One fills a volume at a time, so what is half done in it is always a leftover. */
 const filling = new Map<string, Promise<void>>();
 
+/**
+ * How runs mount what they share. `nocopy`: when the volume is gone, the engine
+ * makes an empty one and would fill it from the run's image, which could so put
+ * its own runner there for everybody.
+ */
+export const SHARED_VOLUME = "ro,nocopy";
+
 export type RuntimeVolume = { name: string; /** `create` options that mount it. */ options: string[]; release(): void };
 
 function volumeName(context: HelperContext, image: ImageInfo): string {
@@ -83,7 +90,7 @@ export async function openRuntimeVolume(context: HelperContext, image: ImageInfo
     release();
     throw error;
   }
-  return { name, options: ["--volume", `${name}:${RUNTIME_MOUNT}:ro`], release };
+  return { name, options: ["--volume", `${name}:${RUNTIME_MOUNT}:${SHARED_VOLUME}`], release };
 }
 
 /** Those of earlier versions. One a container still has isn't deleted; a later start does it. */

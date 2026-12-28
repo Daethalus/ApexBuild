@@ -57,7 +57,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund --workspace packages/provider-b
   && mkdir -p /boxlite/@boxlite-ai \
   && cp -r node_modules/@boxlite-ai/boxlite node_modules/@boxlite-ai/boxlite-linux-* /boxlite/@boxlite-ai/
 
-# In the last stage, with the other large files, before `USER node`:
+# In the last stage, with the other large files:
 COPY --from=boxlite /boxlite /app/boxlite/node_modules
 COPY --from=build /src/packages/provider-boxlite/dist/host /app/boxlite
 RUN cp /usr/bin/tini-static /app/boxlite/guest/init

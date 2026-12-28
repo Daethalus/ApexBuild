@@ -25,6 +25,10 @@ export function runOptions(engine: ContainerEngine, settings: Pick<WorkerSetting
     "--no-healthcheck",
     "--user",
     "0:0",
+    // Docker's containers share a network: with raw packets one could pass itself
+    // off as another, or as ApexBuild's. Podman never gives it.
+    "--cap-drop",
+    "NET_RAW",
     // The image's own may not exist for root, or be the session's volume.
     "--workdir",
     "/",

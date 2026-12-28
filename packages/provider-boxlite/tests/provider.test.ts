@@ -40,7 +40,7 @@ check("the helper is privileged, labelled and has no port, and leaves with its v
   assert.equal(helper.labels[INSTANCE_LABEL], INSTANCE_ID);
   // Nobody else is privileged, and what the helper only reads it can't write.
   assert.equal(engine.calls.filter((call) => call.includes("--privileged")).length, 1);
-  assert.deepEqual(helper.mounts.map(({ target, options }) => [target, options]), [["/boxlite", ""], ["/boxlite/sessions", ""], ["/opt/apex", "ro"], ["/run/apex", ""]]);
+  assert.deepEqual(helper.mounts.map(({ target, options }) => [target, options]), [["/boxlite", ""], ["/boxlite/sessions", ""], ["/opt/apex", "ro,nocopy"], ["/run/apex", ""]]);
   assert.ok(helper.flags.get("--mount")![0].endsWith(",readonly"));
   assert.deepEqual([...engine.helpers.values()][0].config.deny, ["203.0.113.7", "172.17.0.1"]);
   await made.close!();
@@ -168,12 +168,10 @@ check("a helper that dies takes its runs with it and is started again", async ({
 
 check("a worker that goes silent loses its boxes", async ({ engine, provider }) => {
   const made = await provider();
-  await made.close!();
-  // Signs of life come every 5 s, so with this grace the worker counts as gone,
-  // but not before a slow machine has started everything.
-  engine.graceMs = 4_000;
-  const other = await provider();
-  const box = await other.create(spec("sleep"), never());
+  const box = await made.create(spec("sleep"), never());
+  // The box runs, however long that took. From the next sign of life on, the one
+  // after it comes too late.
+  engine.graceMs = 1_000;
   assert.equal((await box.exited).ok, false);
   await until("the helper to say why", () => engine.logs.some((line) => /worker is gone/.test(line)));
 });
@@ -185,6 +183,12 @@ check("messages for a person when sandboxes can't work", async ({ engine, provid
   engine.problem = "BoxLite can't run here: no KVM";
   await assert.rejects(provider(), /no KVM/);
   assert.equal(engine.containers.size, 0);
+});
+
+check("a rootless engine isn't asked for more files than its user may open", async ({ engine, provider }) => {
+  engine.rootless = true;
+  await provider();
+  assert.ok(!engine.helperContainers[0].raw.includes("--ulimit"));
 });
 
 check("two providers share the helper, and the last one out removes it", async ({ engine, provider }) => {

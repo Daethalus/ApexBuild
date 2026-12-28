@@ -246,10 +246,14 @@ export class FakeEngine extends ContainerFake {
       }),
     };
     const socketPath = path.join(mkdtempSync(path.join(tmpdir(), "apex-sock-")), "s");
+    const engine = this;
     const server = await startDaemon({
       socketPath,
       services: this.problem ? { problem: this.problem } : services,
-      graceMs: this.graceMs,
+      // Read at every sign of life, so a test can change it on the way.
+      get graceMs() {
+        return engine.graceMs;
+      },
       onAbandoned: () => container.end(0),
       log,
     });

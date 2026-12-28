@@ -7,11 +7,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+import { Boxes } from "../host/boxes.ts";
 import { prepareCgroup } from "../host/cgroup.ts";
 import { checkRelay, startRelay } from "../host/relay.ts";
+import { type Services, startDaemon } from "../host/server.ts";
 import { frame, readFrames, readLines } from "../src/protocol.ts";
 import { sendRequest } from "../src/request.ts";
-import { never, skip, spec, until, world } from "./harness.ts";
+import { FakeBoxlite, never, skip, spec, until, wait, world } from "./harness.ts";
 
 const collect = async <T>(stream: AsyncIterable<T>) => {
   const items: T[] = [];
@@ -71,6 +73,34 @@ test("the daemon withstands bad requests", { skip }, async () => {
   } finally {
     await end();
   }
+});
+
+test("without a worker the helper ends, also when a box doesn't", { skip }, async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "apex-daemon-"));
+  const boxes = { size: 1, destroyAll: () => new Promise(() => {}) } as unknown as Boxes;
+  let abandoned = false;
+  const server = await startDaemon({
+    socketPath: path.join(directory, "s"),
+    services: { boxes } as Services,
+    graceMs: 20,
+    endMs: 20,
+    onAbandoned: () => (abandoned = true),
+    log() {},
+  });
+  try {
+    await until("the end", () => abandoned, 2_000);
+  } finally {
+    server.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a box given up before it began is forgotten", async () => {
+  const runtime = { mounts: [], node: "node", runner: "", certificates: "", env: {} };
+  const boxes = new Boxes({ boxlite: new FakeBoxlite("/nowhere"), runtime, allowNet: [], guestDirectory: "/nowhere", cpuLimits: true, log() {} });
+  await assert.rejects(boxes.probe("/nowhere", AbortSignal.abort()));
+  await wait(0);
+  assert.equal(boxes.size, 0);
 });
 
 test("the relay streams, and hides who asks", async () => {

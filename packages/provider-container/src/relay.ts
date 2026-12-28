@@ -25,6 +25,7 @@ import { delay, errorText, failureText } from "./engine.ts";
 import { CREATE_TIMEOUT_MS, guestFile, runHelper, RUNTIME_NODE, type HelperContext } from "./helper.ts";
 import { containerLabels, createVolume, listVolumes, prefixOf, removeForSure, removeVolume, uniqueName, volumeLabels } from "./names.ts";
 import { createRelayServer } from "./relay-server.ts";
+import { SHARED_VOLUME } from "./runtime-volume.ts";
 
 /** The directory in every container that mounts the relay, and the socket in it. */
 export const RELAY_MOUNT = "/run/apex";
@@ -254,7 +255,7 @@ async function helperRelay(
     await close();
     throw error;
   }
-  return { options: ["--volume", `${volume}:${RELAY_MOUNT}:ro`], description, close };
+  return { options: ["--volume", `${volume}:${RELAY_MOUNT}:${SHARED_VOLUME}`], description, close };
 }
 
 /** What earlier processes left. One that is still in use stays. */
