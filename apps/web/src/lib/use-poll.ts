@@ -3,12 +3,13 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 /**
  * Read something again and again while the tab and the page are visible, and
  * as soon as they are shown again. `every` gives the pause after an answer, in
- * milliseconds, by what the answer was. `load` must be stable: a new one starts over.
+ * milliseconds, by what the answer was (null when there was none yet), or null
+ * to stop asking. `load` must be stable: a new one starts over.
  *
  * `put` shows what a save answered. A read that was on its way then may still
  * have the old state, so its answer is dropped.
  */
-export function usePoll<T>(load: () => Promise<T>, every: (data: T | null) => number) {
+export function usePoll<T>(load: () => Promise<T>, every: (data: T | null) => number | null) {
   const [state, setState] = useState<{ data: T | null; at: number; error: string | null }>({
     data: null,
     at: 0,
@@ -38,7 +39,8 @@ export function usePoll<T>(load: () => Promise<T>, every: (data: T | null) => nu
       } finally {
         inFlight = false;
       }
-      if (!cancelled && !document.hidden) timer = setTimeout(() => void read(), pause(latest));
+      const next = pause(latest);
+      if (!cancelled && !document.hidden && next !== null) timer = setTimeout(() => void read(), next);
     };
     const onVisibility = () => {
       if (!document.hidden) void read();

@@ -9,7 +9,7 @@ import type {
 } from "@apex/protocol/workers";
 import type { WorkerSettingsPatch } from "@apex/protocol/worker-settings";
 
-import { request } from "@/lib/api-client";
+import { request, SAVE_TIMEOUT_MS } from "@/lib/api-client";
 
 export const workersApi = {
   list: () => request<WorkersResponse>("/api/workers"),
@@ -35,6 +35,7 @@ export const workersApi = {
     request<WorkerInfo>(`/api/workers/${encodeURIComponent(id)}/settings`, {
       method: "PATCH",
       body: JSON.stringify(patch),
+      signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
     }),
 
   remove: (id: string) =>

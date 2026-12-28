@@ -130,6 +130,40 @@ test("a build that fails says why", async ({ page }) => {
   await expect(page.getByRole("dialog")).toContainText("The build ended with code 100.");
 });
 
+test("a log is text: no colors, no overwritten progress, nothing hidden", async ({ page }) => {
+  const state = await serve(page, made("ready", { error: "The build ended with code 100." }));
+  const long = "x".repeat(200_000);
+  state.log =
+    "\x1b[31;1mred\x1b[0m\r\n10 %\r50 %\r100 %\n\x1b]0;a title\x07bell\x07 \u202eback\u202c <img src=x onerror=alert(1)>\n" + `${long}\n`;
+  await page.goto("/acme/settings/image");
+  // Runs still use the image before the one that failed.
+  await expect(workers(page)).toContainText("The newest version couldn't be made, so runs go on with this one. The build ended with code 100.");
+  await page.getByRole("button", { name: /Show the log/ }).click();
+  const log = page.getByRole("log");
+  await expect(log).toContainText("red");
+  expect(await log.evaluate((box) => box.textContent)).toBe(
+    `red\n100 %\nbell back <img src=x onerror=alert(1)>\n${long}\n`
+  );
+  expect(await log.evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
+});
+
+test("the log of a finished image is read once", async ({ page }) => {
+  await serve(page);
+  let reads = 0;
+  await page.route(`**${path}/log?*`, (route) => (reads++, route.fulfill({ json: { log: "done\n" } })));
+  await page.goto("/acme/settings/image");
+  await page.getByRole("button", { name: /Show the log/ }).click();
+  await expect(page.getByRole("log")).toContainText("done");
+  await page.waitForTimeout(3_000);
+  expect(reads).toBe(1);
+});
+
+test("no worker makes it: says that one has to run containers, not only be online", async ({ page }) => {
+  await serve(page, { ...made("queued"), workers: [] });
+  await page.goto("/acme/settings/image");
+  await expect(page.getByText("No worker for this workspace is online and runs agents in containers.")).toBeVisible();
+});
+
 test("typing goes on while the page refreshes", async ({ page }) => {
   const state = await serve(page, made("preparing"));
   await page.goto("/acme/settings/image");

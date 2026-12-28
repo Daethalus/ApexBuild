@@ -359,7 +359,7 @@ function WorkerRow({
           )}
         </div>
         {(how || message) && (
-          <p className="text-muted-foreground text-xs">
+          <p className="text-muted-foreground text-xs tabular-nums">
             {how}
             {state === "offline" && worker.settings?.enabled === false && " · turned off"}
             {how && message && " · "}

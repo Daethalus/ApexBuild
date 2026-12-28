@@ -1,5 +1,5 @@
 import { CheckIcon } from "lucide-react";
-import { type KeyboardEvent, useEffect } from "react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -30,6 +30,14 @@ export function SaveBar({
   onIdle: () => void;
 }) {
   const saving = status === "saving";
+  const focused = useRef<Element | null>(null);
+
+  // Fields are disabled while saving, which takes the focus away. Give it back.
+  useLayoutEffect(() => {
+    if (saving) focused.current = document.activeElement;
+    else if (document.activeElement === document.body && focused.current instanceof HTMLElement) focused.current.focus();
+    if (!saving) focused.current = null;
+  }, [saving]);
 
   useEffect(() => {
     if (status !== "saved") return;
