@@ -27,6 +27,7 @@ import type {
   Agent,
   AgentContext,
   AgentOutcome,
+  AgentProgress,
   AgentReply,
   AgentRequest,
   AgentTool,
@@ -44,6 +45,7 @@ import {
 // only what its transcript hasn't seen.
 import { buildPrompt, buildResumePrompt } from "@apex/agent/history";
 import type { RuntimeModel, RuntimeThinking } from "@apex/protocol/agents";
+import { addTokens, NO_TOKENS, type TokenCounts, tokensSince, totalTokens } from "@apex/protocol/sessions";
 
 import { claudeEnv, credentialStaysInEnv, spawnClaude, unsetCredentialsHooks } from "./credentials.ts";
 import { readTranscript, sessionUsage, TranscriptStore, type SessionUsage } from "./transcript.ts";
@@ -721,14 +723,37 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
    */
   let background: BackgroundTask[] = [];
 
+  /** Tokens of the run so far: its responses added up, until a result has them all (subagents' too). */
+  let used = NO_TOKENS;
+  /** The response being streamed. */
+  let response = NO_TOKENS;
+  let contextTokens: number | undefined;
+  let contextWindow: number | undefined;
+  let compactions = 0;
+
   /** Report what this run used: the totals of a resumed session include its earlier runs. */
   const reportUsage = (total: SessionUsage) => {
     // Lower totals didn't go on from the saved ones (a failed start reports zeros).
-    const before = store?.before && total.tokens >= store.before.tokens ? store.before : { tokens: 0, costUsd: 0 };
-    progress({
-      tokens: total.tokens - before.tokens,
-      costUsd: Math.max(0, total.costUsd - before.costUsd),
-    });
+    const saved = store?.before;
+    const before =
+      saved && totalTokens(total.tokens) >= totalTokens(saved.tokens) ? saved : { tokens: NO_TOKENS, costUsd: 0 };
+    used = tokensSince(total.tokens, before.tokens);
+    progress({ tokens: used, costUsd: Math.max(0, total.costUsd - before.costUsd) });
+  };
+
+  const contextUse = (): Pick<AgentProgress, "context"> =>
+    contextTokens === undefined
+      ? {}
+      : { context: { tokens: contextTokens, ...(contextWindow && { window: contextWindow }) } };
+
+  /** Before the result, only its hooks hear from Claude Code how much the model can hold. */
+  const readContextWindow = async (input: HookInput): Promise<HookJSONOutput> => {
+    // A subagent's model may be another one.
+    if (!input.agent_id && input.context_window) {
+      contextWindow = input.context_window.context_window_size;
+      progress(contextUse());
+    }
+    return NO_DECISION;
   };
 
   const handle = (message: SDKMessage) => {
@@ -736,6 +761,13 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       case "system":
         // A level, not edges: each message replaces the whole set.
         if (message.subtype === "background_tasks_changed") background = message.tasks;
+        else if (message.subtype === "status" && message.status === "compacting") {
+          progress({ step: "Summarizing the conversation" });
+        } else if (message.subtype === "compact_boundary") {
+          compactions++;
+          contextTokens = message.compact_metadata.post_tokens ?? contextTokens;
+          progress({ compactions, ...contextUse() });
+        }
         return;
 
       case "stream_event": {
@@ -743,6 +775,13 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         const event = message.event;
         if (event.type === "message_start") {
           currentApiMessageId = event.message.id;
+          response = withUsage(NO_TOKENS, event.message.usage);
+        } else if (event.type === "message_delta") {
+          response = withUsage(response, event.usage);
+        } else if (event.type === "message_stop") {
+          used = addTokens(used, response);
+          contextTokens = totalTokens(response);
+          progress({ tokens: used, ...contextUse() });
         } else if (event.type === "content_block_start") {
           const block = event.content_block;
           if (block.type === "thinking") {
@@ -821,6 +860,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
           sandboxMissing = true;
         }
         reportUsage(sessionUsage(message.modelUsage, message.total_cost_usd));
+        contextWindow = message.modelUsage[request.model.id]?.contextWindow ?? contextWindow;
+        progress(contextUse());
         return;
     }
   };
@@ -881,6 +922,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       const session = await openSession(request, context, dirs.workdir, attempt.fresh);
       store = session.store;
       if (store && !store.resumed) started.push({ id: store.sessionId, cwd: dirs.workdir });
+      const confinement = confinementOptions(request, attempt, dirs);
       try {
         run = query({
           prompt: session.prompt,
@@ -896,7 +938,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
             // Guides how deep adaptive thinking goes; unset, the model's default.
             ...(effort && { effort }),
             includePartialMessages: true,
-            ...confinementOptions(request, attempt, dirs),
+            ...confinement,
+            hooks: { ...confinement.hooks, PostToolUse: [{ hooks: [readContextWindow] }] },
             ...(server && { mcpServers: { apex: server } }),
             permissionPrompts: "none" as const,
             // Isolated from the host's Claude Code setup (settings, CLAUDE.md, MCP, sessions).
@@ -1005,6 +1048,24 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
 
   if (signal.aborted) return { status: "aborted" };
   return outcomeOf(result, apiError);
+}
+
+/** `counts` with what an API message says it used; a later event has only the numbers that changed. */
+function withUsage(
+  counts: TokenCounts,
+  usage: {
+    input_tokens?: number | null;
+    cache_read_input_tokens?: number | null;
+    cache_creation_input_tokens?: number | null;
+    output_tokens?: number | null;
+  }
+): TokenCounts {
+  return {
+    input: usage.input_tokens ?? counts.input,
+    cacheRead: usage.cache_read_input_tokens ?? counts.cacheRead,
+    cacheWrite: usage.cache_creation_input_tokens ?? counts.cacheWrite,
+    output: usage.output_tokens ?? counts.output,
+  };
 }
 
 function outcomeOf(result: SDKResultMessage | undefined, apiError?: string): AgentOutcome {

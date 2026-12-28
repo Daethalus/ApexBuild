@@ -14,6 +14,8 @@ import {
   test as base,
 } from "@playwright/test";
 
+import type { RunStats } from "@apex/protocol/sessions";
+
 import { type Mode, type RunningServer, startServer } from "./server.ts";
 
 export { expect };
@@ -29,7 +31,7 @@ export type Step =
   | { waitForFile: string }
   | { shell: string }
   | { environment: true }
-  | { usage: { tokens?: number; costUsd?: number } }
+  | { usage: RunStats }
   | { error: string }
   | { errorUnlessRetry: string }
   | { resume: true }

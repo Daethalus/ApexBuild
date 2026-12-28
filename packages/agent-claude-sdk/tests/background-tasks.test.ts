@@ -66,6 +66,8 @@ class MockApi {
   script: Script = () => "ok";
   /** Main-loop requests seen since the last `reset()`. */
   requests: ApiRequest[] = [];
+  /** What a main-loop request says it used, on top of one token in and one out. */
+  cached: { cache_read_input_tokens?: number; cache_creation_input_tokens?: number } = {};
 
   constructor() {
     this.server = createServer((req, res) => {
@@ -86,7 +88,7 @@ class MockApi {
         const stop = typeof answer === "string" ? "end_turn" : "tool_use";
         if (request.stream) {
           res.writeHead(200, { "content-type": "text/event-stream" });
-          res.end(sse(content, stop));
+          res.end(sse(content, stop, mainLoop ? this.cached : {}));
         } else {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ ...messageShell(), content, stop_reason: stop }));
@@ -102,6 +104,7 @@ class MockApi {
   reset(script: Script) {
     this.script = script;
     this.requests = [];
+    this.cached = {};
   }
 }
 
@@ -126,9 +129,11 @@ function messageShell() {
 }
 
 /** `content` as a Messages API event stream. */
-function sse(content: Block[], stop: string): string {
+function sse(content: Block[], stop: string, cached: object): string {
+  const shell = messageShell();
+  Object.assign(shell.usage, cached);
   const events: object[] = [
-    { type: "message_start", message: { ...messageShell(), content: [], stop_reason: null } },
+    { type: "message_start", message: { ...shell, content: [], stop_reason: null } },
   ];
   content.forEach((block, index) => {
     if (block.type === "text") {
@@ -233,6 +238,7 @@ async function runTurn(savedSession?: string, signal = AbortSignal.timeout(60_00
   const writes: string[] = [];
   const logs: string[] = [];
   const usage: AgentProgress[] = [];
+  const progress: AgentProgress[] = [];
   const context: AgentContext = {
     reply: {
       beginThinking() {},
@@ -247,7 +253,8 @@ async function runTurn(savedSession?: string, signal = AbortSignal.timeout(60_00
       toolResult() {},
     },
     progress: (update) => {
-      if (update.tokens !== undefined) usage.push({ tokens: update.tokens, costUsd: update.costUsd });
+      progress.push(update);
+      if (update.tokens) usage.push({ tokens: update.tokens, costUsd: update.costUsd });
     },
     workdir,
     transcript,
@@ -259,7 +266,7 @@ async function runTurn(savedSession?: string, signal = AbortSignal.timeout(60_00
     const outcome = await createAgent().run(request, context);
     const seconds = (Date.now() - started) / 1000;
     const saved = await readFile(transcript, "utf8").catch(() => "");
-    return { outcome, reply, writes, logs, usage, seconds, transcript: saved };
+    return { outcome, reply, writes, logs, usage, progress, seconds, transcript: saved };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -355,11 +362,13 @@ test("continues from the transcript after losing both workdir and Claude config"
   assert.match(text(messages[2]), /continue/);
 });
 
+/** The scripted API counts one token in and one out per request. */
+const ONE_REQUEST = { input: 1, cacheRead: 0, cacheWrite: 0, output: 1 };
+
 test("a resumed session reports only what each run used", options, async () => {
-  // The scripted API counts one token in and one out per request.
   api.reset(() => "HELLO");
   const first = await runTurn();
-  assert.equal(first.usage.at(-1)?.tokens, 2);
+  assert.deepEqual(first.usage.at(-1)?.tokens, ONE_REQUEST);
   const cost = first.usage.at(-1)!.costUsd!;
   assert.ok(cost > 0);
 
@@ -367,7 +376,7 @@ test("a resumed session reports only what each run used", options, async () => {
   for (let i = 0; i < 2; i++) {
     const next = await runTurn(saved);
     assert.deepEqual(next.outcome, { status: "completed" });
-    assert.equal(next.usage.at(-1)?.tokens, 2);
+    assert.deepEqual(next.usage.at(-1)?.tokens, ONE_REQUEST);
     assert.ok(Math.abs(next.usage.at(-1)!.costUsd! - cost) < 1e-9);
     saved = next.transcript;
   }
@@ -381,11 +390,45 @@ test("a stopped run reports what it used", options, async () => {
   });
   const run = await runTurn(undefined, stop.signal);
   assert.deepEqual(run.outcome, { status: "aborted" });
-  assert.equal(run.usage.at(-1)?.tokens, 2);
+  assert.deepEqual(run.usage.at(-1)?.tokens, ONE_REQUEST);
 
   // The next run goes on from the stopped one's totals.
   api.reset(() => "HELLO");
   const next = await runTurn(run.transcript);
   assert.deepEqual(next.outcome, { status: "completed" });
-  assert.equal(next.usage.at(-1)?.tokens, 2);
+  assert.deepEqual(next.usage.at(-1)?.tokens, ONE_REQUEST);
+});
+
+test("reports usage and the context while the run goes on", options, async () => {
+  api.reset((r) => {
+    api.cached = { cache_read_input_tokens: turns(r) * 1000, cache_creation_input_tokens: 500 };
+    return turns(r) === 0 ? bash({ command: "true", description: "Nothing" }) : "DONE";
+  });
+  const run = await runTurn();
+  assert.deepEqual(run.outcome, { status: "completed" });
+  const [first] = run.usage;
+  assert.deepEqual(first.tokens, { input: 1, cacheRead: 0, cacheWrite: 500, output: 1 }, "after the first response");
+  assert.equal(first.costUsd, undefined, "the cost comes with the result");
+  assert.deepEqual(run.usage.at(-1)?.tokens, { input: 2, cacheRead: 1000, cacheWrite: 1000, output: 2 });
+  assert.ok(run.usage.at(-1)!.costUsd! > 0);
+
+  const contexts = run.progress.flatMap((update) => update.context ?? []);
+  assert.equal(contexts[0].tokens, 502);
+  const known = contexts.findIndex((context) => context.window);
+  assert.equal(contexts[known].tokens, 502, "the window is known once the first tool ran");
+  assert.equal(contexts.at(-1)?.tokens, 1502, "the last response's, not the run's");
+  assert.ok(contexts.at(-1)?.window);
+});
+
+test("reports that Claude Code summarized the conversation", options, async () => {
+  api.reset((r) => {
+    const first = api.requests.length === 1;
+    api.cached = first ? { cache_read_input_tokens: 990_000 } : {};
+    return first ? bash({ command: "true", description: "Nothing" }) : "DONE";
+  });
+  const run = await runTurn();
+  assert.deepEqual(run.outcome, { status: "completed" });
+  assert.ok(run.progress.some((update) => update.step === "Summarizing the conversation"));
+  assert.equal(run.progress.findLast((update) => update.compactions)?.compactions, 1);
+  assert.equal(run.progress.findLast((update) => update.context)?.context?.tokens, 2);
 });

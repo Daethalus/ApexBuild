@@ -19,7 +19,10 @@ import type { ChatMessage } from "@apex/protocol/sessions";
 import "./offline.ts";
 import { createAgent } from "../src/index.ts";
 
-type Scripted = { text: string } | { toolCall: string; arguments: Record<string, string> };
+type Scripted = ({ text: string } | { toolCall: string; arguments: Record<string, string> }) & {
+  /** Read from the model's cache, on top of the 10 new tokens. */
+  cached?: number;
+};
 
 let dir: string;
 const saved = { ...process.env };
@@ -56,9 +59,9 @@ function scriptModel(responses: Scripted[]) {
       usage: {
         input: 10,
         output: 5,
-        cacheRead: 0,
+        cacheRead: next.cached ?? 0,
         cacheWrite: 0,
-        totalTokens: 15,
+        totalTokens: 15 + (next.cached ?? 0),
         cost: { input: 0.25, output: 0.25, cacheRead: 0, cacheWrite: 0, total: 0.5 },
       },
       stopReason: "text" in next ? "stop" : "toolUse",
@@ -99,6 +102,7 @@ async function run(opts: {
   let text = "";
   const logs: string[] = [];
   let usage: AgentProgress = {};
+  const contexts: number[] = [];
   const context: AgentContext = {
     reply: {
       beginThinking() {},
@@ -111,7 +115,15 @@ async function run(opts: {
       toolResult() {},
     },
     progress(update) {
-      if (update.tokens !== undefined) usage = { tokens: update.tokens, costUsd: update.costUsd };
+      const { tokens, costUsd, context, compactions } = update;
+      usage = {
+        ...usage,
+        ...(tokens && { tokens }),
+        ...(costUsd !== undefined && { costUsd }),
+        ...(context && { context }),
+        ...(compactions && { compactions }),
+      };
+      if (context) contexts.push(context.tokens);
     },
     workdir: opts.workdir,
     ...(opts.transcript && { transcript: opts.transcript }),
@@ -119,7 +131,7 @@ async function run(opts: {
     log: (...args) => logs.push(args.join(" ")),
   };
   const outcome = await createAgent().run(request, context);
-  return { outcome, text, logs, usage };
+  return { outcome, text, logs, usage, contexts };
 }
 
 /** What the model was sent, without the system prompt Pi sends as a message. */
@@ -139,7 +151,7 @@ test("the next run continues after the first working directory was deleted", asy
   await writeFile(path.join(first, "note.txt"), "a note\n");
   const sent = scriptModel([
     { toolCall: "read", arguments: { path: path.join(first, "note.txt") } },
-    { text: "It says: a note." },
+    { text: "It says: a note.", cached: 40 },
     { text: "Still: a note." },
   ]);
 
@@ -152,7 +164,11 @@ test("the next run continues after the first working directory was deleted", asy
   });
   assert.deepEqual(one.outcome, { status: "completed" });
   assert.equal(sent.length, 2);
-  assert.deepEqual(one.usage, { tokens: 30, costUsd: 1 });
+  assert.deepEqual(one.usage.tokens, { input: 20, cacheRead: 40, cacheWrite: 0, output: 10 });
+  assert.equal(one.usage.costUsd, 1);
+  // The last request's: it sent all of the conversation again.
+  assert.equal(one.usage.context?.tokens, 55);
+  assert.ok(one.usage.context?.window);
   const saved1 = await readFile(transcript1, "utf8");
   assert.ok(saved1.includes(first), "the transcript holds the first run's paths");
 
@@ -172,7 +188,12 @@ test("the next run continues after the first working directory was deleted", asy
   assert.deepEqual(two.outcome, { status: "completed" });
   assert.equal(two.text, "Still: a note.");
   assert.equal(sent.length, 3, "one request: nothing was explored again");
-  assert.deepEqual(two.usage, { tokens: 15, costUsd: 0.5 }, "only this run's, not the session's");
+  assert.deepEqual(
+    two.usage.tokens,
+    { input: 10, cacheRead: 0, cacheWrite: 0, output: 5 },
+    "only this run's, not the session's"
+  );
+  assert.equal(two.usage.costUsd, 0.5);
 
   // The model got the first run as it happened (prompt, tool call, result,
   // answer), in the new directory, then only the new message.
@@ -195,6 +216,24 @@ test("the next run continues after the first working directory was deleted", asy
   assert.ok(saved2.startsWith(saved1.replaceAll(first, second).split("\n")[0]));
   assert.ok(saved2.includes("Still: a note."));
   assert.ok(saved2.includes("What does the note say?"));
+});
+
+test("reports that Pi summarized the conversation, and what is left of it", async () => {
+  const workdir = path.join(dir, "work");
+  await mkdir(workdir);
+  // Pi keeps the last 20,000 tokens as they are, so there has to be more to summarize.
+  await writeFile(path.join(workdir, "note.txt"), `${"a note ".repeat(20)}\n`.repeat(2_000));
+  const read = { toolCall: "read", arguments: { path: path.join(workdir, "note.txt") } };
+  scriptModel([read, read, { ...read, cached: 5_000_000 }, { text: "Summarized." }]);
+  const { outcome, usage, contexts } = await run({
+    prompt: "What does the note say?",
+    history: [message("u1", "user", "What does the note say?")],
+    workdir,
+  });
+  assert.deepEqual(outcome, { status: "completed" });
+  assert.equal(usage.compactions, 1);
+  assert.ok(contexts.includes(5_000_015), contexts.join());
+  assert.ok(usage.context!.tokens < 100_000, contexts.join());
 });
 
 test("a retry continues the stopped attempt", async () => {

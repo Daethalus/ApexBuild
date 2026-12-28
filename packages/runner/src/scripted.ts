@@ -20,7 +20,8 @@
 // its output: what an agent would find there, without a real agent's tools.
 // `{"environment": true}` replies with what the agent was told about it.
 //
-// `{"usage": {"tokens": 1200, "costUsd": 0.5}}` reports what the run used so far.
+// `{"usage": {"costUsd": 0.5, "context": {"tokens": 1200}}}` reports what the run
+// used so far (`RunStats`).
 //
 // Loaded only when APEX_ENABLE_SCRIPTED_RUNTIME=1, so it never appears in a
 // normal run.
@@ -37,6 +38,7 @@ import type {
   CompletionRequest,
 } from "@apex/agent";
 import type { RuntimeModel } from "@apex/protocol/agents";
+import type { RunStats } from "@apex/protocol/sessions";
 
 type Step =
   | { reply: string }
@@ -49,7 +51,7 @@ type Step =
   | { waitForFile: string }
   | { shell: string }
   | { environment: true }
-  | { usage: { tokens?: number; costUsd?: number } }
+  | { usage: RunStats }
   | { title: string };
 
 export function createAgent(): Agent {

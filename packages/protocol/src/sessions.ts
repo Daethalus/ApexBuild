@@ -101,11 +101,50 @@ export type ChatMessage = {
 
 export type AgentStatus = "running" | "completed" | "queued" | "failed";
 
-/** What a run used so far. A number is absent until its runtime reports it, and for good when it never does. */
+/** Tokens by what they cost: no token is in two of these, so their sum is all of them. */
+export type TokenCounts = {
+  /** Sent to the model, and neither read from its cache nor written to it. */
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  /** Written by the model, its thinking included. */
+  output: number;
+};
+
+export const NO_TOKENS: TokenCounts = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+
+export const totalTokens = (t: TokenCounts) => t.input + t.cacheRead + t.cacheWrite + t.output;
+
+export const addTokens = (a: TokenCounts, b: TokenCounts): TokenCounts => ({
+  input: a.input + b.input,
+  cacheRead: a.cacheRead + b.cacheRead,
+  cacheWrite: a.cacheWrite + b.cacheWrite,
+  output: a.output + b.output,
+});
+
+/** What was used after `before`, given the total since the same start. */
+export const tokensSince = (total: TokenCounts, before: TokenCounts): TokenCounts => ({
+  input: Math.max(0, total.input - before.input),
+  cacheRead: Math.max(0, total.cacheRead - before.cacheRead),
+  cacheWrite: Math.max(0, total.cacheWrite - before.cacheWrite),
+  output: Math.max(0, total.output - before.output),
+});
+
+/** How full the model's context is, as of its last response. */
+export type ContextUse = {
+  tokens: number;
+  /** The most it can hold. Absent until the runtime knows it. */
+  window?: number;
+};
+
+/** What a run used so far. A value is absent until its runtime reports it, and for good when it never does. */
 export type RunStats = {
-  tokens?: number;
+  tokens?: TokenCounts;
   /** US dollars, estimated from the model's prices. */
   costUsd?: number;
+  context?: ContextUse;
+  /** Times the conversation was summarized to make room in the context. */
+  compactions?: number;
 };
 
 /**

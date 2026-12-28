@@ -186,23 +186,26 @@ test("subagents work in parallel and report to their manager", async ({ ada, tea
 test("the session's usage adds up over its messages and subagents", async ({ ada, team }) => {
   const { page, api } = ada;
   await api.agent(team.slug, "Reader", "worker");
+  const input = (tokens: number) => ({ input: tokens, cacheRead: 0, cacheWrite: 0, output: 0 });
   await page.goto("/sessions");
-  await say(page, script({ title: "Count" }, { usage: { tokens: 1200, costUsd: 0.5 } }, { reply: "One." }));
+  await say(page, script({ title: "Count" }, { usage: { tokens: input(1200), costUsd: 0.5, context: { tokens: 1200, window: 10_000 } } }, { reply: "One." }));
   const panel = page.getByRole("complementary", { name: "Session details" });
   const total = (label: string) => panel.locator("dl > div").filter({ hasText: label }).locator("dd");
   await expect(reply(page, "One.")).toBeVisible();
   await expect(total("Tokens")).toHaveText("1.2k");
   await expect(total("Cost")).toHaveText("$0.5000");
+  await expect(panel.getByText("1.2k / 10.0k · 12%")).toBeVisible();
 
   // The page follows the next message's run without a reload.
   await expect(working(page)).toHaveCount(0);
-  await say(page, script({ usage: { tokens: 800, costUsd: 0.75 } }, { reply: "Two." }));
+  await say(page, script({ usage: { tokens: input(800), costUsd: 0.75, context: { tokens: 2500, window: 10_000 } } }, { reply: "Two." }));
   await expect(reply(page, "Two.")).toBeVisible();
   await expect(total("Tokens")).toHaveText("2.0k");
   await expect(total("Cost")).toHaveText("$1.25");
+  await expect(panel.getByText("2.5k / 10.0k · 25%"), "the context isn't added up").toBeVisible();
 
   await expect(working(page)).toHaveCount(0);
-  const prompt = script({ usage: { tokens: 3000, costUsd: 2 } }, { reply: "Read." });
+  const prompt = script({ usage: { tokens: input(3000), costUsd: 2 } }, { reply: "Read." });
   await say(
     page,
     script({ tool: "spawn_subagents", input: { subagents: [{ agent: "Reader", title: "Read", prompt }] } })

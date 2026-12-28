@@ -54,21 +54,22 @@ async function waitFor(id, done) {
     await sleep(100);
   }
 }
+const input = (tokens) => ({ input: tokens, cacheRead: 0, cacheWrite: 0, output: 0 });
 const idle = (count) => (session) => !session.activeRun && session.runs.length === count;
 const used = (runs) => runs.map(({ tokens, costUsd }) => ({ tokens, costUsd }));
 
 test("each run of a session keeps what it used", { timeout: 60_000 }, async () => {
   const id = await createSession();
-  await send(id, { usage: { tokens: 400, costUsd: 0.1 } }, { usage: { tokens: 1000, costUsd: 0.25 } }, { reply: "One." });
+  await send(id, { usage: { tokens: input(400), costUsd: 0.1 } }, { usage: { tokens: input(1000), costUsd: 0.25 } }, { reply: "One." });
   await waitFor(id, idle(1));
-  await send(id, { usage: { tokens: 500 } }, { error: "It broke." });
+  await send(id, { usage: { tokens: input(500) } }, { error: "It broke." });
   await waitFor(id, idle(2));
   await send(id, { reply: "Three." });
   const { runs, agent } = await waitFor(id, idle(3));
 
   assert.deepEqual(used(runs), [
-    { tokens: 1000, costUsd: 0.25 },
-    { tokens: 500, costUsd: undefined },
+    { tokens: input(1000), costUsd: 0.25 },
+    { tokens: input(500), costUsd: undefined },
     { tokens: undefined, costUsd: undefined },
   ]);
   assert.deepEqual(runs.map((run) => run.status), ["completed", "failed", "completed"]);
@@ -83,26 +84,43 @@ test("each run of a session keeps what it used", { timeout: 60_000 }, async () =
 
 test("a stopped run keeps what it used until then", { timeout: 60_000 }, async () => {
   const id = await createSession();
-  await send(id, { usage: { tokens: 700, costUsd: 0.07 } }, { sleep: 60_000 });
+  await send(id, { usage: { tokens: input(700), costUsd: 0.07 } }, { sleep: 60_000 });
   const { activeRun } = await waitFor(
     id,
-    (session) => session.activeRun?.status === "running" && session.runs[0].tokens === 700
+    (session) => session.activeRun?.status === "running" && session.runs[0].tokens?.input === 700
   );
   await call(`/runs/${activeRun.id}/cancel`, { method: "POST", headers: user.headers });
   const { runs } = await waitFor(id, idle(1));
   assert.equal(runs[0].status, "cancelled");
-  assert.deepEqual(used(runs), [{ tokens: 700, costUsd: 0.07 }]);
+  assert.deepEqual(used(runs), [{ tokens: input(700), costUsd: 0.07 }]);
   assert.ok(runs[0].startedAt && runs[0].finishedAt);
 });
 
-test("an older runner's stats, written as text, are left out", async () => {
+test("a session's snapshot says how full its context is, and how often it was summarized", { timeout: 60_000 }, async () => {
+  const id = await createSession();
+  const stats = {
+    tokens: { input: 10, cacheRead: 900, cacheWrite: 80, output: 20 },
+    context: { tokens: 1010, window: 200_000 },
+    compactions: 2,
+  };
+  await send(id, { usage: stats }, { reply: "One." });
+  const { runs } = await waitFor(id, idle(1));
+  const { tokens, context, compactions } = runs[0];
+  assert.deepEqual({ tokens, context, compactions }, stats);
+});
+
+test("stats that aren't well-formed are left out, like an older runner's", async () => {
   const { parseRunnerEvent } = await import("../src/server/runner-protocol.ts");
   const manager = { name: "M", model: "X", status: "running", step: "Working" };
   const statsOf = (stats) =>
     parseRunnerEvent({ seq: 1, type: "agent-updated", agent: { manager: { ...manager, stats } } }).agent.manager.stats;
   assert.deepEqual(statsOf({ tokens: "12.3k", cost: "$0.1000", elapsed: "5s" }), {});
   assert.deepEqual(statsOf({ tokens: -1, costUsd: Number.NaN }), {});
-  assert.deepEqual(statsOf({ tokens: 12_345, costUsd: 0.1 }), { tokens: 12_345, costUsd: 0.1 });
+  assert.deepEqual(statsOf({ tokens: 12_345, costUsd: 0.1 }), { costUsd: 0.1 });
+  assert.deepEqual(statsOf({ tokens: { input: 1, output: 2 }, context: { window: 5 }, compactions: "1" }), {});
+  assert.deepEqual(statsOf({ context: { tokens: 5, window: 0 } }), { context: { tokens: 5 } });
+  const whole = { tokens: input(5), costUsd: 0.1, context: { tokens: 5, window: 10 }, compactions: 1 };
+  assert.deepEqual(statsOf(whole), whole);
 });
 
 test("a session has its subagents' runs, every attempt of them", { timeout: 60_000 }, async () => {
@@ -110,13 +128,13 @@ test("a session has its subagents' runs, every attempt of them", { timeout: 60_0
   const spawn = (title, ...steps) => ({ agent: "W", title, prompt: JSON.stringify(steps) });
   await send(
     id,
-    { usage: { tokens: 100, costUsd: 0.01 } },
+    { usage: { tokens: input(100), costUsd: 0.01 } },
     {
       tool: "spawn_subagents",
       input: {
         subagents: [
-          spawn("Works", { usage: { tokens: 2000, costUsd: 0.5 } }, { reply: "Done." }),
-          spawn("Fails once", { usage: { tokens: 300, costUsd: 0.03 } }, { errorUnlessRetry: "Broke." }, { reply: "Fixed." }),
+          spawn("Works", { usage: { tokens: input(2000), costUsd: 0.5 } }, { reply: "Done." }),
+          spawn("Fails once", { usage: { tokens: input(300), costUsd: 0.03 } }, { errorUnlessRetry: "Broke." }, { reply: "Fixed." }),
         ],
       },
     },
@@ -127,19 +145,19 @@ test("a session has its subagents' runs, every attempt of them", { timeout: 60_0
     (session) => !session.activeRun && session.subagents.some((s) => s.status === "failed") && session.runs.length > 1
   );
   const broken = failed.subagents.find((s) => s.status === "failed");
-  assert.deepEqual(used(broken.runs), [{ tokens: 300, costUsd: 0.03 }]);
+  assert.deepEqual(used(broken.runs), [{ tokens: input(300), costUsd: 0.03 }]);
 
-  const note = JSON.stringify([{ usage: { tokens: 40, costUsd: 0.04 } }, { reply: "Fixed." }]);
+  const note = JSON.stringify([{ usage: { tokens: input(40), costUsd: 0.04 } }, { reply: "Fixed." }]);
   await send(id, { tool: "retry_subagent", input: { id: broken.id, note } }, { reply: "Again." });
   const session = await waitFor(
     id,
     ({ activeRun, subagents }) => !activeRun && subagents.every((s) => s.status === "completed")
   );
   const runsOf = (title) => session.subagents.find((s) => s.title === title).runs;
-  assert.deepEqual(used(runsOf("Works")), [{ tokens: 2000, costUsd: 0.5 }]);
+  assert.deepEqual(used(runsOf("Works")), [{ tokens: input(2000), costUsd: 0.5 }]);
   assert.deepEqual(used(runsOf("Fails once")), [
-    { tokens: 300, costUsd: 0.03 },
-    { tokens: 40, costUsd: 0.04 },
+    { tokens: input(300), costUsd: 0.03 },
+    { tokens: input(40), costUsd: 0.04 },
   ]);
   assert.deepEqual(runsOf("Fails once").map((run) => run.status), ["failed", "completed"]);
   assert.ok(session.runs.every((run) => run.trigger !== "subagent"), "they aren't the session's own runs");
@@ -151,14 +169,14 @@ test("a session has its subagents' runs, every attempt of them", { timeout: 60_0
 
 test("the page's copy follows the events to the same runs", { timeout: 60_000 }, async () => {
   const id = await createSession();
-  await send(id, { usage: { tokens: 1000, costUsd: 0.25 } }, { reply: "One." });
+  await send(id, { usage: { tokens: input(1000), costUsd: 0.25 } }, { reply: "One." });
   await waitFor(id, idle(1));
   await send(
     id,
-    { usage: { tokens: 70, costUsd: 0.07 } },
+    { usage: { tokens: input(70), costUsd: 0.07 } },
     {
       tool: "spawn_subagents",
-      input: { subagents: [{ agent: "W", title: "S", prompt: JSON.stringify([{ usage: { tokens: 9 } }, { reply: "!" }]) }] },
+      input: { subagents: [{ agent: "W", title: "S", prompt: JSON.stringify([{ usage: { tokens: input(9) } }, { reply: "!" }]) }] },
     },
     { reply: "Two." }
   );

@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import "../../../scripts/test-env.ts";
 
-import type { AgentReply, AgentTool } from "@apex/agent";
+import type { AgentProgress, AgentReply, AgentTool } from "@apex/agent";
 
 import { codexInstalled } from "../src/catalog.ts";
 import { createAgent } from "../src/index.ts";
@@ -21,8 +21,12 @@ type Captured = {
   reply(): string;
   tools: { id: string; name: string; input: Record<string, unknown> }[];
   results: { id: string; output: string; isError: boolean }[];
-  progress: Record<string, unknown>[];
+  progress: AgentProgress[];
 };
+
+/** What the run had reported it used, by its end or an earlier report. */
+const statsOf = (captured: Captured, reports = captured.progress.length): AgentProgress =>
+  Object.assign({}, ...captured.progress.slice(0, reports));
 
 /** An `AgentReply` that writes into strings, like the worker's. */
 function capture(): Captured {
@@ -88,7 +92,7 @@ async function runTurn(fake: FakeResponses, scenario: Scenario, options: RunOpti
     },
     {
       reply: captured.writer,
-      progress: (update) => captured.progress.push(update as Record<string, unknown>),
+      progress: (update) => captured.progress.push(update),
       workdir,
       ...(options.transcript && { transcript: options.transcript }),
       signal: options.signal ?? new AbortController().signal,
@@ -130,7 +134,7 @@ test("streams reasoning and text, reports usage and writes a transcript", { skip
     // Each block is reported as over as soon as it is written.
     assert.match(captured.reply(), /Thinking about the message\.\[end\]/);
     assert.match(captured.reply(), /Hello from the fake model\.\[end\]/);
-    assert.equal(captured.progress.at(-1)?.tokens, 28);
+    assert.deepEqual(statsOf(captured).tokens, { input: 20, cacheRead: 0, cacheWrite: 0, output: 8 });
 
     const saved = await readFile(transcript, "utf8");
     const [header, ...lines] = saved.trim().split("\n");
@@ -233,7 +237,9 @@ test("continues a saved thread after its working directory was deleted", { skip:
     assert.equal(turn.history_initialization, "cold_resume");
     assert.match(captured.reply(), /The second answer\./);
     // Codex counts the whole thread; the run reports its own part.
-    assert.equal(captured.progress.at(-1)?.tokens, 28);
+    assert.deepEqual(statsOf(captured).tokens, { input: 20, cacheRead: 0, cacheWrite: 0, output: 8 });
+    const contexts = captured.progress.flatMap((update) => update.context ?? []);
+    assert.deepEqual(contexts.map((context) => context.tokens), [28], "read from what this run added to the thread");
   } finally {
     await second.close();
     await rm(secondDir, { recursive: true, force: true }).catch(() => {});
@@ -258,11 +264,47 @@ test("a stopped turn reports what it used", { skip: !available }, async () => {
       signal: stop.signal,
     });
     assert.deepEqual(outcome, { status: "aborted" });
-    assert.equal(captured.progress.at(-1)?.tokens, 15);
+    const { tokens, context } = statsOf(captured);
+    assert.deepEqual(tokens, { input: 6, cacheRead: 4, cacheWrite: 0, output: 5 });
+    assert.equal(context?.tokens, 15);
   } finally {
     clearInterval(timer);
     await fake.close();
     await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test("reports usage and the context while the turn goes on", { skip: !available }, async () => {
+  const scenario: Scenario = { kind: "tool", command: "sleep 1", answer: "It slept." };
+  const fake = await fakeResponses(scenario);
+  try {
+    const { outcome, captured } = await runTurn(fake, scenario);
+    assert.deepEqual(outcome, { status: "completed" });
+    const reports = captured.progress.filter((update) => update.tokens);
+    assert.deepEqual(reports[0].tokens, { input: 6, cacheRead: 4, cacheWrite: 0, output: 5 }, "after the first response");
+    assert.equal(reports[0].context?.tokens, 15);
+    const { tokens, context, compactions } = statsOf(captured);
+    assert.deepEqual(tokens, { input: 26, cacheRead: 4, cacheWrite: 0, output: 13 });
+    assert.equal(context?.tokens, 28, "the last response's, not the turn's");
+    assert.ok(context?.window, "Codex says how much the model can hold");
+    assert.equal(compactions, undefined);
+  } finally {
+    await fake.close();
+  }
+});
+
+test("reports that Codex summarized the conversation, and what is left of it", { skip: !available }, async () => {
+  const scenario: Scenario = { kind: "tool", command: "true", answer: "Done.", inputTokens: 250_000 };
+  const fake = await fakeResponses(scenario);
+  try {
+    const { outcome, captured } = await runTurn(fake, scenario);
+    assert.deepEqual(outcome, { status: "completed" });
+    const { tokens, context, compactions } = statsOf(captured);
+    assert.equal(compactions, 1);
+    assert.equal(context?.tokens, 28);
+    assert.ok(tokens!.input > 250_000, "what was summarized still counts as used");
+  } finally {
+    await fake.close();
   }
 });
 

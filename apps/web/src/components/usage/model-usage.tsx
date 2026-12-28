@@ -5,6 +5,7 @@ import { type ComponentType, type ReactNode, useCallback, useEffect, useRef, use
 import { ClaudeLogo, OpenAILogo, OpenCodeLogo } from "@/components/provider-logos";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Meter } from "@/components/ui/meter";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { request } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
@@ -433,16 +434,12 @@ function WindowRow({ limit, now }: { limit: UsageWindow; now: number | null }) {
         <span className="font-medium">{limit.label}</span>
         <span className="text-muted-foreground tabular-nums">{limit.percent}% used</span>
       </div>
-      <div
-        aria-label={`${limit.label} limit`}
-        aria-valuemax={100}
-        aria-valuemin={0}
-        aria-valuenow={limit.percent}
-        className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted"
-        role="meter"
-      >
-        <div className={cn("h-full rounded-full", FILL[status])} style={{ width: `${limit.percent}%` }} />
-      </div>
+      <Meter
+        className="mt-1"
+        fillClassName={FILL[status]}
+        label={`${limit.label} limit`}
+        percent={limit.percent}
+      />
       <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
         {status !== "normal" && (
           <TriangleAlertIcon

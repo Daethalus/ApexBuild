@@ -29,7 +29,15 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { formatCost, formatTokens, sumUsage } from "@/lib/sessions/usage";
+import { Meter } from "@/components/ui/meter";
+import {
+  contextPercent,
+  currentContext,
+  formatCost,
+  formatTokens,
+  sumUsage,
+  TOKEN_KINDS,
+} from "@/lib/sessions/usage";
 import { cn } from "@/lib/utils";
 import { sessionHref, taskHref } from "@/lib/workspaces/links";
 
@@ -40,6 +48,7 @@ import {
   type RunStatus,
   type SessionRun,
   type Subagent,
+  totalTokens,
 } from "@apex/protocol/sessions";
 
 import { ModelLogo, modelCompany } from "../agents/model-icon";
@@ -313,6 +322,9 @@ function AgentDetails({
                 <p className="truncate text-muted-foreground text-xs">
                   {manager.runtime ? `${manager.model} · ${manager.runtime}` : manager.model}
                 </p>
+                {manager.thinking && (
+                  <p className="truncate text-muted-foreground text-xs">Thinking: {manager.thinking}</p>
+                )}
               </div>
             </div>
             <p className="text-muted-foreground text-xs leading-relaxed">
@@ -412,12 +424,23 @@ function SessionUsage({
     { label: "Subagents", usage: sumUsage(subagentRuns, now) },
   ];
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
+      <SessionContext label={subagents.length > 0 ? "Manager's context" : "Context"} runs={runs} />
       <dl className="grid grid-cols-3 gap-2 text-center">
-        <Stat label="Tokens" value={formatTokens(total.tokens)} />
+        <Stat label="Tokens" value={formatTokens(total.tokens && totalTokens(total.tokens))} />
         <Stat label="Cost" value={formatCost(total.costUsd)} />
         <Stat label="Elapsed" value={formatDuration(total.elapsedMs)} />
       </dl>
+      {total.tokens && (
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs">
+          {TOKEN_KINDS.map(({ kind, label, hint }) => (
+            <div className="flex justify-between gap-2" key={kind} title={hint}>
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="tabular-nums">{formatTokens(total.tokens?.[kind])}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       {subagents.length > 0 && (
         <table className="w-full text-xs tabular-nums">
           <tbody>
@@ -426,13 +449,55 @@ function SessionUsage({
                 <th className="py-0.5 text-left font-normal text-muted-foreground" scope="row">
                   {label}
                 </th>
-                <td className="text-right">{formatTokens(usage.tokens)}</td>
+                <td className="text-right">{formatTokens(usage.tokens && totalTokens(usage.tokens))}</td>
                 <td className="text-right">{formatCost(usage.costUsd)}</td>
                 <td className="text-right">{formatDuration(usage.elapsedMs)}</td>
               </tr>
             ))}
           </tbody>
         </table>
+      )}
+    </div>
+  );
+}
+
+/** Above it, the agent will soon have to summarize its conversation. */
+const NEARLY_FULL = 80;
+
+/** How much of its context the session's agent has filled, which its next run goes on from. */
+function SessionContext({ label, runs }: { label: string; runs: SessionRun[] }) {
+  const context = currentContext(runs);
+  if (!context) return null;
+  const percent = contextPercent(context);
+  const nearlyFull = percent !== undefined && percent >= NEARLY_FULL;
+  const { compactions } = sumUsage(runs, null);
+  return (
+    <div className="text-xs">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-medium">{label}</span>
+        <span className="text-muted-foreground tabular-nums" title={`${context.tokens.toLocaleString()} tokens`}>
+          {formatTokens(context.tokens)}
+          {percent !== undefined && ` / ${formatTokens(context.window)} · ${percent}%`}
+        </span>
+      </div>
+      {percent !== undefined && (
+        <Meter
+          className="mt-1"
+          fillClassName={nearlyFull ? "bg-amber-500 dark:bg-amber-400" : "bg-foreground/70"}
+          label={label}
+          percent={percent}
+        />
+      )}
+      {nearlyFull && (
+        <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
+          <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-amber-600 dark:text-amber-400" />
+          Nearly full. The agent summarizes the conversation when it runs out of room.
+        </p>
+      )}
+      {!!compactions && (
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          Compacted {compactions === 1 ? "once" : `${compactions} times`}: older messages were summarized to make room.
+        </p>
       )}
     </div>
   );
@@ -702,6 +767,8 @@ function SubagentRow({
   const meta = subagentMeta[subagent.status];
   const active = isActive(subagent);
   const usage = sumUsage(subagent.runs, now);
+  const context = currentContext(subagent.runs);
+  const percent = context && contextPercent(context);
   return (
     <li className="rounded-lg border bg-background p-2.5">
       <div className="flex items-center gap-2">
@@ -752,6 +819,16 @@ function SubagentRow({
             </Link>
           </>
         )}
+        {context && (
+          <span
+            className="ml-auto shrink-0 text-[11px] tabular-nums"
+            title={`Context: ${context.tokens.toLocaleString()} tokens${
+              context.window ? ` of ${context.window.toLocaleString()}` : ""
+            }`}
+          >
+            Context {percent === undefined ? formatTokens(context.tokens) : `${percent}%`}
+          </span>
+        )}
       </p>
       <p className="mt-1 line-clamp-2 pl-6 text-muted-foreground text-xs">
         {subagent.error ? (
@@ -779,8 +856,8 @@ function SubagentRow({
           </span>
         )}
         {usage.tokens !== undefined && (
-          <span className="ml-auto shrink-0 text-[10px] text-muted-foreground tabular-nums">
-            {formatTokens(usage.tokens)} · {formatCost(usage.costUsd)}
+          <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums">
+            {formatTokens(totalTokens(usage.tokens))} · {formatCost(usage.costUsd)}
           </span>
         )}
       </div>

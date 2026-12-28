@@ -55,7 +55,13 @@ export type Scenario =
   /** One call per request, in order, then the answer. */
   | { kind: "calls"; calls: ToolCall[]; answer: string }
   | { kind: "text"; text?: string; reasoning?: string }
-  | { kind: "tool"; command: string; answer: string }
+  | {
+      kind: "tool";
+      command: string;
+      answer: string;
+      /** What the request that asked for the tool says it sent: many make Codex compact. */
+      inputTokens?: number;
+    }
   | { kind: "mcp"; namespace: string; tool: string; arguments: Record<string, unknown>; answer: string };
 
 type Message = {
@@ -137,6 +143,7 @@ export async function fakeResponses(scenario: Scenario): Promise<FakeResponses> 
 
       if (next) {
         const callId = `call_${requests.length}`;
+        const input_tokens = (scenario.kind === "tool" && scenario.inputTokens) || 10;
         const call = {
           id: callId,
           type: "function_call",
@@ -152,11 +159,11 @@ export async function fakeResponses(scenario: Scenario): Promise<FakeResponses> 
           {
             type: "response.completed",
             response: responseOf(id, String(body.model), "completed", [call], {
-              input_tokens: 10,
-              input_tokens_details: { cached_tokens: 0 },
+              input_tokens,
+              input_tokens_details: { cached_tokens: 4 },
               output_tokens: 5,
               output_tokens_details: { reasoning_tokens: 0 },
-              total_tokens: 15,
+              total_tokens: input_tokens + 5,
             }),
           },
         ]);

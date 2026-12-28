@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -7,6 +7,8 @@ import { test } from "node:test";
 import {
   readTranscript,
   restoreSession,
+  RolloutReader,
+  rolloutUsage,
   TranscriptWriter,
   TRANSCRIPT_TYPE,
 } from "../src/transcript.ts";
@@ -112,4 +114,54 @@ test("keeps the transcript in step with the live rollout", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
+});
+
+test("reads what a rollout gains, whole lines only", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "apex-codex-test-"));
+  try {
+    const fresh = new RolloutReader(home, "thread-1");
+    assert.deepEqual(await fresh.read(), [], "Codex creates the file a moment after the thread");
+    const folder = path.join(home, "sessions", "2026", "12", "12");
+    const file = path.join(folder, "rollout-thread-1.jsonl");
+    await mkdir(folder, { recursive: true });
+    await writeFile(file, '{"n":1}\n{"n":');
+    assert.deepEqual(await fresh.read(), ['{"n":1}']);
+    const resumed = new RolloutReader(home, "thread-1");
+    await writeFile(file, '{"n":1}\n');
+    await resumed.skip(file);
+    await appendFile(file, '{"n":"é"}\n{"n":3}\n');
+    assert.deepEqual(await fresh.read(), ['{"n":"é"}', '{"n":3}']);
+    assert.deepEqual(await fresh.read(), []);
+    assert.deepEqual(await resumed.read(), ['{"n":"é"}', '{"n":3}'], "not what was there before the run");
+  } finally {
+    await rm(home, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test("a rollout says what the thread used, its context and its compactions", () => {
+  const count = (total: number, last: number, model_context_window: number | null = 1000) =>
+    JSON.stringify({
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          total_token_usage: { input_tokens: total, output_tokens: 0 },
+          last_token_usage: { total_tokens: last },
+          model_context_window,
+        },
+      },
+    });
+  const compacted = JSON.stringify({ type: "compacted", payload: { message: "" } });
+  const limits = JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: null } });
+  const total = { input_tokens: 990, output_tokens: 0 };
+  assert.deepEqual(rolloutUsage([count(900, 900), compacted, count(990, 90), limits]), {
+    total,
+    context: { tokens: 90, window: 1000 },
+    compactions: 1,
+  });
+  assert.deepEqual(rolloutUsage([count(990, 90, null)]), { total, context: { tokens: 90 }, compactions: 0 });
+  // A message that only talks about them.
+  assert.deepEqual(rolloutUsage([JSON.stringify({ type: "message", text: '"token_count" "compacted"' })]), {
+    compactions: 0,
+  });
 });
