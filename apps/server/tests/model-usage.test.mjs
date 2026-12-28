@@ -13,7 +13,7 @@ import {
   readClaudeUsage,
   readCodexUsage,
   readOpenCodeGoUsage,
-} from "../src/server/model-usage.ts";
+} from "@apex/runner/model-usage";
 
 const NOW = new Date("2026-11-18T12:00:00.000Z");
 const now = () => NOW;

@@ -114,6 +114,8 @@ function systemPrompt(request: AgentRequest) {
   return [request.instructions.trim(), request.environment].filter(Boolean).join("\n\n");
 }
 
+export { openCodeGoKey } from "./model-runtime.ts";
+
 export type PiAgentOptions = {
   /**
    * The wait before retry `attempt` of a failed model request, given the wait

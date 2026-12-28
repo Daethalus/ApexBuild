@@ -11,9 +11,11 @@ import path from "node:path";
 import { isElectron } from "@apex/agent/node";
 import type { Sandbox, SandboxIsolation, SandboxProvider, SandboxSpec } from "@apex/provider";
 
-import { runnerEnv } from "./env.ts";
-import { startProcess, type RunningProcess } from "./process.ts";
+import { allowlistedEnv, runnerEnv } from "./env.ts";
+import { killTree, startProcess, type RunningProcess } from "./process.ts";
 import { createSandboxDirs, createTempRoot, removeSandboxDir, sweepStaleDirs, type SandboxDirs } from "./sandbox-dir.ts";
+
+export { allowlistedEnv, killTree };
 
 export type LocalProviderOptions = {
   /**

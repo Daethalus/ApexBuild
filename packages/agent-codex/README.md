@@ -27,7 +27,7 @@ From the runner's environment, one variable per provider. A workspace sets them 
 
 - When both OpenAI secrets are set, the API key wins: the SDK passes it as `CODEX_API_KEY`, which Codex prefers over `auth.json` — the same rule Claude Code follows for an API key over an OAuth token.
 - The ChatGPT sign-in is seeded into a private `CODEX_HOME` per run (`auth.json`, mode 600). Codex refreshes it in place before it goes stale (about a week), which rotates the refresh token, so the runtime sends the refreshed file back to the backend (`AgentContext.saveSecret`) and the workspace keeps working without re-pasting it. Only one run at a time should use a given sign-in: concurrent refreshes can invalidate each other. API keys are the recommended choice for shared workspaces.
-- A local `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`) also counts, which is fine for local testing only.
+- Without either, the computer's own `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`) counts, as in the desktop app. The run works on a copy; a sign-in Codex refreshed goes back to that file, in one step, if it still holds what the run started with.
 
 OpenCode Go is configured as a Codex model provider in the run's `config.toml`:
 
@@ -45,7 +45,7 @@ A model id both providers serve runs on OpenAI when OpenAI credentials exist; ot
 
 - One SDK thread per run, continuing the session's Codex thread when an earlier run saved one. Codex writes the thread's rollout under `$CODEX_HOME/sessions`; the runtime keeps `AgentContext.transcript` in step with it (header line with the thread id and the rollout's path, then the rollout's lines), so the worker saves it with the Apex session. The next run restores the rollout to the same relative path in its new, private `CODEX_HOME`, with paths moved to the new working directory, and `resumeThread` continues it. Only the messages the rollout doesn't hold go in the prompt (`buildResumePrompt`). A transcript Codex can't resume starts a new thread from the text history.
 - Without a transcript to continue (the first run, a fallback runtime's), earlier turns are passed in the prompt (`buildPrompt` in `@apex/agent/history`). Subagent reports older than the latest keep only their end there.
-- Each run gets its own `CODEX_HOME` under the runner's temp directory, removed afterwards. It holds `config.toml`, the agent's instructions and `auth.json`; nothing is read from a host's `~/.codex`.
+- Each run gets its own `CODEX_HOME` under the runner's temp directory, removed afterwards. It holds `config.toml`, the agent's instructions and `auth.json`; of a host's `~/.codex` only the sign-in is used.
 - Isolated from the host's Codex configuration: no user config, skills, AGENTS.md files, apps, hooks, memories or saved sessions (`skills.bundled.enabled = false`, `project_doc_max_bytes = 0`, `features.apps = false`, `features.hooks = false`, `history.persistence = "none"`).
 - The configured agent's instructions replace Codex's own prompt through `model_instructions_file` (with the environment text after them), so the agent owns its system prompt as it does on Claude Code and Pi.
 - Confinements: `sandbox` only. In `workdir` confinement (a plain host process, isolation `none`) Codex's sandbox can't keep file reads and private network addresses inside the working directory, which the `workdir` contract requires, so the chain falls back to a runtime that can. Codex needs a sandbox isolation (`container` or `vm`).

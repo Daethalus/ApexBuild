@@ -1,5 +1,7 @@
-// How much of their plan's limits the model providers have used, read with a
-// user's model secrets for the sidebar's usage icons. Not every provider
+// How much of their plan's limits the model providers have used, for the
+// sidebar's usage icons. The server calls these with a user's model secrets,
+// the runner's `model-usage` job (`computer-usage.ts`) with the computer's own
+// sign-ins; only the advice in the messages differs. Not every provider
 // documents these reads, so the parsers take the fields they know and skip
 // anything else instead of failing:
 //
@@ -11,15 +13,15 @@
 //   no plan limits.
 // - OpenCode Go: `GET https://opencode.ai/zen/go/v1/usage` with the API key
 //   returns the plan's 5-hour, weekly and monthly windows without using any.
-//
-// No `@/` imports: tests load this file with plain Node.
 import Anthropic from "@anthropic-ai/sdk";
 
-import type { ProviderUsage, UsageWindow } from "@apex/protocol/model-usage";
+import type { ProviderUsage, UsageSource, UsageWindow } from "@apex/protocol/model-usage";
 
 export type UsageOptions = {
   fetch?: typeof globalThis.fetch;
   now?: () => Date;
+  /** Whose credential it is: the account's model secret (the default) or the computer's own. */
+  source?: UsageSource;
 };
 
 const TIMEOUT_MS = 15_000;
@@ -37,6 +39,26 @@ const UNIFIED = "anthropic-ratelimit-unified";
 const OPENCODE_GO_USAGE = "https://opencode.ai/zen/go/v1/usage";
 
 const SETTINGS_HINT = "Settings → Model secrets";
+
+/** What to do about a missing or refused credential, by where it is kept. */
+const ADVICE = {
+  secret: {
+    claudeMissing: `You have no Claude Code OAuth token. Add one in ${SETTINGS_HINT} to see your subscription's limits.`,
+    claudeRejected: `Anthropic rejected the Claude Code OAuth token. Create a new one with \`claude setup-token\` and replace it in ${SETTINGS_HINT}.`,
+    openCodeMissing: `You have no OpenCode Go API key. Add one in ${SETTINGS_HINT} to see your plan's limits.`,
+    openCodeRejected: `OpenCode rejected the API key. Replace it in ${SETTINGS_HINT}.`,
+    codexMissing: `Add a ChatGPT sign-in in ${SETTINGS_HINT} to see Codex limits.`,
+    codexRejected: `Update the ChatGPT sign-in in ${SETTINGS_HINT} using a fresh Codex auth.json.`,
+  },
+  computer: {
+    claudeMissing: `Claude Code isn't signed in on this computer, or its sign-in has expired. Run \`claude\` in a terminal and sign in to see your subscription's limits, or add a token in ${SETTINGS_HINT}.`,
+    claudeRejected: `Anthropic rejected the CLAUDE_CODE_OAUTH_TOKEN in this computer's environment. Create a new one with \`claude setup-token\`, or add it in ${SETTINGS_HINT}.`,
+    openCodeMissing: `This computer has no OpenCode Go key. Start \`pi\` and use \`/login\`, or set OPENCODE_API_KEY, to see your plan's limits. Or add the key in ${SETTINGS_HINT}.`,
+    openCodeRejected: `OpenCode rejected this computer's key. Replace it with \`/login\` in \`pi\` or in OPENCODE_API_KEY, or add one in ${SETTINGS_HINT}.`,
+    codexMissing: `Codex isn't signed in on this computer. Run \`codex login\` in a terminal to see your ChatGPT plan's limits, or add a ChatGPT sign-in in ${SETTINGS_HINT}.`,
+    codexRejected: `OpenAI refused this computer's Codex sign-in. Codex renews it when it runs: use \`codex\` once, then check again. If that doesn't help, run \`codex login\`, or add a ChatGPT sign-in in ${SETTINGS_HINT}.`,
+  },
+} as const satisfies Record<UsageSource, Record<string, string>>;
 
 const record = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -207,7 +229,58 @@ async function probeClaudeHeaders(token: string, options: UsageOptions): Promise
   }
 }
 
-const REJECTED_TOKEN = `Anthropic rejected the Claude Code OAuth token. Create a new one with \`claude setup-token\` and replace it in ${SETTINGS_HINT}.`;
+type UsageFields = Pick<ProviderUsage, "state"> & Partial<ProviderUsage>;
+
+const claudeUsage = (fields: UsageFields, { now, source = "secret" }: UsageOptions): ProviderUsage => ({
+  provider: "anthropic",
+  name: "Claude",
+  plan: null,
+  windows: [],
+  message: null,
+  checkedAt: (now ?? (() => new Date()))().toISOString(),
+  source,
+  ...fields,
+});
+
+const CLAUDE_BILLED: UsageFields = {
+  state: "no-limits",
+  plan: "API key",
+  message: "Runs bill your Anthropic API account per token, so there are no plan limits to show.",
+};
+
+/**
+ * The plan usage behind the computer's own Claude Code sign-in, from what
+ * Claude Code answered (`ClaudePlanAnswer` in `@apex/agent-claude-sdk`). The
+ * SDK calls that API experimental, so nothing about its shape is taken for
+ * granted. `null`: this Claude Code has no such API.
+ */
+export function claudePlanUsage(
+  answer: { usage: unknown; account: unknown } | null,
+  options: Pick<UsageOptions, "now"> = {}
+): ProviderUsage {
+  const result = (fields: UsageFields) => claudeUsage(fields, { ...options, source: "computer" });
+  const failed = (message: string) => result({ state: "error", plan: "Claude subscription", message });
+  const usage = record(answer?.usage);
+  const account = record(answer?.account);
+  if (!usage || !("rate_limits" in usage)) {
+    return failed("This version of Claude Code doesn't report the plan's limits in a way ApexBuild knows. Your runs still work.");
+  }
+  const windows = parseClaudeUsage(usage.rate_limits);
+  if (windows.length) return result({ state: "ok", plan: "Claude subscription", windows });
+  if (typeof usage.subscription_type !== "string") {
+    const has = (name: string) => typeof account?.[name] === "string" && account[name] !== "none";
+    // A key made by `claude` for a Console account, or another provider.
+    if (has("apiKeySource") || has("tokenSource")) return result(CLAUDE_BILLED);
+    return result({ state: "not-configured", message: ADVICE.computer.claudeMissing });
+  }
+  if (usage.rate_limits_available === false) {
+    return failed("This computer's Claude Code sign-in may not read the plan's limits. Run `claude` in a terminal and use `/login` to sign in again.");
+  }
+  if (record(usage.rate_limits)) {
+    return result({ state: "ok", plan: "Claude subscription", message: "Anthropic reported no usage limits for this plan." });
+  }
+  return failed("Claude Code couldn't read the limits from Anthropic. Try again later; if it stays like this, run `claude` in a terminal and use `/login` to sign in again.");
+}
 
 /**
  * The user's Claude plan usage. With an OAuth token, the subscription's
@@ -217,27 +290,15 @@ export async function readClaudeUsage(
   { oauthToken, apiKey }: ClaudeCredentials,
   options: UsageOptions & { skipUsageEndpoint?: boolean } = {}
 ): Promise<ClaudeUsageRead> {
-  const now = options.now ?? (() => new Date());
-  const result = (fields: Pick<ProviderUsage, "state"> & Partial<ProviderUsage>): ProviderUsage => ({
-    provider: "anthropic",
-    name: "Claude",
-    plan: null,
-    windows: [],
-    message: null,
-    checkedAt: now().toISOString(),
-    ...fields,
-  });
+  const advice = ADVICE[options.source ?? "secret"];
+  const result = (fields: UsageFields) => claudeUsage(fields, options);
 
   if (!oauthToken) {
     const usage = apiKey
-      ? result({
-          state: "no-limits",
-          plan: "API key",
-          message: "Runs bill your Anthropic API account per token, so there are no plan limits to show.",
-        })
+      ? result(CLAUDE_BILLED)
       : result({
           state: "not-configured",
-          message: `You have no Claude Code OAuth token. Add one in ${SETTINGS_HINT} to see your subscription's limits.`,
+          message: advice.claudeMissing,
         });
     return { usage, scopeDenied: false, probed: false };
   }
@@ -259,7 +320,7 @@ export async function readClaudeUsage(
       return { usage, scopeDenied, probed: false };
     }
     if (answer.kind === "rejected") {
-      return { usage: result({ state: "error", plan, message: REJECTED_TOKEN }), scopeDenied, probed: false };
+      return { usage: result({ state: "error", plan, message: advice.claudeRejected }), scopeDenied, probed: false };
     }
     scopeDenied = answer.kind === "forbidden" && answer.scope;
   }
@@ -269,7 +330,7 @@ export async function readClaudeUsage(
     return { usage: result({ state: "ok", plan, windows: probe.windows, message: note }), scopeDenied, probed: true };
   }
   let message: string;
-  if (probe.status === 401) message = REJECTED_TOKEN;
+  if (probe.status === 401) message = advice.claudeRejected;
   else if (probe.status === null) message = "Couldn't reach Anthropic to read the usage. Try again later.";
   else if (probe.detail) message = clip(`Anthropic didn't report usage for this token: ${probe.detail}`);
   else message = `Anthropic didn't report usage for this token (HTTP ${probe.status}).`;
@@ -312,20 +373,23 @@ export async function readOpenCodeGoUsage(
   options: UsageOptions = {}
 ): Promise<ProviderUsage> {
   const now = options.now ?? (() => new Date());
-  const result = (fields: Pick<ProviderUsage, "state"> & Partial<ProviderUsage>): ProviderUsage => ({
+  const source = options.source ?? "secret";
+  const advice = ADVICE[source];
+  const result = (fields: UsageFields): ProviderUsage => ({
     provider: "opencode-go",
     name: "OpenCode Go",
     plan: null,
     windows: [],
     message: null,
     checkedAt: now().toISOString(),
+    source,
     ...fields,
   });
 
   if (!apiKey) {
     return result({
       state: "not-configured",
-      message: `You have no OpenCode Go API key. Add one in ${SETTINGS_HINT} to see your plan's limits.`,
+      message: advice.openCodeMissing,
     });
   }
   const plan = "Go subscription";
@@ -342,7 +406,7 @@ export async function readOpenCodeGoUsage(
     return failed("Couldn't reach OpenCode to read the usage. Try again later.");
   }
   if (response.status === 401) {
-    return failed(`OpenCode rejected the API key. Replace it in ${SETTINGS_HINT}.`);
+    return failed(advice.openCodeRejected);
   }
   if (response.status === 403) {
     return failed("OpenCode refused the key. Its OpenCode workspace may have no Go subscription.");
@@ -390,6 +454,8 @@ export async function readCodexUsage(
   apiKey: string | undefined,
   options: UsageOptions = {}
 ): Promise<ProviderUsage> {
+  const source = options.source ?? "secret";
+  const advice = ADVICE[source];
   const result = (state: ProviderUsage["state"], message: string | null, windows: UsageWindow[] = []): ProviderUsage => ({
     provider: "openai",
     name: "Codex",
@@ -398,8 +464,9 @@ export async function readCodexUsage(
     windows,
     message,
     checkedAt: (options.now ?? (() => new Date()))().toISOString(),
+    source,
   });
-  const signIn = `Update the ChatGPT sign-in in ${SETTINGS_HINT} using a fresh Codex auth.json.`;
+  const signIn = advice.codexRejected;
   let auth;
   try {
     auth = authJson ? record(JSON.parse(authJson)) : null;
@@ -413,7 +480,7 @@ export async function readCodexUsage(
       return result("no-limits", "OpenAI API keys bill per token, so there are no ChatGPT plan limits to show.");
     }
     return authJson ? result("error", signIn)
-      : result("not-configured", `Add a ChatGPT sign-in in ${SETTINGS_HINT} to see Codex limits.`);
+      : result("not-configured", advice.codexMissing);
   }
 
   const account = tokens?.account_id;
