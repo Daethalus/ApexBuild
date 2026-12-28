@@ -33,6 +33,7 @@ const pages: [path: string, text: string | RegExp, tab: string][] = [
   ["/acme/settings/repositories", /hello-world/i, "Settings · Acme"],
   ["/acme/settings/connectors", "Docs search", "Settings · Acme"],
   ["/acme/settings/environment-variables", "ELEVENLABS_API_KEY", "Settings · Acme"],
+  ["/acme/settings/image", "From a registry", "Settings · Acme"],
   ["/acme/settings/members", "Grace Hopper", "Settings · Acme"],
   ["/settings/account", "ada@example.com", "Settings"],
   ["/settings/organizations", "Acme Inc", "Settings"],
@@ -46,6 +47,8 @@ const pages: [path: string, text: string | RegExp, tab: string][] = [
   ["/settings/registration", "Registered users (3)", "Server settings"],
   ["/settings/github-app", "GitHub App", "Server settings"],
   ["/settings/workers", "build-box", "Server settings"],
+  ["/settings/workers/local", "12 sessions, 4.2 GB", "Server settings"],
+  ["/settings/workers/build-box", /hasn.t connected yet/, "Server settings"],
 ];
 
 for (const [path, text, tab] of pages) {
@@ -194,6 +197,9 @@ test.describe("a member who isn't an admin", () => {
     ["/acme/settings/connectors", "/acme/agents"],
     ["/settings/registration", "/settings/account"],
     ["/settings/github-app", "/settings/account"],
+    ["/settings/workers", "/settings/account"],
+    ["/settings/workers/local", "/settings/account"],
+    ["/acme/settings/image", "/acme/settings/image"],
     ["/acme/settings/repositories", "/acme/settings/repositories"],
   ]) {
     test(`${from} opens ${to}`, async ({ page }) => {

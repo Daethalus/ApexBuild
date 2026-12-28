@@ -274,6 +274,7 @@ test("every settings page opens", async ({ ada: { page }, team, server, browser,
     ["repositories", "Repositories"],
     ["connectors", "Connectors"],
     ["environment-variables", "Environment variables"],
+    ["image", "Image"],
     ["members", "Members"],
   ];
   const personal = [

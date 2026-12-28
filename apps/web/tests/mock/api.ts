@@ -12,6 +12,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Plugin } from "vite";
 
+import { applyWorkerSettings } from "@apex/protocol/worker-settings";
+import type { WorkersResponse } from "@apex/protocol/workers";
+import type { ImageSource, WorkspaceImage } from "@apex/protocol/workspace-image";
+
 export const fixtures = JSON.parse(
   readFileSync(new URL("./fixtures.json", import.meta.url), "utf8")
 ) as Record<string, unknown>;
@@ -140,6 +144,45 @@ async function taskWrite(request: IncomingMessage, url: URL) {
   return { status: 200, body: { task, activity: [] } };
 }
 
+/** `GET /api/workers`; the desktop app has its own computer alone, which runs agents without containers. */
+export function workerList(mode = "server"): WorkersResponse {
+  const all = fixtures["/api/workers"] as WorkersResponse;
+  if (mode !== "local") return all;
+  const [computer] = all.workers;
+  return {
+    ...all,
+    workers: [{ ...computer, settings: { ...computer.settings!, runtime: "local" } }],
+    organizations: [],
+  };
+}
+
+/** What changing a worker's settings or a workspace's image answers, or null when the path is neither's. */
+async function runtimeWrite(request: IncomingMessage, url: URL, mode?: string) {
+  const settings = /^\/api\/workers\/([^/]+)\/settings$/.exec(url.pathname);
+  if (settings && request.method === "PATCH") {
+    const worker = workerList(mode).workers.find(({ id }) => id === decodeURIComponent(settings[1]));
+    if (!worker) return { status: 404, body: { error: "Worker not found" } };
+    const next = applyWorkerSettings(worker.settings!, JSON.parse((await bodyOf(request)).toString()));
+    if (typeof next === "string") return { status: 400, body: { error: next } };
+    return { status: 200, body: { ...worker, settings: next } };
+  }
+  const image = /^(\/api\/workspaces\/[^/]+\/image)(\/rebuild)?$/.exec(url.pathname);
+  const stored = image && (fixtures[image[1]] as WorkspaceImage | undefined);
+  if (!stored || request.method !== (image[2] ? "POST" : "PUT")) return null;
+  const source = image[2] ? stored.source : (JSON.parse((await bodyOf(request)).toString()) as ImageSource);
+  const updatedAt = new Date().toISOString();
+  const body: WorkspaceImage =
+    source.kind === "default"
+      ? { source, id: null, updatedAt, workers: [] }
+      : {
+          source,
+          id: crypto.randomUUID(),
+          updatedAt,
+          workers: [{ workerId: "local", state: "queued", error: null, commit: null, sizeBytes: null, updatedAt }],
+        };
+  return { status: 200, body };
+}
+
 async function bodyOf(request: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(chunk as Buffer);
@@ -244,6 +287,7 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
       });
     }
     if (path === "/api/sessions" && !url.searchParams.has("archived")) return send(200, sessionList(url.searchParams));
+    if (path === "/api/workers") return send(200, workerList(cookies.get("mock-mode")));
     if (path === "/api/tasks") return send(200, accountTasks(url.searchParams.get("archived")));
     const task = Object.entries(newTasks).find(([, id]) => path === `/api/tasks/${id}`);
     if (task) {
@@ -258,8 +302,12 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
     const found = fixtures[path + url.search] ?? fixtures[path];
     return found ? send(200, found) : send(404, { error: "Not found" });
   }
-  const write = path.startsWith("/api/sessions") ? sessionWrite : taskWrite;
-  void write(request, url).then((answer) => {
+  const write = path.startsWith("/api/sessions")
+    ? sessionWrite
+    : /^\/api\/workers\/|\/image(\/rebuild)?$/.test(path)
+      ? runtimeWrite
+      : taskWrite;
+  void write(request, url, cookies.get("mock-mode")).then((answer) => {
     if (!answer) return send(200, {});
     if (answer.body) return send(answer.status, answer.body);
     response.writeHead(answer.status);
