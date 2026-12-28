@@ -8,7 +8,9 @@ import path from "node:path";
 
 import type { AgentTool } from "@apex/agent";
 import {
+  borrowedFrom,
   checkClone,
+  type CloneCheck,
   GitError,
   gitVersion,
   isRepositoryName,
@@ -26,6 +28,7 @@ import {
 import type { GitAssignment } from "@apex/protocol/runner";
 
 import { type Backend, errorMessage } from "../backend.ts";
+import { copyOf } from "./copies.ts";
 import { BrokenCloneError, updateClone } from "./existing-clone.ts";
 import { gitTools } from "./tools.ts";
 
@@ -39,10 +42,14 @@ const MAX_TOOL_OUTPUT_CHARS = 4_000;
 /** Clones in the making. One that a killed run left is removed by the next. */
 const UNFINISHED = ".apex-clone-";
 
+const DAMAGED_COPY = "The worker's copy of the repository, from which it borrows, is damaged. It will be made again.";
+
 type NetworkAuth = ({ origin: string } & GitAuth) | undefined;
 
 type CloneState = {
   url: string;
+  /** The worker's copy of the repository, which the clone may borrow from. Null: there is no such place. */
+  copy: string | null;
   defaultBranch: string;
   branch: string;
   baseBranch: string;
@@ -71,6 +78,8 @@ export class GitWorkspace {
   readonly #onStep: (step: string) => void;
   readonly #log: (...args: unknown[]) => void;
   readonly #clones = new Map<string, CloneState>();
+  /** Whether git may borrow from a copy: asked once per run. */
+  readonly #sound = new Map<string, Promise<boolean>>();
   /** One network operation at a time per repository. */
   readonly #locks = new Map<string, Promise<void>>();
   readonly #notes: string[] = [];
@@ -150,21 +159,13 @@ export class GitWorkspace {
             signal
           );
           if (!access.ok) throw new Error(access.error);
-          const { url, defaultBranch } = access.repository;
+          const { id, url, defaultBranch } = access.repository;
           const dir = path.join(this.#workdir, entry.repository);
-          const state = { url, defaultBranch, branch: entry.branch, baseBranch: entry.baseBranch };
+          const state = { url, copy: copyOf(id), defaultBranch, branch: entry.branch, baseBranch: entry.baseBranch };
           if ((await exists(dir)) && (await this.#restoreExisting(entry.repository, state, signal, this.#auth(access)))) {
             return;
           }
-          await this.#clone(
-            entry.repository,
-            url,
-            defaultBranch,
-            entry.branch,
-            entry.baseBranch,
-            signal,
-            this.#auth(access)
-          );
+          await this.#clone(entry.repository, state, signal, this.#auth(access));
           await this.#configureUser(dir);
           this.#clones.set(entry.repository, state);
         } catch (err) {
@@ -182,13 +183,9 @@ export class GitWorkspace {
    */
   async #restoreExisting(name: string, state: CloneState, signal: AbortSignal, auth: NetworkAuth): Promise<boolean> {
     const dir = path.join(this.#workdir, name);
-    const check = await checkClone(dir, {
-      workdir: this.#workdir,
-      url: state.url,
-      ...(this.#hooksDir && { hooksDir: this.#hooksDir }),
-    });
+    const check = await this.#check(dir, state);
     let problem = check.ok ? null : check.problem;
-    if (problem && (await this.#isCloneOf(dir, state.url))) {
+    if (problem && problem !== DAMAGED_COPY && (await this.#isCloneOf(dir, state.url))) {
       // Whole, with the agent's work in it, but with settings that could run code here.
       this.#clones.set(name, state);
       this.#notes.push(
@@ -234,6 +231,40 @@ export class GitWorkspace {
     return false;
   }
 
+  /** That git can't run anything in it, and reads only it and the worker's copy of the same repository. */
+  async #check(dir: string, { url, copy }: Pick<CloneState, "url" | "copy">): Promise<CloneCheck> {
+    const check = await checkClone(dir, {
+      workdir: this.#workdir,
+      url,
+      ...(this.#hooksDir && { hooksDir: this.#hooksDir }),
+      ...(copy && { mayBorrow: (objects) => path.normalize(objects) === path.join(copy, "objects") }),
+    });
+    if (!check.ok || !copy || !(await exists(copy)) || !(await borrowedFrom(path.join(dir, ".git"))).length) return check;
+    return (await this.#isSound(copy)) ? check : { ok: false, problem: DAMAGED_COPY };
+  }
+
+  /**
+   * That a copy has what its branches point to. Without that, git must never
+   * borrow from it: a fetch looks at the copy's branches, misses the object,
+   * fetches it, for which it looks at the copy's branches… thousands of
+   * processes within seconds.
+   */
+  #isSound(copy: string): Promise<boolean> {
+    let sound = this.#sound.get(copy);
+    if (!sound) {
+      // Reads each object's type. The copy is no partial clone, so nothing is fetched for that.
+      sound = this.#run([`--git-dir=${copy}`, "for-each-ref", "--format=%(objecttype)"], this.#workdir, 30_000, new AbortController().signal).then(
+        () => true,
+        (err) => {
+          this.#log("The worker's copy of a repository can't be used:", shortError(err));
+          return false;
+        }
+      );
+      this.#sound.set(copy, sound);
+    }
+    return sound;
+  }
+
   /** By its own word. Reading that can't run anything. */
   async #isCloneOf(dir: string, url: string): Promise<boolean> {
     const real = (target: string) => lstat(target).then((info) => info.isDirectory(), () => false);
@@ -266,11 +297,7 @@ export class GitWorkspace {
       await this.#withLock(name, async () => {
         try {
           const dir = path.join(this.#workdir, name);
-          const check = await checkClone(dir, {
-            workdir: this.#workdir,
-            url: state.url,
-            ...(this.#hooksDir && { hooksDir: this.#hooksDir }),
-          });
+          const check = await this.#check(dir, state);
           if (!check.ok) {
             this.#log(`Skipping finalize of ${name}:`, check.problem);
             this.#finalStep = `Couldn't push ${name}: ${check.problem}`;
@@ -387,14 +414,11 @@ export class GitWorkspace {
     return this.#withLock(name, async () => {
       const access = await this.#backend.gitAccess({ repository: name, access: "read" }, signal);
       if (!access.ok) throw new Error(access.error);
-      const { url, defaultBranch } = access.repository;
+      const { id, url, defaultBranch } = access.repository;
+      const copy = copyOf(id);
       const dir = path.join(this.#workdir, name);
       if (await exists(dir)) {
-        const check = await checkClone(dir, {
-          workdir: this.#workdir,
-          url,
-          ...(this.#hooksDir && { hooksDir: this.#hooksDir }),
-        });
+        const check = await this.#check(dir, { url, copy });
         if (!check.ok) {
           throw new Error(`./${name} exists and isn't a clone of ${url}.`);
         }
@@ -403,6 +427,7 @@ export class GitWorkspace {
         const dirty = await this.#isDirty(dir, signal);
         this.#clones.set(name, {
           url,
+          copy,
           defaultBranch,
           branch,
           baseBranch: fromInput ?? defaultBranch,
@@ -413,15 +438,8 @@ export class GitWorkspace {
       await this.#validBranch(branch);
       const baseBranch = fromInput ?? defaultBranch;
       await this.#validBranch(baseBranch);
-      const state = await this.#clone(
-        name,
-        url,
-        defaultBranch,
-        branch,
-        baseBranch,
-        signal,
-        this.#auth(access)
-      );
+      const state = { url, copy, defaultBranch, branch, baseBranch };
+      await this.#clone(name, state, signal, this.#auth(access));
       await this.#configureUser(dir);
       this.#clones.set(name, state);
       await this.#backend.reportGitState({
@@ -437,7 +455,7 @@ export class GitWorkspace {
       const access = await this.#backend.gitAccess({ repository: name, access: "read" }, signal);
       if (!access.ok) throw new Error(access.error);
       const dir = path.join(this.#workdir, name);
-      await this.#requireClone(name, dir, access.repository.url);
+      await this.#requireClone(name, dir, access.repository);
       const before = await this.#remoteRefs(dir, signal);
       await this.#run(
         ["fetch", "--prune", "origin"],
@@ -469,9 +487,9 @@ export class GitWorkspace {
     return this.#withLock(name, async () => {
       const access = await this.#backend.gitAccess({ repository: name, access: "write" }, signal);
       if (!access.ok) throw new Error(access.error);
-      const { url, defaultBranch } = access.repository;
+      const { id, url, defaultBranch } = access.repository;
       const dir = path.join(this.#workdir, name);
-      await this.#requireClone(name, dir, url);
+      await this.#requireClone(name, dir, access.repository);
       const branch = await this.#currentBranch(dir, signal);
       if (!branch) throw new Error("HEAD is detached. Check out a branch before pushing.");
       if (branch === defaultBranch) {
@@ -512,6 +530,7 @@ export class GitWorkspace {
       });
       this.#clones.set(name, {
         url,
+        copy: copyOf(id),
         defaultBranch,
         branch,
         baseBranch: this.#clones.get(name)?.baseBranch ?? defaultBranch,
@@ -528,32 +547,43 @@ export class GitWorkspace {
 
   async #clone(
     name: string,
-    url: string,
-    defaultBranch: string,
-    branch: string,
-    baseBranch: string,
+    { url, copy, defaultBranch, branch, baseBranch }: CloneState,
     signal: AbortSignal,
     auth: NetworkAuth
-  ): Promise<CloneState> {
+  ): Promise<void> {
     this.#onStep(`Cloning ${name}`);
     // It gets its name when it is complete: the directory may outlive a run
     // that is killed here, and half a clone looks like one with deleted files.
     const parent = await mkdtemp(path.join(this.#workdir, UNFINISHED));
     const dir = path.join(parent, name);
     try {
-      await this.#run(
-        ["clone", "--filter=blob:none", "--no-checkout", "--", url, dir],
-        this.#workdir,
-        CLONE_TIMEOUT_MS,
-        signal,
-        auth
-      );
-      await this.#checkout(dir, branch, baseBranch, defaultBranch, signal, auth);
+      const clone = async (...options: string[]) => {
+        await this.#run(
+          ["clone", "--filter=blob:none", "--no-checkout", ...options, "--", url, dir],
+          this.#workdir,
+          CLONE_TIMEOUT_MS,
+          signal,
+          auth
+        );
+        await this.#checkout(dir, branch, baseBranch, defaultBranch, signal, auth);
+      };
+      if (copy && (await exists(copy)) && (await this.#isSound(copy))) {
+        try {
+          await clone("--reference", copy);
+        } catch (err) {
+          if (signal.aborted) throw err;
+          // Perhaps the copy's fault. If not, this fails too, and says why.
+          this.#log(`Couldn't clone ${name} from the worker's copy, downloading all of it:`, shortError(err));
+          await rm(dir, { recursive: true, force: true });
+          await clone();
+        }
+      } else {
+        await clone();
+      }
       await moveTo(dir, path.join(this.#workdir, name));
     } finally {
       await rm(parent, { recursive: true, force: true }).catch(() => {});
     }
-    return { url, defaultBranch, branch, baseBranch };
   }
 
   /** Check out `branch`, creating it from `baseBranch` (or the default) when it is new. */
@@ -612,13 +642,9 @@ export class GitWorkspace {
     );
   }
 
-  async #requireClone(name: string, dir: string, url: string) {
+  async #requireClone(name: string, dir: string, { id, url }: { id?: string; url: string }) {
     if (!(await exists(dir))) throw new Error(`Clone ${name} first with clone_repository.`);
-    const check = await checkClone(dir, {
-      workdir: this.#workdir,
-      url,
-      ...(this.#hooksDir && { hooksDir: this.#hooksDir }),
-    });
+    const check = await this.#check(dir, { url, copy: copyOf(id) });
     if (!check.ok) throw new Error(check.problem);
   }
 

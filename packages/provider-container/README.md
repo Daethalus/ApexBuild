@@ -24,6 +24,7 @@ const provider = await createContainerProvider({ engine, installId, workerId, ap
 | `images.ts`, `default-image.ts` | Workspace images, and the default one |
 | `sandbox-volumes.ts` | What sandboxes keep: who may use it now, and looking after it without BoxLite |
 | `session-data.ts` | Session files; the table at its top says what counts after a crash |
+| `repository-copies.ts` | Copies of repositories that clones borrow from, for containers and for sandboxes. `guest/copies.mjs` does the work: nothing in it may ever prune |
 | `guest/` | What runs in containers. `npm run guest` embeds it in `src/guest-files.ts` after a change |
 
 ## What an image must have

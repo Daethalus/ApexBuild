@@ -12,6 +12,8 @@ import {
   type RunWorkspaceState,
 } from "@apex/protocol/runner";
 
+import { copyWithObjects } from "./git/copies.ts";
+
 /** Can be made again, wherever it is. */
 const CACHES = new Set([
   "node_modules", ".cache", ".npm", ".pnpm-store", ".yarn", "__pycache__", ".venv", "venv", ".gradle",
@@ -57,7 +59,7 @@ export async function workspaceState(
   }
 
   async function inspect(dir: string) {
-    const safe = await checkLocalClone(dir, { workdir, hooksDir: devNull });
+    const safe = await checkLocalClone(dir, { workdir, hooksDir: devNull, mayBorrow: (objects) => copyWithObjects(objects) !== null });
     if (!safe.ok) throw new Error("Unsafe or unreadable clone");
     const tracked = await git(dir, ["status", "--porcelain=v1", "-uno"]);
     if (tracked) dirty.push({ path: current, kind: "uncommitted", detail: counted(tracked.trimEnd().split("\n").length, "file") });

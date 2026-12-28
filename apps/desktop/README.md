@@ -15,8 +15,12 @@ npm run dev:desktop    # builds runner, web app and server, then opens the app
 Electron is downloaded on the first start. An app run from source keeps its data
 apart from an installed one (`ApexBuild-dev` instead of `ApexBuild`).
 
+The first start asks whether to work on this computer or on a server. Later that is
+changed in the menu under your name. To be asked again, quit the app and
+delete `settings.json`, next to the folder that Help → Open data folder opens.
+
 Closing the window leaves the app in the tray (macOS: the menu bar), with its agents
-still working. Quit from the icon's menu, or with File → Quit (macOS: ApexBuild → Quit).
+still working. Quit from the icon's menu, or with Window → Quit (macOS: ApexBuild → Quit).
 On a Linux desktop without a tray, start the app again to get the window back.
 
 ## Work on it
@@ -55,8 +59,8 @@ npm run test:packaged                # the packaged app with the real server
 
 ## Agents on this computer
 
-Claude Code, Codex and Pi come with the app. Agents run in one of two ways, chosen under
-Settings → This computer.
+Claude Code, Codex and Pi come with the app. Agents run in one of two ways, chosen in the
+setup on the first start, and later under Settings → This computer.
 
 **In containers**, with every tool and without access to the rest of the computer. It
 needs Docker or Podman. The app takes the one your terminal uses: `PATH`, `DOCKER_HOST`,

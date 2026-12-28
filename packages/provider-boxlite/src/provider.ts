@@ -1,15 +1,16 @@
 // Puts the parts together.
 import { SANDBOX_DEFAULT_CPUS, SANDBOX_DEFAULT_MEMORY_MIB } from "@apex/protocol/worker-settings";
-import type { SandboxProvider } from "@apex/provider";
+import type { Sandbox, SandboxProvider, SandboxSpec } from "@apex/provider";
 import type { EngineProviderOptions } from "@apex/provider/engine";
 import {
   bothKinds, containerEnvironment, ContainerImages, deleteOldRelayVolumes, deleteOldRuntimeVolumes, ensureApexImage, extraCertificates,
-  type HelperContext, openRuntimeVolume, prepareDefaultImage, removeLeftovers, type SelfSources, SessionVolumes,
+  type HelperContext, openRuntimeVolume, prepareDefaultImage, removeLeftovers, RepositoryCopies, type SelfSources, SessionVolumes,
 } from "@apex/provider-container";
 
 import { type HelperOptions, shareHelper } from "./helper.ts";
 import { Images } from "./images.ts";
 import { HelperParts } from "./parts.ts";
+import { BOX_COPIES } from "./protocol.ts";
 import { privateProxies } from "./proxies.ts";
 import { startSandbox } from "./sandbox.ts";
 import { sessionData } from "./session-data.ts";
@@ -41,6 +42,7 @@ export async function createBoxliteProvider(options: EngineProviderOptions, inte
     ...context,
     image: apexImage.id,
     runtime: runtime.options,
+    unused: true,
     ...(measureDelayMs !== undefined && { measureDelayMs }),
   });
   const closed = new AbortController();
@@ -82,23 +84,36 @@ export async function createBoxliteProvider(options: EngineProviderOptions, inte
   if (proxies.length) log(`Sandboxes can't use ${proxies.join(" and ")}: they reach public addresses only, and that proxy has a private one.`);
   const env = containerEnvironment(options.env);
   const extraCa = extraCertificates(options.env, log);
+  const repositories = new RepositoryCopies({ ...context, image: apexImage.id, runtime: runtime.options, kind: "vm", env: options.env });
+  const create = async (spec: SandboxSpec, creation: AbortSignal): Promise<Sandbox> => {
+    const copies = await repositories.use(spec.repositories ?? []);
+    try {
+      const sandbox = await startSandbox({
+        helper,
+        spec,
+        repositories: copies.ids,
+        signal: creation,
+        image: spec.imageId ?? defaultImage,
+        cpus: settings.cpus ?? SANDBOX_DEFAULT_CPUS,
+        memoryMib: settings.memoryMib ?? SANDBOX_DEFAULT_MEMORY_MIB,
+        env: { ...env, ...spec.env, APEX_REPOSITORY_COPIES: BOX_COPIES },
+        ...(extraCa && { extraCa }),
+        log,
+      });
+      void sandbox.exited.then(copies.release);
+      return sandbox;
+    } catch (error) {
+      copies.release();
+      throw error;
+    }
+  };
   return {
     name: "boxlite",
     isolation: "vm",
     images,
     sessionData: bothKinds(sessionData(helper, closed.signal, log), volumes),
-    create: (spec, creation) =>
-      startSandbox({
-        helper,
-        spec,
-        signal: creation,
-        image: spec.imageId ?? defaultImage,
-        cpus: settings.cpus ?? SANDBOX_DEFAULT_CPUS,
-        memoryMib: settings.memoryMib ?? SANDBOX_DEFAULT_MEMORY_MIB,
-        env: { ...env, ...spec.env },
-        ...(extraCa && { extraCa }),
-        log,
-      }),
+    repositories,
+    create,
     close,
   };
 }

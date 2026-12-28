@@ -38,6 +38,7 @@ import { ACTIVE_RUN_STATUSES, runIssues, type RunRow, runs, sessions, workerInst
 import { claimDiscoveries, discoverySandboxExited, isDiscoveryId, reconcileDiscoveries } from "./discoveries.ts";
 import { isDraining, onDrain, serverStoppedReason } from "./lifecycle.ts";
 import { clearQueueNotice, finishRun, isActive, leaseFor, lockRun, requeueRunInTx } from "./runs.ts";
+import { copiesForRun, copiesToDelete } from "./repository-copies.ts";
 import { parseRunIssueReport, recordReportedIssue, recordRunIssue, tail } from "./run-issues.ts";
 import { answerSessionData } from "./session-files-store.ts";
 import { signal, watch } from "./signals.ts";
@@ -371,6 +372,8 @@ async function claimBatch(
       .select({
         run: runs,
         kind: sessions.kind,
+        workspaceId: sessions.workspaceId,
+        userId: sessions.userId,
         // Null: the default image.
         imageId: reportsImages
           ? sql<string | null>`case when ${hasOwnImage} then ${readyImageFor(workerId)} end`
@@ -392,7 +395,7 @@ async function claimBatch(
       .limit(slots);
 
     const claimed: ClaimedRun[] = [];
-    for (const { run, kind, imageId } of candidates) {
+    for (const { run, kind, workspaceId, userId, imageId } of candidates) {
       const token = randomBytes(32).toString("base64url");
       const attempt = run.dispatchAttempts + 1;
       await tx
@@ -409,6 +412,7 @@ async function claimBatch(
         .where(eq(runs.id, run.id));
       // The session stops saying why it waited ("All 4 worker slots are in use").
       await clearQueueNotice(tx, run);
+      const copies = await copiesForRun(tx, { id: run.sessionId, workspaceId, userId }, settings.value);
       claimed.push({
         runId: run.id,
         attempt,
@@ -416,6 +420,7 @@ async function claimBatch(
         timeoutMs: SANDBOX_TIMEOUT_MS,
         session: { id: run.sessionId, kind },
         ...(imageId && { imageId }),
+        ...(copies.length && { repositories: copies }),
       });
     }
     // Model checks take the slots runs left: a reply someone waits for comes first.
@@ -465,6 +470,12 @@ export async function heartbeat(
       sessionData: {
         sessions: new Set(report.sessionData.items.map((item) => item.sessionId)).size,
         bytes: report.sessionData.items.reduce((sum, item) => sum + (item.bytes ?? 0), 0),
+        ...(report.sessionData.copies?.length && {
+          copies: {
+            count: report.sessionData.copies.length,
+            bytes: report.sessionData.copies.reduce((sum, copy) => sum + (copy.bytes ?? 0), 0),
+          },
+        }),
       },
     }),
   });
@@ -553,6 +564,7 @@ export async function heartbeat(
   // Without images there is nothing to report. A container worker that doesn't
   // either is still starting: what is known of it stays.
   const noImages = settings.value.runtime === "local" && report.status?.state === "ready" ? [] : null;
+  const deleteCopies = report.sessionData && (await copiesToDelete(workerId, report.isolation, report.sessionData, settings.value));
   return {
     destroy,
     installId: await installId(),
@@ -562,6 +574,7 @@ export async function heartbeat(
     ...(report.sessionData && {
       sessionData: await answerSessionData(workerId, report.isolation, report.sessionData, settings.value.sessionData),
     }),
+    ...(deleteCopies?.length && { deleteCopies }),
   };
 }
 

@@ -23,6 +23,7 @@ import type { SessionDataStore } from "@apex/provider";
 import { delay, errorText } from "./engine.ts";
 import { guestFile, runHelper, RUNTIME_NODE, type HelperContext } from "./helper.ts";
 import { createVolume, listVolumes, ownVolume, prefixOf, removeVolume, SESSION_KIND_LABEL, SESSION_LABEL, volumeLabels } from "./names.ts";
+import { deleteContainerCopies } from "./repository-copies.ts";
 import { actionsFor, SandboxVolumes } from "./sandbox-volumes.ts";
 
 const PACK_TIMEOUT_MS = 6 * 60 * 60_000;
@@ -58,6 +59,8 @@ export type SessionDataOptions = HelperContext & {
    */
   image: string | null;
   runtime: readonly string[];
+  /** No run gets a container here any more: the copies of repositories go with the last of these files. */
+  unused?: true;
   /** For tests. */
   measureDelayMs?: number;
   runWaitMs?: number;
@@ -88,13 +91,18 @@ export class SessionVolumes implements SessionDataStore {
    * What the worker keeps on an engine it doesn't run agents with any more, of
    * both kinds. `close` it before a provider is made for that engine.
    */
-  static leftOn(options: SessionDataOptions): SessionDataStore & { close(): Promise<void>; deleteImages(): Promise<void> } {
+  static leftOn(options: SessionDataOptions): SessionDataStore & { close(): Promise<void>; deleteImages(): Promise<void>; deleteCopies(): Promise<void> } {
     const { engine, owner, log, image } = options;
-    const volumes = new SessionVolumes(options);
+    const volumes = new SessionVolumes({ ...options, unused: true });
     const sandboxes = new SandboxVolumes({ engine, owner, log, image });
     return {
       ...bothKinds(volumes, sandboxes),
       deleteImages: () => sandboxes.deleteImages(),
+      /** Those of repositories. Only without session files of either kind. */
+      deleteCopies: async () => {
+        await deleteContainerCopies(options);
+        await sandboxes.deleteCopies();
+      },
       close: async () => {
         await Promise.all([volumes.close(), sandboxes.close()]);
       },
@@ -323,6 +331,7 @@ export class SessionVolumes implements SessionDataStore {
     let states: Map<string, SessionDataItem["state"]>;
     try {
       states = await this.#states();
+      if (this.#options.unused && !states.size) await deleteContainerCopies(this.#options);
     } catch (error) {
       this.#options.log(`Couldn't list the sessions' files: ${errorText(error)}`);
       return this.#lastList;

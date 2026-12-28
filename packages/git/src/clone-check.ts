@@ -4,7 +4,7 @@
 // the token in its environment. Before running any git command in a clone,
 // the runner checks that git can only read the repository, not run code from
 // it.
-import { lstat } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -19,6 +19,11 @@ export type CheckCloneOptions = {
   url: string;
   /** The runner's empty hooks directory. Optional for read-only checks. */
   hooksDir?: string;
+  /**
+   * Whether the clone may borrow objects from this directory: the worker's own
+   * copy of the repository, which the agent can't write to. Default: from none.
+   */
+  mayBorrow?: (objects: string) => boolean;
 };
 
 export type CloneCheck = { ok: true } | { ok: false; problem: string };
@@ -110,7 +115,8 @@ async function inspectClone(
   }
 
   // Alternates let git read objects from another repository on the machine.
-  if (await exists(path.join(gitDir, "objects", "info", "alternates"))) {
+  const borrowed = await borrowedFrom(gitDir);
+  if (borrowed.length && !(borrowed.length === 1 && options.mayBorrow?.(borrowed[0]))) {
     return {
       ok: false,
       problem: `${display(dir)}/.git/objects/info/alternates points at another repository. Remove it and clone again.`,
@@ -164,12 +170,21 @@ async function inspectClone(
   return { ok: true };
 }
 
-const display = (dir: string) => path.basename(path.resolve(dir)) || ".";
+/**
+ * The directories a repository borrows objects from, by its
+ * `objects/info/alternates`: one per line. What isn't an ordinary, short file
+ * counts as one that nobody allows.
+ */
+export async function borrowedFrom(gitDir: string): Promise<string[]> {
+  const file = path.join(gitDir, "objects", "info", "alternates");
+  const stats = await lstat(file).catch(() => undefined);
+  if (!stats) return [];
+  if (!stats.isFile() || stats.size > 64 * 1024) return [""];
+  const lines = (await readFile(file, "utf8")).split("\n").filter(Boolean);
+  // An empty one is still not what `git clone` leaves.
+  return lines.length ? lines : [""];
+}
 
-const exists = (target: string) =>
-  lstat(target).then(
-    () => true,
-    () => false
-  );
+const display = (dir: string) => path.basename(path.resolve(dir)) || ".";
 
 const normalize = (url: string) => url.trim().replace(/\/+$/, "");

@@ -35,6 +35,12 @@ export type WorkerSettings = {
   cpus: number | null;
   /** Memory per run. Null: no limit (a sandbox then gets `SANDBOX_DEFAULT_MEMORY_MIB`). */
   memoryMib: number | null;
+  /**
+   * Keep a copy of each repository that sessions use, from which new clones
+   * take what they need instead of downloading it (docs/runtimes.md §5).
+   * Ignored with `local`.
+   */
+  repositoryCopies: boolean;
   sessionData: SessionDataSettings;
 };
 
@@ -65,6 +71,7 @@ const DEFAULTS: WorkerSettings = {
   defaultImage: null,
   cpus: null,
   memoryMib: null,
+  repositoryCopies: false,
   sessionData: { compactAfterHours: 24, keepDays: 30, subagentKeepDays: 3, maxGb: null },
 };
 
@@ -107,7 +114,7 @@ export function applyWorkerSettings(current: WorkerSettings, patch: unknown): Wo
     ...rest,
     sessionData: { ...current.sessionData, ...sessionData },
   } as WorkerSettings;
-  for (const name of ["enabled", "sandbox", "gpu"] as const) {
+  for (const name of ["enabled", "sandbox", "gpu", "repositoryCopies"] as const) {
     if (typeof next[name] !== "boolean") return `${name} must be true or false.`;
   }
   if (!Number.isInteger(next.slots) || !inRange(next.slots, 1, MAX_WORKER_SLOTS)) {

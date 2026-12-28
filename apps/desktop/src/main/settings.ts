@@ -7,7 +7,8 @@ export type WindowState = { x?: number; y?: number; width: number; height: numbe
 export type Settings = {
   /** The local server's port, kept so the page's origin doesn't change. */
   port: number | null;
-  mode: "local" | "remote";
+  /** This computer's own server or `remoteUrl`. Null until the user chose, on the first start. */
+  mode: "local" | "remote" | null;
   remoteUrl: string | null;
   /** Origins of servers connected to, newest first. */
   recentServers: string[];
@@ -17,7 +18,7 @@ export type Settings = {
 export const MAX_RECENT = 5;
 
 export function defaultSettings(): Settings {
-  return { port: null, mode: "local", remoteUrl: null, recentServers: [], window: { width: 1280, height: 820, maximized: false } };
+  return { port: null, mode: null, remoteUrl: null, recentServers: [], window: { width: 1280, height: 820, maximized: false } };
 }
 
 const int = (value: unknown, min: number, max: number): value is number =>
@@ -35,7 +36,7 @@ export function parseSettings(text: string): Settings {
   }
   if (int(raw.port, 1024, 65535)) settings.port = raw.port;
   if (typeof raw.remoteUrl === "string") settings.remoteUrl = raw.remoteUrl;
-  if (raw.mode === "remote" && settings.remoteUrl) settings.mode = "remote";
+  if (raw.mode === "local" || (raw.mode === "remote" && settings.remoteUrl)) settings.mode = raw.mode;
   if (Array.isArray(raw.recentServers)) {
     settings.recentServers = raw.recentServers.filter((s): s is string => typeof s === "string").slice(0, MAX_RECENT);
   }

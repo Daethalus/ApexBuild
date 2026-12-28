@@ -19,6 +19,7 @@ src/  ── engine exec -i ──►  host/client.ts ─ Unix socket ─ host/d
 | `src/proxies.ts` | Says which proxy settings can't work in a box |
 | `host/boxlite.ts` | The only file that imports BoxLite's SDK |
 | `host/boxes.ts` | A run's box, from its files to its end |
+| `host/shared.ts` | All that a box only reads, as one directory |
 | `host/images.ts`, `oci.ts` | Images: the engine's export, converted once, pruned |
 | `host/session-files.ts` | `/workspace` between runs: compact, restore, delete |
 | `host/session-files-command.ts` | The same for provider-container while the sandbox is off, in a container without privileges |
@@ -78,6 +79,8 @@ file system tools in the addon.
   A box sees the helper's 127.0.0.1 as one address, all ports of it: nothing but
   the relay may listen there.
 - Passing any `security` option takes away the defaults of the others.
+- A box can have two directories. Each is a device with an interrupt line, and on x86 the third
+  gets none: "The VM failed to start", with `IrqsExhausted` in the box's `shim.stderr`.
 - When the main command ends the VM is powered off, and it can't be given stdin.
   Hence `hold.mjs` as the main command and `launch.mjs` with `exec`.
 - Without cgroups of its own it only warns, and gives no CPU limits

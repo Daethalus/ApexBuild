@@ -75,6 +75,7 @@ import type { PlatformToolResult, RunAssignment, RunWorkspaceState } from "@apex
 import type { RunIssueSource, RunnerHealth } from "@apex/protocol/run-issues";
 import type { WantedImage } from "@apex/protocol/dispatch";
 import type { WorkerCapabilities, WorkerSettings, WorkerStatus } from "@apex/protocol/worker-settings";
+import type { WorkerInfo } from "@apex/protocol/workers";
 import type {
   WorkflowGraph,
   WorkflowNodeKind,
@@ -142,6 +143,8 @@ export const users = sqliteTable("users", {
   gitAuthorEmail: text("git_author_email").notNull().default(""),
   /** Which of a provider's model secrets a run gets (Settings → Model secrets). */
   modelSecretStrategy: modelSecretStrategy("model_secret_strategy").notNull().default("round-robin"),
+  /** When they left the welcome setup (`/onboarding`) for the app. Null: signing in still leads there. */
+  setupDoneAt: timestamptz("setup_done_at"),
   createdAt: timestamptz("created_at").notNull().$defaultFn(now),
   updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
 }, (t) => [uniqueIndex("users_email_idx").on(t.email)]);
@@ -1456,7 +1459,7 @@ export const workers = sqliteTable("workers", {
   /** How far this process is with its settings. Null until it said, and for a worker that never does. */
   status: jsonb("status").$type<WorkerStatus>(),
   /** The session files it keeps, in sum. Null until it said. */
-  sessionData: jsonb("session_data").$type<{ sessions: number; bytes: number }>(),
+  sessionData: jsonb("session_data").$type<NonNullable<WorkerInfo["sessionData"]>>(),
 });
 
 /**

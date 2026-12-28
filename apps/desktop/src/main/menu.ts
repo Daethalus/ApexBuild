@@ -1,45 +1,21 @@
-// The application menu.
+// The application menu. Which server the window shows is chosen in the app, in the
+// menu under the user's name.
 import { app, BrowserWindow, Menu, type MenuItemConstructorOptions } from "electron";
 
 export type MenuActions = {
-  useLocal: () => void;
-  connect: () => void;
-  connectTo: (origin: string) => void;
   openLogs: () => void;
   openData: () => void;
-  /** The focused server window's way back to the app, e.g. out of a sign-in page. */
+  /** The way back to the app, e.g. out of a sign-in page or a page that failed. */
   home: () => void;
 };
 
-export function buildMenu(actions: MenuActions, state: { remote: string | null; recent: string[] }): Menu {
+export function buildMenu(actions: MenuActions): Menu {
   const mac = process.platform === "darwin";
   const history = (go: "goBack" | "goForward") => () => {
     BrowserWindow.getFocusedWindow()?.webContents.navigationHistory[go]();
   };
   const template: MenuItemConstructorOptions[] = [
     ...(mac ? [{ role: "appMenu" } as const] : []),
-    {
-      label: "File",
-      submenu: [
-        { id: "use-local", label: "Use this computer", type: "checkbox", checked: state.remote === null, click: actions.useLocal },
-        { id: "connect", label: "Connect to a server…", click: actions.connect },
-        {
-          label: "Recent servers",
-          enabled: state.recent.length > 0,
-          submenu: state.recent.map((origin) => ({
-            label: origin,
-            type: "checkbox" as const,
-            checked: origin === state.remote,
-            click: () => actions.connectTo(origin),
-          })),
-        },
-        { type: "separator" },
-        { id: "open-logs", label: "Open logs folder", click: actions.openLogs },
-        { id: "open-data", label: "Open data folder", click: actions.openData },
-        { type: "separator" },
-        mac ? { role: "close" } : { role: "quit" },
-      ],
-    },
     { role: "editMenu" },
     {
       label: "View",
@@ -59,7 +35,26 @@ export function buildMenu(actions: MenuActions, state: { remote: string | null; 
         { role: "toggleDevTools" },
       ],
     },
-    { role: "windowMenu" },
+    {
+      // Not `windowMenu`: on macOS that has no "Close", and elsewhere no "Quit".
+      role: "window",
+      label: "Window",
+      submenu: [
+        { role: "minimize" },
+        { role: "zoom" },
+        { role: "close" },
+        { type: "separator" },
+        mac ? { role: "front" } : { role: "quit" },
+      ],
+    },
+    {
+      role: "help",
+      label: "Help",
+      submenu: [
+        { id: "open-logs", label: "Open logs folder", click: actions.openLogs },
+        { id: "open-data", label: "Open data folder", click: actions.openData },
+      ],
+    },
   ];
   return Menu.buildFromTemplate(template);
 }

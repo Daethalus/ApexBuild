@@ -113,7 +113,7 @@ check("container → sandbox → container, with runs still going in both", asyn
   await third.images!.prune(new Set());
   assert.equal(engine.helperContainers.length, 1);
   assert.equal(engine.boxlite.live.size, 1);
-  assert.equal(volumes(engine, "-sandbox-").length, 2, "the helper has them");
+  assert.equal(volumes(engine, "-sandbox-").length, 3, "the helper has them");
   assert.equal(await item(third, "s2"), undefined, "not its business yet");
   const three = await third.create(inContainer("sleep", session("s3")), never());
 

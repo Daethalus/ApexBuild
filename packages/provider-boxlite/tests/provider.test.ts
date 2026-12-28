@@ -40,14 +40,14 @@ check("the helper is privileged, labelled and has no port, and leaves with its v
   assert.equal(helper.labels[INSTANCE_LABEL], INSTANCE_ID);
   // Nobody else is privileged, and what the helper only reads it can't write.
   assert.equal(engine.calls.filter((call) => call.includes("--privileged")).length, 1);
-  assert.deepEqual(helper.mounts.map(({ target, options }) => [target, options]), [["/boxlite", ""], ["/boxlite/sessions", ""], ["/opt/apex", "ro,nocopy"], ["/run/apex", ""]]);
+  assert.deepEqual(helper.mounts.map(({ target, options }) => [target, options]), [["/boxlite", ""], ["/boxlite/sessions", ""], ["/run/apex-repositories", "ro,nocopy"], ["/opt/apex", "ro,nocopy"], ["/run/apex", ""]]);
   assert.ok(helper.flags.get("--mount")![0].endsWith(",readonly"));
   assert.deepEqual([...engine.helpers.values()][0].config.deny, ["203.0.113.7", "172.17.0.1"]);
   await made.close!();
   assert.equal(engine.containers.size, 0);
-  assert.deepEqual([...engine.volumes.values()].map(({ labels }) => labels["build.apex.role"]).sort(), ["runtime", "sandbox-files", "sandbox-home"]);
+  assert.deepEqual([...engine.volumes.values()].map(({ labels }) => labels["build.apex.role"]).sort(), ["repository", "runtime", "sandbox-files", "sandbox-home"]);
   await provider();
-  assert.equal(engine.volumes.size, 3);
+  assert.equal(engine.volumes.size, 4);
 });
 
 check("what a box gets", async ({ engine, provider }) => {
@@ -60,8 +60,10 @@ check("what a box gets", async ({ engine, provider }) => {
   assert.deepEqual(box.allowNet, ["1.1.1.0/24"]);
   assert.deepEqual(
     box.mounts.map(({ guest, readOnly }) => [guest, readOnly]),
-    [["/opt/apex-box", true], ["/opt/apex", true], ["/workspace", false]],
+    // A VM on x86 has no interrupt lines for a third (host/shared.ts).
+    [["/opt/apex", true], ["/workspace", false]],
   );
+  assert.equal(engine.boxlite.started[0].mounts.length, 2, "what tries an image out gets as many");
   const { env, cwd } = engine.boxlite.inputs.at(-1)!;
   assert.equal(cwd, "/workspace");
   assert.equal(env.APEX_BACKEND_URL, "http://192.168.127.254:7080");
@@ -72,6 +74,7 @@ check("what a box gets", async ({ engine, provider }) => {
   assert.match(env.NO_PROXY, /192\.168\.127\.254/);
   assert.equal(env.PATH, undefined);
   assert.equal(env.SECRET, undefined);
+  assert.equal(env.APEX_REPOSITORY_COPIES, "/opt/apex/repositories");
   // A model check has no session: nothing of it is kept.
   await (await made.create(spec("exit"), never())).exited;
   assert.ok(!engine.boxlite.started.at(-1)!.mounts.some((mount) => mount.guest === "/workspace"));

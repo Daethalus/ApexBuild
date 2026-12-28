@@ -18,6 +18,8 @@ export type RunRequest = {
   box: string;
   /** Whose files are mounted at `/workspace`. Absent: a directory of the box's own. */
   sessionId?: string;
+  /** Ids of repositories whose copies the box may read, as far as they are there. */
+  repositories?: string[];
   /** Which image, by the key it was given. */
   image: string;
   cpus: number;
@@ -113,7 +115,7 @@ export type HelperConfig = {
 
 /** What a box gets to run the runner with, and where it is in the helper. */
 export type BoxRuntime = {
-  /** Read-only directories: `host` in the helper, `guest` in the box. */
+  /** Read-only directories: `host` in the helper, `guest` in the box, below `BOX_SHARED`. */
   mounts: { host: string; guest: string }[];
   /** Paths in the box. */
   node: string;
@@ -128,6 +130,13 @@ export type BoxRuntime = {
 export const HELPER_VOLUME = "/boxlite";
 export const HELPER_SOCKET = "/run/apex-boxlite/helper.sock";
 export const HELPER_HOST_DIR = "/app/boxlite";
+/** The copies of repositories, read-only: `<id>/repository.git`. */
+export const HELPER_COPIES = "/run/apex-repositories";
+
+/** In a box: everything it can only read is below this, in one mount (../host/shared.ts). */
+export const BOX_SHARED = "/opt/apex";
+/** There, the copies of repositories the run got. */
+export const BOX_COPIES = `${BOX_SHARED}/repositories`;
 
 /** How often the worker gives a sign of life, and how long the helper goes on without one. */
 export const BEAT_MS = 5_000;

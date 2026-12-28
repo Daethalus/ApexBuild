@@ -16,6 +16,8 @@ const DESTROY_WAIT_MS = 45_000;
 export type StartOptions = {
   helper: Helper;
   spec: SandboxSpec;
+  /** Ids of repositories whose copies it gets. */
+  repositories: string[];
   signal: AbortSignal;
   image: string;
   cpus: number;
@@ -25,7 +27,7 @@ export type StartOptions = {
   log(...args: unknown[]): void;
 };
 
-export async function startSandbox({ helper, spec, signal, image, cpus, memoryMib, env, extraCa, log }: StartOptions): Promise<Sandbox> {
+export async function startSandbox({ helper, spec, repositories, signal, image, cpus, memoryMib, env, extraCa, log }: StartOptions): Promise<Sandbox> {
   const aborted = () => new Error("The sandbox creation was aborted.");
   if (signal.aborted) throw aborted();
   const tag = `[run ${spec.runId.slice(0, 12)}/${spec.attempt}]`;
@@ -62,6 +64,7 @@ export async function startSandbox({ helper, spec, signal, image, cpus, memoryMi
           token: spec.runToken,
           ...(extraCa && { extraCa }),
           ...(spec.session && { sessionId: spec.session.id }),
+          ...(repositories.length && { repositories }),
         },
       },
       { signal: stop.signal, onEvent },

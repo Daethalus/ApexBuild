@@ -2,7 +2,7 @@
 // Fake are only BoxLite, whose "box" is a local process, and the engine.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import type { Server as HttpServer } from "node:http";
 import type { AddressInfo, Server, Socket } from "node:net";
@@ -22,6 +22,7 @@ import { ImageCache } from "../host/images.ts";
 import { startRelay } from "../host/relay.ts";
 import { startDaemon } from "../host/server.ts";
 import { SessionFiles } from "../host/session-files.ts";
+import type { shareParts } from "../host/shared.ts";
 import { createContainerProvider } from "../../provider-container/src/provider.ts";
 import { FakeEngine as ContainerFake, type FakeContainer, type Result } from "../../provider-container/tests/fake-engine.ts";
 import { HELPER_CONFIG_ENV, HELPER_HOST_DIR, type HelperConfig } from "../src/protocol.ts";
@@ -117,6 +118,16 @@ export class FakeBoxlite implements BoxliteClient {
     };
   }
 }
+
+/** The parts of a box's shared directory, as links: tests can't mount. */
+export const shareForTests: typeof shareParts = async (_root, name, parts) => {
+  const directory = mkdtempSync(path.join(tmpdir(), `apex-shared-${name}-`));
+  for (const { host, at } of parts) {
+    mkdirSync(path.dirname(path.join(directory, at)), { recursive: true });
+    symlinkSync(host, path.join(directory, at));
+  }
+  return { directory, release: () => rm(directory, { recursive: true, force: true }) };
+};
 
 async function* texts(list: string[]) {
   yield* list;
@@ -234,7 +245,7 @@ export class FakeEngine extends ContainerFake {
     boxlite.path = `${this.dir}/bin:${process.env.PATH}`;
     const relay = await startRelay(path.join(mounted("/run/apex"), path.basename(config.relay)), 0, log);
     boxlite.relayUrl = `http://127.0.0.1:${(relay.address() as AddressInfo).port}`;
-    const boxes = new Boxes({ boxlite, runtime: config.runtime, allowNet: ["1.1.1.0/24"], guestDirectory, cpuLimits: true, log });
+    const boxes = new Boxes({ boxlite, runtime: config.runtime, allowNet: ["1.1.1.0/24"], guestDirectory, copiesDirectory: mounted("/run/apex-repositories"), cpuLimits: true, share: shareForTests, log });
     const services = {
       boxes,
       sessions: await SessionFiles.open(mounted("/boxlite/sessions"), log),

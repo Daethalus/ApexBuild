@@ -13,6 +13,8 @@
 //   APEX_RUN_TOKEN    the credential, for starting a runner by hand
 //   APEX_AGENT_WORKDIR directory the agents work in (default: a scratch
 //                     directory that is deleted after the run)
+//   APEX_REPOSITORY_COPIES where the worker's copies of repositories are, for
+//                     clones to borrow from (default: there are none)
 //   ANTHROPIC_API_KEY and other model credentials, read by the agent
 //                     runtimes (the local provider passes the worker's). A
 //                     workspace's own (Settings → Model secrets) come with
@@ -47,6 +49,7 @@ import { HealthMonitor, oomKillCount } from "./health.ts";
 import { fatal, log } from "./log.ts";
 import { AgentTracker, ReplyWriter } from "./output.ts";
 import { platformTools } from "./platform-tools.ts";
+import { borrowedCopies } from "./git/copies.ts";
 import { GitWorkspace } from "./git/workspace.ts";
 import { applyEnvironmentVariables } from "./environment-variables.ts";
 import { applyModelSecrets, knownCredentials, useModelSecret } from "./model-secrets.ts";
@@ -483,6 +486,9 @@ async function main() {
 
   // The server keeps or deletes the session's files by this.
   const workspace = reporter.closed ? undefined : await workspaceState(workdir, restored);
+  // And the worker's copies of repositories by this.
+  const copies = workspace && (await borrowedCopies(workdir));
+  if (copies) workspace.copies = copies;
   if (workspace) log(`Working directory: ${workspace.clean ? "clean" : workspace.dirty?.map(({ kind }) => kind).join(", ")}.`);
 
   // The backend has already closed the run (lease expired, session deleted):

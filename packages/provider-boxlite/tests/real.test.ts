@@ -161,6 +161,27 @@ test("a session's files outlive its boxes, also packed", { skip }, async () => {
   assert.ok(!(await provider.sessionData!.list()).some((item) => item.sessionId === "s-two"));
 });
 
+test("a clone borrows from a copy, which the box can't change", { skip }, async () => {
+  const url = "https://github.com/octocat/Hello-World.git";
+  const ids = ["a", "b", "c", "d", "e"].map((letter) => `${letter.repeat(8)}-0000-4000-8000-000000000001`);
+  const store = provider.repositories!;
+  for (const id of ids) await store.update({ id, url, auth: null }, never());
+  assert.deepEqual((await store.list()).map(({ id }) => id).sort(), ids);
+  // More of them than a VM could have directories.
+  const given = ids.slice(0, 4);
+  for (let i = 0; i < 2; i++) {
+    const sandbox = await provider.create(spec("", { ...session("s-borrows"), repositories: given, env: { TEST_MODE: "copies", TEST_TARGETS: `${url} ${ids[1]}` } }), never());
+    const info = await sandbox.exited;
+    assert.equal(info.ok, true, info.reason);
+    const { commits, ...found } = JSON.parse(sandbox.output!().trim().split("\n").at(-1)!);
+    assert.ok(commits > 0);
+    assert.deepEqual(found, { copies: given, objects: "0 objects, 0 kilobytes", status: "", writable: [] });
+    await sandbox.destroy();
+  }
+  await store.remove(ids[0]);
+  assert.equal((await store.list()).length, 4);
+});
+
 test("a box ends at its deadline, when it is stopped and when its memory is gone", { skip }, async () => {
   const late = await provider.create(spec("", { timeoutMs: 3_000, env: { TEST_MODE: "sleep" } }), never());
   assert.match((await late.exited).reason!, /time limit/);
@@ -209,7 +230,7 @@ test("sandbox → container → sandbox, with a box still running", { skip }, as
     await sleeping.destroy();
     await provider.close!();
     // Now the sandboxes' files are the container provider's to look after.
-    const both = async () => (await containers.sessionData!.list()).filter((item) => item.state === "ready").length;
+    const both = async () => (await containers.sessionData!.list()).filter((item) => item.sessionId === "s-files" && item.state === "ready").length === 2;
     await until("the sandboxes' files", both);
     await containers.sessionData!.apply([{ sessionId: "s-files", action: "delete" }]);
     await containers.images!.prune(new Set());

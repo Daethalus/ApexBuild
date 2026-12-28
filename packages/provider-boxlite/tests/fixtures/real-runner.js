@@ -2,7 +2,7 @@
 // one line of JSON about what it found.
 import { execFileSync } from "node:child_process";
 import { lookup } from "node:dns/promises";
-import { appendFileSync, chownSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chownSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { release, totalmem } from "node:os";
 
 let token = "";
@@ -43,6 +43,20 @@ if (mode === "report") {
     internet: await reach("http://1.1.1.1/"),
     dns: await lookup("example.com").then(() => true, () => false),
     blocked: Object.fromEntries(await Promise.all(targets.split(" ").filter(Boolean).map(async (target) => [target, await reach(target)]))),
+  });
+} else if (mode === "copies") {
+  const copies = process.env.APEX_REPOSITORY_COPIES;
+  const [url, id] = targets.split(" ");
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+  if (!existsSync("clone")) git("clone", "--quiet", "--filter=blob:none", "--reference", `${copies}/${id}/repository.git`, url, "clone");
+  // Root in the box, so it may try to make them writable.
+  attempt(() => execFileSync("mount", ["-o", "remount,rw", "/opt/apex"], { stdio: "ignore" }));
+  say({
+    copies: readdirSync(copies).sort(),
+    objects: git("-C", "clone", "count-objects"),
+    status: git("-C", "clone", "status", "--porcelain"),
+    commits: Number(git("-C", "clone", "rev-list", "--count", "HEAD")),
+    writable: [`${copies}/${id}/x`, "/opt/apex/current/x", "/opt/apex/box/launch.mjs"].filter((file) => attempt(() => appendFileSync(file, "")) === true),
   });
 } else if (mode === "sleep") {
   say({ sleeping: true });

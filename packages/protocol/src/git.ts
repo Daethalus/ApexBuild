@@ -99,6 +99,8 @@ export type CreateGitHubAppInput = {
   name?: string;
   /** Whether any GitHub account may install it (default), or only its owner. */
   public?: boolean;
+  /** `/onboarding` to come back from GitHub to the welcome setup, not the app's settings. */
+  returnTo?: string;
 };
 
 /** Response of `POST /api/github-app`: what the browser posts to GitHub. */
@@ -436,7 +438,8 @@ export type GitAccessRequest = {
 export type GitAccessResponse =
   | {
       ok: true;
-      repository: { name: string; url: string; defaultBranch: string };
+      /** `id` names the worker's copy of it, if there is one (docs/runtimes.md §5). */
+      repository: { id?: string; name: string; url: string; defaultBranch: string };
       /** Null: a public repository its user has no access of their own to (read only). */
       auth: GitAuth | null;
     }

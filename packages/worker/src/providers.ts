@@ -48,6 +48,7 @@ export function realProviders(options: ProviderSourceOptions): ProviderSource {
         await container.deleteOldRuntimeVolumes(context);
       }
       if (!files) {
+        if (free(engine)) await store.deleteCopies();
         await store.close();
         return null;
       }

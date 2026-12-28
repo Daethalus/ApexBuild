@@ -6,12 +6,13 @@ import { getAuthUser } from "../../../../server/auth-store.ts";
 import { GitStoreError } from "../../../../server/git-store-error.ts";
 import {
   connectAuthorized,
-  connectReturnPath,
   cookieMatches,
+  GIT_ACCESS_PATH,
   GITHUB_CONNECT_COOKIE,
   GITHUB_INSTALLATIONS_COOKIE,
   GITHUB_INSTALLATIONS_TTL_SECONDS,
   GITHUB_RETURN_COOKIE,
+  gitHubReturnPath,
   sealInstallationIds,
 } from "../../../../server/github-app-store.ts";
 import { appOrigin } from "../../../../server/oauth.ts";
@@ -30,7 +31,7 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const connect = requestCookie(request, GITHUB_CONNECT_COOKIE);
   const user = await getAuthUser();
-  const returnTo = connectReturnPath(requestCookie(request, GITHUB_RETURN_COOKIE));
+  const returnTo = gitHubReturnPath(requestCookie(request, GITHUB_RETURN_COOKIE), GIT_ACCESS_PATH);
 
   const back = (params: Record<string, string>) => {
     const destination = new URL(returnTo, origin);

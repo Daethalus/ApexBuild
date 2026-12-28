@@ -56,6 +56,8 @@ export type WorkerBackend = {
    * run issue. Optional so test doubles can leave it out.
    */
   sandboxIssue?(runId: string, report: SandboxIssueReport, signal?: AbortSignal): Promise<void>;
+  /** Access to read a repository of `ClaimedRun.repositories`, for the worker's copy of it. Not retried either. */
+  repositoryGit(runId: string, repositoryId: string, identity: WorkerIdentity, signal: AbortSignal): Promise<GitAccessResponse>;
   /** Access to read the repository an image is built from. Not retried: the caller has pauses of its own. */
   imageGit(id: string, identity: WorkerIdentity, signal: AbortSignal): Promise<GitAccessResponse>;
   imageLog(id: string, chunk: ImageLogChunk, signal: AbortSignal): Promise<void>;
@@ -106,6 +108,13 @@ export class Backend implements WorkerBackend {
     signal?: AbortSignal
   ): Promise<void> {
     await this.#report(`sandboxes/${encodeURIComponent(runId)}/issues`, report, signal);
+  }
+
+  async repositoryGit(runId: string, repositoryId: string, identity: WorkerIdentity, signal: AbortSignal): Promise<GitAccessResponse> {
+    const res = await this.#request(`sandboxes/${encodeURIComponent(runId)}/repositories/${encodeURIComponent(repositoryId)}/git`, identity, {
+      signal: withTimeout(signal, REQUEST_TIMEOUT_MS),
+    });
+    return (await res.json()) as GitAccessResponse;
   }
 
   async imageGit(id: string, identity: WorkerIdentity, signal: AbortSignal): Promise<GitAccessResponse> {

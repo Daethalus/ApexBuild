@@ -5,6 +5,9 @@
 //   POST /api/worker/heartbeat                        Heartbeat → HeartbeatResponse
 //   POST /api/worker/sandboxes/:runId/exited          SandboxExit → 204
 //   POST /api/worker/sandboxes/:runId/issues          SandboxIssueReport → 204
+//   POST /api/worker/sandboxes/:runId/repositories/:id/git
+//                                                     WorkerIdentity → GitAccessResponse: to read a repository of
+//                                                     `ClaimedRun.repositories` for the worker's copy of it
 //   POST /api/worker/images/:id/git                   WorkerIdentity → GitAccessResponse: to read its repository;
 //                                                     `ok: false` has the build's error, for its admins
 //   POST /api/worker/images/:id/log                   ImageLogChunk → 204
@@ -71,6 +74,19 @@ export type ClaimedRun = {
   session?: { id: string; kind: SessionKind };
   /** `WantedImage.id` of the workspace's image, which this worker reported ready. Absent: the default image. */
   imageId?: string;
+  /**
+   * Repositories the run's person can read, whose copies on this worker the run
+   * gets, read-only, as far as they are there (docs/runtimes.md §5). No others:
+   * a copy holds all of a repository.
+   */
+  repositories?: ClaimedRepository[];
+};
+
+export type ClaimedRepository = {
+  /** A uuid. */
+  id: string;
+  /** Make the copy, or bring it up to date, beside the run. Absent: only use one that is there. */
+  update?: true;
 };
 
 export type Heartbeat = WorkerIdentity & {
@@ -112,6 +128,12 @@ export type HeartbeatResponse = {
   images?: WantedImage[];
   /** Only in answer to a heartbeat with `sessionData`. */
   sessionData?: SessionDataAction[];
+  /**
+   * Ids of copies to delete: nobody needs them, and no session's files borrow
+   * from them. Only in answer to a heartbeat with `sessionData.copies`. The
+   * worker skips one that a run got since it made the report.
+   */
+  deleteCopies?: string[];
 };
 
 /** A workspace's image for the worker to pull or build, and then to keep. */
@@ -146,6 +168,16 @@ export type SessionDataReport = {
   items: SessionDataItem[];
   /** Free space where the files are, when the worker can tell. */
   freeBytes?: number;
+  /** The copies of repositories it has, for the kind of sandbox and the engine in use. */
+  copies?: RepositoryCopy[];
+};
+
+/** A worker's copy of a repository, from which clones borrow. */
+export type RepositoryCopy = {
+  /** The repository's id. */
+  id: string;
+  /** On the disk. Absent while it wasn't measured. */
+  bytes?: number;
 };
 
 /**
@@ -178,6 +210,9 @@ export type SessionDataAction = Pick<SessionDataItem, "sessionId" | "engine" | "
 
 /** Most `SessionDataReport.items`, the largest first. */
 export const MAX_SESSION_DATA_ITEMS = 5_000;
+
+/** Most `ClaimedRun.repositories`. */
+export const MAX_CLAIMED_REPOSITORIES = 50;
 
 /**
  * The `reason` of a sandbox its worker ended because the worker itself was

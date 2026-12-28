@@ -12,6 +12,7 @@ import type { SessionDataStore } from "@apex/provider";
 import { errorText } from "./engine.ts";
 import { runHelper, type HelperContext } from "./helper.ts";
 import { ownVolume, prefixOf, removeVolume, type Owner } from "./names.ts";
+import { sandboxCopiesVolume } from "./repository-copies.ts";
 
 /** Where the sessions' volume is mounted, here and in BoxLite's helper. */
 export const SANDBOX_FILES_MOUNT = "/boxlite/sessions";
@@ -121,7 +122,12 @@ export class SandboxVolumes implements SessionDataStore {
     });
   }
 
-  /** Carry the actions out, and see what is left. The volume goes with the last session in it. */
+  /** The copies of repositories, when there are no sessions' files that borrow from them. */
+  async deleteCopies(): Promise<void> {
+    await this.#exclusive("files", () => removeVolume(this.#options.engine, this.#options.owner, sandboxCopiesVolume(this.#options.owner), 1));
+  }
+
+  /** Carry the actions out, and see what is left. The volume goes with the last session in it, and the copies of repositories with it. */
   async #files(actions: SessionDataAction[]): Promise<void> {
     const { epoch } = this.#use;
     await this.#exclusive("files", async (signal) => {
@@ -145,6 +151,7 @@ export class SandboxVolumes implements SessionDataStore {
         this.#free = said.freeBytes;
         if (!said.sessions.length) await removeVolume(engine, owner, files, 1);
       }
+      if (!said?.sessions.length) await removeVolume(engine, owner, sandboxCopiesVolume(owner), 1);
       this.#items = (said?.sessions ?? []).map((item) => ({ ...item, isolation: "vm" }));
       this.#epoch = epoch;
     });

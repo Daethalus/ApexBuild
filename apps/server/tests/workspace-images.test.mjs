@@ -259,7 +259,7 @@ test("a build reads its repository on behalf of the person who saved it", async 
   const git = async () => (await worker.post(`/images/${id}/git`)).data;
   assert.deepEqual(await git(), {
     ok: true,
-    repository: { name: "app", url: "https://git.example.com/acme/app", defaultBranch: "main" },
+    repository: { id: repositoryId, name: "app", url: "https://git.example.com/acme/app", defaultBranch: "main" },
     auth: { username: "git", token },
   });
   assert.equal((await call(`/worker/images/${id}/git`, { method: "POST", body: { instanceId: "x" } })).status, 401);

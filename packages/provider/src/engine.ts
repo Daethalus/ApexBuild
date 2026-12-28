@@ -83,6 +83,8 @@ export type EngineRole =
   | "relay"
   /** The volume with Node, the runner and the agent runtimes. */
   | "runtime"
+  /** A worker's copies of repositories. */
+  | "repository"
   /** A session's files, and the same packed. */
   | "session"
   | "archive"

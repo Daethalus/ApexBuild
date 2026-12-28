@@ -1206,7 +1206,7 @@ export async function deleteRepository(
  * have none to. Repositories they can't reach aren't listed: their runs
  * don't see them.
  */
-async function reachableRepositories(
+export async function reachableRepositories(
   q: Tx | ReturnType<typeof db>,
   workspaceId: string,
   userId: string | null
@@ -1626,7 +1626,7 @@ export async function gitAccessInWorkspace(
 
   return {
     ok: true,
-    repository: { name: row.name, url: row.url, defaultBranch: row.defaultBranch },
+    repository: { id: row.id, name: row.name, url: row.url, defaultBranch: row.defaultBranch },
     auth,
   };
 }

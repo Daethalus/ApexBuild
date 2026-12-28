@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'" />
+    <title>Welcome to ApexBuild</title>
+    <link rel="stylesheet" href="pages.css" />
+  </head>
+  <body class="welcome">
+    <main>
+      <h1>Welcome to ApexBuild</h1>
+      <p>Where do you want to work?</p>
+      <div class="choices">
+        <button type="button" id="local">
+          <strong>On this computer</strong>
+          <span>Everything stays here, and no server is needed. Next you choose how agents run, and add your model and git access.</span>
+        </button>
+        <button type="button" id="connect">
+          <strong>On a server</strong>
+          <span>Connect to an ApexBuild server by its address and sign in there. Agents run on the server, not here.</span>
+        </button>
+      </div>
+      <p class="note">You can change this at any time: click your name in the app.</p>
+    </main>
+    <script src="welcome.js"></script>
+  </body>
+</html>

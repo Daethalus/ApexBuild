@@ -45,7 +45,7 @@ export async function loadWorkerSettings(q: Reader, workerId: string): Promise<S
 }
 
 /** What decides how a run is made: everything but what counts at once in the worker or here. */
-function runtimeOf({ enabled: _, slots: __, sessionData: ___, ...runtime }: WorkerSettings) {
+function runtimeOf({ enabled: _, slots: __, repositoryCopies: ___, sessionData: ____, ...runtime }: WorkerSettings) {
   return runtime;
 }
 

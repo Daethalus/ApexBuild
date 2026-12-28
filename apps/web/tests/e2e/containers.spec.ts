@@ -76,6 +76,46 @@ test("a session's files stay for its next message, also packed, and go with it",
   expect(existsSync(dir)).toBe(false);
 });
 
+test("copies of repositories: a new session borrows its clone of a private one, and has its old files at hand", async ({ machine }) => {
+  const host = await startGitServer();
+  try {
+    const m = await machine();
+    await m.ready();
+    const team = await m.team();
+    await repository(m, team, host);
+    await host.commit({ "README.md": "# The second version\n" });
+    const clone = { tool: "clone_repository", input: { repository: "web" } };
+    /** What a clone lacks, and from where it borrows. The agent has no access to the host. */
+    const look = {
+      shell:
+        "cd web && echo own=$(git count-objects | cut -d' ' -f1) borrows=$(cat .git/objects/info/alternates 2>/dev/null | wc -l) blame=$(git blame -s README.md 2>/dev/null | wc -l) old=$(git show HEAD~1:README.md 2>/dev/null)",
+    };
+    expect(await (await m.session(team)).ask(clone, look)).toMatch(/borrows=0 .*old=$/);
+
+    await m.settings({ repositoryCopies: true });
+    // It counts at once. The first run after it makes the copy, beside itself.
+    const copies = async () => (await m.worker()).sessionData?.copies?.count ?? 0;
+    expect(await (await m.session(team)).ask({ reply: "Hi." })).toBe("Hi.");
+    await expect.poll(copies, SLOW).toBe(1);
+
+    const session = await m.session(team);
+    expect(await session.ask(clone, look)).toMatch(/own=0 borrows=1 blame=1 old=# Web$/);
+    const visible = await m.visible();
+    for (const secret of [GIT_TOKEN, Buffer.from(`ada:${GIT_TOKEN}`).toString("base64")]) expect(visible).not.toContain(secret);
+
+    // Off again it goes, but not before the last session that borrows from it.
+    await m.settings({ repositoryCopies: false });
+    expect(await (await m.session(team)).ask({ reply: "Hi." })).toBe("Hi.");
+    await expect.poll(copies, SLOW).toBe(1);
+    await m.api.send("DELETE", `/api/sessions/${session.id}`);
+    expect(await (await m.session(team)).ask({ reply: "Hi." })).toBe("Hi.");
+    await expect.poll(copies, { timeout: 120_000 }).toBe(0);
+    expect([...m.docker.engine.volumes.keys()].filter((name) => name.includes("-repository-"))).toEqual([]);
+  } finally {
+    await host.close();
+  }
+});
+
 test("a workspace's image from a registry: the run waits for it, then runs in it", async ({ machine }) => {
   const m = await machine();
   const { engine } = m.docker;

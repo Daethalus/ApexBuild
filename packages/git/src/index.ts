@@ -15,5 +15,5 @@ export {
   webLinks,
 } from "./url.ts";
 export type { ParsedRepositoryUrl, WebLinks } from "./url.ts";
-export { checkClone, checkLocalClone } from "./clone-check.ts";
+export { borrowedFrom, checkClone, checkLocalClone } from "./clone-check.ts";
 export type { CheckCloneOptions, CloneCheck } from "./clone-check.ts";

@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@apex/git": "*",
     "@apex/protocol": "*",
     "@apex/provider": "*",
     "@apex/provider-local": "*"

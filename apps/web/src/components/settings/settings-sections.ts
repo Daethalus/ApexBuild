@@ -232,6 +232,8 @@ export const settingsSections = [
       "isolation",
       "gpu",
       "nvidia",
+      "clone",
+      "repository copies",
       "cpu",
       "memory",
       "image",
