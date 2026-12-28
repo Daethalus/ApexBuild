@@ -50,6 +50,7 @@ class FakeBackend {
   readonly heartbeats: Heartbeat[] = [];
   readonly exits: { runId: string; exit: SandboxExit }[] = [];
   readonly events = new Map<string, RunnerEvent[]>();
+  readonly cancelled = new Set<string>();
   /** What a server says about the worker; empty for one that doesn't yet. */
   answer: object = {
     installId: "install",
@@ -101,7 +102,7 @@ class FakeBackend {
       if (route === "events") {
         const events = (JSON.parse(body) as { events: RunnerEvent[] }).events;
         this.events.set(runId, [...(this.events.get(runId) ?? []), ...events]);
-        return json({ status: "ok", lastSeq: events.at(-1)?.seq ?? 0, cancelRequested: false });
+        return json({ status: "ok", lastSeq: events.at(-1)?.seq ?? 0, cancelRequested: this.cancelled.has(runId) });
       }
       if (route === "commands") {
         res.writeHead(200, { "content-type": "text/event-stream", [API_HEADER]: API_HEADER_VALUE });
@@ -186,6 +187,8 @@ test("a worker started before the server runs what the server queues", { timeout
     logs.join("\n")
   );
   assert.equal(events.find((event) => event.type === "run-finished")?.status, "completed");
+  const finished = events.find((event) => event.type === "run-finished");
+  assert.deepEqual(finished?.type === "run-finished" && finished.workspace, { clean: true });
   const [{ runId, exit }] = backend.exits;
   assert.equal(runId, "run-1");
   assert.equal(exit.stage, "run");
@@ -196,6 +199,20 @@ test("a worker started before the server runs what the server queues", { timeout
 
   await worker.stop();
   assert.deepEqual(await readdir(sandboxes).catch(() => []), [], "the run's directory is removed");
+});
+
+test("a failed and a cancelled run say what their working directory holds too", { timeout: 60_000 }, async (t) => {
+  const { backend, port } = await setup(t);
+  await backend.listen(port);
+  backend.add("run-failed", [{ reply: "Trying." }, { error: "It broke." }]);
+  backend.add("run-cancelled", [{ reply: "Working." }, { sleep: 60_000 }]);
+  backend.cancelled.add("run-cancelled");
+  await waitFor("both ends", () => backend.exits.length === 2);
+  for (const status of ["failed", "cancelled"]) {
+    const finished = backend.events.get(`run-${status}`)?.find((event) => event.type === "run-finished");
+    assert.ok(finished?.type === "run-finished");
+    assert.deepEqual([finished.status, finished.workspace], [status, { clean: true }]);
+  }
 });
 
 test("stop ends the run in progress, reports it and resolves", { timeout: 60_000 }, async (t) => {
