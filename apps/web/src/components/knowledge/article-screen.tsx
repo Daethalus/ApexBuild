@@ -157,7 +157,7 @@ export function ArticleScreen({ slug }: { slug: string }) {
   if (loadState !== "ready" || !article) {
     return (
       <main className="flex min-w-0 flex-1 flex-col">
-        <PageHeader title={breadcrumb} />
+        <PageHeader tabTitle="Article" title={breadcrumb} />
         <div className="mx-auto w-full max-w-3xl px-5 pt-8 text-muted-foreground text-sm sm:px-10">
           {loadState === "loading"
             ? "Loading the article…"
@@ -171,7 +171,7 @@ export function ArticleScreen({ slug }: { slug: string }) {
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <PageHeader title={breadcrumb}>
+      <PageHeader tabTitle={article.title} title={breadcrumb}>
         {/*
           Keyed: without keys React would turn the Edit button into the Save
           button in place, and the click that opened the editor would then

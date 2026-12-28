@@ -58,6 +58,7 @@ export function NewArticleScreen() {
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       <PageHeader
+        tabTitle="New article"
         title={
           <>
             <Link

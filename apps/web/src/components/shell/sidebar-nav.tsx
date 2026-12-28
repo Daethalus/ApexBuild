@@ -16,8 +16,9 @@ export type SidebarNavItem = {
 export function UnreadCount({ count }: { count: number }) {
   if (count === 0) return null;
   return (
-    <span className="ml-auto rounded-full bg-primary px-1.5 py-0.5 font-medium text-[10px] text-primary-foreground tabular-nums leading-none">
+    <span className="ml-auto shrink-0 rounded-full bg-primary px-1.5 py-0.5 font-medium text-[10px] text-primary-foreground tabular-nums leading-none">
       {count}
+      <span className="sr-only"> unread</span>
     </span>
   );
 }

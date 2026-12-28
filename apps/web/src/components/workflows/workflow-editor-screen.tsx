@@ -1013,7 +1013,7 @@ function WorkflowEditor({
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <PageHeader title={title}>
+      <PageHeader tabTitle={base.name} title={title}>
         {saved && <span className="hidden text-muted-foreground text-xs sm:inline">Saved</span>}
         {dirty && !saved && (
           <span className="hidden text-muted-foreground text-xs sm:inline">Unsaved changes</span>

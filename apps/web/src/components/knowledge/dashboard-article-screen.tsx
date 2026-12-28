@@ -16,7 +16,7 @@ import { ApexBadge, DirectorBadge } from "./shared";
 export function DashboardArticleScreen({ article }: { article: KnowledgeArticle }) {
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <PageHeader title="Knowledge">
+      <PageHeader tabTitle={article.title} title="Knowledge">
         <Link
           className={buttonVariants({ size: "sm", variant: "outline" })}
           href="/knowledge"
