@@ -11,7 +11,7 @@ import { test } from "node:test";
 
 import { decideSessionFiles } from "../src/server/session-files.ts";
 import { parseWorkspaceState } from "../src/server/runner-protocol.ts";
-import { parseSessionData } from "../src/server/worker-report.ts";
+import { copyKey, parseSessionData } from "../src/server/worker-report.ts";
 
 process.env.APEX_CLAIM_WAIT_MS = "300";
 const { baseUrl } = await startTestServer({ runtime: "container" });
@@ -26,7 +26,7 @@ const facts = (idleHours, more = {}) => ({
 /** The action for each `[item, facts]`, by position; null for none. */
 function decide(list, settings = {}, freeBytes) {
   const items = list.map(([item], i) => ({ sessionId: `s${i}`, state: "ready", ...item }));
-  const known = new Map(list.flatMap(([, about], i) => (about ? [[`s${i}`, about]] : [])));
+  const known = new Map(list.flatMap(([, about], i) => (about ? [[copyKey(items[i]), about]] : [])));
   const report = { items, ...(freeBytes !== undefined && { freeBytes }) };
   const actions = new Map(
     decideSessionFiles(report, known, { ...DEFAULTS, ...settings }, now).map((a) => [a.sessionId, a.action])
@@ -90,6 +90,11 @@ test("over the limit: the longest idle first, packed and then deleted, until eno
   assert.deepEqual(decide(packed, { maxGb: 14 }), [null, null, null, "compact"]);
   assert.deepEqual(decide(packed, { maxGb: 11 }), [null, "delete", null, "compact"]);
 
+  // What was never pushed goes last, also when it is idle longer.
+  const half = packed.map(([item], i) => [{ ...item, state: "compacted" }, facts([1, 9, 5, 3][i], { clean: i === 3, merged: false })]);
+  assert.deepEqual(decide(half, { maxGb: 14 }), [null, null, null, "delete"]);
+  assert.deepEqual(decide(half, { maxGb: 11 }), [null, "delete", null, "delete"]);
+
   // What the other rules free already counts.
   const gone = [[{ bytes: 4 * GB }, null], ...all];
   assert.deepEqual(decide(gone, { maxGb: 16 }), ["delete", null, null, null, null]);
@@ -102,6 +107,18 @@ test("over the limit: the longest idle first, packed and then deleted, until eno
   assert.deepEqual(decide([[{}, facts(20)], ...all], { maxGb: 14 }), [null, null, "compact", null, null]);
   // No space for an archive: packing would fail each time.
   assert.deepEqual(decide(all, { maxGb: 13 }, GB), [null, "delete", null, null]);
+});
+
+test("two copies of one session are decided each by itself, and the action names the copy", () => {
+  const items = [
+    { sessionId: "s", engine: "docker", isolation: "container", state: "ready" },
+    { sessionId: "s", engine: "podman", isolation: "container", state: "ready" },
+    { sessionId: "s", engine: "podman", isolation: "vm", state: "ready" },
+  ];
+  const known = new Map(items.map((item, i) => [copyKey(item), facts(25, { clean: i === 1 })]));
+  assert.deepEqual(decideSessionFiles({ items }, known, { ...DEFAULTS, compactAfterHours: 48 }, now), [
+    { sessionId: "s", engine: "podman", isolation: "container", action: "delete" },
+  ]);
 });
 
 test("a report is read as far as it can be", () => {
@@ -118,9 +135,18 @@ test("a report is read as far as it can be", () => {
         { sessionId: id, state: "ready", bytes: "5", busy: 1 },
         { sessionId: id, state: "compacted" },
         { sessionId: other, state: "compacted", bytes: 7, busy: false },
+        { sessionId: other, state: "ready", engine: "podman", isolation: "vm" },
+        { sessionId: other, state: "ready", engine: "Podman!" },
+        { sessionId: other, state: "ready", isolation: "x" },
       ],
     }),
-    { items: [{ sessionId: id, state: "ready", busy: true }, { sessionId: other, state: "compacted", bytes: 7 }] }
+    {
+      items: [
+        { sessionId: id, state: "ready", busy: true },
+        { sessionId: other, state: "compacted", bytes: 7 },
+        { sessionId: other, engine: "podman", isolation: "vm", state: "ready" },
+      ],
+    }
   );
   const many = Array.from({ length: 5_001 }, () => ({ sessionId: randomUUID(), state: "ready" }));
   assert.equal(parseSessionData({ items: many }).items.length, 5_000);
@@ -193,7 +219,7 @@ test("over HTTP: the answer follows the database and the worker's settings", asy
 });
 
 test("a session that ran in several places: each copy is judged by the runs that worked in it", async () => {
-  const { signUp, makeWorkspace, queueRun, send, addWorker } = worldOf(baseUrl);
+  const { call, signUp, makeWorkspace, queueRun, send, addWorker } = worldOf(baseUrl);
   const admin = await signUp({ admin: true });
   const workspace = await makeWorkspace(admin);
   // Or the sweeper makes a run of the message the test before left.
@@ -204,9 +230,9 @@ test("a session that ran in several places: each copy is judged by the runs that
   const { sessionId } = await queueRun(workspace);
   let runs = 0;
   /** The session's next run on `worker`; gives its assignment. */
-  const run = async (worker, clean, isolation = "container") => {
+  const run = async (worker, clean, isolation = "container", engine = "docker") => {
     if (runs++) await send(workspace, sessionId);
-    const [claimed] = (await worker.post("/claim", { slots: 1, provider: "test", isolation })).data.runs;
+    const [claimed] = (await worker.post("/claim", { slots: 1, provider: "test", isolation, engine })).data.runs;
     assert.equal(claimed.session.id, sessionId);
     const response = await fetch(`${baseUrl}/api/runner/runs/${claimed.runId}`, { headers: { Authorization: `Bearer ${claimed.token}` } });
     assert.equal(response.status, 200);
@@ -214,8 +240,9 @@ test("a session that ran in several places: each copy is judged by the runs that
     await sql`update runs set finished_at = ${Date.now() - 25 * HOUR}, created_at = ${Date.now() - 26 * HOUR + runs} where id = ${claimed.runId}`;
     return (await response.json()).assignment;
   };
-  const actions = async (worker, isolation = "container") =>
-    (await worker.beat({ isolation, sessionData: { items: [{ sessionId, state: "ready", bytes: 1 }] } })).sessionData.map((x) => x.action);
+  const copy = (isolation, engine) => ({ sessionId, state: "ready", bytes: 1, isolation, engine });
+  const actions = async (worker, isolation = "container", engine = "docker") =>
+    (await worker.beat({ sessionData: { items: [copy(isolation, engine)] } })).sessionData.map((x) => x.action);
 
   assert.equal((await run(a, false)).filesOutdated, undefined);
   assert.equal((await run(b, true)).filesOutdated, undefined, "it has no old files there");
@@ -231,19 +258,73 @@ test("a session that ran in several places: each copy is judged by the runs that
   assert.equal((await run(a, false)).filesOutdated, true);
   assert.deepEqual(await actions(a, "vm"), ["delete"]);
   assert.deepEqual(await actions(a), ["compact"]);
+
+  // Switched to Podman, where the session went on and pushed everything. What it left in Docker isn't done.
+  assert.equal((await run(a, true, "container", "podman")).filesOutdated, undefined);
+  const both = { items: [copy("container", "docker"), copy("container", "podman"), copy("vm", "podman")] };
+  assert.deepEqual((await a.beat({ sessionData: both })).sessionData, [
+    { sessionId, engine: "docker", isolation: "container", action: "compact" },
+    { sessionId, engine: "podman", isolation: "container", action: "delete" },
+    { sessionId, engine: "podman", isolation: "vm", action: "compact" },
+  ]);
+  const { data } = await call("/workers", { headers: admin.headers });
+  assert.deepEqual(data.workers.find((w) => w.id === a.name).sessionData, { sessions: 1, bytes: 3 });
+  // And back.
+  assert.equal((await run(a, false)).filesOutdated, true);
+});
+
+test("a worker that was removed and added again isn't taken for the old one", async () => {
+  const { call, signUp, makeWorkspace, queueRun, addWorker } = worldOf(baseUrl);
+  const admin = await signUp({ admin: true });
+  const workspace = await makeWorkspace(admin);
+  const worker = await addWorker(admin);
+  await worker.beat({ status: ready() });
+  const { runId, sessionId } = await queueRun(workspace);
+  const [claimed] = (await worker.post("/claim", { slots: 1, provider: "test", isolation: "container", engine: "docker" })).data.runs;
+  assert.equal(claimed.runId, runId);
+  await finishRun(baseUrl, claimed, { workspace: { clean: true } });
+  await sql`update runs set finished_at = ${Date.now() - 25 * HOUR} where id = ${runId}`;
+  const report = { sessionData: { items: [{ sessionId, engine: "docker", isolation: "container", state: "ready" }] } };
+  assert.equal((await worker.beat(report)).sessionData[0].action, "delete");
+  await call(`/workers/${worker.name}`, { method: "DELETE", headers: admin.headers, status: 200 });
+  const { data } = await call("/workers", { method: "POST", body: { name: worker.name }, headers: admin.headers, status: 201 });
+  const again = await call("/worker/heartbeat", {
+    method: "POST",
+    body: { instanceId: randomUUID(), slots: 1, provider: "test", isolation: "container", sandboxes: [], ...report },
+    headers: { Authorization: `Bearer ${data.token}` },
+    status: 200,
+  });
+  assert.equal(again.data.sessionData[0].action, "compact");
+});
+
+test("a session that waits for its subagents keeps its files, unless it is archived", async () => {
+  const { signUp, makeWorkspace, queueRun, addWorker } = worldOf(baseUrl);
+  const admin = await signUp({ admin: true });
+  const workspace = await makeWorkspace(admin);
+  const worker = await addWorker(admin);
+  await worker.beat({ status: ready() });
+  const [parent, child] = [await queueRun(workspace), await queueRun(workspace)];
+  for (const run of await worker.claim()) await finishRun(baseUrl, run);
+  await sql`update runs set finished_at = ${Date.now() - 999 * HOUR} where session_id = ${parent.sessionId}`;
+  await sql`insert into subagents (id, workspace_id, parent_session_id, session_id, batch_id, agent_id, agent_name, title, prompt, run_id, status)
+    values (${randomUUID()}, ${workspace.id}, ${parent.sessionId}, ${child.sessionId}, ${randomUUID()}, ${randomUUID()}, 'A', 'T', 'P', ${child.runId}, 'running')`;
+  const actions = async () => (await worker.beat({ sessionData: { items: [{ sessionId: parent.sessionId, state: "ready" }] } })).sessionData;
+  assert.deepEqual(await actions(), []);
+  await sql`update sessions set archived_at = ${Date.now()} where id = ${parent.sessionId}`;
+  assert.equal((await actions())[0].action, "delete");
 });
 
 test("a report of 5000 sessions is answered from indexes", async () => {
   const { db } = await import("../src/server/db/index.ts");
   const { sql: raw } = await import("drizzle-orm");
   const { loadSessionFacts, sessionFactsQuery } = await import("../src/server/session-files-store.ts");
-  const place = { workerId: "w", isolation: "container" };
-  const steps = (await db().all(raw`explain query plan ${sessionFactsQuery(["x"], place)}`)).map((row) => row.detail);
+  const copy = () => ({ sessionId: randomUUID(), engine: "docker", isolation: "container" });
+  const steps = (await db().all(raw`explain query plan ${sessionFactsQuery("w", [copy()])}`)).map((row) => row.detail);
   const scans = steps.filter((step) => /^SCAN (?!CONSTANT|reported)/.test(step));
   assert.deepEqual(scans, [], steps.join("\n"));
   // Both questions about the last runs, without their rows and the long assignments in them.
   assert.equal(steps.filter((step) => /SEARCH r USING COVERING INDEX runs_session_idx/.test(step)).length, 2, steps.join("\n"));
   const started = performance.now();
-  assert.equal((await loadSessionFacts(Array.from({ length: 5_000 }, () => randomUUID()), place)).size, 0);
+  assert.equal((await loadSessionFacts("w", Array.from({ length: 5_000 }, copy))).size, 0);
   assert.ok(performance.now() - started < 1_000);
 });

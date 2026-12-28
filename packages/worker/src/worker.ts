@@ -17,6 +17,7 @@ import {
   type WorkerBackend,
 } from "./backend.ts";
 import { Images } from "./images.ts";
+import { engineId, LeftBehind } from "./left-behind.ts";
 import { type ProviderSource, type Runtime, Runtimes, type RuntimesOptions } from "./runtimes.ts";
 import { SessionFiles, type SessionFilesOptions } from "./session-files.ts";
 import { configFrom } from "./settings.ts";
@@ -32,6 +33,7 @@ const CONNECT_MAX_MS = 2_000;
 const STOP_REPORT_MS = 5_000;
 /** How long `stop` waits for providers to close. The next start cleans up what is left. */
 const STOP_CLOSE_MS = 8_000;
+const IMAGES_POLL_MS = 50;
 /** Several changes at once make one early heartbeat. */
 const NEWS_MS = 100;
 
@@ -87,7 +89,7 @@ export type WorkerOptions = ProviderSource & {
   heartbeatMs?: number;
   /** Shorter times, for tests. */
   times?: Pick<RuntimesOptions, "detectMs" | "retryMinMs" | "retryMaxMs"> &
-    Pick<SessionFilesOptions, "reportMs" | "soonMs"> & { imageCheckMs?: number; imageRetryMs?: number };
+    Pick<SessionFilesOptions, "reportMs" | "soonMs"> & { imageCheckMs?: number; imageRetryMs?: number; leftMs?: number };
 };
 
 /**
@@ -103,8 +105,10 @@ export class SandboxWorker {
   /** Every run whose sandbox may still exist, also one that isn't tracked any more. */
   readonly #held = new Set<Tracked>();
   readonly #runtimes: Runtimes;
-  /** What goes with the current provider, when it has such a store. */
-  #stores: { runtime: Runtime; images: Images | null; files: SessionFiles | null } | null = null;
+  /** What is on engines that aren't used any more. */
+  readonly #left: LeftBehind;
+  /** What goes with the current provider. */
+  #stores: { runtime: Runtime; images: Images | null; files: SessionFiles } | null = null;
   /** The images of the last provider end their work before those of the next begin. */
   #imagesBefore: Promise<void> = Promise.resolve();
   #wantedImages: HeartbeatResponse["images"];
@@ -134,8 +138,25 @@ export class SandboxWorker {
 
   constructor(options: WorkerOptions) {
     this.#options = options;
-    const { detect, create, log, times } = options;
-    this.#runtimes = new Runtimes({ ...times, detect, create, log, changed: () => this.#news() });
+    const { detect, create, leftOn, log, times } = options;
+    this.#left = new LeftBehind({
+      open: leftOn ?? (async () => null),
+      config: () => this.#runtimes.config,
+      inUse: () => this.#runtimes.engines,
+      changed: () => this.#stores?.files.soon(),
+      log,
+      ...(times?.leftMs && { firstMs: times.leftMs }),
+    });
+    this.#runtimes = new Runtimes({
+      ...times,
+      detect,
+      create: async (config, detected, signal) => {
+        if (detected?.engine) await this.#left.leave(detected.engine);
+        return create(config, detected, signal);
+      },
+      log,
+      changed: () => this.#news(),
+    });
   }
 
   get tracked() {
@@ -162,11 +183,14 @@ export class SandboxWorker {
 
   /** Look after the images and session files of this provider instead of the last one's. */
   #useStores(runtime: Runtime | null) {
-    this.#stores?.files?.stop();
+    this.#stores?.files.stop();
     const before = this.#stores?.images?.stop();
     if (before) this.#imagesBefore = before;
     this.#stores = null;
     if (!runtime) return;
+    this.#left.soon();
+    // Its last runs may go on beside the next one's.
+    void runtime.closed.then(() => this.#left.soon());
     const { backend, instanceId, log, times, imageFolder } = this.#options;
     const { images, sessionData } = runtime.provider;
     const changed = () => this.#tellSoon();
@@ -189,16 +213,15 @@ export class SandboxWorker {
             this.#imagesBefore
           )
         : null,
-      files: sessionData
-        ? new SessionFiles({
-            ...times,
-            runtime,
-            store: sessionData,
-            inUse: (sessionId) => [...this.#held].some((held) => held.sessionId === sessionId),
-            changed,
-            log,
-          })
-        : null,
+      files: new SessionFiles({
+        ...times,
+        runtime,
+        ...(sessionData && { store: sessionData }),
+        left: this.#left,
+        inUse: (sessionId) => [...this.#held].some((held) => held.sessionId === sessionId),
+        changed,
+        log,
+      }),
     };
     if (this.#wantedImages) this.#stores.images?.want(this.#wantedImages);
   }
@@ -260,6 +283,7 @@ export class SandboxWorker {
     this.#halt();
     const closed = this.#runtimes.stop();
     this.#useStores(null);
+    const left = this.#left.stop();
     await this.#loop;
     await this.#heartbeat;
 
@@ -274,7 +298,7 @@ export class SandboxWorker {
     const waited = new Promise<"late">((resolve) => {
       late = setTimeout(() => resolve("late"), STOP_CLOSE_MS);
     });
-    if ((await Promise.race([Promise.all([closed, this.#imagesBefore]), waited])) === "late") {
+    if ((await Promise.race([Promise.all([closed, left, this.#imagesBefore]), waited])) === "late") {
       this.#options.log("Not everything could be cleaned up in time; the next start does the rest.");
     }
     clearTimeout(late);
@@ -320,6 +344,10 @@ export class SandboxWorker {
         await this.#change();
         continue;
       }
+      if (this.#stores?.images?.settled === false) {
+        await this.#pause(IMAGES_POLL_MS);
+        continue;
+      }
       if (this.#announced !== runtime) {
         if (!(await this.heartbeat())) await this.#pause(CLAIM_ERROR_MIN_MS);
         continue;
@@ -336,6 +364,7 @@ export class SandboxWorker {
             slots: free,
             provider: provider.name,
             isolation: provider.isolation,
+            ...(runtime.engine && { engine: engineId(runtime.engine) }),
           },
           AbortSignal.any([signal, abort.signal])
         );
@@ -376,7 +405,8 @@ export class SandboxWorker {
         if (!this.#held.delete(tracked)) return;
         release();
         resolve();
-        this.#stores?.files?.soon();
+        if (run.session) this.#stores?.files.used(run.session.id);
+        this.#stores?.files.soon();
       },
       state: "creating",
       creating: new AbortController(),
@@ -384,6 +414,7 @@ export class SandboxWorker {
     };
     this.#tracked.set(tracked.runId, tracked);
     this.#held.add(tracked);
+    if (run.session) this.#stores?.files.used(run.session.id);
     tracked.creation = this.#create(tracked, run);
   }
 
@@ -526,6 +557,7 @@ export class SandboxWorker {
     const files = this.#stores?.files ?? null;
     const sessionData = files?.report;
     const images = this.#stores?.images?.report();
+    const settled = this.#stores?.images?.settled !== false;
     try {
       const res = await backend.heartbeat(
         {
@@ -548,7 +580,7 @@ export class SandboxWorker {
       );
       if (this.#heartbeatFailing) log("The server answers again.");
       this.#heartbeatFailing = false;
-      this.#announced = current;
+      if (settled) this.#announced = current;
       if (sessionData) files?.delivered(sessionData);
       if (signal.aborted) return res;
       for (const { runId, attempt } of res.destroy) {
@@ -563,7 +595,7 @@ export class SandboxWorker {
         this.#wantedImages = res.images;
         this.#stores?.images?.want(res.images);
       }
-      if (res.sessionData) files?.apply(res.sessionData);
+      if (sessionData && res.sessionData) files?.apply(sessionData, res.sessionData);
       return res;
     } catch (err) {
       if (signal.aborted || this.#fatal(err)) return null;

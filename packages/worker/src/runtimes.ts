@@ -11,6 +11,7 @@ import type { SandboxProvider } from "@apex/provider";
 import type { ContainerEngine } from "@apex/provider/engine";
 
 import { errorMessage } from "./backend.ts";
+import type { LeftStore } from "./left-behind.ts";
 import { providerKey, type WorkerConfig } from "./settings.ts";
 
 const DETECT_MS = 5 * 60_000;
@@ -40,6 +41,12 @@ export type ProviderSource = {
    * soon, with nothing left behind. One that is made anyway is used or closed.
    */
   create(config: WorkerConfig, detected: Detected | null, signal: AbortSignal): Promise<SandboxProvider>;
+  /**
+   * What this worker made with an engine it doesn't use any more. Null when the
+   * engine isn't installed or has no session files of this worker, or when `free`
+   * says no. Rejects when the engine doesn't answer: it may have some. Deletes what can be made again. `free` is asked before each step.
+   */
+  leftOn?(name: "docker" | "podman", config: WorkerConfig, free: (engine: ContainerEngine) => boolean): Promise<LeftStore | null>;
 };
 
 export type RuntimesOptions = ProviderSource & {
@@ -148,6 +155,15 @@ export class Runtimes {
 
   get capabilities(): WorkerCapabilities | undefined {
     return this.#detected?.result.capabilities;
+  }
+
+  /**
+   * What answers behind the engines that providers have ("docker" or "podman"),
+   * also those that only end their runs. Null while the next provider's isn't settled.
+   */
+  get engines(): ReadonlySet<string> | null {
+    if (!this.#current || this.#making.size) return null;
+    return new Set([this.#current, ...this.#retired].flatMap(({ engine }) => (engine ? [engine.server ?? engine.name] : [])));
   }
 
   /** Undefined until the server sent settings. */

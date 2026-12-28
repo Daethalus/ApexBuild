@@ -39,8 +39,12 @@ export type WorkerInfo = {
   /** As it last reported. Null for one that never connected. */
   capabilities: WorkerCapabilities | null;
   status: WorkerStatus | null;
-  /** The session files it keeps. Null when it keeps none or never said. */
-  sessionData: { sessions: number; bytes: number } | null;
+  /**
+   * The session files it keeps, also those on an engine it no longer uses. Null
+   * when it keeps none. Absent while a worker that connected hasn't said, e.g.
+   * because an engine it may have files on doesn't answer.
+   */
+  sessionData?: { sessions: number; bytes: number } | null;
 };
 
 export type WorkersResponse = {

@@ -12,10 +12,14 @@ import {
   type RunWorkspaceState,
 } from "@apex/protocol/runner";
 
-const OUTPUT = new Set([
-  "node_modules", ".cache", ".npm", ".pnpm-store", ".yarn", "__pycache__", ".venv",
-  "venv", "dist", "build", "out", "target", ".next", ".turbo", "coverage", ".gradle", "tmp",
+/** Can be made again, wherever it is. */
+const CACHES = new Set([
+  "node_modules", ".cache", ".npm", ".pnpm-store", ".yarn", "__pycache__", ".venv", "venv", ".gradle",
 ]);
+/** The same in a clone. Beside the clones it may be what the user asked for. */
+const OUTPUT = new Set([...CACHES, "dist", "build", "out", "target", ".next", ".turbo", "coverage", "tmp"]);
+
+const isClone = (dir: string) => lstat(path.join(dir, ".git")).then(() => true, () => false);
 
 const counted = (count: number, what: string) => `${count} ${what}${count === 1 ? "" : "s"}`;
 
@@ -91,7 +95,9 @@ export async function workspaceState(
       if (--remaining < 0) throw new Error("Workspace entry limit exceeded");
       const file = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (!OUTPUT.has(entry.name) && !(inClone && entry.name === ".git")) children.push(entry.name);
+        // A repository may have any of these names.
+        const skip = inClone ? OUTPUT.has(entry.name) || entry.name === ".git" : CACHES.has(entry.name) && !(await isClone(file));
+        if (!skip) children.push(entry.name);
       } else if (!inClone && !(entry.isFile() && attachments.has(file))) {
         dirty.push({ path: path.relative(workdir, file), kind: "outside" });
         if (dirty.length >= MAX_WORKSPACE_DIRT) return;

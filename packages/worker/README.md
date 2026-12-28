@@ -38,6 +38,7 @@ await worker.stop();          // ends the runs, reports them, resolves
 | `checkout.ts` | The clone an image is built from. Nothing in it runs here, and no token stays in it |
 | `image-log.ts` | Sends a build's log, with the token masked |
 | `session-files.ts` | Lists what sessions keep, and does what the server answers |
+| `left-behind.ts` | The same for an engine that isn't used any more, and deletes the rest of what is there |
 
 A heartbeat is written from memory only, so nothing a provider does can delay it.
 

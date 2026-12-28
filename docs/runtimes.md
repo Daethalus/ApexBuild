@@ -74,7 +74,8 @@ page shows this computer alone). The worker gets them with every heartbeat.
   when it can't) and `status` (whether the settings are applied). The page offers
   a switch only where the capability is there, and shows the reason otherwise.
   `WorkerInfo.revision` beside `status.revision` says whether the worker has the
-  newest settings.
+  newest settings. The worker follows what the server says, also a lower revision: that
+  server got an older backup back.
 - Only a `ready` worker claims, and only when its status is about settings at least
   as new as the last change to how runs are made: until then it would still make
   them the old way. While none is ready, a waiting run says why in its session,
@@ -234,7 +235,9 @@ Each worker makes the image itself; ApexBuild has no registry.
 5. What the server no longer lists is deleted, but not while a run uses it.
 
 A worker that reports images reports its status too: what an earlier process of it
-had ready doesn't count. A director's run uses the default image, because it works
+had ready doesn't count. A new provider claims once the server has heard which images
+it has (after 10 seconds without an answer it takes runs anyway): they may be on another
+engine than the last one's. A director's run uses the default image, because it works
 for no single workspace. A repository can't be removed while the image is built
 from it. When the person who saved a Dockerfile loses access to its repository,
 builds fail and say that another admin has to save it again.
@@ -252,15 +255,30 @@ files are gone clones again.
 - One volume per session, mounted at `/workspace`. With the sandbox on, a
   directory in the sandboxes' volume (§6). The two aren't shared: after switching, a
   session starts from its pushed branches.
+- **Every copy has a name.** A session that ran in several places has files in each: on
+  another worker, in Docker and in Podman (each with and without root), in containers and
+  in sandboxes. An item of the report, an action and a claim name the engine and the kind
+  of sandbox, and the run keeps both (`runs.engine`, `runs.isolation`). So a copy is
+  judged by the last run that worked in it, and work that was never pushed isn't deleted
+  because a later run elsewhere was clean. When a worker is removed its runs lose the
+  engine: one added with the same name may be another machine, and knows of no clean copy.
 - **The provider in use looks after both kinds**, so files of the other kind don't stay
-  forever: they are listed, compacted and deleted by the same rules. A session with files
-  of both is one item in the report, with the sum of their sizes, and an action goes to both.
+  forever: they are listed, compacted and deleted by the same rules.
   Sandboxes' files need no BoxLite for that: an ordinary helper container, without
   privileges, KVM or network, runs their code on their volume. While a sandbox helper of the
   same process still has that volume (its runs are ending), nobody else touches it. An empty
   one is deleted, and so are the converted images once sandboxes are off.
 - Somebody who switches back in time finds the older files of that kind again, and the
-  next run updates them like any kept ones. With the runtime `local` nobody looks after either.
+  next run updates them like any kept ones.
+- **What is on an engine that isn't used any more** (Podman was chosen, or `local`) the
+  worker looks after itself: a minute after the change, then every hour, it asks the other
+  engine. Session files there are in the same report and follow the same rules, so the
+  worker's page counts them. Leftover containers, workspace images, converted images and
+  old volumes are deleted, as they can be made again. Nothing is pulled for that: without
+  ApexBuild's image on that engine, containers' files are only listed and deleted, not measured
+  or packed, and sandboxes' files wait. While an engine doesn't answer, nothing there
+  changes, and the worker's log says so. Files of sandboxes on the other engine also wait while
+  sandboxes are in use on this one.
 - The report also says how much space is free where the files are (`freeBytes`).
 - **The server decides, the worker carries out.** The worker lists what it keeps
   (`SessionDataReport`); the server compares that with its database and answers with
@@ -270,21 +288,20 @@ files are gone clones again.
 | The session | Its files |
 | --- | --- |
 | was deleted, or never existed here | are deleted |
-| is done: no run or queued message, the last run that worked in these files left them clean (`RunWorkspaceState`), and its branches are merged or it pushed none | are deleted after an hour for a subagent, a day for others |
+| is done: no run, queued message or subagent it waits for, the last run that worked in these files left them clean (`RunWorkspaceState`), and its branches are merged or it pushed none | are deleted after an hour for a subagent, a day for others |
 | is archived, or idle for `compactAfterHours` | are compacted |
 | is idle for `keepDays` (`subagentKeepDays`) | are deleted |
-| any, while the worker is over `maxGb` | longest idle first: compacted, then deleted |
+| any, while the worker is over `maxGb` | longest idle first: compacted, then deleted, those with work that exists nowhere else last |
 
-A session that ran in several places (another worker, or beside it with the sandbox
-on) has files in each. Each copy is judged by the runs that worked in it, so work
-that was never pushed isn't deleted because a later run elsewhere was clean. A run
-that finds a copy older than the session's last run is told so
-(`RunAssignment.filesOutdated`); its clones are brought up to date like any other.
-Docker and Podman count as one place: after switching between them a worker can't
-tell their copies apart.
+So work that was never pushed is deleted in two cases: its session was idle for
+`keepDays` (`subagentKeepDays`), or an admin set `maxGb` and nothing else is left to delete.
+A run that finds its files gone, or a copy older than the session's last run
+(`RunAssignment.filesOutdated`), is told so.
 
-Never one with a queued or running run, a waiting message, or that the worker is
-busy with. Idle counts from the end of the last run. Over `maxGb`, packing is
+Never one with a queued or running run, a waiting message, subagents whose results are
+still to come (unless it is archived: they don't wake it), or that the worker is
+busy with. The worker carries actions out one at a time and skips a session that had a run
+since it made the report: packing the ones before may have taken hours. Idle counts from the end of the last run. Over `maxGb`, packing is
 assumed to free half; what is still missing is freed after the next report. When
 the disk has no room for a session's archive, it is deleted instead: packing would
 fail each time.
@@ -305,6 +322,11 @@ a merge in progress stay, and the agent is told. What is no usable clone any
 more is moved aside (`./name.old`) and cloned again. A new clone gets its name
 only when it is complete, so a killed run leaves no half one. Two runs of a session
 never overlap: the worker starts the next once the last one's sandbox is gone.
+
+Git settings that could run code, which an agent left in a clone, keep the runner out of it:
+the clone stays as it is, the agent is told which setting to remove, and until then nothing
+there is updated or pushed. `core.hooksPath` isn't one of them, as every repository with husky
+has it: the runner's git commands replace it with an empty folder of their own.
 
 Nothing is packed or deleted while a run holds it; a run that starts stops the packing. An agent wrote these files, so
 only a helper container touches them, never the worker's own process.

@@ -1215,6 +1215,12 @@ export const runs = sqliteTable(
      * guarded.
      */
     isolation: text("isolation"),
+    /**
+     * The engine that has the files the run worked in (`SessionDataItem.engine`),
+     * set and reset with `isolation`. Also reset when its worker is removed: one
+     * with the same name may be another machine.
+     */
+    engine: text("engine"),
     /** Last worker event seq applied; lower ones are duplicates. */
     workerSeq: integer("worker_seq").notNull().default(0),
     cancelRequested: boolean("cancel_requested").notNull().default(false),
@@ -1253,6 +1259,7 @@ export const runs = sqliteTable(
         t.finishedAt,
         t.workerId,
         t.isolation,
+        t.engine,
         sql`(${t.workspaceState} ->> 'clean')`
       ),
       // At most one reply in progress per session.

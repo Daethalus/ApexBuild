@@ -3,6 +3,7 @@
 // optional: a malformed part is dropped and never refuses the heartbeat, which
 // is what keeps the worker's lease and its runs.
 import {
+  isSandboxIsolation,
   type ImageReport,
   type ImageLogChunk,
   MAX_SESSION_DATA_ITEMS,
@@ -22,6 +23,9 @@ const IMAGE_STATES: readonly unknown[] = ["queued", "preparing", "ready", "faile
 
 /** `WantedImage.id`. */
 export const IMAGE_ID = /^img_[a-z0-9]{20}$/;
+
+/** `SessionDataItem.engine`. */
+export const ENGINE = /^[a-z0-9-]{1,32}$/;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -81,22 +85,33 @@ export function parseImages(raw: unknown): ImageReport[] | undefined {
   return [...images.values()];
 }
 
-/** The sessions in the report that can be read; undefined when it has no list. */
+/** Which copy of which session's files something is about. */
+export const copyKey = ({ sessionId, engine, isolation }: Pick<SessionDataItem, "sessionId" | "engine" | "isolation">) =>
+  `${sessionId} ${engine ?? ""} ${isolation ?? ""}`;
+
+/** The copies in the report that can be read; undefined when it has no list. */
 export function parseSessionData(raw: unknown): SessionDataReport | undefined {
   if (!isObject(raw) || !Array.isArray(raw.items)) return undefined;
   const items = new Map<string, SessionDataItem>();
   for (const item of raw.items.slice(0, MAX_SESSION_DATA_ITEMS)) {
     if (!isObject(item) || !isUuid(item.sessionId)) continue;
     if (item.state !== "ready" && item.state !== "compacted") continue;
+    // A copy whose name can't be read can't be judged either.
+    const { engine, isolation } = item;
+    if (engine !== undefined && !(typeof engine === "string" && ENGINE.test(engine))) continue;
+    if (isolation !== undefined && !isSandboxIsolation(isolation)) continue;
     const parsed: SessionDataItem = {
       sessionId: item.sessionId,
+      ...(engine !== undefined && { engine }),
+      ...(isolation !== undefined && { isolation }),
       state: item.state,
       ...(isCount(item.bytes) && { bytes: item.bytes }),
       // Anything but a clear "no" protects the files.
       ...(item.busy !== undefined && item.busy !== false && { busy: true }),
     };
     // Listed twice: one that is in use protects the other.
-    if (!items.get(item.sessionId)?.busy) items.set(item.sessionId, parsed);
+    const key = copyKey(parsed);
+    if (!items.get(key)?.busy) items.set(key, parsed);
   }
   return { items: [...items.values()], ...(isCount(raw.freeBytes) && { freeBytes: raw.freeBytes }) };
 }

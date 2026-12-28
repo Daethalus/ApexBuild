@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { WorkerSettings } from "@apex/protocol/worker-settings";
+import type { ContainerEngine } from "@apex/provider/engine";
 
 import type { ProviderSource } from "../src/runtimes.ts";
 import type { WorkerOptions } from "../src/worker.ts";
@@ -44,6 +45,8 @@ class Source implements ProviderSource {
     }
   };
 
+  leftOn: NonNullable<ProviderSource["leftOn"]> = async () => null;
+
   get open() {
     return this.made.filter((provider) => !provider.closed).map((provider) => provider.name);
   }
@@ -57,6 +60,7 @@ function setup(settings: Partial<WorkerSettings>, extra: Partial<WorkerOptions> 
   const replaceable: ProviderSource = {
     detect: (engine) => source.detect(engine),
     create: (...args) => source.create(...args),
+    leftOn: (...args) => source.leftOn(...args),
   };
   const times = { retryMinMs: 20, retryMaxMs: 40, ...extra.times };
   const { worker, logs } = makeWorker(backend, replaceable, 4, { heartbeatMs: 30, ...extra, times });
@@ -115,17 +119,16 @@ test("slots, enabled and session data count without a new provider", { timeout: 
   await worker.stop();
 });
 
-test("an older revision is ignored", { timeout: 60_000 }, async () => {
+test("the server's settings hold, also with a lower revision than before: it got a backup back", { timeout: 60_000 }, async (t) => {
   const { backend, source, worker, ready, status } = setup(CONTAINER);
+  t.after(() => worker.stop());
   const old = backend.settings!;
   backend.set({ cpus: 2 });
   worker.start();
   await ready();
   backend.settings = old;
-  const count = backend.heartbeats.length;
-  await waitFor("more heartbeats", () => backend.heartbeats.length > count + 2);
-  assert.equal(status()?.revision, 2);
-  assert.deepEqual(source.names, ["container/2"]);
+  await waitFor("the first", () => status()?.revision === 1 && status()?.state === "ready");
+  assert.deepEqual(source.names, ["container/2", "container"]);
   await worker.stop();
 });
 
@@ -371,6 +374,7 @@ test("a session's files: reported, acted on in the background, never under a run
   const { backend, worker, source, ready } = setup(CONTAINER, { times: { reportMs: 60_000, soonMs: 20 } });
   const applied: string[] = [];
   const kept = new Set(["s-old", "s-busy"]);
+  const packing = deferred<void>();
   const { create } = source;
   source.create = async (...args) => {
     const provider = (await create(...args)) as FakeProvider;
@@ -381,6 +385,7 @@ test("a session's files: reported, acted on in the background, never under a run
         for (const { sessionId } of actions) {
           applied.push(sessionId);
           kept.delete(sessionId);
+          if (sessionId === "s-old") await packing.promise;
         }
       },
     };
@@ -402,8 +407,10 @@ test("a session's files: reported, acted on in the background, never under a run
 
   backend.answer = {
     sessionData: [
-      { sessionId: "s-busy", action: "delete" },
-      { sessionId: "s-old", action: "delete" },
+      { sessionId: "s-busy", engine: "docker", action: "delete" },
+      { sessionId: "s-old", engine: "docker", action: "delete" },
+      { sessionId: "s-late", engine: "docker", action: "delete" },
+      { sessionId: "s-there", engine: "podman", action: "delete" },
     ],
   };
   // A new session's files make the next list differ.
@@ -414,14 +421,96 @@ test("a session's files: reported, acted on in the background, never under a run
   await waitFor("the other run", () => source.made[0].sandboxes.length === 2);
   source.made[0].sandboxes[1].exit.resolve({ ok: true });
   await waitFor("the action", () => applied.length > 0);
-  assert.deepEqual(applied, ["s-old"], "the other has a run");
+  // While that takes its time, another session of the same answer has a run and leaves new work.
+  backend.push([{ ...claimed(), session: { id: "s-late", kind: "chat" } }]);
+  await waitFor("the late run", () => source.made[0].sandboxes.length === 3);
+  source.made[0].sandboxes[2].exit.resolve({ ok: true });
+  await waitFor("its end", () => worker.tracked.length === 1);
+  backend.answer = {};
+  packing.resolve();
   await waitFor("the report after it", () => reports().at(-1)?.items.every((item) => item.sessionId !== "s-old"));
+  assert.deepEqual(applied, ["s-old"], "one has a run, one had one since, and one is about another engine's copy");
+  assert.ok(reports().every(({ items }) => items.every(({ engine }) => engine === "docker")));
+  assert.equal(backend.claims[0].engine, "docker");
 
   // The session's next run waits until the last one's sandbox is gone.
   backend.push([{ ...claimed(), session: { id: "s-busy", kind: "chat" } }]);
   source.made[0].sandboxes[0].exit.resolve({ ok: true });
-  await waitFor("the next run", () => source.made[0].sandboxes.length === 3);
+  await waitFor("the next run", () => source.made[0].sandboxes.length === 4);
   assert.equal(source.made[0].sandboxes[0].destroyed, 1);
   assert.ok(!worker.tracked.includes(run));
   await worker.stop();
+});
+
+test("a stop doesn't wait for packing: the provider closes, which ends it", { timeout: 60_000 }, async () => {
+  const { backend, worker, source, ready } = setup(CONTAINER, { times: { soonMs: 20 } });
+  const closed = deferred<void>();
+  let packing = false;
+  const { create } = source;
+  source.create = async (...args) => {
+    const provider = (await create(...args)) as FakeProvider;
+    const { close } = provider;
+    provider.close = async () => {
+      closed.resolve();
+      await close.call(provider);
+    };
+    provider.sessionData = {
+      list: async () => [{ sessionId: "s", state: "ready" }],
+      apply: async () => {
+        packing = true;
+        await closed.promise;
+      },
+    };
+    return provider;
+  };
+  backend.answer = { sessionData: [{ sessionId: "s", engine: "docker", action: "compact" }] };
+  worker.start();
+  await ready();
+  await waitFor("packing", () => packing);
+  const begun = Date.now();
+  await worker.stop();
+  assert.ok(Date.now() - begun < 4_000);
+  assert.deepEqual(source.open, []);
+});
+
+test("what is on an engine that isn't used any more is reported and cleaned, until it is used again", { timeout: 60_000 }, async (t) => {
+  const { backend, worker, source, ready } = setup(CONTAINER, { times: { reportMs: 60_000, soonMs: 20, leftMs: 50 } });
+  t.after(() => worker.stop());
+  const engine = (name: "docker" | "podman") => ({ name, version: "1", rootless: name === "podman" }) as ContainerEngine;
+  const kept = { docker: new Set(["s1", "s2"]), podman: new Set(["s1"]) };
+  const open: string[] = [];
+  const asked: string[] = [];
+  const storeOf = (name: "docker" | "podman") => ({
+    list: async () => [...kept[name]].map((sessionId) => ({ sessionId, isolation: "container" as const, state: "ready" as const, bytes: 5 })),
+    apply: async (actions: readonly { sessionId: string }[]) => void actions.forEach(({ sessionId }) => kept[name].delete(sessionId)),
+  });
+  source.leftOn = async (name, _config, free) => {
+    asked.push(name);
+    if (!free(engine(name))) return null;
+    open.push(name);
+    return { ...storeOf(name), engine: engine(name), close: async () => void open.splice(open.indexOf(name), 1) };
+  };
+  const { create } = source;
+  source.create = async (...args) => {
+    assert.ok(!open.includes("docker") || args[0].settings.runtime === "local", "closed before its provider is made");
+    const provider = (await create(...args)) as FakeProvider;
+    if (args[0].settings.runtime === "container") provider.sessionData = storeOf("docker");
+    return provider;
+  };
+  const items = () => backend.heartbeats.findLast(({ sessionData }) => sessionData)?.sessionData?.items.map(({ sessionId, engine }) => `${engine}/${sessionId}`).sort().join();
+  worker.start();
+  await ready();
+  await waitFor("both engines", () => items() === "docker/s1,docker/s2,podman-rootless/s1");
+  assert.deepEqual(open, ["podman"]);
+
+  backend.set({ runtime: "local" });
+  await waitFor("the local runtime", () => open.length === 2);
+  backend.answer = { sessionData: [{ sessionId: "s1", engine: "docker", isolation: "container", action: "delete" }] };
+  await waitFor("the cleaning", () => items() === "docker/s2,podman-rootless/s1");
+  assert.deepEqual([...kept.podman], ["s1"], "the other copy stays");
+
+  backend.set({ runtime: "container" });
+  await waitFor("containers", () => !open.includes("docker"));
+  await worker.stop();
+  assert.deepEqual(open, []);
 });

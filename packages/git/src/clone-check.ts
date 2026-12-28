@@ -34,6 +34,9 @@ const ALLOWED_CONFIG = new Set([
   "core.precomposeunicode",
   "core.autocrlf",
   "core.eol",
+  // Husky sets it in every repository it is installed in. It names no command of
+  // its own, and `gitEnv` replaces it for all git commands that run here.
+  "core.hookspath",
   "core.safecrlf",
   "extensions.partialclone",
   "extensions.objectformat",

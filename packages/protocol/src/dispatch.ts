@@ -50,6 +50,8 @@ export type ClaimRequest = WorkerIdentity & {
   provider: string;
   /** `SandboxProvider.isolation`, recorded on the runs this claim takes. */
   isolation: SandboxIsolation;
+  /** `SessionDataItem.engine` of the files its runs work in, recorded too. Absent without an engine. */
+  engine?: string;
 };
 
 export type ClaimResponse = {
@@ -146,9 +148,17 @@ export type SessionDataReport = {
   freeBytes?: number;
 };
 
-/** What the worker keeps for one session. */
+/**
+ * One copy of a session's files. A session that ran in several places has one in
+ * each, and what is true of one (all of it was pushed) needn't be of another.
+ * So `engine` and `isolation` name the copy, here, in actions and in claims.
+ */
 export type SessionDataItem = {
   sessionId: string;
+  /** Which engine has it, `^[a-z0-9-]{1,32}$`, e.g. "docker" or "podman-rootless". */
+  engine?: string;
+  /** The kind of sandbox that works in it. Absent: the heartbeat's. */
+  isolation?: SandboxIsolation;
   /** `compacted`: packed into an archive, which its next run unpacks. */
   state: "ready" | "compacted";
   /** On the disk. Absent while it wasn't measured. */
@@ -159,9 +169,12 @@ export type SessionDataItem = {
 
 /**
  * The server decides, the worker carries out. It skips one whose session has a
- * run by now or that it is busy with: the next report brings it again.
+ * run by now, had one since the report, or that it is busy with: the next report
+ * brings it again. It is about the copy it names, never about another.
  */
-export type SessionDataAction = { sessionId: string; action: "compact" | "delete" };
+export type SessionDataAction = Pick<SessionDataItem, "sessionId" | "engine" | "isolation"> & {
+  action: "compact" | "delete";
+};
 
 /** Most `SessionDataReport.items`, the largest first. */
 export const MAX_SESSION_DATA_ITEMS = 5_000;

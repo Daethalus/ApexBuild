@@ -243,13 +243,14 @@ test("a worker waits for a server that isn't up yet", async () => {
 test("SIGTERM drains: the current run ends well, no new one starts", async () => {
   const worker = startWorker(await addWorker("drained"));
   await connected(worker);
-  const id = await send(slowly(30, 100));
+  // Long enough that the signal comes before its end, also on a busy machine.
+  const id = await send(slowly(100, 100));
   await saying(id, "part-2.");
   worker.child.kill("SIGTERM");
   await waitFor("the drain", () => worker.output().includes("Waiting up to 25 s for 1 run(s) to end."));
   const later = await send([{ reply: "Not on this one." }]);
   assert.equal(await worker.exited, 0);
-  assert.equal((await finished(id)).text, words(30).join("\n\n"));
+  assert.equal((await finished(id)).text, words(100).join("\n\n"));
   assert.equal((await reply(later)).run.status, "queued");
   await removeWorker("drained");
 

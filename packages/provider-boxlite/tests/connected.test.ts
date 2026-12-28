@@ -182,17 +182,20 @@ check("the sandboxes' files while containers are in use: measured, packed, delet
   await sandboxes.close!();
   const made = await containers();
   await done(await made.create(inContainer("exit", session("s1")), never()));
-  await until("both", async () => (await made.sessionData!.list()).length === 2);
+  await until("all three", async () => (await made.sessionData!.list()).length === 3);
   await until("a size", async () => (await item(made, "s2"))?.bytes);
   assert.ok(made.sessionData!.freeBytes!()! > 0);
   await act(made, "s2", "compact");
   assert.equal((await item(made, "s2"))!.state, "compacted");
   assert.ok(existsSync(path.join(engine.place("-sandbox-files"), "packed/s2.tar.zst")));
-  // One session with files of both kinds is one to the server.
-  assert.equal((await made.sessionData!.list()).filter(({ sessionId }) => sessionId === "s1").length, 1);
-  await act(made, "s1", "delete");
-  assert.equal(await item(made, "s1"), undefined);
+  // A session's copies of both kinds are two items, and an action is about the one it names.
+  const kinds = async () => (await made.sessionData!.list()).flatMap(({ sessionId, isolation }) => (sessionId === "s1" ? [isolation] : [])).sort();
+  assert.deepEqual(await kinds(), ["container", "vm"]);
+  await made.sessionData!.apply([{ sessionId: "s1", isolation: "container", action: "delete" }]);
+  assert.deepEqual(await kinds(), ["vm"]);
   assert.deepEqual(volumes(engine, "-files-s1"), []);
+  await made.sessionData!.apply([{ sessionId: "s1", isolation: "vm", action: "delete" }]);
+  assert.deepEqual(await kinds(), []);
   // Asked once: nobody else changes it.
   const looked = () => engine.calls.filter((call) => call.includes("/app/boxlite/session-files-command.js")).length;
   const before = looked();
@@ -230,6 +233,8 @@ check("sandboxes don't wait for the packing of their files, and the containers' 
   await made.close!();
 
   await until("a size", async () => (await item(sandboxes, "s1"))?.bytes);
+  await sandboxes.sessionData!.apply([{ sessionId: "s1", isolation: "vm", action: "delete" }]);
+  assert.equal((await item(sandboxes, "s1"))!.isolation, "container", "that was about another copy");
   await act(sandboxes, "s1", "compact");
   assert.equal((await item(sandboxes, "s1"))!.state, "compacted");
   assert.equal(volumes(engine, "-archive-s1").length, 1);

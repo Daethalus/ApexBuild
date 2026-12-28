@@ -109,6 +109,7 @@ test("what a worker reports is shown, and forgotten when another process takes o
   info = await listed(worker.name);
   assert.equal(info.capabilities, null);
   assert.equal(info.status.state, "ready");
+  assert.ok(!("sessionData" in info), "not known yet, which isn't none");
   await remove(worker);
 });
 

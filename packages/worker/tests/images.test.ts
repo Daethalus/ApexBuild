@@ -14,7 +14,7 @@ import type { WantedImage } from "@apex/protocol/dispatch";
 import type { ImageRequest, ImageStore } from "@apex/provider";
 
 import { ImageLog } from "../src/image-log.ts";
-import { claimed, deferred, FakeProvider, makeWorker, StubBackend, waitFor } from "./fakes.ts";
+import { claimed, deferred, FakeProvider, machine, makeWorker, StubBackend, waitFor } from "./fakes.ts";
 
 before(() => {
   process.env.APEX_GIT_ALLOWED_PROTOCOLS = "file,http";
@@ -51,6 +51,8 @@ class FakeStore implements ImageStore {
       log(this.output);
       const { gate } = this;
       this.gate = null;
+      // Like the engine's command: it may have been stopped while the files were read.
+      if (signal.aborted) throw new Error("Aborted.");
       await Promise.race([gate, new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("Aborted."))))]);
       if (this.failure) throw new Error(this.failure);
       this.images.set(request.id, request.kind === "dockerfile" ? { commit: request.commit } : {});
@@ -96,6 +98,9 @@ const dockerfile = (id: string, more: object = {}): WantedImage => ({
 });
 const registry = (id: string, image = "node:24"): WantedImage => ({ id, source: { kind: "registry", image } });
 
+/** The provider a worker gets when its settings change. */
+const replacement = new Map<StubBackend, FakeProvider>();
+
 function setup(t: TestContext, wanted: WantedImage[], url = "", folder = "") {
   const backend = new StubBackend();
   backend.answer = { images: wanted };
@@ -103,7 +108,8 @@ function setup(t: TestContext, wanted: WantedImage[], url = "", folder = "") {
   const store = new FakeStore();
   const provider = new FakeProvider();
   provider.images = store;
-  const { worker, logs } = makeWorker(backend, provider, 4, {
+  const source = { detect: async () => machine(), create: async () => replacement.get(backend) ?? provider };
+  const { worker, logs } = makeWorker(backend, source, 4, {
     heartbeatMs: 30,
     times: { imageCheckMs: 60, imageRetryMs: 20 },
     ...(folder && { imageFolder: folder }),
@@ -416,4 +422,31 @@ test("a log masks a secret that comes in pieces, also in an endless line, and ke
   await log.end();
   assert.ok(sent.join("").length < 300_000);
   assert.ok(sent.join("").endsWith("line\nlast\n"));
+});
+
+test("a new provider claims once the server knows which images it has, or after a while", { timeout: 60_000 }, async (t) => {
+  const { backend, worker, provider, state } = setup(t, [registry("img_1")]);
+  const next = new FakeProvider("next");
+  const store = new FakeStore();
+  next.images = store;
+  store.gate = new Promise(() => {});
+  const list = deferred<void>();
+  store.list = async () => {
+    await list.promise;
+    return [];
+  };
+  worker.start();
+  await state("img_1", "ready");
+  // What the last provider had is on another engine. The server still thinks it is here.
+  const from = backend.heartbeats.length;
+  provider.close = async () => {};
+  replacement.set(backend, next);
+  backend.set({ cpus: 1, runtime: "container" });
+  await waitFor("the new one", () => backend.heartbeats.slice(from).some((beat) => beat.provider === "next" && beat.status?.state === "ready"));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.ok(backend.claims.every((claim) => claim.provider !== "next"));
+  list.resolve();
+  await waitFor("a claim", () => backend.claims.at(-1)?.provider === "next");
+  const known = backend.heartbeats.find((beat) => beat.provider === "next" && beat.images);
+  assert.notEqual(known?.images?.find(({ id }) => id === "img_1")?.state, "ready");
 });

@@ -27,7 +27,6 @@ import {
   type HeartbeatResponse,
   type SandboxExit,
   WORKER_SHUT_DOWN,
-  type SandboxIsolation,
   type SandboxIssueReport,
   type SandboxReport,
   type WorkerIdentity,
@@ -46,7 +45,7 @@ import { SERVER_STOPPED_ISSUE } from "./watchdog-kinds.ts";
 import { hasImageForRun, hasOwnImage, organizationOfWorker, readyImageFor, syncWorkerImages } from "./worker-images.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
 import { servesRun } from "./worker-organizations.ts";
-import { parseCapabilities, parseImages, parseSessionData, parseStatus } from "./worker-report.ts";
+import { ENGINE, parseCapabilities, parseImages, parseSessionData, parseStatus } from "./worker-report.ts";
 import { installId, loadWorkerSettings, readinessOf } from "./worker-settings-store.ts";
 import {
   assertCurrentWorker,
@@ -123,6 +122,7 @@ export function parseClaimRequest(raw: unknown): ClaimRequest | null {
     slots: raw.slots as number,
     provider: raw.provider,
     isolation: raw.isolation,
+    ...(typeof raw.engine === "string" && ENGINE.test(raw.engine) && { engine: raw.engine }),
   };
 }
 
@@ -324,7 +324,7 @@ export async function claimRuns(
     for (;;) {
       if (abortSignal.aborted || isDraining()) return { runs: [] };
       pending = false;
-      const claimed = await claimBatch(caller, request.slots, request.isolation);
+      const claimed = await claimBatch(caller, request);
       if (claimed.length) return { runs: claimed };
       // A run was queued after this claim looked: try again right away.
       if (pending) continue;
@@ -349,7 +349,10 @@ export async function claimRuns(
   }
 }
 
-async function claimBatch(caller: WorkerCaller, slots: number, isolation: SandboxIsolation): Promise<ClaimedRun[]> {
+async function claimBatch(
+  caller: WorkerCaller,
+  { slots, isolation, engine }: Omit<ClaimRequest, "instanceId">
+): Promise<ClaimedRun[]> {
   const { workerId } = caller;
   return db().transaction(async (tx) => {
     // The claim may have waited: the worker can be removed or taken over since.
@@ -400,6 +403,7 @@ async function claimBatch(caller: WorkerCaller, slots: number, isolation: Sandbo
           dispatchAttempts: attempt,
           tokenHash: hashToken(token),
           isolation,
+          engine: engine ?? null,
           leaseExpiresAt: leaseFor(PROVISION_LEASE_MS),
         })
         .where(eq(runs.id, run.id));
@@ -459,7 +463,7 @@ export async function heartbeat(
     ...(report.status && { status: report.status }),
     ...(report.sessionData && {
       sessionData: {
-        sessions: report.sessionData.items.length,
+        sessions: new Set(report.sessionData.items.map((item) => item.sessionId)).size,
         bytes: report.sessionData.items.reduce((sum, item) => sum + (item.bytes ?? 0), 0),
       },
     }),
@@ -556,7 +560,7 @@ export async function heartbeat(
     settings: { revision: settings.revision, value: settings.value },
     images: await syncWorkerImages(caller, report.images ?? noImages),
     ...(report.sessionData && {
-      sessionData: await answerSessionData({ workerId, isolation: report.isolation }, report.sessionData, settings.value.sessionData),
+      sessionData: await answerSessionData(workerId, report.isolation, report.sessionData, settings.value.sessionData),
     }),
   };
 }

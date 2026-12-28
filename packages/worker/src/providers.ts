@@ -23,6 +23,43 @@ export function realProviders(options: ProviderSourceOptions): ProviderSource {
       const { detect } = await import("@apex/provider-container");
       return detect({ engine, apexImage: options.apexImage, release: options.release, env, log });
     },
+    async leftOn(name, { installId, workerId }, free) {
+      const container = await import("@apex/provider-container");
+      const { engine, apexImage, capabilities } = await container.detect({ engine: name, apexImage: options.apexImage, release: options.release, env, log });
+      const owner = { installId, workerId };
+      const { reason } = capabilities[name];
+      if (!engine && !/isn't installed|command here is Podman's/.test(reason ?? "")) throw new Error(reason);
+      if (!engine || !free(engine)) return null;
+      const volumes = await container.listVolumes(engine, owner);
+      if (!volumes.length || !free(engine)) return null;
+      const context = { engine, owner, log };
+      const image = await container.inspectImage(engine, apexImage);
+      await container.removeLeftovers(engine, owner, log);
+      if (!free(engine)) return null;
+      const sandboxFiles = container.sandboxVolumes(owner).files;
+      const files = volumes.some((volume) => volume === sandboxFiles || /-(files|archive)-/.test(volume));
+      const runtime = files && image ? await container.openRuntimeVolume(context, image) : null;
+      const store = container.SessionVolumes.leftOn({ ...context, image: image?.id ?? null, runtime: runtime?.options ?? [] });
+      // Pulled, built or converted again when they are needed.
+      if (free(engine)) {
+        await new container.ContainerImages({ ...context, arch: image?.arch ?? "", runtime: [] }).prune(new Set());
+        await store.deleteImages();
+        await container.deleteOldRelayVolumes(context);
+        await container.deleteOldRuntimeVolumes(context);
+      }
+      if (!files) {
+        await store.close();
+        return null;
+      }
+      return {
+        ...store,
+        engine,
+        close: async () => {
+          await store.close();
+          runtime?.release();
+        },
+      };
+    },
     async create({ installId, workerId, settings }, detected, signal) {
       if (settings.runtime === "local") {
         return createLocalProvider({
