@@ -11,7 +11,7 @@ import { decideNavigation } from "../../src/main/navigation.ts";
 import { agentEnv, bundledPaths } from "../../src/main/paths.ts";
 import { choosePort, DEFAULT_PORT, isPortFree } from "../../src/main/port.ts";
 import { addRecent, defaultSettings, loadSettings, parseSettings, saveSettings } from "../../src/main/settings.ts";
-import { normalizeServerUrl, probeServer } from "../../src/main/urls.ts";
+import { isReadable, normalizeServerUrl, probeServer } from "../../src/main/urls.ts";
 
 const dir = mkdtempSync(path.join(tmpdir(), "apex-desktop-unit-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -57,12 +57,26 @@ describe("server URL", () => {
     assert.equal(origin("  https://Apex.Example.com/x/sessions?a=1 "), "https://apex.example.com");
     assert.equal(origin("apex.example.com:8443"), "https://apex.example.com:8443");
   });
-  it("allows http for this computer only", () => {
+  it("allows http within a private network only", () => {
     assert.equal(origin("localhost:3000"), "http://localhost:3000");
     assert.equal(origin("http://127.0.0.1:3000"), "http://127.0.0.1:3000");
     assert.equal(origin("http://[::1]:3000"), "http://[::1]:3000");
-    for (const bad of ["http://example.com", "http://localhost.example.com", "http://127.0.0.1.nip.io", "http://10.0.0.1"]) {
+    for (const host of ["192.168.0.9", "10.1.2.3", "172.16.0.1", "172.31.9.9", "100.101.1.2", "169.254.3.4", "[fd12:3456::1]"]) {
+      assert.equal(origin(`${host}:47800`), `http://${host}:47800`);
+      assert.equal(origin(`http://${host}:47800/x`), `http://${host}:47800`);
+    }
+    for (const name of ["laptop", "laptop.local", "apex.lan"]) {
+      assert.equal(origin(`http://${name}:47800`), `http://${name}:47800`);
+      assert.equal(origin(name), `https://${name}`, "a name may have a certificate");
+    }
+    for (const bad of ["http://example.com", "http://localhost.example.com", "http://127.0.0.1.nip.io", "http://11.0.0.1", "http://172.32.0.1", "http://100.128.0.1", "http://192.169.0.1", "http://[2001:db8::1]", "http://laptop.tail1234.ts.net"]) {
       assert.equal(origin(bad), null, bad);
+    }
+  });
+  it("knows when others could read along", () => {
+    for (const plain of ["http://192.168.0.9:47800", "http://laptop:47800"]) assert.equal(isReadable(plain), true, plain);
+    for (const fine of ["https://192.168.0.9", "http://localhost:3000", "http://127.0.0.1:3000", "http://100.101.1.2:47800"]) {
+      assert.equal(isReadable(fine), false, fine);
     }
   });
   it("refuses other things", () => {
@@ -81,6 +95,11 @@ describe("server URL", () => {
     assert.deepEqual(await probe(answer('{"mode":"server"}')), { ok: true, origin: "https://a.example" });
     assert.deepEqual(await probe(answer('{"mode":"server"}', {}, "https://b.example/api/auth/options")), { ok: true, origin: "https://b.example" });
   });
+  it("takes another computer's desktop app that lets devices connect", async () => {
+    assert.equal((await probe(answer('{"mode":"local","pairing":true}'))).ok, true);
+    const closed = await probe(answer('{"mode":"local"}'));
+    assert.match(closed.ok ? "" : closed.error, /doesn't let other devices connect/);
+  });
   it("refuses everything else", async () => {
     for (const impl of [
       answer("<html>hello</html>"),
@@ -89,6 +108,8 @@ describe("server URL", () => {
       answer("no", { status: 404 }),
       answer('{"mode":"local"}'),
       answer('{"mode":"server"}', {}, "http://b.example/api/auth/options"),
+      answer('{"mode":"server"}', {}, "http://192.168.0.9/api/auth/options"),
+      answer('{"mode":"local","pairing":"yes"}'),
       answer('{"mode":"server"}', {}, "https://sso.example/login"),
       async () => {
         throw new Error("ECONNREFUSED");

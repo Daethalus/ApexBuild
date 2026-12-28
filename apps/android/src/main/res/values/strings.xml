@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">ApexBuild</string>
     <string name="connect_title">Connect to a server</string>
-    <string name="connect_text">Enter the URL of an ApexBuild server.</string>
+    <string name="connect_text">Enter the URL of an ApexBuild server, or the address your computer shows in its app under Other devices.</string>
     <string name="connect_hint" translatable="false">https://apex.example.com</string>
     <string name="connect">Connect</string>
     <string name="connecting">Connecting…</string>
@@ -10,7 +10,7 @@
     <string name="cancel">Cancel</string>
     <string name="recent">Recent servers</string>
     <string name="insecure_title">This connection isn’t encrypted</string>
-    <string name="insecure_text">%1$s uses plain http. Anyone in the same network can read your password and what you do there. Only connect in a network you trust.</string>
+    <string name="insecure_text">%1$s uses plain http. Anyone in the same network can read what you do there, your sign-in too. Only connect in a network you trust.</string>
     <string name="unreachable_title">Can’t reach the server</string>
     <string name="gone_title">The page stopped</string>
     <string name="gone_text">Android ended it twice in a minute. An update of Android System WebView in Google Play may help.</string>

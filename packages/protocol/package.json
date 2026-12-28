@@ -23,6 +23,7 @@
     "./model-usage": "./src/model-usage.ts",
     "./files": "./src/files.ts",
     "./workflows": "./src/workflows.ts",
+    "./remote-access": "./src/remote-access.ts",
     "./run-issues": "./src/run-issues.ts",
     "./knowledge": "./src/knowledge.ts",
     "./version": "./src/version.ts",

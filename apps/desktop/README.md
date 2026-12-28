@@ -77,6 +77,30 @@ sandbox and refuses to run without it (always on Windows, and on Ubuntu 24.04 as
 installed), and Pi has no shell. "Full access to this computer" in
 Settings → This computer lifts that for all agents. What each system needs: `docs/architecture.md` §10.
 
+## From other devices
+
+Your phone, or another computer, can use the ApexBuild on this one. Settings → This computer →
+Other devices:
+
+1. Turn on "Allow other devices to connect" and choose the network. **Tailscale** works from
+   anywhere and is encrypted; it has to run on both devices. **Local network** is plain http,
+   which others in the same Wi-Fi could read.
+2. On the other device, open the address shown there, such as `http://100.101.102.103:47800`, in a
+   browser, the [Android app](../android/README.md) or this app ("Connect to a server…").
+3. Choose "Pair a device" here and enter its code there. It counts once, for 5 minutes.
+
+The computer has to be on, with ApexBuild running; the window may be closed. There are no
+passwords. A paired device can do what you can do here, starting agents included, except change
+which devices connect, turn on full access, create API keys, connect MCP clients or set up GitHub.
+Remove a lost one in the same place. What exactly happens: `docs/architecture.md` §5.9.
+
+- **MCP clients** on other devices use the same address with `/mcp` and an API key, made on this
+  computer under Settings → API keys. A key isn't removed with a device.
+- **https**, which a browser wants for notifications: `tailscale serve --bg 47800` on this
+  computer, then open the address it prints (47800 is the port in the address above). Tailscale must be on here.
+- **Nothing answers?** The computer's firewall may be blocking ApexBuild. Allow it for private
+  networks, or the port in the address.
+
 ## Installers
 
 Package each platform on that platform: only the installed agent SDK binaries

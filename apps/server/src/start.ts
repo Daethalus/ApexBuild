@@ -26,6 +26,7 @@ import { lockDataDirectory } from "./server/instance-lock.ts";
 import { builtinArticles } from "./server/knowledge/builtin.ts";
 import { beginDrain, endDrain, serverCrashedReason, serverStoppedReason } from "./server/lifecycle.ts";
 import { settleRuns, shiftLeasesForGap, startRunSweeper, stopRunSweeper } from "./server/runs.ts";
+import { startRemoteAccess, stopRemoteAccess } from "./server/remote-access.ts";
 import { ensureSecretsKey } from "./server/secrets.ts";
 import { startWatchdog, stopWatchdog } from "./server/watchdog.ts";
 import { workerToken } from "./server/worker-token.ts";
@@ -125,12 +126,14 @@ export async function startServer(): Promise<RunningServer> {
         console.error("[shutdown] Stopping the worker failed:", err)
       );
     }
+    const devicesGone = stopRemoteAccess(REQUESTS_MS);
     if (http?.listening) {
       const closed = new Promise<void>((resolve) => http!.close(() => resolve()));
       http.closeIdleConnections();
       const force = setTimeout(() => http!.closeAllConnections(), REQUESTS_MS);
       await closed;
       clearTimeout(force);
+      await devicesGone;
       // A request whose client is gone may still be writing.
       await within(Promise.allSettled(answering), REQUESTS_MS, "Finishing the last requests");
     }
@@ -178,10 +181,18 @@ export async function startServer(): Promise<RunningServer> {
         answering.delete(response);
       }
     };
-    http = createAdaptorServer({ fetch: answer, autoCleanupIncoming: false }) as Server;
-    http.keepAliveTimeout = KEEP_ALIVE_MS;
+    const createServer = (remote: boolean) => {
+      const server = createAdaptorServer({
+        fetch: (request: Request, env: object) => answer(request, { ...env, remote }),
+        autoCleanupIncoming: false,
+      }) as Server;
+      server.keepAliveTimeout = KEEP_ALIVE_MS;
+      return server;
+    };
+    http = createServer(false);
     port = await listen(http, port, listenHost());
     currentUrl = localUrl(listenHost(), port);
+    if (isLocalMode()) await startRemoteAccess({ createServer: () => createServer(true), port: () => port });
     startRunSweeper();
     startWatchdog();
     // Turning it off is one of its settings (docs/runtimes.md §2).

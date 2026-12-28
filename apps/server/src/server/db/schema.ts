@@ -72,6 +72,7 @@ import type { CiRun, SessionAutoMerge, SessionCi, SessionPullRequest } from "@ap
 import type { RuntimeChoice, RuntimeModel } from "@apex/protocol/agents";
 import type { TaskActor, TaskActivityKind, TaskLabelColor } from "@apex/protocol/tasks";
 import type { PlatformToolResult, RunAssignment, RunWorkspaceState } from "@apex/protocol/runner";
+import type { RemoteAccessSettings } from "@apex/protocol/remote-access";
 import type { RunIssueSource, RunnerHealth } from "@apex/protocol/run-issues";
 import type { WantedImage } from "@apex/protocol/dispatch";
 import type { WorkerCapabilities, WorkerLoad, WorkerSettings, WorkerStatus } from "@apex/protocol/worker-settings";
@@ -235,8 +236,11 @@ export const authSessions = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull(),
+    /** What a paired device is called (docs/architecture.md §5.9). Null for every other browser. */
+    device: text("device"),
     expiresAt: timestamptz("expires_at").notNull(),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
+    /** Kept up to date for paired devices only. */
     lastUsedAt: timestamptz("last_used_at").notNull().$defaultFn(now),
   },
   (t) => [
@@ -1975,6 +1979,8 @@ export const serverSettings = sqliteTable(
     id: integer("id").primaryKey().default(1),
     /** Anyone may create an account. Off: only with a registration invite. */
     registrationOpen: boolean("registration_open").notNull().default(false),
+    /** `local` mode: whether other devices may connect, and from where. Null: never set, so off. */
+    remoteAccess: jsonb("remote_access").$type<RemoteAccessSettings>(),
     updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
   },
   (t) => [check("server_settings_single_row", sql`${t.id} = 1`)]

@@ -17,6 +17,8 @@ export type AuthOptions = {
   mode: AppMode;
   canRegister: boolean;
   providers: OAuthProvider[];
+  /** This is another device than the one the desktop app runs on, and may be paired with it. */
+  pairing?: true;
 };
 
 /** `GET /api/workspaces/:workspace/access`. */

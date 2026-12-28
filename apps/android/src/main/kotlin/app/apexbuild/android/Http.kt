@@ -56,7 +56,10 @@ internal sealed interface Probe {
 private const val OPTIONS_PATH = "/api/auth/options"
 private const val MAX_REDIRECTS = 5
 
-/** Asks `GET /api/auth/options`: an ApexBuild server answers JSON with `mode`. */
+/**
+ * Asks `GET /api/auth/options`: an ApexBuild server answers JSON with `mode`. A computer's
+ * desktop app says with `pairing` that it takes other devices (docs/architecture.md §5.9).
+ */
 internal fun probeServer(origin: String, fetch: (String) -> Answer = ::get): Probe {
     var url = WebUrl.parse("$origin$OPTIONS_PATH") ?: return Probe.Failed("That is not a valid URL.")
     val answer = try {
@@ -75,16 +78,16 @@ internal fun probeServer(origin: String, fetch: (String) -> Answer = ::get): Pro
         return Probe.Failed("Could not reach $origin: ${reason(error)}")
     }
     if (answer.status != 200) return Probe.Failed("$origin answered ${answer.status}. Is it an ApexBuild server?")
-    val mode = try {
-        JSONObject(answer.body).opt("mode") as? String
+    val options = try {
+        JSONObject(answer.body)
     } catch (_: JSONException) {
         null
     }
-    return when (mode) {
-        null -> Probe.Failed("$origin is not an ApexBuild server.")
-        "local" -> Probe.Failed("$origin is a computer’s desktop app. It can’t be signed in to.")
-        else -> Probe.Found(url.origin)
+    val mode = options?.opt("mode") as? String ?: return Probe.Failed("$origin is not an ApexBuild server.")
+    if (mode == "local" && options.opt("pairing") != true) {
+        return Probe.Failed("$origin is a desktop app that doesn’t let other devices connect. Allow it there under Settings → This computer.")
     }
+    return Probe.Found(url.origin)
 }
 
 private fun reason(error: IOException): String = when (error) {

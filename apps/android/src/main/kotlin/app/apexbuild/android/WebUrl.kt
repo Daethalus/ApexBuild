@@ -57,16 +57,18 @@ private fun ipv4(host: String): List<Int>? =
         part.toIntOrNull()?.takeIf { it in 0..255 && it.toString() == part } ?: return null
     }
 
+/** An address of the range Tailscale gives out. What goes there is encrypted by it, also plain http. */
+internal fun isTailnetHost(host: String): Boolean = ipv4(host)?.let { (a, b) -> a == 100 && b in 64..127 } ?: false
+
 /** An address or a name that only means something on this phone or in the network it is in. */
 internal fun isPrivateHost(host: String): Boolean {
     if (host.startsWith("[")) {
         // ::1, fc00::/7 and fe80::/10.
         return host == "[::1]" || Regex("""^\[(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):.*""").matches(host)
     }
+    if (isTailnetHost(host)) return true
     ipv4(host)?.let { (a, b) ->
-        return a == 127 || a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168) || (a == 169 && b == 254) ||
-            // Shared address space, which Tailscale uses.
-            (a == 100 && b in 64..127)
+        return a == 127 || a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168) || (a == 169 && b == 254)
     }
     return '.' !in host || PRIVATE_NAMES.any(host::endsWith)
 }

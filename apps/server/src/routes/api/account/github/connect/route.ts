@@ -1,7 +1,7 @@
 import { requestCookie } from "../../../../../http/context.ts";
 import { ApiResponse } from "../../../../../http/response.ts";
 
-import { requireUser } from "../../../../../server/auth-guard.ts";
+import { ONLY_AT_THE_COMPUTER, requireUser } from "../../../../../server/auth-guard.ts";
 import { cookieAttributes } from "../../../../../server/auth-cookies.ts";
 import { GitStoreError } from "../../../../../server/git-store-error.ts";
 import {
@@ -41,7 +41,10 @@ export async function GET(request: Request) {
 
   let userId: string;
   try {
-    userId = (await requireUser()).id;
+    const user = await requireUser();
+    // The app on GitHub knows the computer's own address alone.
+    if (user.viaDevice) return fail(ONLY_AT_THE_COMPUTER);
+    userId = user.id;
   } catch {
     return ApiResponse.redirect(new URL("/login", origin));
   }

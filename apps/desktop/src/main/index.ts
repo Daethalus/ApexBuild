@@ -31,7 +31,7 @@ import { choosePort, isPortFree } from "./port.ts";
 import { ServerProcess } from "./server.ts";
 import { addRecent, loadSettings, saveSettings, type Settings } from "./settings.ts";
 import { createTray } from "./tray.ts";
-import { isWebUrl, normalizeServerUrl, parseUrl, probeServer } from "./urls.ts";
+import { isReadable, isWebUrl, normalizeServerUrl, parseUrl, probeServer } from "./urls.ts";
 
 const BACKGROUND = "#0a0a0a";
 const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write", "notifications"]);
@@ -390,10 +390,27 @@ async function confirmLeavingLocal(): Promise<boolean> {
   return response === 0;
 }
 
+/** Before the first connection to a server whose traffic others in the network could read. */
+async function confirmReadable(origin: string): Promise<boolean> {
+  if (!isReadable(origin) || settings.recentServers.includes(origin)) return true;
+  const options: Electron.MessageBoxOptions = {
+    type: "warning",
+    buttons: ["Connect anyway", "Cancel"],
+    defaultId: 1,
+    cancelId: 1,
+    message: "This connection isn't encrypted",
+    detail: `${origin} uses plain http. Anyone in the same network can read what you do there, your sign-in too. Only connect in a network you trust.`,
+  };
+  const parent = connectWindow ?? visibleWindow();
+  const { response } = await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
+  return response === 0;
+}
+
 /** Checks the server, then switches to it. */
 async function connectTo(input: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const normalized = normalizeServerUrl(input);
   if (!normalized.ok) return normalized;
+  if (!(await confirmReadable(normalized.origin))) return { ok: false, error: "" };
   const result = await probe(normalized.origin);
   if (!result.ok) return result;
   const origin = result.origin;

@@ -60,7 +60,7 @@ internal class ConnectActivity : ComponentActivity() {
             is Typed.Address -> {
                 val url = typed.url
                 val known = url.origin in store.recent || url.host == "localhost" || url.host == "127.0.0.1"
-                if (url.scheme == "https" || known) connect(url.origin) else confirmInsecure(url)
+                if (url.scheme == "https" || known || isTailnetHost(url.host)) connect(url.origin) else confirmInsecure(url)
             }
         }
     }

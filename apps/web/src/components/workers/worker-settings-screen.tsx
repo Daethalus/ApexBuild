@@ -3,8 +3,11 @@
 import { ArrowLeftIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useState } from "react";
 
+import { useCurrentUser } from "@/components/auth/current-user-provider";
+import { RemoteAccessSettings } from "@/components/devices/remote-access-settings";
 import { SaveBar, type SaveStatus, submitOnSave } from "@/components/settings/save-bar";
 import { SettingsGroup, SettingsPageHeader, SettingsRow } from "@/components/settings/settings-page";
+import { Toggle } from "@/components/settings/toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -42,12 +45,21 @@ import { WorkerProgress } from "./worker-state";
 /** `id` null: this computer, the desktop app's one worker. */
 export function WorkerSettingsScreen({ id }: { id: string | null }) {
   const { data, at, error, reload, putWorker } = useWorkers();
+  const { viaDevice } = useCurrentUser().user;
   const worker = data?.workers.find((known) => (id === null ? known.builtIn : known.id === id));
 
   return (
     <>
       {id === null ? (
-        <SettingsPageHeader slug="workers" />
+        <>
+          <SettingsPageHeader slug="workers" />
+          {viaDevice && (
+            <p className="mb-8 rounded-lg border bg-muted/40 p-3 text-muted-foreground text-sm">
+              These are the settings of the computer ApexBuild runs on, not of the device you are using. Which
+              devices may connect, and full access to the computer, can only be set there.
+            </p>
+          )}
+        </>
       ) : (
         <>
           <Link
@@ -96,6 +108,11 @@ export function WorkerSettingsScreen({ id }: { id: string | null }) {
           Its settings aren&apos;t known yet.
         </p>
       )}
+      {id === null && !viaDevice && (
+        <div className="mt-10">
+          <RemoteAccessSettings />
+        </div>
+      )}
     </>
   );
 }
@@ -113,6 +130,7 @@ function SettingsForm({
   onSaved: (worker: WorkerInfo) => void;
 }) {
   const local = useAppMode() === "local";
+  const { viaDevice } = useCurrentUser().user;
   // Only what was edited is kept here. The rest shows what the server says, so
   // a refresh never changes a field someone is working on.
   const [edits, setEdits] = useState<Partial<SettingsDraft>>({});
@@ -217,9 +235,10 @@ function SettingsForm({
                   ? "Every agent can read, change and delete anything you can, use your network, and read ApexBuild's own database and keys. Nothing asks you first and nothing can be undone automatically. It counts for every run, also those started by the director, workflows, API keys and MCP clients. Turn it off to keep agents in their own working folders again, from their next run."
                   : "Agents work only in their own working folders. Some tools, such as the shell, may be missing, and some runtimes may refuse to run. Turn it on to let every agent read, change and delete anything you can, use your network, and read ApexBuild's own database and keys. Do that only if you trust your agents and what they work on."
               }
-              disabled={saving}
+              disabled={saving || (viaDevice === true && !draft.fullAccess && !settings.fullAccess)}
               id="worker-full-access"
               label="Full access to this computer"
+              note={viaDevice && !settings.fullAccess && "It can only be turned on at the computer itself."}
               onChange={(fullAccess) => edit({ fullAccess })}
             />
           </div>
@@ -518,53 +537,6 @@ function NumberRow({
         )}
       </div>
     </SettingsRow>
-  );
-}
-
-function Toggle({
-  id,
-  label,
-  description,
-  note,
-  checked,
-  disabled,
-  onChange,
-}: {
-  id: string;
-  label: string;
-  description: string;
-  /** What was found, or why it can't be turned on. */
-  note?: ReactNode;
-  checked: boolean;
-  disabled: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <label
-      className={cn(
-        "flex gap-3 rounded-lg border p-3",
-        disabled ? "cursor-not-allowed" : "cursor-pointer hover:bg-muted/50"
-      )}
-    >
-      <input
-        aria-describedby={`${id}-description`}
-        aria-labelledby={`${id}-label`}
-        checked={checked}
-        className="mt-0.5 size-4 shrink-0 accent-primary disabled:opacity-50"
-        disabled={disabled}
-        onChange={(event) => onChange(event.currentTarget.checked)}
-        type="checkbox"
-      />
-      <span className="min-w-0">
-        <span className="block font-medium text-sm" id={`${id}-label`}>
-          {label}
-        </span>
-        <span className="block text-muted-foreground text-xs" id={`${id}-description`}>
-          {description}
-          {note && <span className="mt-1 block break-words">{note}</span>}
-        </span>
-      </span>
-    </label>
   );
 }
 

@@ -4,9 +4,37 @@ export function isLoopbackHost(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
 }
 
-/** https anywhere, http only to this computer. */
+function ipv4(hostname: string): number[] | null {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) ? hostname.split(".").map(Number) : null;
+}
+
+/** An address of the range Tailscale gives out. What goes there is encrypted by it, also plain http. */
+export function isTailnetHost(hostname: string): boolean {
+  const [a, b] = ipv4(hostname) ?? [];
+  return a === 100 && b! >= 64 && b! <= 127;
+}
+
+const PRIVATE_NAMES = [".localhost", ".local", ".lan", ".internal", ".home.arpa"];
+
+/** An address or a name that only means something on this computer or in the network it is in (WebUrl.kt has the same). */
+export function isPrivateHost(hostname: string): boolean {
+  if (isLoopbackHost(hostname) || isTailnetHost(hostname)) return true;
+  if (hostname.startsWith("[")) return /^\[(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(hostname);
+  const address = ipv4(hostname);
+  if (!address) return !hostname.includes(".") || PRIVATE_NAMES.some((name) => hostname.endsWith(name));
+  const [a, b] = address;
+  return a === 127 || a === 10 || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+}
+
+/** https anywhere, http only within a private network. */
 export function isSecureUrl(url: URL): boolean {
-  return url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname));
+  return url.protocol === "https:" || (url.protocol === "http:" && isPrivateHost(url.hostname));
+}
+
+/** Others in the same network could read along: something to ask about first. */
+export function isReadable(origin: string): boolean {
+  const url = parseUrl(origin);
+  return url?.protocol === "http:" && !isLoopbackHost(url.hostname) && !isTailnetHost(url.hostname);
 }
 
 export function parseUrl(value: string): URL | null {
@@ -24,19 +52,23 @@ export function isWebUrl(value: string): boolean {
 
 export type Normalized = { ok: true; origin: string } | { ok: false; error: string };
 
-/** What the user typed, as a server origin. `https://` is assumed when there is no scheme. */
+/**
+ * What the user typed, as a server origin. Without a scheme it is https, or http
+ * for this computer and an IP address in a private network.
+ */
 export function normalizeServerUrl(input: string): Normalized {
   let text = input.trim();
   if (!text) return { ok: false, error: "Enter the server's URL." };
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
-    const local = /^(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(text);
-    text = `${local ? "http" : "https"}://${text}`;
+    const host = parseUrl(`http://${text}`)?.hostname ?? "";
+    const plain = isLoopbackHost(host) || ((ipv4(host) !== null || host.startsWith("[")) && isPrivateHost(host));
+    text = `${plain ? "http" : "https"}://${text}`;
   }
   const url = parseUrl(text);
   if (!url || !url.hostname) return { ok: false, error: "That is not a valid URL." };
   if (url.protocol !== "https:" && url.protocol !== "http:") return { ok: false, error: "Use an https:// URL." };
   if (url.username || url.password) return { ok: false, error: "Leave the user name and password out of the URL." };
-  if (!isSecureUrl(url)) return { ok: false, error: "Use https. Plain http only works for localhost." };
+  if (!isSecureUrl(url)) return { ok: false, error: "Use https. Plain http only works for a computer in your own network." };
   return { ok: true, origin: url.origin };
 }
 
@@ -44,7 +76,11 @@ export type Probe = { ok: true; origin: string } | { ok: false; error: string };
 
 export const OPTIONS_PATH = "/api/auth/options";
 
-/** Asks `GET /api/auth/options`: an ApexBuild server answers JSON with `mode`. */
+/**
+ * Asks `GET /api/auth/options`: an ApexBuild server answers JSON with `mode`.
+ * Another computer's desktop app says with `pairing` that it takes other devices
+ * (docs/architecture.md §5.9).
+ */
 export async function probeServer(
   origin: string,
   fetchImpl: (url: string, init: RequestInit) => Promise<Response>,
@@ -64,15 +100,16 @@ export async function probeServer(
     return { ok: false, error: `Could not reach ${origin}: ${reason}` };
   }
   if (!response.ok) return { ok: false, error: `${origin} answered ${response.status}. Is it an ApexBuild server?` };
-  const mode = (body as { mode?: unknown } | null)?.mode;
+  const { mode, pairing } = (body ?? {}) as { mode?: unknown; pairing?: unknown };
   if (typeof mode !== "string") return { ok: false, error: `${origin} is not an ApexBuild server.` };
-  if (mode === "local") {
-    return { ok: false, error: `${origin} is another computer's desktop server. It can't be signed in to.` };
+  if (mode === "local" && pairing !== true) {
+    return { ok: false, error: `${origin} is a desktop app that doesn't let other devices connect. Allow it there under Settings → This computer.` };
   }
   // A server that redirects (www, http to https) is used at its final address.
   const final = response.url ? parseUrl(response.url) : null;
   if (final && final.origin !== origin) {
-    if (final.pathname !== OPTIONS_PATH || !isSecureUrl(final)) {
+    const downgraded = origin.startsWith("https:") && final.protocol !== "https:";
+    if (final.pathname !== OPTIONS_PATH || !isSecureUrl(final) || downgraded) {
       return { ok: false, error: `${origin} redirects to an address that can't be used.` };
     }
     return { ok: true, origin: final.origin };

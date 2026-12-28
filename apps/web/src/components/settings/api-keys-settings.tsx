@@ -1,6 +1,7 @@
 import { CheckIcon, CopyIcon, KeyIcon, PlusIcon, TerminalIcon } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 
+import { useCurrentUser } from "@/components/auth/current-user-provider";
 import { ConnectedApps } from "@/components/settings/connected-apps";
 import { SettingsGroup, SettingsPageHeader } from "@/components/settings/settings-page";
 import { Button } from "@/components/ui/button";
@@ -59,6 +60,7 @@ const meta = (key: ApiKey) => {
  * after that only its prefix and timestamps are listed.
  */
 export function ApiKeysSettings() {
+  const { viaDevice } = useCurrentUser().user;
   const [keys, setKeys] = useState<ApiKey[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -197,54 +199,62 @@ export function ApiKeysSettings() {
               you: the same workspaces, sessions, tasks and workflows. A key can&apos;t change
               your password or create other keys, and revoking it stops it at once.
             </p>
+            {viaDevice && (
+              <p className="mt-2 text-sm">
+                Keys are created, and MCP clients connected, on the computer ApexBuild runs on: they would keep
+                working after this device is removed.
+              </p>
+            )}
           </div>
         </div>
 
-        <form
-          className="flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-end"
-          onSubmit={create}
-        >
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <label className="font-medium text-sm" htmlFor="api-key-name">
-              Name
-            </label>
-            <Input
-              disabled={creating}
-              id="api-key-name"
-              maxLength={80}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="What will use it, e.g. Claude Desktop"
-              value={name}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <span className="font-medium text-sm">Expires</span>
-            <Select
-              items={LIFETIMES}
-              onValueChange={(value) => {
-                if (typeof value === "string") {
-                  setLifetime(value as (typeof LIFETIMES)[number]["value"]);
-                }
-              }}
-              value={lifetime}
-            >
-              <SelectTrigger aria-label="When the API key expires" className="w-full sm:w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {LIFETIMES.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <Button disabled={creating} type="submit">
-            {creating ? <Spinner /> : <PlusIcon />}
-            Create key
-          </Button>
-        </form>
+        {!viaDevice && (
+          <form
+            className="flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-end"
+            onSubmit={create}
+          >
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <label className="font-medium text-sm" htmlFor="api-key-name">
+                Name
+              </label>
+              <Input
+                disabled={creating}
+                id="api-key-name"
+                maxLength={80}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="What will use it, e.g. Claude Desktop"
+                value={name}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <span className="font-medium text-sm">Expires</span>
+              <Select
+                items={LIFETIMES}
+                onValueChange={(value) => {
+                  if (typeof value === "string") {
+                    setLifetime(value as (typeof LIFETIMES)[number]["value"]);
+                  }
+                }}
+                value={lifetime}
+              >
+                <SelectTrigger aria-label="When the API key expires" className="w-full sm:w-40">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {LIFETIMES.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <Button disabled={creating} type="submit">
+              {creating ? <Spinner /> : <PlusIcon />}
+              Create key
+            </Button>
+          </form>
+        )}
 
         <SettingsGroup title={`API keys${keys ? ` (${keys.length})` : ""}`}>
           {keys === null ? (
@@ -254,7 +264,7 @@ export function ApiKeysSettings() {
             </p>
           ) : keys.length === 0 ? (
             <p className="py-5 text-muted-foreground text-sm">
-              No API keys yet. Create one above to connect the MCP server or another tool.
+              No API keys yet.{!viaDevice && " Create one above to connect the MCP server or another tool."}
             </p>
           ) : (
             keys.map((key) => (

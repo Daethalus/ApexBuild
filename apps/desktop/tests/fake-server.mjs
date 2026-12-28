@@ -4,7 +4,8 @@
 //
 // Test switches: FAKE_PID_DIR (writes its processes' ids there), FAKE_FAIL_START (the reason),
 // FAKE_NEVER_READY, FAKE_IGNORE_SHUTDOWN, FAKE_IGNORE_WEB, FAKE_PROVIDER (origin of a second fake
-// server that plays the OAuth provider).
+// server that plays the OAuth provider), FAKE_PAIRING (another computer's desktop app, which takes
+// other devices in every network).
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -71,7 +72,7 @@ const cookies = (request) =>
   Object.fromEntries((request.headers.cookie ?? "").split(/;\s*/).filter(Boolean).map((pair) => pair.split("=")));
 
 const server = createServer((request, response) => {
-  if (mode === "local" && ![`127.0.0.1:${port}`, `localhost:${port}`].includes(request.headers.host)) {
+  if (mode === "local" && !env.FAKE_PAIRING && ![`127.0.0.1:${port}`, `localhost:${port}`].includes(request.headers.host)) {
     return send(response, 403, { error: "Bad host" });
   }
   const url = new URL(request.url, origin);
@@ -86,7 +87,7 @@ const server = createServer((request, response) => {
     response.writeHead(302, { location: "/", "set-cookie": `apex_session=${session}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400` });
     return response.end();
   }
-  if (url.pathname === "/api/auth/options") return send(response, 200, { mode, canRegister: false, providers: [] });
+  if (url.pathname === "/api/auth/options") return send(response, 200, { mode, canRegister: false, providers: [], ...(env.FAKE_PAIRING && { pairing: true }) });
   if (url.pathname === "/api/auth/me") return signedIn ? send(response, 200, { user: { name: "Owner" } }) : send(response, 401, { error: "Signed out" });
   if (url.pathname === "/api/fake/oauth/start") {
     const state = randomBytes(8).toString("hex");
@@ -147,7 +148,7 @@ server.on("error", (error) => {
   console.error(String(error));
   process.exit(1);
 });
-server.listen(port, mode === "local" ? "127.0.0.1" : env.APEX_HOST || "127.0.0.1", () => {
+server.listen(port, env.FAKE_PAIRING ? "0.0.0.0" : mode === "local" ? "127.0.0.1" : env.APEX_HOST || "127.0.0.1", () => {
   port = server.address().port;
   origin = `http://127.0.0.1:${port}`;
   if (env.FAKE_NEVER_READY) return;

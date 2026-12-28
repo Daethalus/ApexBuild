@@ -10,7 +10,8 @@ It is read-only: copy from it, never edit it.
 ## 1. Goals
 
 1. A desktop app that works with no server and no internet connection of its
-   own. API, database, worker and MCP server ship inside it.
+   own. API, database, worker and MCP server ship inside it. The user's phone and
+   other computers can use it too, when the user allows it (§5.9).
 2. The same code also runs online as one server, used from a browser or from
    the desktop app, or from the mobile app, which is only a client.
 3. Deploying the online version is one container and one volume, with the
@@ -55,7 +56,7 @@ protocol with a token of their own (§5.6).
 
 | Mode (`APEX_MODE`) | Used by | Listens on | Sign-in |
 | --- | --- | --- | --- |
-| `local` | the desktop app | `127.0.0.1` only | automatic, one owner account |
+| `local` | the desktop app | `127.0.0.1`, and for other devices the networks the user chose (§5.9) | automatic, one owner account; other devices are paired |
 | `server` (default) | the online version | `0.0.0.0` | accounts, as in ApexAgent |
 
 ## 3. Repository layout
@@ -185,15 +186,17 @@ unexpectedly: …".
 
 ### 5.3 Local mode
 
-- The first start creates the owner account (a server admin). No password.
+- The first start creates the owner account (a server admin). There are no
+  passwords: signing in with one, setting one and a provider's sign-in are refused.
+  Another device is paired with a code instead (§5.9).
   There is never a second one: registration and invites are refused, because
   an API key could otherwise make an account with a browser session (§10.1).
 - `GET /api/auth/local?token=<APEX_LAUNCH_TOKEN>` sets the session cookie and
   redirects to `/`, or to the setup (below) until that is done. A wrong or
   missing token is a 403. Without `APEX_LAUNCH_TOKEN` the route is a 404.
-- Requests whose `Host` isn't `127.0.0.1:<port>` or `localhost:<port>` are
-  refused, against DNS rebinding. ApexAgent's cross-site check stays, in both
-  modes.
+- On `127.0.0.1`, requests whose `Host` isn't `127.0.0.1:<port>` or
+  `localhost:<port>` are refused, against DNS rebinding; `tailscale serve` is the
+  exception (§5.9). ApexAgent's cross-site check stays, in both modes.
 
 **The setup** (`/onboarding`, both modes) asks for model secrets and git access:
 a token, or GitHub through the server's GitHub App, which a server admin can
@@ -259,7 +262,12 @@ these instead (new routes marked *new*):
 | Request | Response |
 | --- | --- |
 | `GET /api/auth/me` | as before; 401 when signed out |
-| `GET /api/auth/options?next=<path>` *new* | `{ mode, canRegister, providers }`: what `AuthScreen` takes. Public. |
+| `GET /api/auth/options?next=<path>` *new* | `{ mode, canRegister, providers }`: what `AuthScreen` takes. For another device of a desktop app also `pairing: true` (§5.9). Public. |
+| `POST /api/auth/pair` *new* | `{ code }` → `{ user }` and the session cookie: pairs a device (§5.9). Public; a 404 in `server` mode, like the next four. |
+| `GET`, `PATCH /api/remote-access` *new* | `RemoteAccess`: the settings, this computer's addresses, whether a code is waiting, and the paired devices. `PATCH` takes a part of `RemoteAccessSettings`. Only the computer's own browser session, like the next three. |
+| `POST /api/remote-access/pairing` *new* | 201 `{ code, expiresAt }`; 409 while other devices may not connect |
+| `DELETE /api/remote-access/pairing` *new* | 204: the code no longer counts |
+| `DELETE /api/remote-access/devices/:id` *new* | 204: the device is signed out at once |
 | `POST /api/account/setup` *new* | 204: the user is done with the setup (§5.3), so signing in leads to `/` |
 | `POST /api/github-app` | as before, and `returnTo`: `/onboarding` or, by default, the App's settings, where GitHub's answer leads |
 | `GET /api/overview` | as before; `recentSessions` has the director's sessions too, whose `workspace` is null. `workers`: who sees which is in §5.6 |
@@ -584,6 +592,69 @@ with the secret that wrote it, because OpenAI encrypts the reasoning in it for
 that account and refuses another's; with another secret the session goes on from
 its text.
 
+### 5.9 Other devices
+
+The desktop app's server can also be used from the user's phone or another
+computer: in a browser, in the Android app, in the desktop app there, and by MCP
+clients. Settings → This computer → Other devices turns it on
+(`server_settings.remote_access`); it is off by default. The computer has to be on,
+with ApexBuild running. How the devices reach it is the user's own network's
+matter: ApexBuild runs no relay and opens no port in a router.
+
+**Where it answers** (`apps/server/src/server/remote-access.ts`). The server of the
+app itself stays on `127.0.0.1`. Each address of a chosen network gets a listener of
+its own on the same port, so every request says by the way it came whether it is
+another device's. Every 10 seconds, and when the settings are read, the listeners
+follow the computer into other networks.
+
+| Network | Default | Addresses |
+| --- | --- | --- |
+| Tailscale | on | `100.64.0.0/10`, not on a modem, whose phone company may use that range too |
+| Local network | off | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, not on the networks of containers and virtual machines in this computer |
+
+It never answers on a public address, on `0.0.0.0` or on IPv6. "Local network" means
+every private network the computer joins, a café's too. A virtual network the app
+doesn't know by its interface's name counts as one.
+
+`tailscale serve` on the computer works as well, for https with a certificate: it
+passes on to `127.0.0.1` and keeps the `Host`. `<name>.<tailnet>.ts.net` is
+accepted there while Tailscale is on. A request that says it was forwarded
+(`X-Forwarded-For`, `X-Forwarded-Host`) is another device's whatever name it asks for.
+
+**Pairing** (`devices.ts`). "Pair a device" shows a code of 8 digits. It counts once,
+for 5 minutes, until 5 wrong ones were entered, a newer one is made or the dialog is
+closed. It is only in the server's memory, and a wrong code gets the same answer
+whether one is waiting or not. Who enters it at `POST /api/auth/pair` gets a browser
+session of the owner's, a row of `auth_sessions` with the device's name in `device`. It
+lasts a year, or until the device is removed or unpairs itself. Removing a device, or
+turning a network off, ends every connection of other devices, event streams
+included; those that may still come connect again by themselves.
+
+**What a device can't do.** It is the owner, so it can start agents and with them do
+what those may do on the computer. Not there for it at all (404) are the runs' and
+workers' APIs and the automatic sign-in. And a paired session gets a 403
+(`requireThisComputer`) for what would give it more, or outlast its removal:
+
+- the settings of this section, and the codes;
+- turning on full access to the computer (§10.1); it may turn it off;
+- making an API key, and allowing an MCP client's sign-in;
+- creating the GitHub App and connecting GitHub, because GitHub's answer leads to the
+  address the app has on the computer.
+
+An API key made on the computer works from other devices without pairing, at
+`/mcp` too, with what a key can do anywhere. It isn't removed with a device.
+
+**Encryption.** Tailscale encrypts what goes through it. In a local network it is
+plain http: others there can read along, the session cookie too. The settings say so,
+and the desktop and the Android app ask before the first connection. A page over plain
+http isn't a secure context, so browsers leave out `crypto.randomUUID`, the
+clipboard and notifications; `apps/web/src/lib/insecure-context.ts` replaces the first,
+and copying.
+
+Agents' containers can reach the computer's address in its local network, as they can
+reach any other. The server treats them as another device there, so they get nothing
+without a code or a key.
+
 ## 6. Web contract
 
 A static single-page app: Vite, React, React Router (history mode), Tailwind 4.
@@ -651,7 +722,10 @@ Same origin as the API, so requests use relative URLs.
   computer instead (§10.1); then all three run everywhere with every tool.
 - When the server can't start, the window shows its reason and the end of its
   log, e.g. for a database made by another development version (§5.5).
-- The user can instead connect to an online ApexBuild server by URL. The window
+- The user can instead connect to an online ApexBuild server by URL, or to the
+  desktop app of another computer that lets other devices connect (§5.9). It is checked with
+  `GET /api/auth/options`, where `local` mode needs `pairing: true`. Plain `http` is only
+  allowed to an address in a private network, after a warning unless it is one of Tailscale's. The window
   then opens that server's own web app. "Use this computer" and "Connect to a
   server…" are in the web app's menu under the user's name, and as links on the
   pages without it: signing in, the setup, and a page that failed. The dialog
@@ -694,14 +768,17 @@ Same origin as the API, so requests use relative URLs.
 
 ### 7.1 Mobile contract
 
-The mobile app is only a client. It shows the web app of an online server, as the desktop
-app does when it is connected to one, and runs no API, database, worker or MCP server. For
-now it is there for Android (`apps/android`): one WebView in a little Kotlin, without a
-second user interface to keep up with the first.
+The mobile app is only a client. It shows the web app of an online server, or of a desktop
+app that lets other devices connect (§5.9), as the desktop app does when it is connected to
+one, and runs no API, database, worker or MCP server. For now it is there for Android
+(`apps/android`): one WebView in a little Kotlin, without a second user interface to keep up
+with the first.
 
 - The first start asks for the server. It is checked with `GET /api/auth/options`, as in the
-  desktop app, and a server in `local` mode is refused. The last five are offered again.
-- Plain `http` is only allowed to an address in a private network, and after a warning.
+  desktop app, and a server in `local` mode is refused without `pairing: true` in its answer.
+  The last five are offered again.
+- Plain `http` is only allowed to an address in a private network, and after a warning unless
+  it is one of Tailscale's.
   Certificates the user installed on the phone are accepted, as in its browser.
 - A page may go where the desktop app's may (`Navigation.kt` and `navigation.ts` are the same
   rules; change both). Away from the server, at a sign-in, a bar names the host and leads back.
@@ -913,7 +990,8 @@ started keeps what it got. The runner takes only `fullAccess: true`; anything
 else is guarded. Model checks and titles run no tools and don't change.
 
 **Who can turn it on.** Only a signed-in browser session, like every setting of a
-worker (`PATCH /api/workers/:id/settings`). An API key, an MCP client's token and
+worker (`PATCH /api/workers/:id/settings`), and only on the computer itself: a paired
+device (§5.9) can turn it off, not on. An API key, an MCP client's token and
 the platform tools can't. They can still change agents, whose runs then have it
 too. In `server` mode it is refused for everyone, and a stored value reads as false.
 

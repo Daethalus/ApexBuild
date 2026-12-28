@@ -2,6 +2,7 @@
 // Config comes from the environment; a provider without a client id/secret is
 // reported as unavailable instead of failing at the provider.
 import { AuthError } from "./auth-store.ts";
+import { isLocalMode } from "./config.ts";
 import { type OAuthProvider } from "../lib/auth/types.ts";
 
 type ProviderConfig = { clientId: string; clientSecret: string };
@@ -19,8 +20,9 @@ function configFor(provider: OAuthProvider): ProviderConfig | null {
   return clientId && clientSecret ? { clientId, clientSecret } : null;
 }
 
+/** Never in `local` mode, which signs in by itself and other devices by pairing (docs/architecture.md §5.9). */
 export function oauthConfigured(provider: OAuthProvider): boolean {
-  return configFor(provider) !== null;
+  return !isLocalMode() && configFor(provider) !== null;
 }
 
 export function configuredOAuthProviders(): OAuthProvider[] {

@@ -54,6 +54,19 @@ export async function requireBrowserUser(): Promise<AuthUser> {
   return user;
 }
 
+/**
+ * The signed-in user of the browser session, but not on a paired device
+ * (`devices.ts`): a 403 there. For what would outlast the device's removal,
+ * such as an API key, or decides what devices and agents may do.
+ */
+export async function requireThisComputer(): Promise<AuthUser> {
+  const user = await requireBrowserUser();
+  if (user.viaDevice) throw new ApiError(ONLY_AT_THE_COMPUTER, 403);
+  return user;
+}
+
+export const ONLY_AT_THE_COMPUTER = "A paired device can't do that. Do it on the computer ApexBuild runs on.";
+
 /** The signed-in user, or 401/403 when they aren't a server admin. */
 export async function requireServerAdmin(): Promise<AuthUser> {
   const user = await requireUser();
