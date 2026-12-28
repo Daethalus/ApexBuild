@@ -468,15 +468,20 @@ describe("packaged app", { timeout: 600_000 }, () => {
     }
 
     await page.getByRole("textbox", { name: "Name" }).fill("Trusted");
-    const access = page.getByRole("checkbox", { name: /Full access to this computer/ });
-    assert.equal(await access.isChecked(), false);
-    await access.check();
-    await access.scrollIntoViewIfNeeded();
     await shot(page, "agent-page");
     await page.getByRole("button", { name: "Create agent" }).click();
     await page.getByRole("link", { name: /Trusted/ }).first().waitFor();
-    const { agents } = (await api("GET", "/api/workspaces/desk/agents")).body;
-    assert.deepEqual(agents.filter((agent) => agent.fullAccess).map((agent) => agent.name), ["Trusted"]);
+
+    await go("/settings/workers");
+    const access = page.getByRole("checkbox", { name: "Full access to this computer" });
+    await access.waitFor();
+    assert.equal(await access.isChecked(), false);
+    await access.check();
+    await shot(page, "computer-page");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await page.getByText("Changes saved").last().waitFor();
+    const { workers } = (await api("GET", "/api/workers")).body;
+    assert.equal(workers.find((worker) => worker.builtIn).settings.fullAccess, true);
 
     for (const url of ["/settings/account", "/desk/settings/general"]) {
       await go(url);

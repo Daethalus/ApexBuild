@@ -1,5 +1,5 @@
 import { AgentError, deleteAgent, getAgent, updateAgent } from "../../../../../../server/agents-store.ts";
-import { isBrowserRequest, requireWorkspace, withApi } from "../../../../../../server/auth-guard.ts";
+import { requireWorkspace, withApi } from "../../../../../../server/auth-guard.ts";
 import type { AgentResponse } from "@apex/protocol/agents";
 import type { RouteContext } from "../../../../../../http/route.ts";
 
@@ -17,7 +17,7 @@ export const GET = withApi(async (_request: Request, ctx: RouteContext<"/api/wor
 
 /**
  * Change one of your agents. Body: `UpdateAgentRequest` (only the fields to
- * change). One with full access can be changed only from a browser session.
+ * change).
  */
 export const PATCH = withApi(async (request: Request, ctx: RouteContext<"/api/workspaces/[workspace]/agents/[id]">) => {
   const { workspace, id } = await ctx.params;
@@ -29,12 +29,7 @@ export const PATCH = withApi(async (request: Request, ctx: RouteContext<"/api/wo
     return Response.json({ error: "Invalid JSON body" }, { status: 400 });
   }
   try {
-    const agent = await updateAgent(
-      id,
-      body,
-      { workspaceId, userId: user.id },
-      { browser: await isBrowserRequest(user) }
-    );
+    const agent = await updateAgent(id, body, { workspaceId, userId: user.id });
     return agent ? Response.json({ agent } satisfies AgentResponse) : notFound();
   } catch (err) {
     if (err instanceof AgentError) {

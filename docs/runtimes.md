@@ -57,7 +57,9 @@ page shows this computer alone). The worker gets them with every heartbeat.
 - A new worker starts with `defaultWorkerSettings(mode)`: containers online,
   `local` in the desktop app, whose setup asks for one or the other first
   (architecture.md §5.3).
-- `slots`, `enabled`, `repositoryCopies` and `sessionData` count at once. Any other change makes a new provider for
+- `fullAccess` is the desktop app's switch for agents that run directly on the
+  computer (architecture.md §10.1). It is refused online and with containers.
+- `slots`, `enabled`, `fullAccess`, `repositoryCopies` and `sessionData` count at once. Any other change makes a new provider for
   the runs claimed from then on. The old one keeps its runs, and closes after the last.
 - Providers are made one at a time, whatever changes meanwhile, and only for the
   newest settings; one that was overtaken is closed. So two providers of one

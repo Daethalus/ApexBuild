@@ -33,9 +33,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError } from "@/lib/api-client";
 import { agentsApi } from "@/lib/agents/client";
-import { useAppMode } from "@/lib/app-mode";
 import { cn } from "@/lib/utils";
-import { useLocalRuntime } from "@/lib/workers/use-workers";
 import { workspaceHref } from "@/lib/workspaces/links";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 import {
@@ -78,7 +76,6 @@ type Draft = {
   instructions: string;
   runtimes: ChainRow[];
   isDefault: boolean;
-  fullAccess: boolean;
 };
 
 const rowKey = () => crypto.randomUUID();
@@ -93,7 +90,6 @@ const emptyDraft = (catalog: RuntimeInfo[]): Draft => {
     instructions: "",
     runtimes: runtime ? [{ key: "row-0", runtime: runtime.id, model: runtime.models[0]?.id ?? "" }] : [],
     isDefault: false,
-    fullAccess: false,
   };
 };
 
@@ -104,7 +100,6 @@ const draftOf = (agent: AgentDefinition): Draft => ({
   instructions: agent.instructions,
   runtimes: agent.runtimes.map((r) => ({ key: rowKey(), ...r })),
   isDefault: agent.isDefault,
-  fullAccess: agent.fullAccess,
 });
 
 type LoadState = "loading" | "ready" | "not-found" | "error";
@@ -113,10 +108,6 @@ type LoadState = "loading" | "ready" | "not-found" | "error";
 export function AgentEditor({ agentId }: { agentId: string | null }) {
   const workspace = useWorkspaceSlug();
   const router = useRouter();
-  /** Full access is to the user's own computer, so only the desktop app has it. */
-  const local = useAppMode() === "local";
-  /** In a container an agent has every tool, and nothing of the computer to be given. */
-  const contained = useLocalRuntime() === "container";
   const { runtimes: catalog, error: catalogError, discovery } = useRuntimes();
   const [agent, setAgent] = useState<AgentDefinition | null>(null);
   /** The form; `null` until edited (create) or loaded (edit). */
@@ -224,7 +215,6 @@ export function AgentEditor({ agentId }: { agentId: string | null }) {
         ...(thinking && { thinking }),
       })),
       isDefault: draft.role === "manager" && draft.isDefault,
-      ...(local && { fullAccess: draft.fullAccess }),
     };
     setSaving(true);
     try {
@@ -461,46 +451,6 @@ export function AgentEditor({ agentId }: { agentId: string | null }) {
                 Add fallback
               </Button>
             </FormSection>
-
-            {local && (
-              <FormSection
-                description={
-                  contained ? (
-                    <>
-                      Agents run in containers now, where each has every tool and can&apos;t open your
-                      files. What you choose here counts only when they run directly on this computer.{" "}
-                      <Link className="underline underline-offset-2" href="/settings/workers">
-                        Change how agents run
-                      </Link>
-                    </>
-                  ) : (
-                    "What this agent's runs may touch on this computer."
-                  )
-                }
-                title="Execution"
-              >
-                <label className="flex cursor-pointer gap-3 rounded-lg border p-3 hover:bg-muted/50">
-                  <input
-                    checked={draft.fullAccess}
-                    className="mt-0.5 size-4 shrink-0 accent-primary"
-                    onChange={(e) => update({ fullAccess: e.currentTarget.checked })}
-                    type="checkbox"
-                  />
-                  <span>
-                    <span className="flex items-center gap-2 font-medium text-sm">
-                      Full access to this computer
-                      {draft.fullAccess && !contained && <Badge variant="secondary">Full access</Badge>}
-                    </span>
-                    <span className="block text-muted-foreground text-xs">
-                      {contained && "Has no effect while agents run in containers. Without them: "}
-                      {draft.fullAccess
-                        ? "This agent can read, change and delete anything you can, use your network, and read ApexBuild's own database and keys. Nothing asks you first and nothing can be undone automatically. Use it for agents and tasks you trust. Others can use its access by starting it: other agents that may delegate to this one, the director, workflows, API keys, MCP clients, and ApexBuild when it fixes merge conflicts by itself, which it gives to your oldest worker. Only you can change an agent with full access. Uncheck to keep it in its own working folder again, from its next run."
-                        : "This agent works only in its own working folder. Some tools, such as the shell, may be missing, and some runtimes may refuse to run. Check to let it read, change and delete anything you can, use your network, and read ApexBuild's own database and keys. Do that for agents and tasks you trust: whoever may start this agent can then use its access, such as other agents that may delegate to it, the director, and ApexBuild when it fixes merge conflicts by itself, which it gives to your oldest worker."}
-                    </span>
-                  </span>
-                </label>
-              </FormSection>
-            )}
 
             {draft.role === "manager" && (
               <FormSection title="Sessions">

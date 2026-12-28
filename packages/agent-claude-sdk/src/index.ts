@@ -346,7 +346,7 @@ function confinementOptions(
   if (!attempt.guarded) {
     return {
       // Every Claude Code tool (shell, files, web, subagents, …): the sandbox
-      // contains it, or the user gave the agent full access. Managers delegate to worker agents instead of Claude's
+      // contains it, or the user gave agents full access. Managers delegate to worker agents instead of Claude's
       // in-process subagents.
       tools: { type: "preset" as const, preset: "claude_code" as const },
       disallowedTools: [

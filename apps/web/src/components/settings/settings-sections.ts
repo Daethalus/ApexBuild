@@ -230,6 +230,7 @@ export const settingsSections = [
       "boxlite",
       "micro-vm",
       "isolation",
+      "full access",
       "gpu",
       "nvidia",
       "clone",

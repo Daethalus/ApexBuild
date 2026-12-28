@@ -11,7 +11,7 @@ import {
   type WorkerStatus,
 } from "@apex/protocol/worker-settings";
 
-import { mode } from "./config.ts";
+import { isLocalMode, mode } from "./config.ts";
 import { db, type Tx } from "./db/index.ts";
 import { externalWorkers, installation, workers, workerSettings } from "./db/schema.ts";
 import { signal } from "./signals.ts";
@@ -31,12 +31,11 @@ export type StoredSettings = {
 export function toSettings(row: typeof workerSettings.$inferSelect | null | undefined): StoredSettings {
   const defaults = defaultWorkerSettings(mode());
   if (!row) return { revision: 0, runtimeRevision: 0, value: defaults };
-  return {
-    revision: row.revision,
-    runtimeRevision: row.runtimeRevision,
-    // The defaults fill in a setting that is newer than the row.
-    value: { ...defaults, ...row.value, sessionData: { ...defaults.sessionData, ...row.value.sessionData } },
-  };
+  // The defaults fill in a setting that is newer than the row.
+  const value = { ...defaults, ...row.value, sessionData: { ...defaults.sessionData, ...row.value.sessionData } };
+  // Never on a server, whatever is stored.
+  value.fullAccess &&= isLocalMode();
+  return { revision: row.revision, runtimeRevision: row.runtimeRevision, value };
 }
 
 export async function loadWorkerSettings(q: Reader, workerId: string): Promise<StoredSettings> {
@@ -44,8 +43,19 @@ export async function loadWorkerSettings(q: Reader, workerId: string): Promise<S
   return toSettings(row);
 }
 
+/**
+ * Whether agents that run directly on the user's own computer are unguarded
+ * right now (architecture.md §10.1). Their browser is the only one that can
+ * turn it on: see `PATCH /api/workers/:id/settings`.
+ */
+export async function hasFullAccess(q: Reader): Promise<boolean> {
+  if (!isLocalMode()) return false;
+  const { value } = await loadWorkerSettings(q, BUILT_IN_WORKER);
+  return value.runtime === "local" && value.fullAccess;
+}
+
 /** What decides how a run is made: everything but what counts at once in the worker or here. */
-function runtimeOf({ enabled: _, slots: __, repositoryCopies: ___, sessionData: ____, ...runtime }: WorkerSettings) {
+function runtimeOf({ enabled: _, slots: __, repositoryCopies: ___, sessionData: ____, fullAccess: _____, ...runtime }: WorkerSettings) {
   return runtime;
 }
 
@@ -65,6 +75,9 @@ export async function patchWorkerSettings(workerId: string, patch: unknown): Pro
     const current = await loadWorkerSettings(tx, workerId);
     const value = applyWorkerSettings(current.value, patch);
     if (typeof value === "string") throw new WorkerError(value, 400);
+    if (value.fullAccess && !isLocalMode()) {
+      throw new WorkerError("Agents can have full access only in the desktop app.", 403);
+    }
     // Saving what is there must not make the worker start over.
     if (isDeepStrictEqual(value, current.value)) return;
     const revision = current.revision + 1;

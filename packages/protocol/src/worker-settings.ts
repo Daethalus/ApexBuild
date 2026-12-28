@@ -23,6 +23,12 @@ export type WorkerSettings = {
   /** Runs at once, 1 to `MAX_WORKER_SLOTS`. */
   slots: number;
   runtime: WorkerRuntime;
+  /**
+   * Runs aren't guarded: agents can do anything the user can on their computer
+   * (architecture.md §10.1). `local` only, and only in the desktop app: the
+   * server refuses it elsewhere.
+   */
+  fullAccess: boolean;
   /** Ignored with `local`. */
   engine: WorkerEngine;
   /** Each run in a BoxLite micro-VM of its own instead of a container. Needs `/dev/kvm`. `container` only. */
@@ -65,6 +71,7 @@ const DEFAULTS: WorkerSettings = {
   enabled: true,
   slots: 4,
   runtime: "container",
+  fullAccess: false,
   engine: "auto",
   sandbox: false,
   gpu: false,
@@ -114,7 +121,7 @@ export function applyWorkerSettings(current: WorkerSettings, patch: unknown): Wo
     ...rest,
     sessionData: { ...current.sessionData, ...sessionData },
   } as WorkerSettings;
-  for (const name of ["enabled", "sandbox", "gpu", "repositoryCopies"] as const) {
+  for (const name of ["enabled", "fullAccess", "sandbox", "gpu", "repositoryCopies"] as const) {
     if (typeof next[name] !== "boolean") return `${name} must be true or false.`;
   }
   if (!Number.isInteger(next.slots) || !inRange(next.slots, 1, MAX_WORKER_SLOTS)) {
@@ -141,6 +148,10 @@ export function applyWorkerSettings(current: WorkerSettings, patch: unknown): Wo
     if (days !== null && !inRange(days, 1, 3650)) return "Session files can be kept from 1 to 3650 days.";
   }
   if (maxGb !== null && !inRange(maxGb, 1, 1_000_000)) return "The most session files may take must be at least 1 GB.";
+  // Off with containers, so going back to `local` never brings it back unasked.
+  if (next.runtime === "container" && next.fullAccess) {
+    return "Full access is only for agents that run directly on the computer.";
+  }
   // Both off with `local`, so the settings never promise what a run doesn't get.
   if (next.runtime === "local" && (next.sandbox || next.gpu)) {
     return "Sandboxes and GPUs need the container runtime.";

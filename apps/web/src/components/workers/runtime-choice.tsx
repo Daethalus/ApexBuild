@@ -100,7 +100,7 @@ function RuntimeCard({
           {container
             ? "Each run gets a container of its own, in which the agent can use every tool and install what it needs."
             : local
-              ? "Agents run as programs on this computer with limited access: some tools, such as the shell, may be missing."
+              ? "Agents run as programs on this computer. Unless you give them full access, some tools, such as the shell, may be missing."
               : "Agents run as programs on the worker's machine with limited access: some tools, such as the shell, may be missing. For development."}
         </span>
       </span>
@@ -132,7 +132,7 @@ function InstallHint({
         This page notices it by itself within a minute.
       </p>
       <p>
-        Without it, agents can run {local ? "directly on this computer" : "on the machine itself"}, with limited access.
+        Without it, agents can run {local ? "directly on this computer" : "on the machine itself"}, with limited access{local && " unless you give them more"}.
       </p>
       {!container &&
         (["docker", "podman"] as const).map((engine) => (
