@@ -18,6 +18,7 @@ const provider = await createContainerProvider({ engine, installId, workerId, ap
 | `apex-image.ts` | Which image is ApexBuild's; the worker's own container |
 | `runtime-volume.ts` | Node, the runner and the agent runtimes in a read-only volume |
 | `relay.ts` | How runs reach the server: `/run/apex/relay.sock` in every container |
+| `guest/tunnel.mjs` | The relay's connections over the helper's stdin and stdout, for Podman's virtual machine. The worker imports it too |
 | `relay-server.ts` | What the relay lets through. BoxLite's helper bundles it too, so it imports nothing else |
 | `provider.ts`, `container.ts` | Setting up, and one run's container |
 | `images.ts`, `default-image.ts` | Workspace images, and the default one |

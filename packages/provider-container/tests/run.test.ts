@@ -213,9 +213,9 @@ test("a run reaches the server's runner API, and nothing else of it", async (t) 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const backendUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  for (const name of ["direct", "helper"] as const) {
-    const engine = newEngine(t);
-    engine.desktop = name === "helper";
+  for (const name of ["direct", "helper", "pipes"] as const) {
+    const engine = newEngine(t, name === "pipes" ? "podman" : "docker");
+    engine.desktop = name !== "direct";
     // The fake has no such host; the loopback is where it would lead.
     engine.before = (args) => {
       if (args[0] !== "start") return undefined;
@@ -223,9 +223,15 @@ test("a run reaches the server's runner API, and nothing else of it", async (t) 
       return undefined;
     };
     const { provider } = await setup(t, { engine, options: { backendUrl } });
-    assert.equal(engine.withRole("relay").length, name === "helper" ? 1 : 0);
+    assert.equal(engine.withRole("relay").length, name === "direct" ? 0 : 1);
+    if (name === "pipes") {
+      const { flags, args } = engine.withRole("relay")[0]!;
+      assert.deepEqual([flags.get("--network"), args.length], [["none"], 1]);
+      // The runs' tokens go through its output.
+      assert.deepEqual(flags.get("--log-driver"), ["none"]);
+    }
     const sandbox = await provider.create(spec("relay"), never);
-    if (name === "helper") {
+    if (name !== "direct") {
       const { raw } = [...engine.calls].map((args) => ({ raw: args })).find(({ raw }) => raw[0] === "create" && raw.includes("build.apex.role=run"))!;
       assert.ok(raw.some((arg) => arg.endsWith(":/run/apex:ro,nocopy")));
     }
@@ -249,6 +255,28 @@ test("the relay's helper: in the worker's own network, started again when it end
   await provider.close!();
   assert.equal(engine.withRole("relay").length, 0);
   assert.ok(![...engine.volumes.keys()].some((name) => name.includes("-relay-")));
+});
+
+test("where the machine's name leads nowhere, over the helper's pipes; started again when it ends", async (t) => {
+  const engine = newEngine(t);
+  engine.desktop = true;
+  let probes = 0;
+  engine.onStart = (container) => (container.args[0]?.endsWith("probe.mjs") && ++probes === 1 ? { code: 1, stderr: "no answer\n" } : undefined);
+  const server = http.createServer((_request, response) => response.end("answered"));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const { provider, logs } = await setup(t, { engine, options: { backendUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } });
+  assert.equal(probes, 2);
+  assert.ok(logs.some((line) => line.includes("a helper's input and output")), logs.join("\n"));
+  const [relay, ...others] = engine.withRole("relay");
+  assert.equal(others.length, 0);
+  process.kill(-relay!.child!.pid!, "SIGKILL");
+  await until("another helper", () => engine.withRole("relay").some((each) => each.name !== relay!.name && each.status === "running"));
+  const sandbox = await provider.create(spec("relay"), never);
+  assert.equal((await sandbox.exited).ok, true);
+  assert.match(sandbox.output!(), /hello 200 answered/);
+  await provider.close!();
+  assert.equal(engine.withRole("relay").length, 0);
 });
 
 test("nothing gets through: a problem that says so", async (t) => {

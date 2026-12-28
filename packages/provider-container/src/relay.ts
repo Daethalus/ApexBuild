@@ -8,20 +8,24 @@
 // - else one in a named volume, held by a helper container that passes on to the
 //   worker's loopback port. When the worker is itself in a container, the
 //   helper joins that container's network, so nothing about how the worker was
-//   started has to change. With Docker Desktop it goes to the machine.
+//   started has to change. With Docker Desktop it goes to the machine;
+// - or, where no network leads from the engine's virtual machine to the worker's
+//   loopback, the same helper without any: it passes on over its own stdin and
+//   stdout, which the worker holds (guest/tunnel.mjs).
 //
 // Which one works is tried with a container, never assumed.
 import { randomBytes } from "node:crypto";
 import { chmod, mkdtemp, rm } from "node:fs/promises";
 import type http from "node:http";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { INSTANCE_ID, type ContainerEngine, type EngineProcess } from "@apex/provider/engine";
 
+import { createTunnel } from "../guest/tunnel.mjs";
 import { findSelf, type SelfSources } from "./apex-image.ts";
-import { delay, errorText, failureText } from "./engine.ts";
+import { delay, errorText, failureText, isPodman } from "./engine.ts";
 import { CREATE_TIMEOUT_MS, guestFile, runHelper, RUNTIME_NODE, type HelperContext } from "./helper.ts";
 import { containerLabels, createVolume, listVolumes, prefixOf, removeForSure, removeVolume, uniqueName, volumeLabels } from "./names.ts";
 import { createRelayServer } from "./relay-server.ts";
@@ -113,16 +117,21 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
   const self = await findSelf(engine, options.self);
   let relay: Relay | null = null;
   if (self) {
-    relay = await attempt("in the worker's network", () => helperRelay(options, server(), `container:${self.id}`, ["127.0.0.1"], "a helper in this container's network"));
+    relay = await attempt("in the worker's network", () => helperRelay(options, server(), { network: `container:${self.id}`, hosts: ["127.0.0.1"] }, "a helper in this container's network"));
   } else if (local) {
     relay =
       (await attempt("over a shared socket", () => socketRelay(server()))) ??
       // SELinux, or an engine that sees another /tmp (Docker as a snap).
-      (await attempt("over the machine's loopback", () => helperRelay(options, server(), "host", ["127.0.0.1"], "a helper in this machine's network")));
+      (await attempt("over the machine's loopback", () => helperRelay(options, server(), { network: "host", hosts: ["127.0.0.1"] }, "a helper in this machine's network")));
   } else {
     // Each engine knows its own name; Podman's Docker-compatible side knows both.
     const hosts = engine.name === "podman" ? ["host.containers.internal", "host.docker.internal"] : ["host.docker.internal", "host.containers.internal"];
-    relay = await attempt(`over ${hosts[0]}`, () => helperRelay(options, server(), undefined, hosts, `a helper and ${hosts[0]}`));
+    const byName = () => attempt(`over ${hosts[0]}`, () => helperRelay(options, server(), { hosts }, `a helper and ${hosts[0]}`));
+    const byPipes = () => attempt("over the helper's input and output", () => helperRelay(options, server(), "pipes", "a helper's input and output"));
+    // Docker Desktop leads its name to this machine's loopback. Podman's, on
+    // Windows, is by default the address of WSL's switch: nothing listens
+    // there, and a firewall may let the attempt wait until it gives up.
+    relay = isPodman(engine) ? ((await byPipes()) ?? (await byName())) : ((await byName()) ?? (await byPipes()));
   }
   if (!relay) throw new Error(`Containers can't reach this worker (${problems.join("; ")}).`);
   return relay;
@@ -156,14 +165,11 @@ async function socketRelay(server: http.Server): Promise<Relay> {
 
 const volumeStart = (context: HelperContext) => `${prefixOf(context.owner)}-relay-`;
 
+/** How the helper reaches the worker's port: by these hosts in this network (else the engine's default), or over its stdin and stdout. */
+type HelperWay = { network?: string; hosts: readonly string[] } | "pipes";
+
 /** A loopback port of the worker, and a helper container that puts it on a socket in a volume. */
-async function helperRelay(
-  options: RelayOptions,
-  server: http.Server,
-  network: string | undefined,
-  hosts: readonly string[],
-  description: string
-): Promise<Relay> {
+async function helperRelay(options: RelayOptions, server: http.Server, way: HelperWay, description: string): Promise<Relay> {
   const { engine, owner, log } = options;
   const volume = `${volumeStart(options)}${INSTANCE_ID}-${randomBytes(3).toString("hex")}`;
   let closed = false;
@@ -173,6 +179,8 @@ async function helperRelay(
   const runOnce = async (onReady: () => void): Promise<string> => {
     const name = uniqueName(owner, "relay");
     try {
+      const { port } = server.address() as AddressInfo;
+      const [network, args] = way === "pipes" ? ["none", []] : [way.network, [String(port), ...way.hosts]];
       await engine.run(
         [
           "create",
@@ -189,6 +197,8 @@ async function helperRelay(
           "--security-opt",
           "label=disable",
           ...(network ? ["--network", network] : []),
+          // Its output is the runs' traffic, with their tokens. Never into a file.
+          ...(way === "pipes" ? ["--log-driver", "none"] : []),
           ...containerLabels(owner, "relay"),
           ...options.runtime,
           "--volume",
@@ -197,8 +207,7 @@ async function helperRelay(
           RUNTIME_NODE,
           options.image,
           guestFile("relay.mjs"),
-          String((server.address() as AddressInfo).port),
-          ...hosts,
+          ...args,
         ],
         { timeoutMs: CREATE_TIMEOUT_MS }
       );
@@ -206,11 +215,16 @@ async function helperRelay(
       const process = engine.start(["start", "--attach", "--interactive", name]);
       current = { name, process };
       let said = "";
-      process.stdout.on("data", (chunk) => {
-        if (String(chunk).includes("APEX-READY")) onReady();
+      const accept = () => net.connect({ host: "127.0.0.1", port, allowHalfOpen: true });
+      const tunnel = way === "pipes" ? createTunnel(process.stdin, accept) : null;
+      process.stdout.setEncoding("latin1").on("data", (text: string) => {
+        // Not a frame: the tunnel passes over it.
+        if (text.includes("APEX-READY")) onReady();
+        tunnel?.receive(text);
       });
       process.stderr.on("data", (chunk) => (said = (said + String(chunk)).slice(-2_000)));
       const { code } = await process.exited;
+      tunnel?.close();
       return failureText(said) || `the relay's helper container ended (${code})`;
     } catch (error) {
       return errorText(error);

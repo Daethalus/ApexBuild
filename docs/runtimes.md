@@ -167,9 +167,15 @@ token it is, the server checks. Where the socket comes from depends on where the
 - in a container itself, which can't get new mounts while it runs: a small helper
   container joins the worker's network (`--network container:<worker>`), answers on a
   socket in a named volume, and passes on to a port on the worker's loopback;
-- outside of Docker Desktop's or Podman's virtual machine: the same helper, which
-  reaches the machine's loopback as `host.docker.internal` or
-  `host.containers.internal`;
+- outside of Docker Desktop's virtual machine: the same helper, which reaches the
+  machine's loopback as `host.docker.internal`;
+- outside of Podman's: the same helper without any network. It passes the connections
+  on over its own stdin and stdout, which the worker holds (`guest/tunnel.mjs`).
+  `host.containers.internal` leads to the machine's loopback only with Podman's
+  user-mode networking. On Windows that is off by default, and the name is the
+  address of WSL's switch, where the worker doesn't listen. The helper has no log:
+  its output is the runs' traffic, with their tokens;
+- where one of these two doesn't get through, the other is tried;
 - where the first way is blocked (SELinux, Docker as a snap): the same helper in the
   machine's own network.
 
