@@ -35,7 +35,9 @@ if (mode === "report") {
     modeKept: (statSync("run.sh").mode & 0o777).toString(8),
     // Expected to fail (docs/runtimes.md §6). Here to notice when it doesn't.
     chown: attempt(() => chownSync("notes.txt", 1000, 1000)),
-    runtimeWritable: attempt(() => writeFileSync("/opt/apex/runner/x", "")),
+    runtimeWritable: attempt(() => writeFileSync("/opt/apex/current/x", "")),
+    // A company's own certificates come along.
+    certificates: attempt(() => readFileSync(process.env.NODE_EXTRA_CA_CERTS, "utf8").trim()),
     relay: await reach(`${backend}/api/runner/runs/r1`),
     relayOther: await reach(`${backend}/api/sessions`),
     internet: await reach("http://1.1.1.1/"),

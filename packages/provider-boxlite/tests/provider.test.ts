@@ -169,13 +169,13 @@ check("a helper that dies takes its runs with it and is started again", async ({
 check("a worker that goes silent loses its boxes", async ({ engine, provider }) => {
   const made = await provider();
   await made.close!();
-  engine.graceMs = 300;
-  // Signs of life come every 5 s, so with this grace the worker counts as gone.
-  await assert.doesNotReject(async () => {
-    const other = await provider();
-    await other.create(spec("sleep"), never()).catch(() => {});
-    await until("the helper to end", () => engine.logs.some((line) => /worker is gone/.test(line)));
-  });
+  // Signs of life come every 5 s, so with this grace the worker counts as gone,
+  // but not before a slow machine has started everything.
+  engine.graceMs = 4_000;
+  const other = await provider();
+  const box = await other.create(spec("sleep"), never());
+  assert.equal((await box.exited).ok, false);
+  await until("the helper to say why", () => engine.logs.some((line) => /worker is gone/.test(line)));
 });
 
 check("messages for a person when sandboxes can't work", async ({ engine, provider }) => {
