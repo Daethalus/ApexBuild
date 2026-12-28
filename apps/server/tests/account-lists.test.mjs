@@ -187,7 +187,7 @@ test("the account's tasks are the assigned ones of every open workspace, by last
   const list = await api("/tasks", { as });
   assert.deepEqual(list.tasks.map(({ id }) => id), [b, a]);
   assert.deepEqual(list.tasks.map(({ workspace }) => workspace), [ref(two), ref(one)]);
-  assert.deepEqual(list.labels.map(({ id }) => id), [label.id]);
+  assert.deepEqual(list.labels, [{ ...label, workspaceId: two.id }]);
   assert.deepEqual(Object.keys(list.sessions), [a]);
   assert.equal(list.sessions[a].id, session.id);
 
@@ -198,6 +198,20 @@ test("the account's tasks are the assigned ones of every open workspace, by last
   const detail = await api(`/tasks/${a}`, { as });
   assert.equal(detail.task.id, a);
   assert.deepEqual(detail.workspace, ref(one));
+});
+
+test("the inbox counts name every workspace the caller can open, and no other", async () => {
+  const { as, one, two } = await setup();
+  const other = await setup();
+  for (const [workspace, unread] of [[one, 1], [one, 1], [one, 0], [other.one, 1]]) {
+    await sql`
+      insert into inbox_items (workspace_id, user_id, kind, title, sender, unread)
+      values (${workspace.id}, ${as.id}, 'failure', 'Look', 'Watchdog', ${unread})`;
+  }
+  // The web app tells by them that a workspace was added or lost.
+  const { counts, unread } = await api("/inbox", { as });
+  assert.deepEqual(counts, { [one.id]: 2, [two.id]: 0 });
+  assert.equal(unread, 2);
 });
 
 test("it all works for the one account of `local` mode", async () => {

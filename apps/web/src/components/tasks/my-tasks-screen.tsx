@@ -8,7 +8,7 @@ import { tasksApi } from "@/lib/tasks/client";
 import { workspaceHome } from "@/lib/workspaces/links";
 import { useListsByWorkspace } from "@/lib/workspaces/use-lists-by-workspace";
 import type { WorkspaceRef } from "@apex/protocol/sessions";
-import type { TaskLabel, UpdateTaskRequest } from "@apex/protocol/tasks";
+import type { AccountTaskLabel, UpdateTaskRequest } from "@apex/protocol/tasks";
 
 import { useCurrentUser } from "../auth/current-user-provider";
 import { CreateWorkspaceDialog } from "../workspaces/create-workspace-dialog";
@@ -33,7 +33,7 @@ const slugOf = (task: ListedTask) => task.workspace?.slug ?? "";
 export function MyTasksScreen() {
   const { user } = useCurrentUser();
   /** The labels that came with the tasks: those of the tasks' workspaces. */
-  const [labels, setLabels] = useState<TaskLabel[]>([]);
+  const [labels, setLabels] = useState<AccountTaskLabel[]>([]);
   const list = useTaskList(
     useCallback(async (options: { includeArchived: boolean }) => {
       const loaded = await tasksApi.mine(options);
@@ -79,34 +79,26 @@ export function MyTasksScreen() {
       const byId = new Map<string, WorkspaceRef>((workspaces ?? []).map((w) => [w.id, w]));
       const usedWorkspaces = new Set(filters.workspaces);
       const usedLabels = new Set(filters.labels);
-      /** Whose each label is: they don't say so themselves. */
-      const owners = new Map<string, string>();
-      for (const workspace of byId.values()) {
-        for (const label of workspaceLabels.lists[workspace.slug]?.list ?? []) {
-          owners.set(label.id, workspace.id);
-        }
-      }
       for (const { workspace, labelIds } of tasks ?? []) {
         if (!workspace) continue;
         byId.set(workspace.id, workspace);
         usedWorkspaces.add(workspace.id);
-        for (const id of labelIds) {
-          usedLabels.add(id);
-          owners.set(id, workspace.id);
-        }
+        for (const id of labelIds) usedLabels.add(id);
       }
       const known = [...byId.values()];
       return {
         workspaces: known.filter(({ id }) => usedWorkspaces.has(id)),
         labels: known.flatMap((workspace) => {
-          const own = [...labelsById.values()]
-            .filter(({ id }) => usedLabels.has(id) && owners.get(id) === workspace.id)
+          const loaded = workspaceLabels.lists[workspace.slug]?.list ?? [];
+          const inList = labels.filter(({ workspaceId }) => workspaceId === workspace.id);
+          const own = [...new Map([...loaded, ...inList].map((label) => [label.id, label])).values()]
+            .filter(({ id }) => usedLabels.has(id))
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
           return own.length ? [{ workspace, labels: own }] : [];
         }),
       };
     },
-    [labelsById, tasks, workspaceLabels.lists, workspaces]
+    [labels, tasks, workspaceLabels.lists, workspaces]
   );
 
   const patch = async (task: ListedTask, change: UpdateTaskRequest) => {

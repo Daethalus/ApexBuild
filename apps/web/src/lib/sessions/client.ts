@@ -1,6 +1,6 @@
 // Browser-side client for the user's sessions, of every workspace and the
 // director: `/api/sessions` (docs/architecture.md §11.4).
-import { ApiError, request } from "@/lib/api-client";
+import { ApiError, reportNotFound, request } from "@/lib/api-client";
 import { workspaceApi } from "@/lib/workspaces/links";
 import type { UploadFileResponse } from "@apex/protocol/files";
 import type {
@@ -223,6 +223,7 @@ export const sessionsApi = {
     });
     source.addEventListener("gone", () => {
       source.close();
+      reportNotFound(sessionUrl(id));
       handlers.onGone();
     });
     source.onerror = () => {

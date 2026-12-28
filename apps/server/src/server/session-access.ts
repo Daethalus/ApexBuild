@@ -1,7 +1,7 @@
 // Who may see and act in a session. Every query also checks the workspace;
 // these rules add the per-member part. A module of its own, with no store
 // imports, so the files store and the session store can both use it.
-import { and, eq, ne, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, or, type SQL, sql } from "drizzle-orm";
 
 import { type SessionRow, sessions } from "./db/schema.ts";
 
@@ -26,6 +26,19 @@ export function readableBy(userId: string): SQL {
     )
   )!;
 }
+
+/**
+ * The workspace a session counts in, for numbers per workspace: null for a
+ * director session, whose anchor is nobody's business (docs/architecture.md §11.4).
+ */
+export const countedWorkspace = sql<string | null>`case when ${sessions.kind} = 'director' then null else ${sessions.workspaceId} end`;
+
+/** The sessions behind a user's numbers: everyone's in these workspaces of theirs, and their own director's. */
+export const countedFor = (userId: string, workspaceIds: string[]): SQL =>
+  or(
+    and(ne(sessions.kind, "director"), inArray(sessions.workspaceId, workspaceIds)),
+    and(eq(sessions.kind, "director"), eq(sessions.userId, userId))
+  )!;
 
 /**
  * A task session's task's assignee, for a query on `sessions`: the one member

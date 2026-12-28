@@ -71,9 +71,11 @@ function accountTasks(archived: string | null) {
   const used = new Set(mine.map(({ workspace }) => workspace.slug));
   return {
     tasks: mine,
-    labels: [...used].flatMap(
-      (slug) => (fixtures[`/api/workspaces/${slug}/tasks/labels`] as { labels: unknown[] }).labels
-    ),
+    labels: workspaces
+      .filter(({ slug }) => used.has(slug))
+      .flatMap(({ id, slug }) =>
+        (fixtures[`/api/workspaces/${slug}/tasks/labels`] as { labels: object[] }).labels.map((label) => ({ ...label, workspaceId: id }))
+      ),
     sessions: Object.assign({}, ...[...used].map((slug) => tasksOf(slug).sessions ?? {})),
   };
 }
@@ -232,6 +234,11 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
     if (task) {
       const { id, name, slug } = workspaces.find((workspace) => workspace.slug === task[0])!;
       return send(200, { task: newTask(slug), activity: [], session: null, workspace: { id, name, slug } });
+    }
+    if (path === "/api/inbox" && !url.search) {
+      // Every workspace is counted, those without unread items too.
+      const inbox = fixtures[path] as { counts: Record<string, number> };
+      return send(200, { ...inbox, counts: { ...Object.fromEntries(workspaces.map(({ id }) => [id, 0])), ...inbox.counts } });
     }
     const found = fixtures[path + url.search] ?? fixtures[path];
     return found ? send(200, found) : send(404, { error: "Not found" });

@@ -47,7 +47,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { tasksApi } from "@/lib/tasks/client";
+import { TASK_CHANGE, tasksApi } from "@/lib/tasks/client";
 import { openedFromHref, useOpenedFrom } from "@/lib/tasks/opened-from";
 import { sessionHref } from "@/lib/workspaces/links";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
@@ -216,6 +216,9 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
     setError(null);
     try {
       const result = await tasksApi.update(task.id, patch);
+      // The list the user went back to may have been read before it: a title
+      // is only sent once it loses the focus, as the page goes.
+      if (!shown.current) window.dispatchEvent(new Event(TASK_CHANGE));
       setTask(result.task);
       setActivity((current) => [...current, ...result.activity]);
       // With `startSession`, assigning yourself starts your manager (docs/task-sessions.md).

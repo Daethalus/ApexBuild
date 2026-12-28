@@ -71,7 +71,6 @@ function NewTaskForm({
 }) {
   /** The chosen one, or "". */
   const workspace = useWorkspaceSlug();
-  const { refresh: refreshWorkspaces } = useWorkspaces();
   const router = useRouter();
   const shown = useShown();
   const backHref = openedFromHref(from);
@@ -146,8 +145,6 @@ function NewTaskForm({
     } catch (err) {
       setError(messageOf(err, "Could not create the task."));
       setSaving(false);
-      // The workspace may be gone: the select then says so.
-      void refreshWorkspaces();
     }
   };
 

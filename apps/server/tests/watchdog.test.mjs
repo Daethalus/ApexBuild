@@ -622,3 +622,34 @@ test("sweeps at the same time put an outage in one escalation", async (t) => {
   assert.equal((await inboxOf(ws.id)).length, 1);
 });
 
+
+test("a director's failed run is not a problem of the workspace its session is anchored to", async () => {
+  const { recordRunIssue } = await import("../src/server/run-issues.ts");
+  const [ada, ben] = [await user("Anchor Ada"), await user("Anchor Ben")];
+  const ws = await workspace("Watchdog anchor");
+  await member(ws.id, ada, "admin");
+  await member(ws.id, ben, "admin");
+  const failed = async (kind, withIssue) => {
+    const id = await session(ws.id, `Private ${kind}`, ada);
+    await sql`update sessions set kind = ${kind} where id = ${id}`;
+    const runId = await failedRun(id);
+    if (withIssue) {
+      // As `finishRun` calls it, with the session's workspace.
+      await recordRunIssue(null, { runId, workspaceId: ws.id, source: "backend", kind: "run_failed", message: "Lost it" });
+    }
+    return runId;
+  };
+  const [issued] = [await failed("director", true), await failed("director", false)];
+  const [stored] = await sql`select workspace_id from run_issues where run_id = ${issued}`;
+  assert.equal(stored.workspace_id, null);
+  await watchdog.sweepWatchdog();
+  assert.equal((await escalationsOf(ws.id)).length, 0);
+  assert.equal((await inboxOf(ws.id)).length, 0);
+  assert.deepEqual(await store.listEscalations(ben), []);
+
+  // A chat's still are.
+  await failed("chat", true);
+  await failed("chat", false);
+  await watchdog.sweepWatchdog();
+  assert.equal((await escalationsOf(ws.id)).length, 2);
+});
