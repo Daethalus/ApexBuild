@@ -706,6 +706,24 @@ export async function repositoryApiToken(
 }
 
 /**
+ * The person's own access token for a repository, or null when they reach it
+ * another way (a GitHub App connection) or not at all. For `github_api`:
+ * nothing narrows this token to the repository or to a permission, so the
+ * caller checks each call it makes with it. Throws `SecretError`.
+ */
+export async function ownAccessToken(
+  userId: string,
+  repositoryId: string
+): Promise<{ credentialId: string; token: string } | null> {
+  const credential = await accessCredential(db(), userId, repositoryId);
+  if (credential?.kind !== "token") return null;
+  return {
+    credentialId: credential.id,
+    token: decryptSecret(credential.tokenCiphertext ?? "", `git_credentials:${credential.id}`),
+  };
+}
+
+/**
  * Read a repository's default branch over HTTP (`readDefaultBranch`: GitHub's
  * API on github.com, git's smart HTTP elsewhere). The backend uses this to
  * check a URL and token before saving either; it has no git binary.

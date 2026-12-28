@@ -4,6 +4,11 @@
 // permission its installation granted; `list_github_connections` shows what
 // that reaches. The token never leaves the backend.
 //
+// Without a connection for a repository's account, the call goes out with the
+// access token the user reaches that repository with, as the user. GitHub
+// can't narrow such a token, so it only serves the workspace's own
+// repositories, within `refusedTokenCall`.
+//
 // The director acts as the signed-in user, so the workspace named decides the
 // reach: in a workspace they administer (and add repositories to) the user
 // reaches the whole installation, elsewhere only the workspace's repositories
@@ -33,10 +38,12 @@ import {
   MAX_REQUEST_BODY_CHARS,
   parseGitHubApiPath,
   refusedCall,
+  refusedTokenCall,
   requestFingerprint,
   acceptHeader,
   type GitHubApiTarget,
 } from "../github-api.ts";
+import { ownAccessToken, touchRepositoryAccess } from "../git-store.ts";
 import { GitHubAppError } from "../github-app.ts";
 import { getGitHubApp, githubAppDirectorToken, installationPermissions, manageUrl } from "../github-app-store.ts";
 import { SecretError } from "../secrets.ts";
@@ -85,7 +92,16 @@ type Connection = {
 };
 
 /** One of the workspace's repositories on github.com, and the user's own credential for it. */
-type WorkspaceRepository = { name: string; owner: string; repo: string; credentialId: string | null };
+type WorkspaceRepository = {
+  id: string;
+  name: string;
+  owner: string;
+  repo: string;
+  readOnly: boolean;
+  credentialId: string | null;
+  /** The credential's name when it is an access token. */
+  accessToken: string | null;
+};
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -110,11 +126,23 @@ async function connectionsOf(userId: string): Promise<Connection[]> {
 /** The workspace's repositories that live on github.com, by owner and name, with the user's access. */
 async function githubRepositoriesOf(workspaceId: string, userId: string): Promise<WorkspaceRepository[]> {
   const rows = await db()
-    .select({ name: repositories.name, url: repositories.url, credentialId: repositoryAccess.credentialId })
+    .select({
+      id: repositories.id,
+      name: repositories.name,
+      url: repositories.url,
+      readOnly: repositories.readOnly,
+      credentialId: repositoryAccess.credentialId,
+      credentialKind: gitCredentials.kind,
+      credentialName: gitCredentials.name,
+    })
     .from(repositories)
     .leftJoin(
       repositoryAccess,
       and(eq(repositoryAccess.repositoryId, repositories.id), eq(repositoryAccess.userId, userId))
+    )
+    .leftJoin(
+      gitCredentials,
+      and(eq(gitCredentials.id, repositoryAccess.credentialId), eq(gitCredentials.userId, userId))
     )
     .where(eq(repositories.workspaceId, workspaceId))
     .orderBy(repositories.name);
@@ -128,7 +156,15 @@ async function githubRepositoriesOf(workspaceId: string, userId: string): Promis
     }
     const [owner, repo, ...more] = url.pathname.replace(/\.git$/, "").split("/").filter(Boolean);
     if (url.host === "github.com" && owner && repo && !more.length) {
-      out.push({ name: row.name, owner, repo, credentialId: row.credentialId });
+      out.push({
+        id: row.id,
+        name: row.name,
+        owner,
+        repo,
+        readOnly: row.readOnly,
+        credentialId: row.credentialId,
+        accessToken: row.credentialKind === "token" ? row.credentialName : null,
+      });
     }
   }
   return out;
@@ -138,11 +174,38 @@ async function githubRepositoriesOf(workspaceId: string, userId: string): Promis
 const throughConnection = (own: WorkspaceRepository[], connection: Connection) =>
   own.filter((r) => r.credentialId === connection.credentialId && same(r.owner, connection.account));
 
+/** The workspace's repositories github_api reaches with an access token: no connection is for their account. */
+const throughToken = (own: WorkspaceRepository[], connections: Connection[]) =>
+  own.filter((r) => r.accessToken !== null && !connections.some((c) => same(c.account, r.owner)));
+
+const fullNames = (list: WorkspaceRepository[]) => list.map((r) => `${r.owner}/${r.repo}`).join(", ");
+
+const TOKEN_REACH =
+  "github_api reaches a workspace's tokenRepositories with the user's own access token named there: as the user, with what that token allows, and only on paths under /repos/{owner}/{repo} (no search, GraphQL or organizations).";
+
 /** What the caller reaches through a connection, as list_github_connections says it. */
 const reachOf = (admin: boolean) =>
   admin
     ? "every repository the installation can access, and its account (you are a workspace admin)"
     : "only the workspace's own repositories on this account that you have access to (you are a member, not an admin)";
+
+/**
+ * The workspace's repository a call reaches with the user's own access token,
+ * or null when it goes through a connection: always when one is for the
+ * repository's account, or when `account` names another account.
+ */
+function chooseTokenRepository(
+  connections: Connection[],
+  target: GitHubApiTarget,
+  account: string | undefined,
+  own: WorkspaceRepository[]
+): WorkspaceRepository | null {
+  if (target.kind !== "repository") return null;
+  if (account && !same(account.trim().replace(/^@/, ""), target.owner)) return null;
+  return (
+    throughToken(own, connections).find((r) => same(r.owner, target.owner) && same(r.repo, target.repo)) ?? null
+  );
+}
 
 /**
  * The connection a call goes through: the one `account` names, else the one
@@ -151,11 +214,18 @@ const reachOf = (admin: boolean) =>
 function chooseConnection(
   connections: Connection[],
   target: GitHubApiTarget,
-  account: string | undefined
+  account: string | undefined,
+  own: WorkspaceRepository[],
+  slug: string
 ): Connection {
   if (!connections.length) {
+    const reached = throughToken(own, connections);
     throw new ToolError(
-      "You have no GitHub App connection. Connect one in Settings → Git access → Connect GitHub. github_api only uses the server's GitHub App, never personal access tokens."
+      `You have no GitHub App connection. Connect one in Settings → Git access → Connect GitHub. Without one, github_api only calls paths under /repos/{owner}/{repo}, for the repositories of workspace ${slug} you reach with an access token of your own: ${
+        reached.length
+          ? `${fullNames(reached)}.`
+          : "there are none. Add a token in Settings → Git access, and the repository in Settings → Repositories."
+      }`
     );
   }
   const accounts = connections.map((c) => c.account).join(", ");
@@ -219,6 +289,42 @@ function toolErrorOf(err: unknown): never {
   throw err;
 }
 
+/** What a call is sent with. */
+type Route = {
+  credentialId: string;
+  /** The GitHub account it is for. */
+  account: string;
+  token: string;
+  /** The name of the user's access token, when it goes out with that. */
+  accessToken?: string;
+};
+
+/** The way to a repository with the user's own access token. Throws `ToolError`. */
+async function tokenRoute(userId: string, repository: WorkspaceRepository): Promise<Route> {
+  const name = repository.accessToken ?? "";
+  let own;
+  try {
+    own = await ownAccessToken(userId, repository.id);
+  } catch (err) {
+    if (!(err instanceof SecretError)) throw err;
+    throw new ToolError(`Your access token "${name}" can't be used: ${err.message} Its settings are in Settings → Git access.`);
+  }
+  if (!own) throw new ToolError(`Your access to ${fullNames([repository])} just changed. Try again.`);
+  return { ...own, account: repository.owner, accessToken: name };
+}
+
+/** What to do when GitHub refuses the user's own access token, when that is what it says. */
+function tokenRefusalNote(name: string, status: number, body: unknown): string | undefined {
+  if (status === 401) {
+    return `GitHub doesn't accept your access token "${name}": it expired or was revoked. Replace it in Settings → Git access.`;
+  }
+  const text = JSON.stringify(body ?? "").toLowerCase();
+  if (status === 403 && text.includes("not accessible by personal access token")) {
+    return `Your access token "${name}" doesn't have the permission this call needs, or doesn't cover this repository. Change it on GitHub: https://github.com/settings/personal-access-tokens.`;
+  }
+  return undefined;
+}
+
 /** Where a server admin changes the app's permissions on GitHub. */
 const appSettingsUrl = (app: { ownerType: "User" | "Organization"; ownerLogin: string; slug: string }) =>
   app.ownerType === "Organization"
@@ -261,9 +367,12 @@ export const githubTools = {
     let reads = 0;
     const workspaces = [];
     const connections = await connectionsOf(userId);
+    let tokens = false;
     for (const access of scopes) {
-      if (!connections.length) break;
       const own = await githubRepositoriesOf(access.workspace.id, userId);
+      const reached = throughToken(own, connections);
+      if (!connections.length && !reached.length) continue;
+      tokens ||= reached.length > 0;
       const views = [];
       for (const connection of connections) {
         const view: Record<string, unknown> = {
@@ -304,17 +413,25 @@ export const githubTools = {
         name: access.workspace.name,
         role: access.role,
         connections: views,
+        ...(reached.length && {
+          tokenRepositories: reached.map((r) => ({
+            repository: `${r.owner}/${r.repo}`,
+            accessToken: r.accessToken,
+            ...(r.readOnly && { readOnly: true }),
+          })),
+        }),
       });
     }
+    const notes = [
+      !app && "The server has no GitHub App: a server admin creates it in Server settings → GitHub App.",
+      app &&
+        !connections.length &&
+        "You have no GitHub connection. Connect one in Settings → Git access → Connect GitHub; your connections serve every workspace you're in.",
+      tokens && TOKEN_REACH,
+    ].filter(Boolean);
     return json({
       app: app ? { name: app.name, slug: app.slug, owner: app.ownerLogin, settingsUrl: appSettingsUrl(app) } : null,
-      ...(!app && {
-        note: "The server has no GitHub App: a server admin creates it in Server settings → GitHub App.",
-      }),
-      ...(app &&
-        !connections.length && {
-          note: "You have no GitHub connection. Connect one in Settings → Git access → Connect GitHub; your connections serve every workspace you're in.",
-        }),
+      ...(notes.length && { note: notes.join(" ") }),
       workspaces,
     });
   },
@@ -341,22 +458,30 @@ export const githubTools = {
       throw new ToolError(`The body is over ${MAX_REQUEST_BODY_CHARS.toLocaleString("en-US")} characters.`);
     }
 
-    const connection = chooseConnection(await connectionsOf(userId), parsed.target, input.account);
-    const scope = tokenRepositories(
-      access,
-      connection,
-      parsed.target,
-      access.admin ? [] : await githubRepositoriesOf(access.workspace.id, userId)
-    );
-
-    let token: string;
-    try {
-      ({ token } = await githubAppDirectorToken(connection.credentialId, {
-        repositories: scope,
+    const connections = await connectionsOf(userId);
+    const own = await githubRepositoriesOf(access.workspace.id, userId);
+    const repository = chooseTokenRepository(connections, parsed.target, input.account, own);
+    let connection: Connection | null = null;
+    let route: Route;
+    if (repository) {
+      const refusedToken = refusedTokenCall(input.method, parsed, {
         admin: access.admin,
-      }));
-    } catch (err) {
-      toolErrorOf(err);
+        readOnly: repository.readOnly,
+      });
+      if (refusedToken) throw new ToolError(refusedToken);
+      route = await tokenRoute(userId, repository);
+    } else {
+      connection = chooseConnection(connections, parsed.target, input.account, own, access.workspace.slug);
+      const scope = tokenRepositories(access, connection, parsed.target, own);
+      try {
+        const { token } = await githubAppDirectorToken(connection.credentialId, {
+          repositories: scope,
+          admin: access.admin,
+        });
+        route = { credentialId: connection.credentialId, account: connection.account, token };
+      } catch (err) {
+        toolErrorOf(err);
+      }
     }
 
     const action = `${input.method} ${parsed.path}`;
@@ -370,7 +495,7 @@ export const githubTools = {
       } else {
         const fingerprint = requestFingerprint({
           workspaceId: access.workspace.id,
-          credentialId: connection.credentialId,
+          credentialId: route.credentialId,
           method: input.method,
           path: parsed.path,
           body,
@@ -394,7 +519,7 @@ export const githubTools = {
             reason,
             ...(shown && { details: shown }),
             workspace: access.workspace.slug,
-            account: connection.account,
+            account: route.account,
             expiresAt: expiresAt.toISOString(),
             instructions: `Nothing was sent to GitHub: the user must confirm this call first, because ${reason}. Tell them exactly what it will do and why, ask them to reply "confirm ${code}" (the chat shows them a Confirm button), and end your turn. Only when their next message is "confirm ${code}", make the same call again with confirmation "${code}". If they say anything else, don't make it. The code works once, for this exact request, until ${expiresAt.toISOString()}.`,
           } satisfies GitHubApiConfirmationRequest);
@@ -412,15 +537,22 @@ export const githubTools = {
     }
 
     try {
-      const response = await callGitHubApi(token!, { method: input.method, path: parsed.path, body, accept });
+      const response = await callGitHubApi(route.token, { method: input.method, path: parsed.path, body, accept });
+      if (repository) await touchRepositoryAccess(db(), userId, repository.id);
       const refusedPermission =
         response.status === 403 &&
         JSON.stringify(response.body ?? "").toLowerCase().includes("resource not accessible by integration");
-      const note = refusedPermission ? await permissionRefusalNote(connection) : undefined;
+      const note =
+        route.accessToken !== undefined
+          ? tokenRefusalNote(route.accessToken, response.status, response.body)
+          : connection && refusedPermission
+            ? await permissionRefusalNote(connection)
+            : undefined;
       return json({
         request: action,
         workspace: access.workspace.slug,
-        account: connection.account,
+        account: route.account,
+        ...(route.accessToken !== undefined && { accessToken: route.accessToken }),
         ...(automaticApproval && { approval: "automatic" }),
         ...response,
         ...(note && { note }),

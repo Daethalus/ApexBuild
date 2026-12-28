@@ -158,6 +158,63 @@ export function refusedCall(parsed: GitHubApiPath): string | null {
   return null;
 }
 
+/**
+ * What a plain member may write in a repository through their own access
+ * token: its content and its conversations. Everything else counts as the
+ * repository's settings, which stay with workspace admins
+ * (`directorPermissions` leaves `administration` out of an app's token).
+ */
+const MEMBER_TOKEN_WRITES = new Set([
+  "issues",
+  "pulls",
+  "labels",
+  "milestones",
+  "comments",
+  "commits",
+  "contents",
+  "git",
+  "merges",
+  "merge-upstream",
+  "statuses",
+  "releases",
+  "deployments",
+  "dispatches",
+]);
+const MEMBER_TOKEN_ACTIONS = new Set(["runs", "jobs", "workflows", "artifacts", "caches"]);
+
+/**
+ * Why a call may not go out with a person's own access token, or null. GitHub
+ * narrows an app's token to repositories and permissions; it does nothing of
+ * the kind for theirs, which reaches all they gave it. So these limits are
+ * ApexBuild's alone: one repository (the caller checks it is the workspace's),
+ * nothing written to a read-only one, no other repository made from it, and
+ * no settings for a plain member.
+ */
+export function refusedTokenCall(
+  method: GitHubApiMethod,
+  parsed: GitHubApiPath,
+  options: { admin: boolean; readOnly: boolean }
+): string | null {
+  const target = parsed.target;
+  if (target.kind !== "repository") {
+    return "With an access token github_api only calls paths under /repos/{owner}/{repo}.";
+  }
+  if (method === "GET") return null;
+  const name = `${target.owner}/${target.repo}`;
+  if (options.readOnly) {
+    return `${name} is read-only in this workspace, so github_api only reads it. A workspace admin can turn that off in Settings → Repositories.`;
+  }
+  const [area, id] = target.rest;
+  if (area === "forks" || area === "generate") {
+    return `This makes another repository from ${name}, and with an access token github_api only works on the workspace's own.`;
+  }
+  const settings = area === "actions" ? !MEMBER_TOKEN_ACTIONS.has(id) : !MEMBER_TOKEN_WRITES.has(area);
+  if (settings && !options.admin) {
+    return `This changes the settings of ${name}, which github_api does only for workspace admins.`;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // What needs the user's confirmation
 
@@ -363,7 +420,7 @@ type Options = {
 };
 
 /**
- * One request to api.github.com with the installation token. A redirect on
+ * One request to api.github.com with the installation's token or a person's own. A redirect on
  * api.github.com (a renamed repository) is followed with the token; a GET
  * that redirects elsewhere (a job log in storage) is followed once without
  * it, and a text answer is cut to its end. Throws `GitHubApiError` when

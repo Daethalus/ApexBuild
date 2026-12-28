@@ -670,14 +670,15 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
 /**
  * GitHub through the server's GitHub App, for the
  * director: every permission the installations granted, reaching what the
- * user's workspace role allows. Both reach GitHub, so both are `remote`: a
+ * user's workspace role allows; or, for a workspace's repository no
+ * connection covers, with the user's own access token. Both reach GitHub, so both are `remote`: a
  * write is made once per call even when the runner retries it.
  */
 const GITHUB_TOOLS: PlatformTool[] = [
   {
     name: "list_github_connections",
     description:
-      "List the GitHub App installations connected to the workspaces the user can open (or one workspace): each one's GitHub account, the workspace's repositories through it, what github_api reaches through it (as a workspace admin, every repository the installation can access; as a member, only the workspace's repositories) and the permissions it carries. Read it before github_api to know which workspace and account to use.",
+      "List the GitHub App installations connected to the workspaces the user can open (or one workspace): each one's GitHub account, the workspace's repositories through it, what github_api reaches through it (as a workspace admin, every repository the installation can access; as a member, only the workspace's repositories) and the permissions it carries. `tokenRepositories` are the workspace's repositories github_api reaches with the user's own access token instead, because no connection is for their account. Read it before github_api to know which workspace and account to use.",
     roles: ["director"],
     level: "director",
     input: toolSchemas.list_github_connections,
@@ -688,7 +689,7 @@ const GITHUB_TOOLS: PlatformTool[] = [
   {
     name: "github_api",
     description:
-      'Call GitHub\'s REST API (or GraphQL at /graphql) through a workspace\'s GitHub App connection, as the app, with every permission its installation granted: issues, pull requests and reviews, branches and commits, file contents, Actions runs and job logs, checks, releases, and whatever else the app may do. `path` is relative to https://api.github.com with its query ("/repos/acme/web/pulls?state=open", "/repos/acme/web/actions/jobs/123/logs"); `body` is the JSON GitHub\'s endpoint takes; `account` picks the connection when the path names no account. The answer is GitHub\'s status, `link` for pagination, and its JSON (a log\'s end). Destructive calls (any DELETE, merges, moving a branch, protection, secrets, access, repository settings, GraphQL mutations, writes outside a repository) are not sent at first in an Ask first session: the answer has a confirmation code. Tell the user what the call will do, ask them to reply "confirm <code>", and end your turn. Call again with `confirmation` only after they did. In a session whose autonomy level is Automatic approval they are approved automatically and go straight through: do not pass `confirmation`.',
+      'Call GitHub\'s REST API (or GraphQL at /graphql) through a workspace\'s GitHub App connection, as the app, with every permission its installation granted: issues, pull requests and reviews, branches and commits, file contents, Actions runs and job logs, checks, releases, and whatever else the app may do. Without a connection for the repository\'s account it uses the access token the user reaches the repository with: only /repos/{owner}/{repo} paths of the workspace\'s own repositories, as the user (what you write there carries their name), with what the token allows. `path` is relative to https://api.github.com with its query ("/repos/acme/web/pulls?state=open", "/repos/acme/web/actions/jobs/123/logs"); `body` is the JSON GitHub\'s endpoint takes; `account` picks the connection when the path names no account. The answer is GitHub\'s status, `link` for pagination, and its JSON (a log\'s end). Destructive calls (any DELETE, merges, moving a branch, protection, secrets, access, repository settings, GraphQL mutations, writes outside a repository) are not sent at first in an Ask first session: the answer has a confirmation code. Tell the user what the call will do, ask them to reply "confirm <code>", and end your turn. Call again with `confirmation` only after they did. In a session whose autonomy level is Automatic approval they are approved automatically and go straight through: do not pass `confirmation`.',
     roles: ["director"],
     level: "director",
     input: toolSchemas.github_api,

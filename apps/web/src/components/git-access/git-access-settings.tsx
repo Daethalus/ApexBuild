@@ -321,7 +321,8 @@ export function GitAccessSettings({
             <div className="space-y-1 py-4 text-muted-foreground text-xs">
               <p>
                 <span className="font-medium text-foreground">GitHub tokens:</span> a fine-grained token with access
-                to the selected repositories and “Contents: Read and write”.
+                to the selected repositories and “Contents: Read and write”. Add “Pull requests: Read and write” to
+                open and merge pull requests, and “Issues” or “Actions” for your Director to work with those.
               </p>
               <p>
                 <span className="font-medium text-foreground">GitLab:</span> a project or group access token with
