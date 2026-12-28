@@ -70,7 +70,7 @@ function ReopenAppScreen() {
       <div className="space-y-1">
         <h1 className="font-semibold text-2xl tracking-tight">Reopen ApexBuild</h1>
         <p className="text-muted-foreground text-sm">
-          This window is signed out. Close the app and open it again: it signs you in by itself.
+          This window is signed out. Quit the app and open it again: it signs you in by itself.
         </p>
       </div>
     </div>

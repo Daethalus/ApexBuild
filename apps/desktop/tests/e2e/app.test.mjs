@@ -80,7 +80,8 @@ function appEnv({ pids }, env) {
   };
 }
 
-const appArgs = ({ userData }) => [...flags, ...(packaged ? [] : [desktop]), `--user-data-dir=${userData}`];
+const hook = path.join(desktop, "tests/tray-hook.cjs");
+const appArgs = ({ userData }) => [...flags, ...(packaged ? [] : ["-r", hook, desktop]), `--user-data-dir=${userData}`];
 
 let running = null;
 async function launch(user, env = {}) {
@@ -101,6 +102,14 @@ async function launch(user, env = {}) {
 
 const seen = (app) => app.evaluate(() => globalThis.seen);
 const windows = (app) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+
+const visible = (app) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.isVisible()));
+/** Closes the main window as its close button does. */
+async function closeWindow(app) {
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  await until(async () => (await visible(app)).join() === "false", "the window to be hidden");
+}
+const shown = (app) => until(async () => (await visible(app)).join() === "true", "the window to be shown");
 
 /** The window whose page matches. Changing server replaces the window, so look it up each time. */
 const pageWhere = (app, match, what) => until(() => app.windows().find((p) => !p.isClosed() && match(p.url())), what);
@@ -232,13 +241,55 @@ describe("desktop app", { timeout: 180_000 }, () => {
     await nothingLeft(user);
   }
 
-  it(
-    "stops the server when the window is closed",
-    { skip: process.platform === "darwin" && "on macOS the app and its server keep running when the window is closed" },
-    () =>
-      endsCompletely((app) =>
-        app.evaluate(({ BrowserWindow }) => void setImmediate(() => BrowserWindow.getAllWindows()[0].close())).catch(() => {}),
-      ),
+  it("keeps the page and the server when the window is closed", async () => {
+    const user = profile();
+    const app = await launch(user);
+    const page = await serverPage(app);
+    const { pid } = await info(page);
+    await page.evaluate(() => (window.kept = true));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 700));
+    await closeWindow(app);
+    assert.equal(settingsOf(user).window.width, 1000);
+    assert.equal((await info(page)).pid, pid);
+
+    // What a click on a notification does.
+    await page.evaluate(() => window.focus());
+    await shown(app);
+    assert.equal(await page.evaluate(() => window.kept), true, "the same page, not loaded again");
+
+    await closeWindow(app);
+    const second = spawn(executable, appArgs(user), { env: appEnv(user, {}), stdio: "ignore" });
+    await new Promise((r) => second.once("exit", r));
+    await shown(app);
+
+    // A server that dies meanwhile doesn't bring the window up; its error waits there.
+    await closeWindow(app);
+    await page.evaluate(() => fetch("/__test/crash"));
+    await statusPage(app, "The local server stopped");
+    assert.deepEqual(await visible(app), [false]);
+    for (const pid of pids(user)) if (alive(pid)) process.kill(pid, "SIGKILL");
+    await quit(app);
+    assert.equal(settingsOf(user).window.width, 1000);
+  });
+
+  it("opens and quits from the tray", { skip: packaged && "a packaged app can't be given the hook" }, () =>
+    endsCompletely(async (app) => {
+      const choose = (id) => app.evaluate((_electron, id) => void setImmediate(() => globalThis.tray.menu.getMenuItemById(id).click()), id);
+      assert.deepEqual(
+        await app.evaluate(() => globalThis.tray.menu.items.filter((item) => item.type !== "separator").map((item) => item.label)),
+        ["Open ApexBuild", "Quit"],
+      );
+      await closeWindow(app);
+      await choose("open");
+      await shown(app);
+      if (process.platform !== "darwin") {
+        await closeWindow(app);
+        await app.evaluate(() => void globalThis.tray.icon.emit("click"));
+        await shown(app);
+      }
+      await closeWindow(app);
+      await choose("quit");
+    }),
   );
 
   it("stops the server on SIGTERM", () => endsCompletely((app) => app.process().kill("SIGTERM")));
