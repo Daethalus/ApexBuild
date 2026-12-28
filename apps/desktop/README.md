@@ -15,6 +15,10 @@ npm run dev:desktop    # builds runner, web app and server, then opens the app
 Electron is downloaded on the first start. An app run from source keeps its data
 apart from an installed one (`ApexBuild-dev` instead of `ApexBuild`).
 
+Closing the window leaves the app in the tray (macOS: the menu bar), with its agents
+still working. Quit from the icon's menu, or with File → Quit (macOS: ApexBuild → Quit).
+On a Linux desktop without a tray, start the app again to get the window back.
+
 ## Work on it
 
 In `apps/desktop`:

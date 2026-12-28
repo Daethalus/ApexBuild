@@ -574,6 +574,12 @@ Same origin as the API, so requests use relative URLs.
 - The app names no page of the web app: it opens the server's `/`, at the start,
   after a restart of the server and from the menu. A reload stays on the page,
   a session's in the middle of a run too.
+- Closing the window hides it: its page, the server and the runs go on, and the
+  app stays in the tray (macOS: the menu bar) with "Open ApexBuild" and "Quit".
+  A click on the icon (not on macOS, where it opens the menu), on a notification
+  or a second start shows the window again. Only quitting, there or in the
+  application menu, ends the app. A Linux desktop without a tray (GNOME without
+  its AppIndicator extension) shows no icon: starting the app again shows the window.
 - It stops the server with the shutdown message, and kills its process tree
   after 10 seconds. The server removes its containers in that time, and doesn't
   wait for a download or a build.
@@ -603,7 +609,8 @@ Same origin as the API, so requests use relative URLs.
   then opens that server's own web app. The choice is remembered and can be
   changed from the application menu.
 - Pages run with context isolation, sandbox and no Node integration. A remote
-  server's page gets no access to the machine through the preload script.
+  server's page gets no access to the machine through the preload script. All a
+  server's page gets is a `window.focus()` that also shows a hidden window.
 - The window's title is the page's (§11.1). Away from the server, at a sign-in,
   it is the host's name and the app's.
 - Links to other origins open in the system browser. A sign-in the server
