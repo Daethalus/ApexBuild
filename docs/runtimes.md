@@ -190,22 +190,43 @@ only a helper container touches them, never the worker's own process.
 ## 6. Sandboxes (`packages/provider-boxlite`)
 
 [BoxLite](https://github.com/boxlite-ai/boxlite) (Apache-2.0, pinned to 0.18.0)
-boots an OCI image in a micro-VM with its own kernel.
+boots an OCI image in a micro-VM with its own kernel. How the package is built is
+in its [README](../packages/provider-boxlite/README.md).
 
 - **One helper container per worker**, from ApexBuild's image, runs BoxLite with
   all its boxes. The worker starts it through the engine when the sandbox is turned
   on, so its own deployment never changes. BoxLite in a container needs
   `--privileged` and `/dev/kvm`; only this helper gets them, and agents are in the
-  VMs inside it, not in the helper.
+  VMs inside it, not in the helper. It has a third label besides the two of §3,
+  `build.apex.role=sandbox-helper`. **Whoever removes containers by the two
+  labels has to leave this one alone.**
 - The helper is long-lived because BoxLite allows one process per home directory,
   and that holds the converted images: a run starts from a copy-on-write layer.
+  Providers of one worker share it, so changed settings don't end runs. The last
+  one to close removes it. A worker that starts always replaces what it finds.
 - The worker talks to it with `exec` and standard input and output. It has no port.
+  A run lasts as long as its request, so a worker that dies takes its boxes with it.
+  A helper without a sign of life from a worker for 30 s ends its boxes and itself.
+  When the helper crashes its boxes end, and the worker starts a new one.
 - It keeps its home directory and the sessions' directories in one volume.
 - An image built or pulled by the engine reaches BoxLite as an OCI layout
-  (`rootfsPath`).
-- Isolation is `vm`.
-- **Network.** A sandbox reaches the internet and the relay, and nothing else: not
-  the host, private networks or other boxes.
+  (`rootfsPath`), the output of the engine's `save`. It is known by the engine's
+  id of it, copied and converted once, and then booted once to see that Node runs
+  in it. The first start of a worker's sandbox takes minutes because of this.
+- Isolation is `vm`. BoxLite's jail and system call filter are on: who breaks
+  out of a VM is in a user namespace of its own, not root in the privileged helper.
+  The price is that a box's files belong to root alone. `chown` to another user is
+  expected to fail in `/workspace`, but not elsewhere in the box.
+- A run's credentials and its token go in on standard input: never in an argument, an
+  environment, a file or a log, of the helper or of BoxLite.
+- A box has whole or partial CPUs, its memory (nothing is swapped or shared) and a
+  disk that grows to 64 GB. `/tmp` is in its memory; `TMPDIR` isn't.
+- **Network.** A sandbox reaches the public internet over IPv4 and the relay, and
+  nothing else: not the host, also not by its public address, nor private,
+  link-local, carrier-grade NAT or metadata addresses, nor other boxes. The rules are on
+  addresses. Names are looked up by the helper, so a resolver in a private network
+  works, and a box can learn internal names it can't reach. A proxy in a private
+  network doesn't work for sandboxes.
 - It needs KVM: Linux with virtualization, or Docker Desktop on WSL with nested
   virtualization. On a Mac there is none in Docker's VM, and the capability says so.
 
@@ -231,5 +252,5 @@ docker run -d --name apexbuild --stop-timeout 60 -p 127.0.0.1:3000:3000 \
 
 Nothing yet on a machine with an engine, `/dev/kvm` or a GPU in this session's
 environment: agents' sandboxes here allow none of them. Tests use a fake engine.
-`tests/real.test.ts` in both packages runs against a real one, and the GitHub Actions
-workflow "Runtimes", started by hand, runs them with Docker, Podman and KVM.
+`tests/real.test.ts` in both packages runs against a real one. The GitHub Actions
+workflows "Runtimes" (Docker, Podman) and "Runtimes (KVM)", started by hand, run them.
