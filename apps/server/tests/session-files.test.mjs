@@ -196,6 +196,8 @@ test("a session that ran in several places: each copy is judged by the runs that
   const { signUp, makeWorkspace, queueRun, send, addWorker } = worldOf(baseUrl);
   const admin = await signUp({ admin: true });
   const workspace = await makeWorkspace(admin);
+  // Or the sweeper makes a run of the message the test before left.
+  await sql`delete from queued_messages`;
   await sql`update runs set status = 'cancelled' where status = 'queued'`;
   const [a, b] = [await addWorker(admin), await addWorker(admin)];
   for (const worker of [a, b]) await worker.beat({ status: ready() });
