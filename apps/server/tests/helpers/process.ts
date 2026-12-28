@@ -25,6 +25,8 @@ export async function startOn(
       APEX_DATA_DIR: directory,
       APEX_PORT: "0",
       APEX_WORKER_SLOTS: "1",
+      // This checkout's, unlike `env.ts`.
+      APEX_RUNNER_ENTRY: "",
       APEX_ENABLE_SCRIPTED_RUNTIME: "1",
       ...env,
     },

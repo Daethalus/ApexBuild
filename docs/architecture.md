@@ -131,8 +131,13 @@ Every variable is optional.
 | `APEX_WEB_DIR` | the built `apps/web/dist` | Static files to serve |
 | `APEX_LAUNCH_TOKEN` | none | `local` mode: secret for the automatic sign-in |
 | `APEX_RUNNER_ENTRY` | `../runner/index.js` next to the bundle, or this checkout's runner | The runner's entry script, run with `process.execPath` |
-| `APEX_WORKER_SLOTS` | `4` | Runs at once in the built-in worker, up to 32; `0` starts no worker |
+| `APEX_IMAGE` | found by itself | ApexBuild's own image for the container runtime, for a machine that can't get the public one ([runtimes.md](runtimes.md) §3) |
 | `APEX_SECRETS_KEY` | generated | 32 bytes in base64; overrides `secrets.key` |
+
+How the built-in worker runs agents, and how many at once, isn't in the
+environment: those are settings in the app ([runtimes.md](runtimes.md) §2),
+`enabled` among them. The worker starts with the server whenever a runner is
+found; without one the server says so and serves without it.
 
 The server's (or external worker's) environment also reaches the agent runtimes, through the allowlist
 in `packages/provider-local/src/env.ts`: model credentials, proxy settings, and
@@ -140,15 +145,12 @@ in `packages/provider-local/src/env.ts`: model credentials, proxy settings, and
 
 An external worker (`node index.js worker`, §5.6) is another process with its
 own variables, and reads none of the server's above except
-`APEX_RUNNER_ENTRY`:
+`APEX_RUNNER_ENTRY` and `APEX_IMAGE`:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `APEX_SERVER_URL` | required | The server's URL |
 | `APEX_WORKER_TOKEN` | required | The token shown when the worker was added |
-| `APEX_WORKER_SLOTS` | `4` | Runs at once, 1 to 32 |
-| `APEX_WORKER_DRAIN_MS` | `25000` | How long the current runs may still take after SIGTERM |
-| `APEX_LOCAL_SANDBOXED` | off | `true` or `1`: this machine or container is itself the sandbox, so agents run without guards (§5.6). A server whose built-in worker is on refuses to start with it |
 
 Data directory: `apex.db`, `secrets.key` (generated on first start, mode
 0600), `files/`, `sandboxes/`, and `apex.lock` while a server runs: a second
@@ -339,19 +341,22 @@ checkout), and needs two settings:
 
 ```sh
 docker run -d --name apexbuild-worker --restart unless-stopped --stop-timeout 60 \
-  --cap-drop ALL --security-opt no-new-privileges \
   -e APEX_SERVER_URL=https://apex.example.com \
   -e APEX_WORKER_TOKEN=apexw_… \
-  -e APEX_LOCAL_SANDBOXED=true \
+  -v /var/run/docker.sock:/var/run/docker.sock \
   ghcr.io/daethalus/apexbuild worker
 ```
 
-- It opens no database and needs no data directory or volume. Its runs work in
+- What it runs agents in, how many at once and whether it takes runs at all are
+  its settings in the app. It gets them with its heartbeats and follows a change
+  without a restart ([runtimes.md](runtimes.md) §2).
+- It opens no database and needs no data directory or volume. Runs of the
+  `local` runtime, and the clones images are built from, are in
   `apexbuild-worker-<uid>` in the system's temp folder (`TMPDIR`).
 - It waits for a server that can't be reached, at the start and later. It ends
   with code 1 and says why when a setting is wrong or its token is refused.
 - On SIGTERM it takes no new runs and gives the current ones
-  `APEX_WORKER_DRAIN_MS` to end; runs still going then fail with a message. A
+  25 seconds to end; runs still going then fail with a message. A
   second signal stops it at once. The container's stop timeout must be longer
   than the drain: Docker's default is 10 seconds.
 - The token names the worker, so there is no id to configure. A second process
@@ -372,12 +377,8 @@ docker run -d --name apexbuild-worker --restart unless-stopped --stop-timeout 60
   organizations it works for trust. Use an `https` URL. It can only report on
   attempts it was handed: heartbeats, exits and issues about any other run
   change nothing, and the runner routes want the token of that one run.
-- With `APEX_WORKER_SLOTS=0` on the server and one external worker, agents run
-  in a container without the server's database and keys. They are still
-  guarded as on any machine, unless `APEX_LOCAL_SANDBOXED=true` says that the
-  container is the sandbox: agents then get isolation `container`, can read
-  everything in it, the worker's token included, and share it with the other
-  runs there. The worker logs a warning.
+- To keep the engine's socket away from the server, turn the built-in worker off
+  in its settings and add an external one.
 
 Server settings → Workers lists the workers (name, organization, online or not,
 slots in use, last seen), adds one, for an organization or public (§5.7),
@@ -451,7 +452,7 @@ then hands it only that organization's work, by the conditions in
   allows it.
 
 A worker without an organization is public and takes everybody's work. The
-built-in worker always is; `APEX_WORKER_SLOTS=0` turns it off. A change
+built-in worker always is; its settings can turn it off. A change
 applies to the next claim, and wakes the waiting ones; what a worker already
 runs goes on. An organization with workers can't be deleted. A run that waits
 while only others' workers are online says so.

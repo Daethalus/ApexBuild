@@ -185,8 +185,11 @@ export async function startServer(): Promise<RunningServer> {
     startWatchdog();
     // Turning it off is one of its settings (docs/runtimes.md §2).
     const runner = runnerEntry() ?? findRunner();
-    if (!runner) console.error("[worker] No runner found, so no agent can run. Set APEX_RUNNER_ENTRY.");
-    if (runner) {
+    if (!runner || !existsSync(runner)) {
+      // The server is of use without it: external workers have their own.
+      const where = runner ? ` at ${runner}` : "";
+      console.error(`[worker] No runner found${where}, so this server runs no agents itself. Set APEX_RUNNER_ENTRY.`);
+    } else {
       worker = await startWorker({
         url: currentUrl,
         token: workerToken(),
