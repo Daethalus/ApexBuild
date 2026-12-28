@@ -302,7 +302,8 @@ in its [README](../packages/provider-boxlite/README.md).
 
 ## 7. Deployment
 
-One container and one volume, as before, plus the engine's socket:
+For a person with a server: [deploy.md](deploy.md). One container and one volume, as
+before, plus the engine's socket:
 
 ```sh
 docker run -d --name apexbuild --stop-timeout 60 -p 127.0.0.1:3000:3000 \
@@ -310,13 +311,30 @@ docker run -d --name apexbuild --stop-timeout 60 -p 127.0.0.1:3000:3000 \
   ghcr.io/daethalus/apexbuild
 ```
 
-- Whoever has the engine's socket is root on the machine. The server and the
-  worker have it, agents never do. To keep it away from the server, turn its
-  built-in worker off in the app and add an external one.
-- The container finds the socket's group by itself; nothing has to be set.
+- **The socket.** Whoever has it is root on the machine. The server and the worker have
+  it, agents never do. To keep it away from the server, turn its built-in worker off
+  in the app and add an external one.
+- **Nobody sets the socket's group.** It has another number on each machine, so the
+  image starts as root with `deploy/as-node.sh`, which looks at the mounted socket and goes
+  on as `node` with that group. Of root's capabilities that takes `SETUID` and `SETGID`,
+  the only two `compose.yaml` gives back; the server has none, and can't gain any. It never changes a
+  file, so `/data` has to be `node`'s, as a new volume is. With a rootless engine, Podman and
+  Docker Desktop the group is 0. Started with `--user`, the image changes nothing, needs no
+  capability, and that user needs the socket's group itself (`--group-add`).
+- `docker exec` comes in as root without rights to `/data`. `backup.sh` and
+  `install-id.sh` go on as `node` by themselves; other commands do with `sh /app/as-node.sh …`.
 - An external worker is the same image with `worker`, the socket, and its two variables.
-- The desktop app uses the computer's Docker or Podman. ApexBuild's image is pulled
-  the first time containers are turned on.
+- **What is in the image**, about 1.6 GB, 630 MB to download: the agent runtimes (680 MB),
+  Debian with Node (240 MB), the compiler (270 MB), the other tools (190 MB), BoxLite (120 MB), Docker's client
+  with buildx (90 MB), and ApexBuild itself (55 MB). The client is Debian's 26.1, which the
+  engines of today accept (API 1.45; Docker 29 takes 1.40 and newer).
+- **Its version** is `apps/server`'s. A worker that isn't in a container asks the registry for
+  the tag of its own version, so the workflow "Image" publishes the version, `latest` and
+  the commit's tag as one image, from the default branch alone, and only after testing it on
+  both processors (`scripts/test-image.mjs`).
+- **The desktop app** uses the computer's Docker or Podman and pulls ApexBuild's image the first
+  time containers are turned on. It passes on what the user's shell says about the engine (architecture.md §7).
+  BoxLite's native part is only in the image.
 
 ## 8. What was tried
 

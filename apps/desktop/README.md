@@ -42,7 +42,7 @@ npm run test:packaged                # the packaged app with the real server
 - `test:packaged` needs a package made from the real builds (`npm run build` in
   the root, then `npm run package -- --dir`). No model is called and your own
   credentials and sign-ins are left out, so it passes without a network: `unshare -rn sh -c 'ip link set lo up && xvfb-run -a npm run test:packaged'`.
-- The app drops inherited `APEX_*` variables. A test turns the scripted runtime
+- The app drops inherited `APEX_*` variables, except `APEX_IMAGE`. A test turns the scripted runtime
   on with `test-env.json` in the app's `resources` (see `src/main/env.ts`).
 - If Electron's binary is missing, run `npx install-electron`.
 - On Ubuntu 24.04 and newer, Electron from `node_modules` needs
@@ -51,7 +51,19 @@ npm run test:packaged                # the packaged app with the real server
 
 ## Agents on this computer
 
-Claude Code, Codex and Pi come with the app. They run guarded, in a folder of
+Claude Code, Codex and Pi come with the app. Agents run in one of two ways, chosen under
+Settings → This computer.
+
+**In containers**, with every tool and without access to the rest of the computer. It
+needs Docker or Podman. The app takes the one your terminal uses: `PATH`, `DOCKER_HOST`,
+`DOCKER_CONTEXT`, `DOCKER_CONFIG` and the like come from the login shell, and the
+installers' own folders are searched too (`src/main/env.ts`). Turning it on downloads
+ApexBuild's image of the app's version, more than 600 MB; without a published one, see
+[docs/deploy.md](../../docs/deploy.md#build-the-image-yourself). Quitting removes the
+containers; what a killed app leaves goes at the next start. BoxLite, which runs sandboxes, is
+in that image and not in the app. On macOS and Windows this wasn't tried yet.
+
+**Directly on the computer**, the way the app starts out. They then run guarded, in a folder of
 their own: Claude Code has a shell only where its sandbox works, Codex needs its
 sandbox and refuses to run without it (always on Windows, and on Ubuntu 24.04 as
 installed), and Pi has no shell. "Full access to this computer" on an agent's
@@ -61,7 +73,8 @@ page lifts that for one agent. What each system needs: `docs/architecture.md` §
 
 Package each platform on that platform: only the installed agent SDK binaries
 of the building machine go into the app (`scripts/stage.mjs`). Build first
-(`npm run build` in the root).
+(`npm run build` in the root). `apps/desktop` and `apps/server` must have the same
+version: it names the image the app downloads.
 
 The workflow `.github/workflows/desktop.yml` does this on GitHub: Actions →
 Desktop → Run workflow, choosing all systems or one (to repeat a failed one).

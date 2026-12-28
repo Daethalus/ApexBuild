@@ -489,6 +489,66 @@ describe("packaged app", { timeout: 600_000 }, () => {
     database.close();
   });
 
+  // Before the next ones, which make Claude the agent of new sessions.
+  it("runs agents in the computer's containers, and leaves none behind", { skip: process.platform !== "linux" }, async () => {
+    // The image of the app's own version, and no other.
+    const { version } = JSON.parse(readFileSync(path.join(desktop, "package.json"), "utf8"));
+    const docker = await startFakeDocker({ image: `ghcr.io/daethalus/apexbuild:${version}`, runnerDir: path.join(resources, "runner") });
+    const { engine } = docker;
+    const roles = () => [...engine.containers.values()].map((container) => container.labels["build.apex.role"]);
+    const ready = ({ api }) =>
+      until(async () => {
+        const { status } = (await api("GET", "/api/workers")).body.workers[0];
+        return status?.state === "ready" && status;
+      }, "the worker to be ready", 60_000);
+    const work = async (session) => {
+      await newSession(session);
+      await send(session.page, script("Contained", { reply: "From a container." }, { sleep: 600_000 }));
+      await log(session.page).getByRole("paragraph").filter({ hasText: "From a container." }).waitFor();
+      assert.deepEqual(roles(), ["run"]);
+    };
+    const serverLog = () => execFileSync("find", [userData, "-name", "server.log", "-exec", "cat", "{}", ";"], { encoding: "utf8" });
+    try {
+      let session = await launch(userData, docker.env);
+      const [worker] = (await session.api("GET", "/api/workers")).body.workers;
+      docker.state.hangPulls = true;
+      const changed = await session.api("PATCH", `/api/workers/${worker.id}/settings`, { runtime: "container" });
+      assert.equal(changed.status, 200, JSON.stringify(changed.body));
+      // Quit while the image downloads: the app doesn't wait for it.
+      await until(() => engine.calls.some(([command]) => command === "pull"), "the download to start");
+      await quit(session);
+      docker.state.hangPulls = false;
+
+      session = await launch(userData, docker.env);
+      await ready(session);
+      await work(session);
+      const before = Date.now();
+      await quit(session);
+      assert.ok(Date.now() - before < 10_000, `it took ${Date.now() - before} ms`);
+      assert.deepEqual(roles(), [], "containers left after quitting");
+      assert.doesNotMatch(serverLog(), /did not stop in time/);
+
+      // App and server killed at once: nobody is left to stop the container.
+      session = await launch(userData, docker.env);
+      await ready(session);
+      await work(session);
+      const [left] = engine.containers.keys();
+      const server = descendants(session.app.process().pid).find((p) => /[\\/]server[\\/]index\.js/.test(p.command));
+      process.kill(server.pid, "SIGKILL");
+      session.app.process().kill("SIGKILL");
+      running = null;
+      await gone([server], "the server");
+      assert.ok(engine.containers.has(left), "the container goes on");
+      session = await launch(userData, docker.env);
+      await ready(session);
+      assert.ok(!engine.containers.has(left), "the next start removes it");
+      assert.equal((await session.api("PATCH", `/api/workers/${worker.id}/settings`, { runtime: "local" })).status, 200);
+      await quit(session);
+    } finally {
+      await docker.close();
+    }
+  });
+
   // The bundled Claude Code, held in the middle of a turn: a real agent process
   // for the next tests to look at and to lose.
   async function startClaudeRun(session) {
@@ -565,64 +625,5 @@ describe("packaged app", { timeout: 600_000 }, () => {
     await page.goto(kept.origin + kept.chat);
     await log(page).getByRole("paragraph").filter({ hasText: "and the second half." }).waitFor({ timeout: 60_000 });
     await quit(session);
-  });
-
-  it("runs agents in the computer's containers, and leaves none behind", { skip: process.platform !== "linux" }, async () => {
-    // The image of the app's own version, and no other.
-    const { version } = JSON.parse(readFileSync(path.join(desktop, "package.json"), "utf8"));
-    const docker = await startFakeDocker({ image: `ghcr.io/daethalus/apexbuild:${version}`, runnerDir: path.join(resources, "runner") });
-    const { engine } = docker;
-    const roles = () => [...engine.containers.values()].map((container) => container.labels["build.apex.role"]);
-    const ready = ({ api }) =>
-      until(async () => {
-        const { status } = (await api("GET", "/api/workers")).body.workers[0];
-        return status?.state === "ready" && status;
-      }, "the worker to be ready", 60_000);
-    const work = async (session) => {
-      await newSession(session);
-      await send(session.page, script("Contained", { reply: "From a container." }, { sleep: 600_000 }));
-      await log(session.page).getByRole("paragraph").filter({ hasText: "From a container." }).waitFor();
-      assert.deepEqual(roles(), ["run"]);
-    };
-    const serverLog = () => execFileSync("find", [userData, "-name", "server.log", "-exec", "cat", "{}", ";"], { encoding: "utf8" });
-    try {
-      let session = await launch(userData, docker.env);
-      const [worker] = (await session.api("GET", "/api/workers")).body.workers;
-      docker.state.hangPulls = true;
-      const changed = await session.api("PATCH", `/api/workers/${worker.id}/settings`, { runtime: "container" });
-      assert.equal(changed.status, 200, JSON.stringify(changed.body));
-      // Quit while the image downloads: the app doesn't wait for it.
-      await until(() => engine.calls.some(([command]) => command === "pull"), "the download to start");
-      await quit(session);
-      docker.state.hangPulls = false;
-
-      session = await launch(userData, docker.env);
-      await ready(session);
-      await work(session);
-      const before = Date.now();
-      await quit(session);
-      assert.ok(Date.now() - before < 10_000, `it took ${Date.now() - before} ms`);
-      assert.deepEqual(roles(), [], "containers left after quitting");
-      assert.doesNotMatch(serverLog(), /did not stop in time/);
-
-      // App and server killed at once: nobody is left to stop the container.
-      session = await launch(userData, docker.env);
-      await ready(session);
-      await work(session);
-      const [left] = engine.containers.keys();
-      const server = descendants(session.app.process().pid).find((p) => /[\\/]server[\\/]index\.js/.test(p.command));
-      process.kill(server.pid, "SIGKILL");
-      session.app.process().kill("SIGKILL");
-      running = null;
-      await gone([server], "the server");
-      assert.ok(engine.containers.has(left), "the container goes on");
-      session = await launch(userData, docker.env);
-      await ready(session);
-      assert.ok(!engine.containers.has(left), "the next start removes it");
-      assert.equal((await session.api("PATCH", `/api/workers/${worker.id}/settings`, { runtime: "local" })).status, 200);
-      await quit(session);
-    } finally {
-      await docker.close();
-    }
   });
 });
