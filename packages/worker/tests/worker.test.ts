@@ -184,6 +184,7 @@ test("claims and heartbeats report the provider and its isolation", async () => 
   assert.equal(backend.claims[0].isolation, "none");
   assert.equal(backend.heartbeats.at(-1)?.isolation, "none");
   assert.equal(backend.heartbeats.at(-1)?.provider, "fake");
+  assert.ok(backend.heartbeats.at(-1)?.load);
   await worker.stop();
 });
 

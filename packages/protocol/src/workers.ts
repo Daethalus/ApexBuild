@@ -11,7 +11,7 @@
 // For server admins. `local` mode has the built-in worker alone: there only GET
 // and PATCH work, the rest answers 404.
 import type { RuntimeInfo } from "./agents.ts";
-import type { WorkerCapabilities, WorkerSettings, WorkerStatus } from "./worker-settings.ts";
+import type { WorkerCapabilities, WorkerLoad, WorkerSettings, WorkerStatus } from "./worker-settings.ts";
 
 /** What an external worker's name may look like. It is the worker's id too. */
 export const WORKER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -39,6 +39,8 @@ export type WorkerInfo = {
   /** As it last reported. Null for one that never connected. */
   capabilities: WorkerCapabilities | null;
   status: WorkerStatus | null;
+  /** Null while it is offline, and until it said. */
+  load: WorkerLoad | null;
   /**
    * The session files it keeps, also those on an engine it no longer uses. Null
    * when it keeps none. Absent while a worker that connected hasn't said, e.g.

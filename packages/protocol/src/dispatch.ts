@@ -16,7 +16,7 @@
 // the worker: the server generates one for its built-in worker each time it
 // starts, and a server admin creates one for each external worker.
 import type { SessionKind } from "./sessions.ts";
-import type { WorkerCapabilities, WorkerSettings, WorkerStatus } from "./worker-settings.ts";
+import type { WorkerCapabilities, WorkerLoad, WorkerSettings, WorkerStatus } from "./worker-settings.ts";
 import type { ImageSource, ImageState } from "./workspace-image.ts";
 
 /**
@@ -98,6 +98,7 @@ export type Heartbeat = WorkerIdentity & {
   sandboxes: SandboxReport[];
   capabilities?: WorkerCapabilities;
   status?: WorkerStatus;
+  load?: WorkerLoad;
   /** Every workspace image it has or works on. Absent with a runtime that has no images. */
   images?: ImageReport[];
   /** The session files it keeps. At most once a minute, and after a change. */

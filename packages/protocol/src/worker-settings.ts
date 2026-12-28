@@ -194,3 +194,14 @@ export type WorkerStatus = {
   /** While preparing, what it does. For a problem, what is wrong and what to do. Max 300 chars. */
   message?: string;
 };
+
+/**
+ * How busy a worker's machine is, all of it: agents in containers run beside
+ * the worker, so its own share would say nothing about them. What can't be
+ * told is absent.
+ */
+export type WorkerLoad = {
+  /** 0 to 100, of all cores together, since the last heartbeat. */
+  cpuPercent?: number;
+  memory?: { usedBytes: number; totalBytes: number };
+};

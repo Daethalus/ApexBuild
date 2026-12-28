@@ -18,6 +18,7 @@ import {
 } from "./backend.ts";
 import { Images } from "./images.ts";
 import { engineId, LeftBehind } from "./left-behind.ts";
+import { MachineLoad } from "./load.ts";
 import { Repositories } from "./repositories.ts";
 import { type ProviderSource, type Runtime, Runtimes, type RuntimesOptions } from "./runtimes.ts";
 import { SessionFiles, type SessionFilesOptions } from "./session-files.ts";
@@ -108,6 +109,7 @@ export class SandboxWorker {
   readonly #runtimes: Runtimes;
   /** What is on engines that aren't used any more. */
   readonly #left: LeftBehind;
+  readonly #load = new MachineLoad();
   /** What goes with the current provider. */
   #stores: { runtime: Runtime; images: Images | null; files: SessionFiles; repositories: Repositories | null } | null = null;
   /** The images of the last provider end their work before those of the next begin. */
@@ -590,6 +592,7 @@ export class SandboxWorker {
           })),
           ...(capabilities && { capabilities }),
           ...(status && { status }),
+          load: this.#load.read(),
           ...(images && { images }),
           ...(sessionData && { sessionData }),
         },

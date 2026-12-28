@@ -261,7 +261,7 @@ these instead (new routes marked *new*):
 | `GET /api/auth/options?next=<path>` *new* | `{ mode, canRegister, providers }`: what `AuthScreen` takes. Public. |
 | `POST /api/account/setup` *new* | 204: the user is done with the setup (§5.3), so signing in leads to `/` |
 | `POST /api/github-app` | as before, and `returnTo`: `/onboarding` or, by default, the App's settings, where GitHub's answer leads |
-| `GET /api/overview` | as before; `recentSessions` has the director's sessions too, whose `workspace` is null |
+| `GET /api/overview` | as before; `recentSessions` has the director's sessions too, whose `workspace` is null. `workers`: who sees which is in §5.6 |
 | `GET /api/knowledge` | as before |
 | `GET /api/knowledge/:slug` *new* | `{ article }`: a built-in article, as `knowledge/[slug]/page.tsx` loads it; 404 otherwise |
 | `GET /api/registration/invites/preview?token=` *new* | `{ preview }`, or `{ preview: null }` for a dead link. Public. |
@@ -409,8 +409,15 @@ an organization or public (§5.7), showing the command above with its token once
 and removes one. In `local` mode there is the built-in worker with its settings
 alone, and an external worker's token is refused.
 
+The overview shows the workers to everybody: a server admin sees all of them,
+others the public ones and their organizations'. Each has its state, its slots, how busy its
+machine is and the sessions it runs. Of a session the caller may not open it says
+only that there is one, also to an admin. The settings page keeps the rest: limits, images
+and what is installed on the machine.
+
 **Heartbeats.** A worker reports every 5 seconds: the sandboxes it holds, and as
-far as it has them its capabilities, its status, its images and, at most once a
+far as it has them its capabilities, its status, its machine's CPU and memory use
+(the last report only, there is no history), its images and, at most once a
 minute, the session files and copies of repositories it keeps. A malformed optional part is dropped, never
 the heartbeat, which keeps the lease. The answer names the sandboxes to destroy,
 this installation and the worker, the worker's settings, the images it should

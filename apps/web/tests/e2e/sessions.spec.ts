@@ -53,6 +53,26 @@ test("a reply streams in, with thinking and a tool call, and survives a reload i
   await expect(page.getByRole("complementary", { name: "Session details" })).toContainText("Done");
 });
 
+test("the overview shows the worker at work on a session, until it ends", async ({ ada: { page }, server }) => {
+  const end = gate(server);
+  await page.goto("/sessions");
+  await say(page, script({ title: "Tidy the shelves" }, { reply: "On it." }, end.step, { reply: "Tidied." }));
+  await expect(reply(page, "On it.")).toBeVisible();
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  const workers = page.getByRole("region", { name: "Workers" });
+  const session = workers.getByRole("link", { name: "Tidy the shelves" });
+  await expect(session).toBeVisible();
+  // With the numbers of the machine this test runs on. The heartbeats bring them.
+  await expect(workers.getByRole("meter", { name: "CPU" })).toBeVisible({ timeout: 20_000 });
+  if (process.platform !== "darwin") await expect(workers.getByRole("meter", { name: "Memory" })).toBeVisible();
+  await session.click();
+  await end.open();
+  await expect(reply(page, "Tidied.")).toBeVisible();
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(workers).toContainText("Online");
+  await expect(session).toHaveCount(0);
+});
+
 test("attachments go up with a message and come back from the agent", async ({ ada: { page } }) => {
   await page.goto("/sessions");
   await page.locator("input[type=file]").setInputFiles([

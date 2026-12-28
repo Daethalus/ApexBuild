@@ -89,6 +89,7 @@ test("a worker gets its settings with the next heartbeat; the revision grows wit
 const found = { available: true, detail: "29.1.3" };
 const missing = { available: false, reason: "No /dev/kvm." };
 const unknown = { available: false, reason: "Not known yet.", unknown: true };
+const load = { cpuPercent: 38, memory: { usedBytes: 12e9, totalBytes: 32e9 } };
 const capabilities = { platform: "linux", arch: "x64", docker: found, podman: missing, sandbox: missing, gpu: unknown };
 
 test("what a worker reports is shown, and forgotten when another process takes over", async () => {
@@ -96,11 +97,13 @@ test("what a worker reports is shown, and forgotten when another process takes o
   await worker.beat({
     capabilities,
     status: { revision: 0, state: "problem", message: "Docker  doesn't\nanswer." },
+    load,
     sessionData: { items: [] },
   });
   let info = await listed(worker.name);
   assert.deepEqual(info.capabilities, capabilities);
   assert.deepEqual(info.status, { revision: 0, state: "problem", message: "Docker doesn't answer." });
+  assert.deepEqual(info.load, load);
   assert.equal(info.sessionData, null, "it keeps none");
   await worker.beat();
   assert.deepEqual((await listed(worker.name)).capabilities, capabilities, "a report without them changes nothing");
@@ -108,6 +111,7 @@ test("what a worker reports is shown, and forgotten when another process takes o
   await worker.process().beat({ status: ready(0) });
   info = await listed(worker.name);
   assert.equal(info.capabilities, null);
+  assert.equal(info.load, null);
   assert.equal(info.status.state, "ready");
   assert.ok(!("sessionData" in info), "not known yet, which isn't none");
   await remove(worker);
@@ -115,10 +119,10 @@ test("what a worker reports is shown, and forgotten when another process takes o
 
 test("a malformed report is dropped and the worker keeps its lease", async () => {
   const worker = await addWorker(admin);
-  await worker.beat({ capabilities, status: ready(0) });
+  await worker.beat({ capabilities, status: ready(0), load });
   for (const bad of [
     { capabilities: { platform: "linux" }, status: "ready", images: "none", sessionData: [] },
-    { capabilities: 5, status: { revision: -1, state: "ready" }, images: [5, { id: "x", state: "ready" }], sessionData: null },
+    { capabilities: 5, status: { revision: -1, state: "ready" }, load: "high", images: [5, { id: "x", state: "ready" }], sessionData: null },
     { capabilities: null, status: { revision: 1, state: "fine" }, images: null, sessionData: { items: "x" } },
   ]) {
     const answer = await worker.beat(bad);
@@ -128,6 +132,16 @@ test("a malformed report is dropped and the worker keeps its lease", async () =>
   assert.equal(info.online, true);
   assert.deepEqual(info.capabilities, capabilities);
   assert.deepEqual(info.status, ready(0));
+  assert.deepEqual(info.load, load);
+  // Of a load only what can't be read is dropped.
+  for (const [bad, kept] of [
+    [{ cpuPercent: 101, memory: load.memory }, { memory: load.memory }],
+    [{ cpuPercent: 5, memory: { usedBytes: 2, totalBytes: 1 } }, { cpuPercent: 5 }],
+    [{ cpuPercent: "5", memory: { usedBytes: -1, totalBytes: 1 } }, {}],
+  ]) {
+    await worker.beat({ load: bad });
+    assert.deepEqual((await listed(worker.name)).load, kept);
+  }
   await remove(worker);
 });
 

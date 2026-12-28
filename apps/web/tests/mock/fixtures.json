@@ -1370,6 +1370,81 @@
      "unreadInbox": 0
     }
    ],
+   "workers": [
+    {
+     "id": "local",
+     "organization": null,
+     "builtIn": true,
+     "online": true,
+     "slots": 4,
+     "active": 1,
+     "lastSeenAt": "2026-12-20T09:00:00.000Z",
+     "status": {
+      "revision": 3,
+      "state": "ready"
+     },
+     "load": {
+      "cpuPercent": 38,
+      "memory": {
+       "usedBytes": 13314398618,
+       "totalBytes": 34359738368
+      }
+     },
+     "sessionData": {
+      "sessions": 12,
+      "bytes": 4509715660
+     },
+     "settings": {
+      "enabled": true,
+      "slots": 4,
+      "runtime": "container",
+      "fullAccess": false,
+      "engine": "auto",
+      "sandbox": false,
+      "gpu": false
+     },
+     "sessions": [
+      {
+       "id": "aa6f83ad-cf00-4a2e-bd73-22b0de058857",
+       "title": "Compare queue libraries",
+       "workspace": {
+        "id": "d32eb671-048f-4d6e-84ae-42ea72729c00",
+        "name": "Acme",
+        "slug": "acme"
+       },
+       "status": "running",
+       "since": "2026-12-20T08:48:00.000Z"
+      }
+     ],
+     "otherRuns": 0
+    },
+    {
+     "id": "build-box",
+     "organization": {
+      "id": "0c5f9a52-6f5e-4a0e-9a5e-3c1b8f1f7a10",
+      "name": "Acme Inc"
+     },
+     "builtIn": false,
+     "online": false,
+     "slots": null,
+     "active": 0,
+     "lastSeenAt": null,
+     "status": null,
+     "load": null,
+     "sessionData": null,
+     "settings": {
+      "enabled": true,
+      "slots": 4,
+      "runtime": "container",
+      "fullAccess": false,
+      "engine": "auto",
+      "sandbox": false,
+      "gpu": false
+     },
+     "sessions": [],
+     "otherRuns": 0
+    }
+   ],
    "recentSessions": [
     {
      "id": "7d1e5fef-d1c7-4353-83b9-2973f7a4c41b",
@@ -1925,6 +2000,13 @@
     "sessionData": {
      "sessions": 12,
      "bytes": 4509715660
+    },
+    "load": {
+     "cpuPercent": 38,
+     "memory": {
+      "usedBytes": 13314398618,
+      "totalBytes": 34359738368
+     }
     }
    },
    {
@@ -1960,7 +2042,8 @@
     "capabilities": null,
     "status": null,
     "revision": 0,
-    "sessionData": null
+    "sessionData": null,
+    "load": null
    }
   ],
   "organizations": [

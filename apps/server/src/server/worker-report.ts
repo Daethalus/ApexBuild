@@ -12,7 +12,7 @@ import {
   type SessionDataReport,
   type WorkerIdentity,
 } from "@apex/protocol/dispatch";
-import type { Availability, WorkerCapabilities, WorkerStatus } from "@apex/protocol/worker-settings";
+import type { Availability, WorkerCapabilities, WorkerLoad, WorkerStatus } from "@apex/protocol/worker-settings";
 import { type ImageState, MAX_IMAGE_LOG_CHARS } from "@apex/protocol/workspace-image";
 
 import { isUuid } from "./db/index.ts";
@@ -66,6 +66,17 @@ export function parseStatus(raw: unknown): WorkerStatus | undefined {
   if (raw.state !== "preparing" && raw.state !== "ready" && raw.state !== "problem") return undefined;
   const message = line(raw.message, MAX_MESSAGE_CHARS);
   return { revision: raw.revision, state: raw.state, ...(message && { message }) };
+}
+
+export function parseLoad(raw: unknown): WorkerLoad | undefined {
+  if (!isObject(raw)) return undefined;
+  const { cpuPercent, memory } = raw;
+  const load: WorkerLoad = {};
+  if (typeof cpuPercent === "number" && cpuPercent >= 0 && cpuPercent <= 100) load.cpuPercent = cpuPercent;
+  if (isObject(memory) && isCount(memory.usedBytes) && isCount(memory.totalBytes) && memory.usedBytes <= memory.totalBytes) {
+    load.memory = { usedBytes: memory.usedBytes, totalBytes: memory.totalBytes };
+  }
+  return load;
 }
 
 /** The images in the report that can be read; undefined when it isn't a list. */
