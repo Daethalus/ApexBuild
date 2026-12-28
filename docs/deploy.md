@@ -240,7 +240,7 @@ A backup can only be restored to the version that made it.
 
 ## Uninstall
 
-What ApexBuild makes on the machine is named `apex-…` or `apexbuild-sandboxes-…` and labelled with
+What ApexBuild makes on the machine is named `apex-…` and labelled with
 `build.apex.install`, the id of this installation. One machine may have several.
 These commands delete what belongs to this one, session files included. Go on only when the
 first line printed an id:
@@ -324,7 +324,8 @@ Look at Server settings → Workers, which says what a worker lacks, then at
 | "This user may not use Docker" | The container can't open the socket. With SELinux it needs `--security-opt label=disable`. With Docker's `userns-remap`, add `userns_mode: host` (`--userns=host`). With `--user`, that user needs the socket's group. |
 | "The group of … may not use it" (log) | Only the socket's owner may use it. Allow its group: `sudo chmod g+rw <socket>`. |
 | "This container needs the capabilities SETUID and SETGID" (log) | You dropped all capabilities. Add these two, as `compose.yaml` does. |
-| "Couldn't pull ghcr.io/daethalus/apexbuild:…" | The image isn't public or the machine can't reach it: [Build the image yourself](#build-the-image-yourself). |
+| "Couldn't pull ApexBuild's image" | The image isn't public or the machine can't reach it: [Build the image yourself](#build-the-image-yourself). |
+| The disk fills up with builds | Docker's build cache isn't ApexBuild's to prune: [limit it](runtimes.md#3-containers-packagesprovider-container). |
 | "Couldn't pull …" for a workspace's image | Its name is wrong, or it is private: [sign in](#a-workspaces-own-image). |
 | "… is built on musl (Alpine)", "… has no git", "… is too old" | The workspace's image can't run agents. See [what it needs](#a-workspaces-own-image). |
 | "Containers can't reach this worker" | A firewall or a security module on the machine is in the way. The text in brackets says where it got stuck. |

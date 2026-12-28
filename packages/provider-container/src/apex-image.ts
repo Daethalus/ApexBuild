@@ -77,7 +77,7 @@ export async function pullImage(
   try {
     await engine.run(["pull", fullReference(reference)], { timeoutMs: PULL_TIMEOUT_MS, ...options });
   } catch (error) {
-    throw new Error(`Couldn't pull ${reference}: ${errorText(error)}`);
+    throw new Error(`Couldn't pull ${reference}: ${errorText(error)}`, { cause: error });
   }
 }
 
@@ -89,7 +89,13 @@ export async function ensureApexImage(engine: ContainerEngine, reference: string
       throw new Error(`The image ${CHECKOUT_IMAGE} isn't there. Build it once with "npm run image".`);
     }
     log(`Pulling ApexBuild's image, ${reference}.`);
-    await pullImage(engine, reference, { ...(signal && { signal }) });
+    await pullImage(engine, reference, { ...(signal && { signal }) }).catch((error: unknown) => {
+      if (signal?.aborted) throw error;
+      // The engine's own words last: the settings page cuts long messages.
+      throw new Error(
+        `Couldn't pull ApexBuild's image, ${reference}. It may not be public, or this machine can't reach it. "Build the image yourself" in docs/deploy.md says what to do. (${errorText((error as Error).cause ?? error)})`
+      );
+    });
     image = await inspectImage(engine, fullReference(reference));
     if (!image) throw new Error(`${reference} isn't there after pulling it.`);
   }
