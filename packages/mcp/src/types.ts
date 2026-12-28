@@ -223,11 +223,12 @@ export type InboxItem = {
   body: string;
   when: string;
   unread: boolean;
+  workspace: { id: string; name: string; slug: string };
   sessionId?: string;
   actions?: string[];
 };
 
-export type InboxResponse = { items: InboxItem[]; unread: number };
+export type InboxResponse = { items: InboxItem[]; unread: number; counts: Record<string, number> };
 export type InboxItemResponse = { item: InboxItem };
 
 export type UploadFileResponse = {

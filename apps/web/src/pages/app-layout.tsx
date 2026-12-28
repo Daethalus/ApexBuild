@@ -27,7 +27,7 @@ export async function appLoader(): Promise<AppData> {
 }
 
 /** The first segments of the account's pages. The others are settings and workspaces. */
-const ACCOUNT_SEGMENTS = new Set(["", "sessions", "tasks", "knowledge"]);
+const ACCOUNT_SEGMENTS = new Set(["", "inbox", "sessions", "tasks", "knowledge"]);
 
 /**
  * Everything behind sign-in. What the account's pages and the workspaces share

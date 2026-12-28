@@ -157,6 +157,7 @@ export const routes: RouteObject[] = [
             ...lazy(appLayout, "AccountLayout"),
             children: [
               { index: true, ...lazy(account, "HomePage", "homeLoader") },
+              { path: "inbox", ...lazy(inbox, "InboxPage") },
               section("sessions", 1, [
                 { index: true, ...lazy(sessions, "NewSessionPage") },
                 { path: "all", ...lazy(sessions, "AllSessionsPage") },
@@ -225,7 +226,6 @@ export const routes: RouteObject[] = [
             ...lazy(workspaceLayout, "WorkspaceLayout", "workspaceLoader"),
             children: [
               { index: true, loader: toWorkspace("/tasks") },
-              { path: "inbox", ...lazy(inbox, "InboxPage") },
               { path: "tasks", ...lazy(tasks, "TasksPage") },
               section("workflows", 2, [
                 { index: true, ...lazy(workflows, "WorkflowsPage") },

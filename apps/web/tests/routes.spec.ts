@@ -3,6 +3,7 @@ import { expect, ids, pathOf, setCookies, test } from "./app.ts";
 /** Every page, with something only its loaded state shows and what the browser's tab says. */
 const pages: [path: string, text: string | RegExp, tab: string][] = [
   ["/", "Overview", "Overview"],
+  ["/inbox", "Triage finished", "Inbox"],
   ["/knowledge", "Manager / worker knowledge", "Knowledge"],
   ["/knowledge/apex-merges", "Merging branches (the merge queue and the merge tools)", "Merging branches (the merge queue and the merge tools)"],
   ["/sessions", "How can I help you today?", "New session"],
@@ -17,7 +18,6 @@ const pages: [path: string, text: string | RegExp, tab: string][] = [
   ["/tasks/new", /new task/i, "New task"],
   [`/tasks/${ids.task}`, /only the scheduler is missing/, "#1 Retry failed webhook deliveries"],
   ["/onboarding", "Welcome to ApexBuild", "Welcome"],
-  ["/acme/inbox", "Triage finished", "Inbox · Acme"],
   ["/acme/tasks", "Add dark mode to invoices", "Tasks · Acme"],
   ["/acme/workflows", "Nightly triage", "Workflows · Acme"],
   [`/acme/workflows/${ids.workflow}`, "Tidy up", "Nightly triage · Acme"],
@@ -98,9 +98,10 @@ test.describe("not found", () => {
   for (const path of [
     "/a/b/c/d",
     "/nope/tasks",
-    // Sessions and tasks were in a workspace, the director's apart.
+    // Sessions, tasks and the inbox were in a workspace, the director's apart.
     "/director",
     `/director/${ids.director}`,
+    "/acme/inbox",
     "/acme/sessions",
     `/acme/sessions/${ids.chat}`,
     "/acme/tasks/new",

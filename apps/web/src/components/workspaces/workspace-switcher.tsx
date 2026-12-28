@@ -4,8 +4,6 @@ import { useRouter } from "@/lib/navigation";
 import { useState } from "react";
 
 import { useAppSidebar } from "@/components/app-shell";
-import { useUnreadInbox } from "@/components/inbox/inbox-provider";
-import { UnreadCount } from "@/components/shell/sidebar-nav";
 import { Dialog } from "@/components/ui/dialog";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
@@ -28,30 +26,24 @@ import { useWorkspaces } from "./workspaces-provider";
 export function WorkspaceSwitcher() {
   const router = useRouter();
   const home = useWorkspaceSlug() === "";
-  const unread = useUnreadInbox();
   const { closeSidebar } = useAppSidebar();
   const { workspace, workspaces, role, error, refresh } = useWorkspaces();
   const [creating, setCreating] = useState(false);
   const mode = useAppMode();
-  /** Inside a workspace its Inbox link has the count that matters there. */
-  const totalUnread = home ? Object.values(unread).reduce((sum, count) => sum + count, 0) : 0;
   const name = home ? "ApexBuild" : workspace?.name;
 
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger
-          aria-label={name ? `${name}, ${totalUnread ? `${totalUnread} unread, ` : ""}switch workspace` : "Select workspace"}
+          aria-label={name ? `${name}, switch workspace` : "Select workspace"}
           className="flex min-w-0 flex-1 items-center gap-2 rounded-md p-1.5 text-left hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
         >
           <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
             <SparklesIcon className="size-4" />
           </span>
           <span className="truncate text-sm font-semibold">{name ?? (error ? "Workspaces unavailable" : "Loading workspaces…")}</span>
-          <span className="ml-auto flex shrink-0 items-center gap-2">
-            <UnreadCount count={totalUnread} />
-            <ChevronDownIcon className="size-4 text-muted-foreground" />
-          </span>
+          <ChevronDownIcon className="ml-auto size-4 shrink-0 text-muted-foreground" />
         </DropdownMenuTrigger>
         <DropdownMenuContent className="w-64" sideOffset={8}>
           {workspaces?.length ? workspaceGroups(workspaces, mode).map((group) => (
@@ -69,10 +61,7 @@ export function WorkspaceSwitcher() {
                 >
                   <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded bg-muted text-xs font-medium">{item.name.slice(0, 2).toUpperCase()}</span>
                   <span className="truncate">{item.name}</span>
-                  <span className="ml-auto flex shrink-0 items-center gap-2">
-                    <UnreadCount count={unread[item.id] ?? 0} />
-                    {item.id === workspace?.id && <CheckIcon aria-label="Current workspace" className="size-4" />}
-                  </span>
+                  {item.id === workspace?.id && <CheckIcon aria-label="Current workspace" className="ml-auto size-4" />}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuGroup>

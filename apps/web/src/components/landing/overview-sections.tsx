@@ -21,7 +21,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { sessionHref, workspaceHome } from "@/lib/workspaces/links";
+import { inboxHref, sessionHref, workspaceHome } from "@/lib/workspaces/links";
 import type { PlatformOverview } from "@apex/protocol/director";
 
 import { initials, relativeTime, roleLabel, totalTasks } from "./format";
@@ -132,7 +132,12 @@ export function OverviewSections({ overview }: { overview: PlatformOverview }) {
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {workspace.unreadInbox > 0 ? (
-                      <Badge>{workspace.unreadInbox}</Badge>
+                      <Link
+                        aria-label={`${workspace.unreadInbox} unread in ${workspace.name}`}
+                        href={inboxHref({ workspace: workspace.slug })}
+                      >
+                        <Badge>{workspace.unreadInbox}</Badge>
+                      </Link>
                     ) : (
                       <span className="text-muted-foreground">0</span>
                     )}

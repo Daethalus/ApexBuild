@@ -1,7 +1,6 @@
 import {
   BookOpenIcon,
   HouseIcon,
-  InboxIcon,
   ListTodoIcon,
   ServerIcon,
   WorkflowIcon,
@@ -30,13 +29,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       nav={
         <SidebarNav
           items={[
-            { href: "/", label: "Account home", icon: HouseIcon },
-            {
-              href: href("/inbox"),
-              label: "Inbox",
-              icon: InboxIcon,
-              count: workspace ? unread[workspace.id] : 0,
-            },
+            // The inbox is there, for all workspaces.
+            { href: "/", label: "Account home", icon: HouseIcon, count: unread },
             { href: href("/tasks"), label: "Tasks", icon: ListTodoIcon },
             { href: href("/workflows"), label: "Workflows", icon: WorkflowIcon },
             { href: href("/knowledge"), label: "Knowledge", icon: BookOpenIcon },

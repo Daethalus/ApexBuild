@@ -18,6 +18,7 @@ const archive = async (page: Page, title: RegExp) => {
 test("the session list is on every page of the account, and the page shown is marked", async ({ page }) => {
   const pages: [string, string][] = [
     ["/", "Overview"],
+    ["/inbox", "Inbox"],
     ["/tasks", "Tasks"],
     [`/tasks/${ids.task}`, "Tasks"],
     ["/knowledge", "Knowledge"],
@@ -31,8 +32,13 @@ test("the session list is on every page of the account, and the page shown is ma
     await expect(link(page, "View all")).toBeVisible();
     // The workspaces are in the menu at the top only.
     await expect(link(page, /Research lab$/)).toHaveCount(0);
-    await expect(sidebar(page).getByRole("navigation").getByRole("link")).toHaveText(["Overview", "Tasks", "Knowledge"]);
-    await expect(current(page)).toHaveText([marked]);
+    await expect(sidebar(page).getByRole("navigation").getByRole("link")).toHaveText([
+      "Overview",
+      /^Inbox/,
+      "Tasks",
+      "Knowledge",
+    ]);
+    await expect(current(page)).toHaveText([new RegExp(`^${marked}`)]);
   }
 
   await link(page, "Tasks").click();

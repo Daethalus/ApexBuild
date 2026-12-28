@@ -21,15 +21,15 @@ import {
 } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { request } from "@/lib/api-client";
-import type { ArchivedInboxResponse, InboxItem, InboxResponse } from "@/lib/inbox/types";
+import type { ArchivedInboxResponse, InboxActionRequest, InboxItem, InboxResponse } from "@/lib/inbox/types";
 import { kindMeta } from "@/lib/inbox/kinds";
 import { cn } from "@/lib/utils";
-import { sessionHref, workspaceApi } from "@/lib/workspaces/links";
-import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
+import { sessionHref, workspaceHome } from "@/lib/workspaces/links";
 
 import { PageHeader } from "../page-header";
+import { ALL, WorkspaceSelect } from "../workspaces/workspace-select";
+import { useWorkspaces } from "../workspaces/workspaces-provider";
 import { INBOX_CHANGE } from "./inbox-provider";
-
 
 const filters = [
   { id: "all", label: "All" },
@@ -45,15 +45,25 @@ const needsAction = (i: InboxItem) =>
 
 const notify = () => window.dispatchEvent(new Event(INBOX_CHANGE));
 
+const readArchived = () =>
+  request<ArchivedInboxResponse>("/api/inbox?archived=true").then((data) => data.items);
+
+/** The user's one inbox: the notifications of every workspace, with a filter for one of them. */
 export function InboxScreen({
   openItemId,
   initialArchived = false,
+  initialWorkspace,
 }: {
   openItemId?: string | null;
   /** `?archived=true` opens the archived notifications instead of the inbox. */
   initialArchived?: boolean;
+  /** `?workspace=` shows only that workspace's at first; its slug. */
+  initialWorkspace?: string | null;
 }) {
-  const workspace = useWorkspaceSlug();
+  const { workspaces } = useWorkspaces();
+  const [chosen, setChosen] = useState(initialWorkspace ?? ALL);
+  /** The one workspace shown; without it all are, also when the chosen one is gone. */
+  const workspace = workspaces?.find(({ slug }) => slug === chosen);
   const [items, setItems] = useState<InboxItem[] | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   /** `?item=` opens that item, e.g. from a desktop notification. */
@@ -71,27 +81,18 @@ export function InboxScreen({
 
   const load = useCallback(async () => {
     try {
-      const data = await request<InboxResponse>(workspaceApi(workspace, "/inbox"));
+      const data = await request<InboxResponse>("/api/inbox");
       setItems(data.items);
       setError(null);
     } catch (error) {
       setItems([]);
       setError(error instanceof Error ? error.message : "Could not load the inbox.");
     }
-  }, [workspace]);
-
-  /** Read the archived list; it is only fetched once the view is opened. */
-  const fetchArchived = useCallback(
-    () =>
-      request<ArchivedInboxResponse>(
-        `${workspaceApi(workspace, "/inbox")}?archived=true`
-      ).then((data) => data.items),
-    [workspace]
-  );
+  }, []);
 
   const loadArchived = useCallback(async () => {
     try {
-      setArchivedItems(await fetchArchived());
+      setArchivedItems(await readArchived());
       setArchivedError(null);
     } catch (error) {
       setArchivedItems([]);
@@ -99,17 +100,17 @@ export function InboxScreen({
         error instanceof Error ? error.message : "Could not load archived notifications."
       );
     }
-  }, [fetchArchived]);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
-    request<InboxResponse>(workspaceApi(workspace, "/inbox")).then(
+    request<InboxResponse>("/api/inbox").then(
       (data) => {
         if (cancelled) return;
         // A notification's `?item=` also opens it read, like clicking its row.
         const open = openItemId ? data.items.find((item) => item.id === openItemId) : undefined;
         if (open?.unread) {
-          request(workspaceApi(workspace, `/inbox/${open.id}`), {
+          request(`/api/inbox/${open.id}`, {
             method: "PATCH",
             body: JSON.stringify({ unread: false }),
           })
@@ -132,12 +133,12 @@ export function InboxScreen({
     return () => {
       cancelled = true;
     };
-  }, [openItemId, workspace]);
+  }, [openItemId]);
 
   useEffect(() => {
     if (!showArchived) return;
     let cancelled = false;
-    fetchArchived().then(
+    readArchived().then(
       (items) => {
         if (cancelled) return;
         setArchivedItems(items);
@@ -154,16 +155,26 @@ export function InboxScreen({
     return () => {
       cancelled = true;
     };
-  }, [fetchArchived, showArchived]);
+  }, [showArchived]);
 
+  /** What the workspace filter keeps: only those are listed, counted and changed. */
+  const shown = (i: InboxItem) => !workspace || i.workspace.id === workspace.id;
+  const inbox = items?.filter(shown) ?? [];
+  const archivedShown = archivedItems?.filter(shown) ?? [];
   const allItems = showArchived ? archivedItems : items;
   const visible = showArchived
-    ? (archivedItems ?? [])
-    : (items ?? []).filter((i) =>
+    ? archivedShown
+    : inbox.filter((i) =>
         filter === "unread" ? i.unread : filter === "action" ? needsAction(i) : true
       );
   const selected = allItems?.find((i) => i.id === selectedId) ?? null;
-  const unread = items?.filter((i) => i.unread).length ?? 0;
+  const unread = inbox.filter((i) => i.unread).length;
+
+  const changeAll = (action: InboxActionRequest["action"]) =>
+    request("/api/inbox", {
+      method: "PATCH",
+      body: JSON.stringify({ action, workspace: workspace?.slug } satisfies InboxActionRequest),
+    });
 
   const showInbox = () => {
     setShowArchived(false);
@@ -180,7 +191,7 @@ export function InboxScreen({
     const item = allItems?.find((i) => i.id === id);
     if (!item?.unread || showArchived) return;
     setItems((prev) => prev?.map((i) => (i.id === id ? { ...i, unread: false } : i)) ?? prev);
-    request(workspaceApi(workspace, `/inbox/${id}`), {
+    request(`/api/inbox/${id}`, {
       method: "PATCH",
       body: JSON.stringify({ unread: false }),
     })
@@ -193,7 +204,7 @@ export function InboxScreen({
     // An archived item belongs in the archived view, which may be open next.
     setArchivedItems(null);
     setSelectedId(null);
-    request(workspaceApi(workspace, `/inbox/${id}`), { method: "DELETE" })
+    request(`/api/inbox/${id}`, { method: "DELETE" })
       .catch(() => void load())
       .finally(notify);
   };
@@ -202,7 +213,7 @@ export function InboxScreen({
   const restore = (id: string) => {
     setArchivedItems((prev) => prev?.filter((i) => i.id !== id) ?? prev);
     setSelectedId(null);
-    request(workspaceApi(workspace, `/inbox/${id}/restore`), { method: "POST" })
+    request(`/api/inbox/${id}/restore`, { method: "POST" })
       .catch(() => void loadArchived())
       .finally(() => {
         // It is in the inbox again: reload the list behind the archived view.
@@ -212,25 +223,19 @@ export function InboxScreen({
   };
 
   const markAllRead = () => {
-    setItems((prev) => prev?.map((i) => ({ ...i, unread: false })) ?? prev);
-    request(workspaceApi(workspace, "/inbox"), {
-      method: "PATCH",
-      body: JSON.stringify({ action: "read-all" }),
-    })
+    setItems((prev) => prev?.map((i) => (shown(i) ? { ...i, unread: false } : i)) ?? prev);
+    changeAll("read-all")
       .catch(() => void load())
       .finally(notify);
   };
 
-  /** Empty the inbox in one go. A failed request reloads the list, so nothing
-   *  is lost from view silently. */
+  /** Empty the inbox, or one workspace's part, in one go. A failed request
+   *  reloads the list, so nothing is lost from view silently. */
   const archiveAll = async () => {
     setArchivingAll(true);
     try {
-      await request(workspaceApi(workspace, "/inbox"), {
-        method: "PATCH",
-        body: JSON.stringify({ action: "archive-all" }),
-      });
-      setItems([]);
+      await changeAll("archive-all");
+      setItems((prev) => prev?.filter((i) => !shown(i)) ?? prev);
       // The archived view was read before these items joined it.
       setArchivedItems(null);
       setSelectedId(null);
@@ -253,7 +258,7 @@ export function InboxScreen({
               Mark all read
             </Button>
             <Button
-              disabled={!items || items.length === 0}
+              disabled={inbox.length === 0}
               onClick={() => setConfirmArchiveAll(true)}
               size="sm"
               variant="outline"
@@ -283,7 +288,7 @@ export function InboxScreen({
                 <span className="ml-auto self-center pr-1 text-muted-foreground text-xs tabular-nums">
                   {archivedItems === null
                     ? "Loading…"
-                    : `${archivedItems.length} archived`}
+                    : `${archivedShown.length} archived`}
                 </span>
               </>
             ) : (
@@ -312,6 +317,18 @@ export function InboxScreen({
                   Archived
                 </Button>
               </>
+            )}
+            {(workspaces?.length ?? 0) > 1 && (
+              <WorkspaceSelect
+                all="All workspaces"
+                className="w-full justify-start border-border"
+                create={false}
+                onChange={(next) => {
+                  setChosen(next);
+                  setSelectedId(null);
+                }}
+                value={workspace?.slug ?? ALL}
+              />
             )}
           </div>
 
@@ -369,11 +386,13 @@ export function InboxScreen({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Archive the whole inbox?</DialogTitle>
+            <DialogTitle>
+              {workspace ? `Archive all of ${workspace.name}'s items?` : "Archive the whole inbox?"}
+            </DialogTitle>
             <DialogDescription>
-              {items?.length === 1
+              {inbox.length === 1
                 ? "The item leaves the inbox."
-                : `All ${items?.length ?? 0} items leave the inbox.`}{" "}
+                : `All ${inbox.length} items leave the inbox.`}{" "}
               Apex keeps the notifications: open <strong>Archived</strong> to read or restore
               them.
             </DialogDescription>
@@ -430,7 +449,7 @@ function InboxRow({
           </span>
         </span>
         <span className="mt-0.5 block truncate text-muted-foreground text-xs">
-          {item.from} · {item.preview}
+          {item.workspace.name} · {item.from} · {item.preview}
         </span>
       </span>
       {item.unread && (
@@ -479,7 +498,11 @@ function InboxDetail({
           <header className="space-y-1">
             <h2 className="font-semibold text-xl">{item.title}</h2>
             <p className="text-muted-foreground text-sm">
-              From {item.from} · {relativeTime(item.when)}
+              From {item.from} in{" "}
+              <Link className="hover:text-foreground hover:underline" href={workspaceHome(item.workspace.slug)}>
+                {item.workspace.name}
+              </Link>{" "}
+              · {relativeTime(item.when)}
               {archived && item.archivedAt
                 ? ` · archived ${relativeTime(item.archivedAt)}`
                 : ""}
