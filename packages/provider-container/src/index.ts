@@ -1,38 +1,16 @@
-// Runs in Docker or Podman containers. Design: docs/runtimes.md §3.
-import type { WorkerCapabilities, WorkerEngine } from "@apex/protocol/worker-settings";
-import type { SandboxProvider } from "@apex/provider";
-import type { ContainerEngine, EngineProviderOptions } from "@apex/provider/engine";
+// Runs in Docker or Podman containers. Design: docs/runtimes.md §3 to §5.
+export { detect, type Detected, type DetectOptions } from "./detect.ts";
+export { createContainerProvider } from "./provider.ts";
 
-export type Detected = {
-  capabilities: WorkerCapabilities;
-  /** The engine the setting chooses, when it answers. */
-  engine: ContainerEngine | null;
-};
-
-/** What this machine can do. Never rejects. */
-export async function detect(options: {
-  engine: WorkerEngine;
-  apexImage: string;
-  env: Readonly<Record<string, string | undefined>>;
-  log(...args: unknown[]): void;
-}): Promise<Detected> {
-  void options;
-  const missing = { available: false, reason: "Not implemented yet." };
-  return {
-    capabilities: {
-      platform: process.platform,
-      arch: process.arch,
-      docker: missing,
-      podman: missing,
-      sandbox: missing,
-      gpu: missing,
-    },
-    engine: null,
-  };
-}
-
-/** Rejects, with a message for a person, when runs couldn't work. */
-export async function createContainerProvider(options: EngineProviderOptions): Promise<SandboxProvider> {
-  void options;
-  throw new Error("Not implemented yet.");
-}
+// For providers that also stand on an engine, like BoxLite's.
+export { ensureApexImage, findSelf, inspectImage, type ImageInfo } from "./apex-image.ts";
+export { CliEngine, isPodman } from "./engine.ts";
+export { containerEnvironment, extraCertificates } from "./environment.ts";
+export { runHelper, RUNTIME_DIR, RUNTIME_MOUNT, RUNTIME_NODE, type HelperContext, type HelperOptions } from "./helper.ts";
+export { checkImage, ContainerImages } from "./images.ts";
+export {
+  containerLabels, createVolume, listVolumes, ownerLabels, ownVolume, prefixOf, removeContainer, removeLeftovers, removeVolume, uniqueName,
+  type Owner,
+} from "./names.ts";
+export { RELAY_MOUNT, RELAY_SOCKET, startRelay, type Relay, type RelayOptions } from "./relay.ts";
+export { deleteOldRuntimeVolumes, openRuntimeVolume, type RuntimeVolume } from "./runtime-volume.ts";

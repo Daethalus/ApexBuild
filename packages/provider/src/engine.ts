@@ -1,6 +1,8 @@
 // Docker or Podman, as the providers that use one see it: its command line,
 // which is nearly the same for both. `@apex/provider-container` implements it;
 // tests use a fake. Design: docs/runtimes.md §3.
+import { randomUUID } from "node:crypto";
+
 import type { WorkerSettings } from "@apex/protocol/worker-settings";
 
 export interface ContainerEngine {
@@ -8,6 +10,16 @@ export interface ContainerEngine {
   readonly version: string;
   /** The engine runs without root, so root in a container is this user. */
   readonly rootless: boolean;
+  /**
+   * What answers behind the client: Docker's client also drives Podman, through
+   * its Docker-compatible socket. Absent: the same as `name`.
+   */
+  readonly server?: "docker" | "podman";
+  /**
+   * The engine runs in a virtual machine of its own (Docker Desktop, Podman on
+   * macOS and Windows): this machine's files and loopback aren't its own.
+   */
+  readonly desktop?: boolean;
   /**
    * Run one command to its end, e.g. `["volume", "create", name]`: no shell, so
    * no quoting. Rejects with an `EngineError` when it exits with another code than 0.
@@ -50,6 +62,15 @@ export class EngineError extends Error {
 /** On every container, volume, network and image a worker makes. Both must match before it touches one. */
 export const INSTALL_LABEL = "build.apex.install";
 export const WORKER_LABEL = "build.apex.worker";
+
+/**
+ * On every container: which worker process made it. After a change of settings
+ * two providers of one process live side by side, so a new one removes only the
+ * containers of other processes. The value to use is `INSTANCE_ID`.
+ */
+export const INSTANCE_LABEL = "build.apex.instance";
+/** This process. */
+export const INSTANCE_ID: string = randomUUID().slice(0, 8);
 
 /** What the providers on an engine are created with. */
 export type EngineProviderOptions = {
