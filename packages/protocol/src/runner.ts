@@ -98,6 +98,11 @@ export type RunAssignment = {
    */
   isolation: SandboxIsolation;
   /**
+   * The session's last run worked somewhere else, and an earlier one here:
+   * files that are still in the working directory are older than the session.
+   */
+  filesOutdated?: boolean;
+  /**
    * The user gave this agent full access to their own computer (`local` mode
    * only), so with isolation `none` it runs unguarded all the same. The
    * backend decides; anything but `true` means guarded.

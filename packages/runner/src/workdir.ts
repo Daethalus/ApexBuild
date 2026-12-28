@@ -11,7 +11,10 @@ export async function hasEarlierFiles(workdir: string): Promise<boolean> {
 }
 
 /** For the agent's environment. Empty in a session's first run, which has nothing to miss. */
-export function workdirNote(kept: boolean, history: readonly ChatMessage[]): string {
+export function workdirNote(kept: boolean, history: readonly ChatMessage[], outdated = false): string {
+  if (kept && outdated) {
+    return "Your working directory has files from an older run of this session. Later runs worked in another place, so these files miss what was done since, and what they say may be out of date. Clones were brought up to date with what was pushed. Of what the later runs made, only pushed branches and files that were attached or sent are left.";
+  }
   if (kept) {
     return "Your working directory still has the files from this session's earlier runs, such as clones, installed dependencies and build output. Programs those runs started have ended, and what they changed outside the working directory may be gone.";
   }

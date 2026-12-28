@@ -405,7 +405,7 @@ function whatIsMissing(
     const { docker, podman } = capabilities;
     const absent = ({ reason }: Availability) => /isn't installed/.test(reason ?? "");
     if (!engine && settings.engine === "auto" && absent(docker) && absent(podman)) {
-      return "Neither Docker nor Podman is installed on this machine.";
+      return "Neither Docker nor Podman is installed.";
     }
     const asked = settings.engine !== "auto" ? settings.engine : (engine?.name ?? (absent(docker) ? "podman" : "docker"));
     return capabilities[asked].reason ?? "Neither Docker nor Podman answers on this machine.";

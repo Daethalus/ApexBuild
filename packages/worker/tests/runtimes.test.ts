@@ -284,7 +284,7 @@ test("with neither engine installed the problem says so", { timeout: 60_000 }, a
   source.machine = machine({ docker: no("Docker isn't installed: there is no docker command.") });
   worker.start();
   await waitFor("the problem", () => status()?.state === "problem");
-  assert.equal(status()?.message, "Neither Docker nor Podman is installed on this machine.");
+  assert.equal(status()?.message, "Neither Docker nor Podman is installed.");
   await worker.stop();
 });
 

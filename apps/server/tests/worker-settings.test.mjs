@@ -13,8 +13,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 process.env.APEX_QUEUE_CHECK_MS = "200";
 process.env.APEX_CLAIM_WAIT_MS = "400";
 process.env.APEX_CLAIM_ACK_MS = "60000";
-process.env.APEX_PROVISION_LEASE_MS = "1500";
-process.env.APEX_MAX_PROVISION_MS = "4000";
+// Never reached by waiting: a test moves the times of a claim back instead.
+process.env.APEX_PROVISION_LEASE_MS = "60000";
+process.env.APEX_MAX_PROVISION_MS = "600000";
 const { baseUrl } = await startTestServer({ runtime: "container" });
 const { call, signUp, makeWorkspace, queueRun, notice, addWorker, settings } = worldOf(baseUrl);
 const admin = await signUp({ admin: true });
@@ -60,7 +61,9 @@ test("the built-in worker is always listed, with settings of its own", async () 
   assert.equal(before.builtIn, true);
   assert.equal(before.settings.runtime, "container", "the default online");
   assert.equal(before.status, null);
-  assert.equal((await settings(admin, "local", { enabled: false })).data.settings.enabled, false);
+  const { data: off } = await settings(admin, "local", { enabled: false });
+  assert.equal(off.settings.enabled, false);
+  assert.equal(off.revision, before.revision + 1, "which status.revision reaches once it follows them");
   assert.equal((await settings(admin, "local", { enabled: true })).data.settings.enabled, true);
 });
 
@@ -85,7 +88,8 @@ test("a worker gets its settings with the next heartbeat; the revision grows wit
 
 const found = { available: true, detail: "29.1.3" };
 const missing = { available: false, reason: "No /dev/kvm." };
-const capabilities = { platform: "linux", arch: "x64", docker: found, podman: missing, sandbox: missing, gpu: missing };
+const unknown = { available: false, reason: "Not known yet.", unknown: true };
+const capabilities = { platform: "linux", arch: "x64", docker: found, podman: missing, sandbox: missing, gpu: unknown };
 
 test("what a worker reports is shown, and forgotten when another process takes over", async () => {
   const worker = await addWorker(admin);
@@ -148,7 +152,7 @@ test("only a worker that is on and ready by its settings claims; the session say
   assert.deepEqual(await worker.claim(), []);
   assert.equal(
     await notice(workspace, run, /problem/),
-    "The worker has a problem and takes no runs: Docker doesn't answer. Is it running? It's queued and starts as soon as that is solved."
+    "The worker has a problem and takes no runs: Docker doesn't answer. Is it running? It's queued and starts as soon as that is solved. A server admin can change how agents run in Server settings → Workers."
   );
 
   // Ready, but by settings that would have run it without the sandbox.
@@ -194,11 +198,10 @@ test("a model check's sandbox gets the same time to be created", async () => {
   const check = (await worker.claim()).find((claimed) => claimed.runId.startsWith("discovery-"));
   assert.ok(check);
   assert.ok(!("session" in check));
-  for (let i = 0; i < 12; i++) {
-    await worker.beat({}, [{ runId: check.runId, attempt: check.attempt, state: "creating" }]);
-    await sleep(200);
-  }
+  await sql`update model_discoveries set lease_expires_at = ${Date.now() + 25_000} where id = ${check.runId}`;
+  await worker.beat({}, [{ runId: check.runId, attempt: check.attempt, state: "creating" }]);
   const [row] = await sql`select * from model_discoveries where id = ${check.runId}`;
+  assert.ok(row.lease_expires_at.getTime() > Date.now() + 40_000, "extended");
   assert.deepEqual([row.worker_id, row.dispatch_attempts], [worker.name, check.attempt]);
   await remove(worker);
 });
@@ -211,24 +214,27 @@ test("while a worker says it still creates a sandbox its claim is kept, up to a 
   const [claimed] = await worker.claim();
   assert.equal(claimed.runId, run.runId);
   const creating = [{ runId: run.runId, attempt: 1, state: "creating" }];
-  const row = async () => (await sql`select * from runs where id = ${run.runId}`)[0];
-  const started = Date.now();
-  while (Date.now() - started < 3_000) {
+  /** What a claim made `agoMs` ago, with `leftMs` of its lease, looks like after a heartbeat. */
+  const beatAt = async (agoMs, leftMs) => {
+    const now = Date.now();
+    await sql`update runs set claimed_at = ${now - agoMs}, lease_expires_at = ${now + leftMs} where id = ${run.runId}`;
     await worker.beat({}, creating);
-    await sleep(200);
-  }
-  let now = await row();
-  assert.equal(now.worker_id, worker.name, "longer than the 1.5 s of a claim");
-  assert.equal(now.dispatch_attempts, 1);
-  assert.ok(now.lease_expires_at.getTime() <= now.claimed_at.getTime() + 4_000);
+    const [row] = await sql`select * from runs where id = ${run.runId}`;
+    return { ...row, left: row.lease_expires_at.getTime() - now };
+  };
+  let row = await beatAt(300_000, 25_000);
+  assert.equal(row.worker_id, worker.name);
+  assert.equal(row.dispatch_attempts, 1);
+  assert.ok(row.left >= 60_000, `extended, also long after the claim: ${row.left}`);
+  row = await beatAt(560_000, 5_000);
+  assert.ok(row.left <= 40_000, `never past the limit: ${row.left}`);
 
-  for (let i = 0; now.worker_id; i++) {
-    assert.ok(i < 40, "it ends after the limit");
-    await worker.beat({}, creating);
+  row = await beatAt(600_001, -1);
+  for (let i = 0; row.worker_id; i++) {
+    assert.ok(i < 300, "it ends after the limit");
     await sleep(100);
-    now = await row();
+    [row] = await sql`select * from runs where id = ${run.runId}`;
   }
-  assert.ok(Date.now() - started > 3_000);
   await remove(worker);
 });
 
@@ -247,4 +253,25 @@ test("local mode: the built-in worker's settings, and no other worker", async ()
   await api("/workers/other", { method: "DELETE", status: 404 });
   await api("/workers/local/organization", { method: "POST", body: { organizationId: null }, status: 404 });
   assert.equal(await server.stop(), 0);
+});
+
+test("local mode on a server's data: its external workers aren't listed", async () => {
+  const directory = path.join(dataDir, "was-a-server");
+  const env = { APEX_ADMIN_EMAIL: "admin@example.com", APEX_ADMIN_PASSWORD: "test-password-123" };
+  const before = await startOn(directory, env);
+  const signIn = await fetch(`${before.url}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: env.APEX_ADMIN_EMAIL, password: env.APEX_ADMIN_PASSWORD }),
+  });
+  assert.equal(signIn.status, 200);
+  const api = apiWith(before.url, signIn.headers.getSetCookie()[0].split(";")[0]);
+  await api("/workers", { method: "POST", body: { name: "far" }, status: 201 });
+  assert.deepEqual((await api("/workers")).workers.map((worker) => worker.id), ["local", "far"]);
+  assert.equal(await before.stop(), 0);
+
+  const after = await startOn(directory, LOCAL);
+  const owner = await localOwner(after.url);
+  assert.deepEqual((await owner("/workers")).workers.map((worker) => worker.id), ["local"]);
+  assert.equal(await after.stop(), 0);
 });

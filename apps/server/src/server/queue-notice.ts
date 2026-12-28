@@ -3,6 +3,7 @@
 // (`dispatch.ts`), so the two can't disagree.
 import { and, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 
+import { isLocalMode } from "./config.ts";
 import { ago, type Tx } from "./db/index.ts";
 import {
   externalWorkers,
@@ -24,6 +25,12 @@ import { readinessOf, toSettings, type WorkerReadiness } from "./worker-settings
 const clause = (message: string) => message.trim().replace(/[.\s]+$/, "");
 const sentence = (message: string) => (/[!?…]$/.test(clause(message)) ? clause(message) : `${clause(message)}.`);
 
+/** Where to change how agents run, for whoever reads the notice: only some may. */
+const settingsHint = () =>
+  isLocalMode()
+    ? "You can change how agents run in Settings → This computer."
+    : "A server admin can change how agents run in Server settings → Workers.";
+
 /** Why none of the workers that serve the run takes any, from the one closest to it. */
 function notReady(all: WorkerReadiness[]): string {
   const one = all.length === 1;
@@ -36,8 +43,9 @@ function notReady(all: WorkerReadiness[]): string {
   const problem = find("problem");
   if (problem && "message" in problem) {
     const what = problem.message ? `: ${sentence(problem.message)}` : ".";
-    return `${one ? "The worker" : "A worker"} has a problem and takes no runs${what} It's queued and starts as soon as that is solved.`;
+    return `${one ? "The worker" : "A worker"} has a problem and takes no runs${what} It's queued and starts as soon as that is solved. ${settingsHint()}`;
   }
+  if (isLocalMode()) return "Running agents is turned off. It's queued and starts as soon as you turn it on in Settings → This computer.";
   return `${one ? "The worker is" : "All workers are"} turned off. It's queued and starts as soon as a server admin turns one on in Server settings → Workers.`;
 }
 

@@ -104,7 +104,7 @@ export class GitWorkspace {
       options.log?.(`${found} is not available; git tools are off.`);
       const workspace = new GitWorkspace(options, false, null);
       workspace.#notes.push(
-        "git isn't available in this sandbox, so repositories can't be cloned. Tell the user if the request needs one."
+        "git isn't available here, so repositories can't be cloned. Tell the user if the request needs one."
       );
       return workspace;
     }

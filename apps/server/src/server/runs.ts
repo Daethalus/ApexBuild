@@ -827,6 +827,7 @@ export async function getAssignment(
     const isolation: SandboxIsolation = isSandboxIsolation(run.isolation)
       ? run.isolation
       : "none";
+    const filesOutdated = await workedElsewhereSince(tx, run);
     const director = run.assignment.role === "director";
     // Full access needs the user's switch on twice: when the run was queued
     // (its instructions are from then) and now, so turning it off stops every
@@ -901,6 +902,7 @@ export async function getAssignment(
       value: {
         ...run.assignment,
         isolation,
+        ...(filesOutdated && { filesOutdated }),
         fullAccess,
         fullAccessOffered,
         git,
@@ -921,6 +923,22 @@ export async function getAssignment(
       },
     };
   });
+}
+
+/**
+ * Whether the session's last run worked in other files than an earlier one that
+ * worked where this run is: on another worker, or beside it in the other kind
+ * of sandbox. Files that are still here are then not where the session left off.
+ */
+async function workedElsewhereSince(tx: Tx, run: RunRow): Promise<boolean> {
+  const here = sql<number>`${runs.workerId} is ${run.workerId} and ${runs.isolation} is ${run.isolation}`;
+  const earlier = await tx
+    .select({ here })
+    .from(runs)
+    .where(and(eq(runs.sessionId, run.sessionId), eq(runs.attached, true), lt(runs.createdAt, run.createdAt)))
+    .groupBy(here)
+    .orderBy(sql`max(${runs.createdAt}) desc`);
+  return earlier.length === 2 && !earlier[0].here;
 }
 
 /** The knowledge base section of a run's environment. */

@@ -102,7 +102,6 @@ try {
     APEX_DATA_DIR: data,
     APEX_PORT: "0",
     APEX_HOST: "127.0.0.1",
-    APEX_WORKER_SLOTS: "0",
     LOAD_PROBE_FILE: probeFile,
   });
   const { url } = JSON.parse((await printed(server, /^APEX_READY (.*)$/m))[1]) as { url: string };
@@ -130,6 +129,8 @@ try {
     runtimes: [{ runtime: "scripted", model: "scripted" }],
   });
 
+  // The load is for the workers below.
+  await api("/workers/local/settings", { enabled: false }, "PATCH");
   for (let i = 0; i < workerCount; i++) {
     const { token } = await api("/workers", { name: `load-${i}` });
     // As processes on this machine: the default needs Docker.
@@ -137,7 +138,6 @@ try {
     const worker = start([entry, "worker"], {
       APEX_SERVER_URL: url,
       APEX_WORKER_TOKEN: token,
-      APEX_WORKER_SLOTS: String(slots),
       APEX_RUNNER_ENTRY: path.join(here, `runner-${values.runner}.ts`),
     });
     await printed(worker, /Connected\./);

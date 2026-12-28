@@ -16,7 +16,10 @@ export type SessionFacts = {
   active: boolean;
   /** When its last run ended, in ms. */
   idleSince: number;
-  /** Its last run left nothing in the working directory that exists nowhere else. */
+  /**
+   * The last run that worked in these files left nothing that exists nowhere
+   * else. Not the session's last run: that may have worked in another copy.
+   */
   clean: boolean;
   /** Every branch it pushed was merged, or it pushed none. */
   merged: boolean;

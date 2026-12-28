@@ -556,7 +556,7 @@ export async function heartbeat(
     settings: { revision: settings.revision, value: settings.value },
     images: await syncWorkerImages(caller, report.images ?? noImages),
     ...(report.sessionData && {
-      sessionData: await answerSessionData(report.sessionData, settings.value.sessionData),
+      sessionData: await answerSessionData({ workerId, isolation: report.isolation }, report.sessionData, settings.value.sessionData),
     }),
   };
 }

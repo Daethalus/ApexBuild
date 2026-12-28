@@ -164,7 +164,7 @@ async function runtimeWrite(request: IncomingMessage, url: URL, mode?: string) {
     if (!worker) return { status: 404, body: { error: "Worker not found" } };
     const next = applyWorkerSettings(worker.settings!, JSON.parse((await bodyOf(request)).toString()));
     if (typeof next === "string") return { status: 400, body: { error: next } };
-    return { status: 200, body: { ...worker, settings: next } };
+    return { status: 200, body: { ...worker, settings: next, revision: worker.revision + 1 } };
   }
   const image = /^(\/api\/workspaces\/[^/]+\/image)(\/rebuild)?$/.exec(url.pathname);
   const stored = image && (fixtures[image[1]] as WorkspaceImage | undefined);
@@ -299,7 +299,9 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
       const inbox = fixtures[path] as { counts: Record<string, number> };
       return send(200, { ...inbox, counts: { ...Object.fromEntries(workspaces.map(({ id }) => [id, 0])), ...inbox.counts } });
     }
-    const found = fixtures[path + url.search] ?? fixtures[path];
+    // Like the server: a worker that has no log yet has an empty one.
+    const empty = /\/image\/log$/.test(path) ? { log: "" } : undefined;
+    const found = fixtures[path + url.search] ?? fixtures[path] ?? empty;
     return found ? send(200, found) : send(404, { error: "Not found" });
   }
   const write = path.startsWith("/api/sessions")

@@ -245,14 +245,16 @@ function startRealWorker({ baseUrl, workerToken, slots }) {
   const errors = [];
   const worker = (async () => {
     const { startWorker } = await import("@apex/worker");
+    const { patchWorkerSettings } = await import("../../src/server/worker-settings-store.ts");
+    await patchWorkerSettings("local", { runtime: "local", slots });
     return startWorker({
       backendUrl: baseUrl,
       token: workerToken,
-      workerId: "local",
-      slots,
       sandboxRoot: path.join(dataDir, "sandboxes"),
       runnerEntry: fileURLToPath(import.meta.resolve("@apex/runner")),
       denyRead: [dataDir],
+      apexImage: null,
+      release: null,
       log: (...args) => process.env.TEST_WORKER_LOG && console.log("[worker]", ...args),
       onFatal: (err) => errors.push(err),
     });

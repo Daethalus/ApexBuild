@@ -344,7 +344,7 @@ async function main() {
   ];
   const environment = [
     job.environment ?? "",
-    workdirNote(keptFiles, job.history),
+    workdirNote(keptFiles, job.history, job.filesOutdated),
     gitWorkspace?.environmentNote() ?? "",
     missingFilesNote(missing),
   ]

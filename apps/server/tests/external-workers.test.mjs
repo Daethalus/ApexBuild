@@ -102,6 +102,7 @@ test("only a server admin's browser adds a worker, and its token is stored as a 
     builtIn: false,
     online: false,
     slots: null,
+    revision: 0,
     active: 0,
     lastSeenAt: null,
     settings: defaultWorkerSettings("server"),
