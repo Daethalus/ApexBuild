@@ -1,7 +1,8 @@
 // Model usage tools: how much of the key user's own account plan limits the
 // model providers have used, through the same cached account API route the
-// sidebar's usage icons use. The route reads only the signed-in user's model
-// secrets and never returns secrets or credentials.
+// sidebar's usage icons use. The route reads only what the signed-in user's own
+// runs use (their model secrets, or in the desktop app the computer's sign-ins)
+// and never returns secrets or credentials.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ModelUsageList, ProviderUsage, UsageWindow } from "@apex/protocol/model-usage";
 import { z } from "zod";
@@ -39,7 +40,7 @@ function providerLines(usage: ProviderUsage): string[] {
 }
 
 function usageText(list: ModelUsageList): string {
-  const lines = ["Model usage limits for your own accounts (read with your own model secrets):"];
+  const lines = ["Model usage limits for your own accounts (what your runs use):"];
   if (!list.providers.length) {
     lines.push("", "No providers were reported.");
     return lines.join("\n");
@@ -54,7 +55,7 @@ export function registerUsageTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Get model usage limits",
       description:
-        "How much of your own plan limits are left: per provider (Claude, OpenCode Go, Codex and any others the sidebar lists), the plan and state, each usage window's percent used of its 100% limit and reset time, and any error or not-configured message. Reads your account's own model secrets through the same cached endpoint as the sidebar's usage icons; never another member's accounts and never secrets or credentials. Usage limits belong to your account, so no workspace is needed.",
+        "How much of your own plan limits are left: per provider (Claude, OpenCode Go, Codex and any others the sidebar lists), the plan and state, each usage window's percent used of its 100% limit and reset time, and any error or not-configured message. Reads the credentials your own runs use (your account's model secrets; in the desktop app also this computer's sign-ins) through the same cached endpoint as the sidebar's usage icons; never another member's accounts and never secrets or credentials. Usage limits belong to your account, so no workspace is needed.",
       inputSchema: {
         refresh: z
           .boolean()

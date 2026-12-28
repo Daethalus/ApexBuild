@@ -524,7 +524,7 @@ export class ApexClient {
   // Model usage (the sidebar's plan limits) ---------------------------------
 
   /**
-   * The key user's plan usage, read with their own model secrets from their
+   * The key user's plan usage, read with what their own runs use, from their
    * account through the same route the sidebar uses. Cached answers come back
    * immediately; `refresh` asks the providers again, still reusing very recent
    * answers.
