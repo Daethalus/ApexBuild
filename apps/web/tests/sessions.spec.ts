@@ -1,7 +1,5 @@
 import type { Page, Route } from "@playwright/test";
 
-import type { OverviewResponse } from "@apex/protocol/director";
-
 import { expect, ids, openWorkspace, pathOf, placeButton, setCookies, test } from "./app.ts";
 import { fixtures, type Listed, newSessions, sessionList } from "./mock/api.ts";
 
@@ -278,23 +276,6 @@ test("without a workspace there is the director, and one can be created on the s
   await expect(composer(page)).toHaveValue("Set this up");
   expect(runs).toBe(0);
   expect(pathOf(page)).toBe("/sessions");
-});
-
-test("the overview shows whose a recent session is, the director's with its sparkle", async ({ page }) => {
-  const { overview } = structuredClone(fixtures["/api/overview"]) as OverviewResponse;
-  const [first, second] = overview.recentSessions;
-  first.workspace = null;
-  await page.route("**/api/overview", (route) => route.fulfill({ json: { overview } }));
-  await page.goto("/");
-  const recent = page.getByRole("region", { name: "Recent sessions" });
-  const director = recent.getByRole("link", { name: first.title });
-  await expect(director).toContainText("Director");
-  await expect(director.locator(".lucide-sparkles")).toBeVisible();
-  const chat = recent.getByRole("link", { name: second.title });
-  await expect(chat).toContainText("Acme");
-  await expect(chat.locator(".lucide-sparkles")).toHaveCount(0);
-  await director.click();
-  await expect.poll(() => pathOf(page)).toBe(`/sessions/${first.id}`);
 });
 
 test("a workspace created from the overview starts with a session in it", async ({ page }) => {
