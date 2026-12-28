@@ -215,11 +215,31 @@ test("what is no usable clone is moved aside, not deleted, and cloned again", as
 
 test("a clone with settings that could run code is left alone, and the agent hears why", async (t) => {
   const { run, web, write, workdir } = await setup(t);
-  git(web, "config", "core.hooksPath", ".husky/_");
+  git(web, "config", "core.sshCommand", "touch /tmp/x");
   write("draft");
-  assert.match(await run(true), /wasn't updated and can't be pushed as it is: .*core\.hookspath\. Remove them/);
+  assert.match(await run(true), /wasn't updated and can't be pushed as it is: .*core\.sshcommand\. Remove them/);
   assert.ok(existsSync(path.join(web, "draft")));
   assert.deepEqual(readdirSync(workdir), ["web"]);
+});
+
+test("a clone with husky's hooks path goes on: updated and pushed, and none of its hooks runs here", async (t) => {
+  const { run, web, write, workdir, push, bare } = await setup(t);
+  const hooks = path.join(web, ".husky/_");
+  mkdirSync(hooks, { recursive: true });
+  const seen = path.join(workdir, "..", "hook-ran");
+  for (const name of ["pre-commit", "commit-msg", "post-commit", "post-checkout", "post-merge", "pre-push", "reference-transaction", "post-index-change"]) {
+    writeFileSync(path.join(hooks, name), `#!/bin/sh\necho ${name} >> '${seen}'\n`, { mode: 0o755 });
+  }
+  git(web, "config", "core.hooksPath", ".husky/_");
+  write("draft");
+  push(WORK, "two");
+  const note = await run(true);
+  assert.doesNotMatch(note, /can't be pushed/);
+  assert.ok(existsSync(path.join(web, "two")), "what others pushed is here");
+  assert.match(git(bare, "ls-tree", "-r", "--name-only", WORK), /draft/);
+  assert.ok(!existsSync(seen), "the runner's git ran a hook");
+  git(web, "commit", "--allow-empty", "-m", "by the agent");
+  assert.ok(existsSync(seen), "the agent's own git does");
 });
 
 test("a remote that can't be reached leaves the clone usable", async (t) => {

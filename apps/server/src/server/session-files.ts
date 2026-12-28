@@ -8,11 +8,16 @@
 import type { SessionDataAction, SessionDataItem, SessionDataReport } from "@apex/protocol/dispatch";
 import type { SessionDataSettings } from "@apex/protocol/worker-settings";
 
-/** What the database knows of a session. */
+import { copyKey } from "./worker-report.ts";
+
+/** What the database knows of a session, and of one copy of its files. */
 export type SessionFacts = {
   subagent: boolean;
   archived: boolean;
-  /** It has a run, queued or running, or a message that waits for one. */
+  /**
+   * It has a run, queued or running, a message that waits for one, or subagents
+   * whose results will start one.
+   */
   active: boolean;
   /** When its last run ended, in ms. */
   idleSince: number;
@@ -58,8 +63,9 @@ function byItself(
 }
 
 /**
- * What the worker should pack and delete now. `facts` has every session of the
- * report that exists. A session that is in use, there or here, is left alone.
+ * What the worker should pack and delete now. `facts` has, by `copyKey`, every
+ * item of the report whose session exists. A session that is in use, there or
+ * here, is left alone.
  */
 export function decideSessionFiles(
   report: SessionDataReport,
@@ -67,48 +73,57 @@ export function decideSessionFiles(
   settings: SessionDataSettings,
   now = Date.now()
 ): SessionDataAction[] {
-  const actions = new Map<string, SessionDataAction["action"]>();
-  const idle = report.items.filter((item) => !item.busy && !facts.get(item.sessionId)?.active);
+  const actions = new Map<SessionDataItem, SessionDataAction["action"]>();
+  const idle = report.items.filter((item) => !item.busy && !facts.get(copyKey(item))?.active);
   for (const item of idle) {
-    const action = byItself(item, facts.get(item.sessionId), settings, now);
-    if (action) actions.set(item.sessionId, action);
+    const action = byItself(item, facts.get(copyKey(item)), settings, now);
+    if (action) actions.set(item, action);
   }
   if (settings.maxGb !== null) makeRoom(report, idle, facts, settings.maxGb * GB, actions);
-  return [...actions].map(([sessionId, action]) => ({ sessionId, action }));
+  return [...actions].map(([{ sessionId, engine, isolation }, action]) => ({
+    sessionId,
+    ...(engine !== undefined && { engine }),
+    ...(isolation !== undefined && { isolation }),
+    action,
+  }));
 }
 
-/** The table's last row: pack, then delete, the longest idle first, until enough is on its way out. */
+/**
+ * The table's last row: pack, then delete, the longest idle first, until enough
+ * is on its way out. Work that was never pushed is deleted after all the rest.
+ */
 function makeRoom(
   report: SessionDataReport,
   idle: SessionDataItem[],
   facts: ReadonlyMap<string, SessionFacts>,
   limit: number,
-  actions: Map<string, SessionDataAction["action"]>
+  actions: Map<SessionDataItem, SessionDataAction["action"]>
 ): void {
   let over = report.items.reduce((sum, item) => sum + (item.bytes ?? 0), 0) - limit;
   for (const item of idle) {
-    const action = actions.get(item.sessionId);
+    const action = actions.get(item);
     if (action) over -= (item.bytes ?? 0) * (action === "delete" ? 1 : PACKING_FREES);
   }
   if (over <= 0) return;
   // One that wasn't measured can't be counted, so it waits for the next report.
   const left = idle
-    .filter((item) => item.bytes && !actions.has(item.sessionId))
-    .sort((a, b) => facts.get(a.sessionId)!.idleSince - facts.get(b.sessionId)!.idleSince);
+    .filter((item) => item.bytes && !actions.has(item))
+    .map((item) => ({ item, ...facts.get(copyKey(item))! }))
+    .sort((a, b) => a.idleSince - b.idleSince);
   // The archive is written before the files go. On a disk too full for that,
   // packing would fail each time and nothing would ever be freed.
   const packs = (item: SessionDataItem) =>
     item.state === "ready" && (report.freeBytes === undefined || report.freeBytes >= item.bytes! * PACKING_FREES);
-  for (const item of left) {
+  for (const { item } of left) {
     if (over <= 0) return;
     if (!packs(item)) continue;
-    actions.set(item.sessionId, "compact");
+    actions.set(item, "compact");
     over -= item.bytes! * PACKING_FREES;
   }
-  for (const item of left) {
+  for (const { item } of left.toSorted((a, b) => Number(b.clean) - Number(a.clean))) {
     if (over <= 0) return;
-    if (actions.has(item.sessionId)) continue;
-    actions.set(item.sessionId, "delete");
+    if (actions.has(item)) continue;
+    actions.set(item, "delete");
     over -= item.bytes!;
   }
 }

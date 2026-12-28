@@ -14,7 +14,7 @@ import {
 
 import { isLocalMode, publicUrl } from "./config.ts";
 import { db, isUniqueViolation, type Tx } from "./db/index.ts";
-import { externalWorkers, organizations, type WorkerRow, workers, workerSettings } from "./db/schema.ts";
+import { externalWorkers, organizations, runs, type WorkerRow, workers, workerSettings } from "./db/schema.ts";
 import { listServerOrganizations } from "./organizations-store.ts";
 import { settleWorkerInTx } from "./runs.ts";
 import { signal } from "./signals.ts";
@@ -42,7 +42,7 @@ const toInfo = (
     revision: settings.revision,
     capabilities: row?.capabilities ?? null,
     status: row?.status ?? null,
-    sessionData: row?.sessionData?.sessions ? row.sessionData : null,
+    ...((!row || row.sessionData) && { sessionData: row?.sessionData?.sessions ? row.sessionData : null }),
   };
 };
 
@@ -169,6 +169,9 @@ export async function removeWorker(id: string): Promise<RemoveWorkerResponse> {
     });
     await tx.delete(workerSettings).where(eq(workerSettings.workerId, id));
     await forgetWorkerImages(tx, id);
+    // A worker added with this name later may be another machine: what these runs
+    // left clean says nothing about the files there.
+    await tx.update(runs).set({ engine: null }).where(eq(runs.workerId, id));
     // Ends the claim it may be waiting in.
     await signal(tx, { topic: "dispatch", type: "queued" });
     return settled;

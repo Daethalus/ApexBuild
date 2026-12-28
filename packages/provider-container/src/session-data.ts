@@ -23,6 +23,7 @@ import type { SessionDataStore } from "@apex/provider";
 import { delay, errorText } from "./engine.ts";
 import { guestFile, runHelper, RUNTIME_NODE, type HelperContext } from "./helper.ts";
 import { createVolume, listVolumes, ownVolume, prefixOf, removeVolume, SESSION_KIND_LABEL, SESSION_LABEL, volumeLabels } from "./names.ts";
+import { actionsFor, SandboxVolumes } from "./sandbox-volumes.ts";
 
 const PACK_TIMEOUT_MS = 6 * 60 * 60_000;
 const MEASURE_TIMEOUT_MS = 30 * 60_000;
@@ -51,8 +52,11 @@ export type SessionFiles = {
 };
 
 export type SessionDataOptions = HelperContext & {
-  /** ApexBuild's image, by id. */
-  image: string;
+  /**
+   * ApexBuild's image, by id. Null: it isn't on this machine, so nothing is
+   * measured or packed. Listing and deleting need only the engine.
+   */
+  image: string | null;
   runtime: readonly string[];
   /** For tests. */
   measureDelayMs?: number;
@@ -61,29 +65,13 @@ export type SessionDataOptions = HelperContext & {
 
 /**
  * One store of a provider's own files and the other kind's, which stay when a
- * worker's sandbox is turned on or off. The server knows only sessions: one
- * with files of both kinds is one item, and what is done to it is done to both.
+ * worker's sandbox is turned on or off. A session may have files of both. They
+ * are two items: what one run pushed says nothing about the other's files.
  */
 export function bothKinds(own: SessionDataStore, other: SessionDataStore): SessionDataStore {
   return {
     async list() {
-      const items = new Map((await own.list()).map((item) => [item.sessionId, item]));
-      for (const item of await other.list()) {
-        const mine = items.get(item.sessionId);
-        if (!mine) {
-          items.set(item.sessionId, item);
-          continue;
-        }
-        const bytes = mine.bytes === undefined || item.bytes === undefined ? undefined : mine.bytes + item.bytes;
-        items.set(item.sessionId, {
-          sessionId: item.sessionId,
-          // As long as one of them can still be packed.
-          state: mine.state === "ready" ? "ready" : item.state,
-          ...(bytes !== undefined && { bytes }),
-          ...((mine.busy || item.busy) && { busy: true as const }),
-        });
-      }
-      return [...items.values()].sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0)).slice(0, MAX_SESSION_DATA_ITEMS);
+      return [...(await own.list()), ...(await other.list())].sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0)).slice(0, MAX_SESSION_DATA_ITEMS);
     },
     async apply(actions) {
       await own.apply(actions);
@@ -96,6 +84,23 @@ export function bothKinds(own: SessionDataStore, other: SessionDataStore): Sessi
 export const isSessionId = (value: string): boolean => /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(value);
 
 export class SessionVolumes implements SessionDataStore {
+  /**
+   * What the worker keeps on an engine it doesn't run agents with any more, of
+   * both kinds. `close` it before a provider is made for that engine.
+   */
+  static leftOn(options: SessionDataOptions): SessionDataStore & { close(): Promise<void>; deleteImages(): Promise<void> } {
+    const { engine, owner, log, image } = options;
+    const volumes = new SessionVolumes(options);
+    const sandboxes = new SandboxVolumes({ engine, owner, log, image });
+    return {
+      ...bothKinds(volumes, sandboxes),
+      deleteImages: () => sandboxes.deleteImages(),
+      close: async () => {
+        await Promise.all([volumes.close(), sandboxes.close()]);
+      },
+    };
+  }
+
   readonly #options: SessionDataOptions;
   readonly #prefix: string;
   /** Bytes by session, as measured last. */
@@ -160,6 +165,7 @@ export class SessionVolumes implements SessionDataStore {
 
   #helper(args: string[], volumes: string[], signal?: AbortSignal, timeoutMs = PACK_TIMEOUT_MS) {
     const { image, runtime } = this.#options;
+    if (image === null) throw new Error("ApexBuild's image isn't on this machine.");
     return runHelper(this.#options, {
       image,
       entrypoint: RUNTIME_NODE,
@@ -248,9 +254,9 @@ export class SessionVolumes implements SessionDataStore {
   // ---- For the server's actions -------------------------------------------
 
   async apply(actions: readonly SessionDataAction[]): Promise<void> {
-    for (const { sessionId: id, action } of actions) {
+    for (const { sessionId: id, action } of actionsFor("container", actions)) {
       if (this.#closed) return;
-      if (!isSessionId(id)) continue;
+      if (!isSessionId(id) || (action === "compact" && this.#options.image === null)) continue;
       const hold = this.#take(id, "maintenance");
       // The server asks again.
       if (!hold) continue;
@@ -327,6 +333,7 @@ export class SessionVolumes implements SessionDataStore {
       if (bytes === undefined) this.#unmeasured.add(sessionId);
       items.push({
         sessionId,
+        isolation: "container",
         state,
         ...(bytes !== undefined && { bytes }),
         ...(holds.has(this.#key(sessionId)) && { busy: true as const }),
@@ -342,7 +349,7 @@ export class SessionVolumes implements SessionDataStore {
   // ---- Sizes, in the background -------------------------------------------
 
   #schedule(): void {
-    if (this.#closed || this.#timer || this.#measuring || !this.#unmeasured.size) return;
+    if (this.#closed || this.#options.image === null || this.#timer || this.#measuring || !this.#unmeasured.size) return;
     this.#timer = setTimeout(() => {
       this.#timer = undefined;
       this.#measuring = this.#measure()

@@ -69,6 +69,27 @@ test("unborn HEAD; local commits on another branch", async (t) => {
   assert.equal((await workspaceState(work, [])).dirty?.[0].kind, "unpushed");
 });
 
+test("a repository or a folder of results named like build output counts", async (t) => {
+  const { work, file, git } = await fixture(t);
+  for (const name of ["build", "venv"]) {
+    git("clone", "-q", ".", `../${name}`);
+    await file(`../${name}/draft`);
+    assert.deepEqual((await workspaceState(work, [])).dirty, [{ path: name, kind: "untracked" }]);
+    await rm(path.join(work, name), { recursive: true });
+  }
+  await mkdir(path.join(work, "out"));
+  await file("../out/report.pdf");
+  assert.deepEqual((await workspaceState(work, [])).dirty, [{ path: path.join("out", "report.pdf"), kind: "outside" }]);
+});
+
+test("a clone husky was installed in is judged like any other", async (t) => {
+  const { work, file, git } = await fixture(t);
+  git("config", "core.hooksPath", ".husky/_");
+  assert.deepEqual(await workspaceState(work, []), { clean: true });
+  await file("draft");
+  assert.deepEqual((await workspaceState(work, [])).dirty, [{ path: "repo", kind: "untracked" }]);
+});
+
 test("timeout and unsafe config fail closed", async (t) => {
   const { work, git } = await fixture(t);
   assert.equal((await workspaceState(work, [], 0)).dirty?.[0].kind, "error");

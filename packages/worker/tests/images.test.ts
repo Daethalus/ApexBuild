@@ -51,6 +51,8 @@ class FakeStore implements ImageStore {
       log(this.output);
       const { gate } = this;
       this.gate = null;
+      // Like the engine's command: it may have been stopped while the files were read.
+      if (signal.aborted) throw new Error("Aborted.");
       await Promise.race([gate, new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("Aborted."))))]);
       if (this.failure) throw new Error(this.failure);
       this.images.set(request.id, request.kind === "dockerfile" ? { commit: request.commit } : {});

@@ -24,10 +24,10 @@ export function configFrom(response: HeartbeatResponse, current: WorkerConfig | 
   }
   const { revision, value } = response.settings;
   if (!WORKER_ID.test(workerId)) throw new Error(`The server gave this worker a name it can't use: "${workerId}".`);
-  // An answer that was overtaken by a later one. Another installation or name
-  // starts to count anew.
+  // Not only a higher one: a server that got an older backup back counts on from
+  // there, and what it says is what holds. Answers never overtake each other.
   const same = current?.installId === installId && current.workerId === workerId;
-  if (same && revision <= current.revision) return null;
+  if (same && revision === current.revision) return null;
   const slots = Math.min(MAX_WORKER_SLOTS, Math.max(1, Math.trunc(value.slots) || 1));
   return { installId, workerId, revision, settings: { ...value, slots } };
 }

@@ -708,6 +708,7 @@ export async function requeueRunInTx(
       claimedAt: null,
       sandboxId: null,
       isolation: null,
+      engine: null,
       tokenHash: null,
       leaseExpiresAt: leaseFor(QUEUE_CHECK_MS),
     })
@@ -927,11 +928,11 @@ export async function getAssignment(
 
 /**
  * Whether the session's last run worked in other files than an earlier one that
- * worked where this run is: on another worker, or beside it in the other kind
- * of sandbox. Files that are still here are then not where the session left off.
+ * worked where this run is: on another worker, on its other engine or in the
+ * other kind of sandbox. Files that are still here are then not where the session left off.
  */
 async function workedElsewhereSince(tx: Tx, run: RunRow): Promise<boolean> {
-  const here = sql<number>`${runs.workerId} is ${run.workerId} and ${runs.isolation} is ${run.isolation}`;
+  const here = sql<number>`${runs.workerId} is ${run.workerId} and ${runs.isolation} is ${run.isolation} and ${runs.engine} is ${run.engine}`;
   const earlier = await tx
     .select({ here })
     .from(runs)

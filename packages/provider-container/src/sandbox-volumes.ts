@@ -63,9 +63,13 @@ export async function claimSandboxVolumes(owner: Owner): Promise<() => void> {
 }
 
 export type SandboxVolumesOptions = HelperContext & {
-  /** ApexBuild's image, by id. */
-  image: string;
+  /** ApexBuild's image, by id. Null: it isn't on this machine, so nothing can look at the files. */
+  image: string | null;
 };
+
+/** The actions for the copies of one kind. One that names no kind is about both. */
+export const actionsFor = (isolation: "container" | "vm", actions: readonly SessionDataAction[]): SessionDataAction[] =>
+  actions.filter((action) => (action.isolation ?? isolation) === isolation);
 
 /** The sandboxes' side of `SessionDataStore`, for the container provider. */
 export class SandboxVolumes implements SessionDataStore {
@@ -86,7 +90,7 @@ export class SandboxVolumes implements SessionDataStore {
 
   /** Nothing while a sandbox provider is still at work: then they are its own. */
   async list(): Promise<SessionDataItem[]> {
-    if (this.#use.claims) return [];
+    if (this.#use.claims || this.#options.image === null) return [];
     if (this.#epoch !== this.#use.epoch) {
       // The next report has it.
       if (Date.now() >= this.#retryAt) void this.#files([]);
@@ -102,7 +106,7 @@ export class SandboxVolumes implements SessionDataStore {
   async apply(actions: readonly SessionDataAction[]): Promise<void> {
     if (this.#epoch !== this.#use.epoch) return;
     const here = new Map(this.#items.map((item) => [item.sessionId, item.state]));
-    const possible = actions.filter(({ sessionId, action }) => here.has(sessionId) && (action === "delete" || here.get(sessionId) === "ready"));
+    const possible = actionsFor("vm", actions).filter(({ sessionId, action }) => here.has(sessionId) && (action === "delete" || here.get(sessionId) === "ready"));
     if (possible.length) await this.#files(possible);
   }
 
@@ -122,6 +126,7 @@ export class SandboxVolumes implements SessionDataStore {
     const { epoch } = this.#use;
     await this.#exclusive("files", async (signal) => {
       const { engine, owner, image } = this.#options;
+      if (image === null) return;
       const { files } = sandboxVolumes(owner);
       let said: Said | undefined;
       if (await ownVolume(engine, owner, files)) {
@@ -140,7 +145,7 @@ export class SandboxVolumes implements SessionDataStore {
         this.#free = said.freeBytes;
         if (!said.sessions.length) await removeVolume(engine, owner, files, 1);
       }
-      this.#items = said?.sessions ?? [];
+      this.#items = (said?.sessions ?? []).map((item) => ({ ...item, isolation: "vm" }));
       this.#epoch = epoch;
     });
   }
