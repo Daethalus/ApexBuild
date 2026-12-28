@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { expect, ids, pathOf, test } from "./app.ts";
+import { expect, ids, openWorkspace, pathOf, test } from "./app.ts";
 import { fixtures } from "./mock/api.ts";
 
 const sidebar = (page: Page) =>
@@ -29,7 +29,8 @@ test("the session list is on every page of the account, and the page shown is ma
     await expect(link(page, chat)).toBeVisible();
     await expect(link(page, "New session")).toBeVisible();
     await expect(link(page, "View all")).toBeVisible();
-    await expect(link(page, /^Research lab/)).toBeVisible();
+    // The workspaces are in the menu at the top only.
+    await expect(link(page, /Research lab$/)).toHaveCount(0);
     await expect(sidebar(page).getByRole("navigation").getByRole("link")).toHaveText(["Overview", "Tasks", "Knowledge"]);
     await expect(current(page)).toHaveText([marked]);
   }
@@ -115,7 +116,7 @@ test("a long list keeps its place while the user moves around", async ({ page })
   await expect.poll(() => pathOf(page)).toBe("/tasks");
   expect(await scroller.evaluate((element) => element.scrollTop)).toBe(250);
   // Into a workspace, which has a sidebar of its own, and back.
-  await link(page, /^Acme/).click();
+  await openWorkspace(page, "Acme");
   await page.getByRole("link", { name: "Account home" }).click();
   await expect(link(page, "Overview")).toBeVisible();
   expect(await scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(200);

@@ -199,7 +199,10 @@ test("losing a workspace while its task is open", async ({ ada, person, allowed 
   await expect.poll(() => pathOf(page)).toBe("/tasks");
   await expect(card(page, "Work in South")).toHaveCount(0);
   await expect(card(page, "Work in North")).toBeVisible();
-  await expect(page.getByRole("link", { name: "South", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: /switch workspace$/ }).filter({ visible: true }).click();
+  await expect(page.getByRole("menuitem", { name: "North" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "South" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   // A board that shows what is gone says so when it is changed.
   await api.send("DELETE", `/api/organizations/${north.organizationId}/members/${user.id}`);

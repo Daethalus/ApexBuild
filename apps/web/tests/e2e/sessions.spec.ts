@@ -22,6 +22,7 @@ test("a reply streams in, with thinking and a tool call, and survives a reload i
   const second = gate(server);
   await page.goto("/sessions");
   await expect(page.getByText("How can I help you today?")).toBeVisible();
+  await expect(page).toHaveTitle("New session · ApexBuild");
   await say(
     page,
     script(
@@ -37,6 +38,8 @@ test("a reply streams in, with thinking and a tool call, and survives a reload i
   await expect(reply(page, "First part.")).toBeVisible();
   await expect(working(page)).toBeVisible();
   await expect(reply(page, "Second part.")).toHaveCount(0);
+  // The tab has the title the reply gave it.
+  await expect(page).toHaveTitle("Plan the launch · ApexBuild");
 
   await page.reload();
   await expect(reply(page, "First part.")).toBeVisible();

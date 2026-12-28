@@ -67,7 +67,7 @@ export function WorkspaceSwitcher() {
                     : { render: <Link href={workspaceHome(item.slug)} /> })}
                   title={item.name}
                 >
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded bg-muted text-xs font-medium">{item.name.slice(0, 2).toUpperCase()}</span>
+                  <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded bg-muted text-xs font-medium">{item.name.slice(0, 2).toUpperCase()}</span>
                   <span className="truncate">{item.name}</span>
                   <span className="ml-auto flex shrink-0 items-center gap-2">
                     <UnreadCount count={unread[item.id] ?? 0} />
