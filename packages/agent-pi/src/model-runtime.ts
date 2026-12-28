@@ -56,3 +56,14 @@ export async function createModelRuntime(options: ModelRuntimeOptions = {}): Pro
   catalogRefresh = runtime.catch(() => undefined);
   return runtime;
 }
+
+/**
+ * The OpenCode Go key a run would use, or undefined without one. Pi resolves it:
+ * its own login, where the key can also be a command or a variable's name, then
+ * `OPENCODE_API_KEY`. Only as `opencode-go`: a login to OpenCode Zen
+ * (`opencode`) isn't the subscription.
+ */
+export async function openCodeGoKey(): Promise<string | undefined> {
+  const runtime = await ModelRuntime.create({ modelsPath: null, modelsStore, refreshOnCreate: false });
+  return (await runtime.getAuth("opencode-go"))?.auth.apiKey || undefined;
+}

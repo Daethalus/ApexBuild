@@ -23,6 +23,8 @@ export const MODEL_SECRETS_CHANGE = "apex-model-secrets-change";
 const POLL_MS = 5 * 60_000;
 /** A tab that comes back after this long asks again. */
 const STALE_MS = 2 * 60_000;
+/** How soon to ask again for a provider the server is still reading. */
+const PENDING_MS = 1_000;
 /** At or above, the window is nearly used up. */
 const WARNING_PERCENT = 75;
 const CRITICAL_PERCENT = 90;
@@ -70,23 +72,23 @@ const FILL: Record<Level, string> = {
 /**
  * The sidebar's usage icons: one per model provider, each a ring showing how
  * much of the plan's tightest limit is used, with the details on hover or tap.
- * Read with the signed-in user's own model secrets (docs/user-ownership.md),
- * which they manage themselves.
+ * It shows what the signed-in user's runs use: their own model secrets, or in
+ * the desktop app without one the computer's own sign-in.
  */
 export function ModelUsage() {
-  const { list, error, refreshing, refresh } = useModelUsage();
+  const { usage, error, refreshing, refresh } = useModelUsage();
 
   return (
     <div aria-label="Model usage" className="flex items-center gap-1 px-0.5 pb-1.5" role="group">
       {USAGE_PROVIDERS.map((id) => (
         <UsageIndicator
           canConfigure
-          error={list ? null : error}
+          error={usage[id] ? null : error}
           key={id}
           meta={PROVIDERS[id]}
           onRefresh={refresh}
           refreshing={refreshing}
-          usage={list?.providers.find((provider) => provider.provider === id) ?? null}
+          usage={usage[id] ?? null}
         />
       ))}
     </div>
@@ -95,26 +97,35 @@ export function ModelUsage() {
 
 /** The signed-in account's usage, polled while the tab is visible and re-read when its secrets change. */
 function useModelUsage() {
-  const [result, setResult] = useState<{
-    list: ModelUsageList | null;
-    error: string | null;
-  } | null>(null);
+  const [usage, setUsage] = useState<Partial<Record<UsageProviderId, ProviderUsage>>>({});
+  const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const loadedAt = useRef(0);
+  /** The load that may still ask again: only the last one started, and none once unmounted. */
+  const latest = useRef(0);
 
   const load = useCallback(
-    (refresh: boolean): Promise<void> => {
+    async (refresh: boolean): Promise<void> => {
       loadedAt.current = Date.now();
-      return request<ModelUsageList>(
-        `/api/account/model-usage${refresh ? "?refresh=1" : ""}`
-      ).then(
-        (list) => setResult({ list, error: null }),
-        (err: unknown) => {
-          const error = err instanceof Error ? err.message : "Could not load the usage.";
-          // Keep showing the last answer; a failed poll only matters when there's none.
-          setResult((last) => ({ list: last?.list ?? null, error }));
+      const mine = ++latest.current;
+      const missing = new Set<UsageProviderId>(USAGE_PROVIDERS);
+      // Each provider shows as soon as it is read: an answer has those that are
+      // ready, and the next request asks for the rest.
+      for (let first = true; missing.size && mine === latest.current; first = false) {
+        if (!first) await new Promise((resolve) => setTimeout(resolve, PENDING_MS));
+        try {
+          const { providers } = await request<ModelUsageList>(
+            `/api/account/model-usage?partial=1${refresh && first ? "&refresh=1" : ""}`
+          );
+          for (const { provider } of providers) missing.delete(provider);
+          setUsage((last) => ({ ...last, ...Object.fromEntries(providers.map((one) => [one.provider, one])) }));
+          setError(null);
+        } catch (err) {
+          // The last answers stay; a failed poll only matters when there's none.
+          setError(err instanceof Error ? err.message : "Could not load the usage.");
+          return;
         }
-      );
+      }
     },
     []
   );
@@ -132,6 +143,7 @@ function useModelUsage() {
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener(MODEL_SECRETS_CHANGE, onSecretsChange);
     return () => {
+      latest.current++;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener(MODEL_SECRETS_CHANGE, onSecretsChange);
@@ -147,7 +159,7 @@ function useModelUsage() {
     }
   }, [load]);
 
-  return { list: result?.list ?? null, error: result?.error ?? null, refreshing, refresh };
+  return { usage, error, refreshing, refresh };
 }
 
 function UsageIndicator({
@@ -182,9 +194,9 @@ function UsageIndicator({
     summary = "API";
     label = `${name}: billed per token, no plan limits`;
   } else if (usage?.state === "not-configured") {
-    // No key in Model secrets: show only the logo, not a dash beside it.
+    // Show only the logo, not a dash beside it.
     summary = null;
-    label = `${name}: not set up in Model secrets`;
+    label = `${name}: ${usage.source === "computer" ? "not signed in on this computer" : "not set up in Model secrets"}`;
   } else if (usage?.state === "ok") {
     summary = "—";
     label = `${name}: no limits reported`;
@@ -281,6 +293,8 @@ function UsageDetails({
 }) {
   const now = useNow();
   const { name, Logo } = meta;
+  // The messages that advise a model secret name the page: as the fix, or in the
+  // desktop app as the other way next to signing in on the computer.
   const needsSecret =
     usage?.state === "not-configured" ||
     (usage?.state === "error" && /Model secrets/.test(usage.message ?? ""));

@@ -8,7 +8,9 @@
     "node": ">=24"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./computer-usage": "./src/computer-usage.ts",
+    "./model-usage": "./src/model-usage.ts"
   },
   "scripts": {
     "start": "node src/index.ts",
@@ -17,6 +19,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.10.0",
     "@apex/agent": "*",
     "@apex/git": "*",
     "@apex/agent-claude-sdk": "*",

@@ -1,14 +1,16 @@
 // A private CODEX_HOME for one run: config.toml (the provider, sandbox, the
 // MCP bridge to the platform tools), the agent's instructions, and the
-// ChatGPT sign-in when the workspace configured one. Codex reads its provider
-// and credential settings only from `$CODEX_HOME/config.toml` and
-// `$CODEX_HOME/auth.json`, so the runner never touches a host's `~/.codex`.
+// ChatGPT sign-in: the workspace's, or a copy of this computer's own. Codex
+// reads its provider and credential settings only from
+// `$CODEX_HOME/config.toml` and `$CODEX_HOME/auth.json`, so a run doesn't use
+// a host's `~/.codex` itself. Only a refreshed sign-in goes back there.
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, open, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
-import type { AgentTool } from "@apex/agent";
+import type { AgentContext, AgentTool } from "@apex/agent";
 import { modelCredentialNames, withoutModelCredentials } from "@apex/agent/credentials";
 import { nodeEnv } from "@apex/agent/node";
 
@@ -47,6 +49,8 @@ export type CodexHome = {
   configFile: string;
   instructionsFile: string;
   authFile: string;
+  /** The ChatGPT sign-in `authFile` started with, when the run has one. */
+  signIn?: ChatGptSignIn;
   /** What a guarded run is confined to. */
   guard?: Guard;
   /** The platform tools' MCP listener and server, when the run has tools. */
@@ -63,27 +67,21 @@ export async function createCodexHome(options: CodexHomeOptions): Promise<CodexH
   let guard: Guard | undefined;
   try {
     await writeFile(instructionsFile, `${options.instructions.trim()}\n`, "utf8");
-    // The workspace's sign-in, or the worker's own local login (a developer's
-    // ~/.codex/auth.json, the way the Claude and Pi runtimes fall back to a
-    // local login). The run's home is private, so Codex never reads that file
-    // itself.
     // Only when it is what this run signs in with: not for OpenCode Go, nor
     // next to an API key, which Codex prefers.
-    const auth =
-      options.provider === "openai" && !process.env.OPENAI_API_KEY?.trim() && !process.env.CODEX_API_KEY?.trim()
-        ? process.env.CODEX_AUTH_JSON?.trim() || (await localAuthJson())
-        : undefined;
-    if (auth) {
+    const signIn = options.provider === "openai" && !openAiKey() ? await chatGptSignIn() : undefined;
+    if (signIn) {
       // Codex refreshes the tokens in place; a malformed file fails every
       // request, so refuse it up front with something a person can act on.
       try {
-        JSON.parse(auth);
+        JSON.parse(signIn.json);
       } catch {
+        if (signIn.file) throw new Error("This computer's Codex sign-in (auth.json) isn't valid JSON. Run `codex login` again.");
         throw new Error(
           "CODEX_AUTH_JSON isn't valid JSON. Run `codex login` on your computer and paste the whole ~/.codex/auth.json."
         );
       }
-      await writeFile(authFile, auth, { encoding: "utf8", mode: 0o600 });
+      await writeFile(authFile, signIn.json, { encoding: "utf8", mode: 0o600 });
       await chmod(authFile, 0o600).catch(() => {});
     }
     // The bridge needs the home's directory and the config needs the bridge.
@@ -92,7 +90,7 @@ export async function createCodexHome(options: CodexHomeOptions): Promise<CodexH
       options.signal ?? new AbortController().signal,
       dir
     );
-    const home = { dir, configFile, instructionsFile, authFile, ...(bridge && { bridge }) };
+    const home = { dir, configFile, instructionsFile, authFile, ...(signIn && { signIn }), ...(bridge && { bridge }) };
     if ("guardedWorkdir" in options) {
       // The sandbox compares real paths (macOS's temp folder is behind a link).
       guard = {
@@ -217,15 +215,28 @@ function commandEnvironment(): string[] {
   ];
 }
 
-/** The worker's own Codex sign-in, when it has one. */
-async function localAuthJson(): Promise<string | undefined> {
-  const home = process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
-  try {
-    const value = (await readFile(path.join(home, "auth.json"), "utf8")).trim();
-    return value || undefined;
-  } catch {
-    return undefined;
-  }
+/** The OpenAI API key a run would use. Codex prefers it to a ChatGPT sign-in. */
+export const openAiKey = (): string | undefined =>
+  process.env.OPENAI_API_KEY?.trim() || process.env.CODEX_API_KEY?.trim() || undefined;
+
+export type ChatGptSignIn = {
+  /** An auth.json's content. */
+  json: string;
+  /** The computer's own auth.json, when it came from there and not from `CODEX_AUTH_JSON`. */
+  file?: string;
+};
+
+/**
+ * The ChatGPT sign-in of a run without an API key: the workspace's, or the
+ * computer's own (`~/.codex/auth.json`), the way the Claude and Pi runtimes
+ * fall back to a local login.
+ */
+export async function chatGptSignIn(): Promise<ChatGptSignIn | undefined> {
+  const given = process.env.CODEX_AUTH_JSON?.trim();
+  if (given) return { json: given };
+  const file = path.join(process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex"), "auth.json");
+  const json = await readFile(file, "utf8").then((text) => text.trim(), () => "");
+  return json ? { json, file } : undefined;
 }
 
 /** The credentials Codex reads from its environment, by the provider that serves the run. */
@@ -270,6 +281,73 @@ export async function refreshedAuthJson(home: CodexHome, seeded: string | undefi
     return current && current !== seeded ? current : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Keep the ChatGPT sign-in Codex refreshed during the run. A refresh replaces
+ * the refresh token, so whoever still has the old one ends up signed out: the
+ * new one goes back where the run's came from, the workspace's secret or the
+ * computer's own auth.json. Best effort, never throws. Call it when Codex has
+ * ended, before `removeCodexHome`.
+ */
+export async function keepRefreshedSignIn(
+  home: CodexHome,
+  { saveSecret, log }: Pick<AgentContext, "saveSecret" | "log">
+): Promise<void> {
+  const { signIn } = home;
+  const refreshed = await refreshedAuthJson(home, signIn?.json);
+  if (!signIn || !refreshed) return;
+  try {
+    if (!signIn.file) await saveSecret?.("CODEX_AUTH_JSON", refreshed);
+    else if (await replaceSignIn(signIn.file, signIn.json, refreshed)) {
+      log("[codex]", "Kept the refreshed ChatGPT sign-in in this computer's auth.json.");
+    } else {
+      log("[codex]", "This computer's auth.json changed during the run, so the refreshed ChatGPT sign-in wasn't written to it.");
+    }
+  } catch (err) {
+    log("[codex]", `Couldn't keep the refreshed ChatGPT sign-in: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/** The tokens in an auth.json; none when it isn't a whole one. */
+function tokensOf(json: string): Record<string, unknown> {
+  try {
+    return (JSON.parse(json) as { tokens?: Record<string, unknown> } | null)?.tokens ?? {};
+  } catch {
+    return {}; // without the parser's message, which quotes the text
+  }
+}
+
+/**
+ * Put `next` in the computer's auth.json, in one step, if it still holds
+ * `previous`. False when it doesn't: whoever changed it (`codex login`,
+ * another run) has the newer sign-in.
+ */
+async function replaceSignIn(file: string, previous: string, next: string): Promise<boolean> {
+  // Codex may have been killed while it wrote, and an agent without a sandbox
+  // can write to its copy: only a whole sign-in to the same account goes back.
+  const tokens = tokensOf(next);
+  if (typeof tokens.refresh_token !== "string" || !tokens.refresh_token || typeof tokens.access_token !== "string") {
+    throw new Error("Codex left no whole sign-in.");
+  }
+  if (tokens.account_id !== tokensOf(previous).account_id) throw new Error("It is for another account.");
+  // Beside the file itself, which a link may lead to.
+  const target = await realpath(file);
+  const temp = `${target}.apex-${randomUUID()}`;
+  try {
+    const handle = await open(temp, "wx", 0o600);
+    try {
+      await handle.writeFile(`${next}\n`, "utf8");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    if ((await readFile(target, "utf8")).trim() !== previous) return false;
+    await rename(temp, target);
+    return true;
+  } finally {
+    await rm(temp, { force: true }).catch(() => {});
   }
 }
 

@@ -18,10 +18,11 @@
     "db:generate": "node scripts/generate-database.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.10.0",
+    "@apex/agent": "*",
     "@apex/git": "*",
     "@apex/mcp": "*",
     "@apex/protocol": "*",
+    "@apex/provider-local": "*",
     "@apex/runner": "*",
     "@apex/worker": "*",
     "@hono/node-server": "^2.2.0",

@@ -35,6 +35,8 @@ The runner reports the models each runtime offers as soon as it starts and then 
 
 A runner only runs for a job, so the backend also dispatches **model checks**: `GET /api/runner/runs/:id` answers `{ discovery: { discoveryId, modelSecrets } }` instead of `{ assignment }`, and the runner sets the workspace's model secrets, reports every runtime's models once and exits without running an agent. Checks fill the catalog before the first run and after a model secret changes.
 
+Started as `model-usage <provider>` the runner has no job, backend or token: it reads the plan limits of this computer's own sign-in for the desktop app's server and answers over IPC (`src/computer-usage.ts`, [Local mode](../../docs/architecture.md#53-local-mode)).
+
 ## Session transcripts
 
 Each runtime keeps its SDK session in a file (`AgentContext.transcript`) in a directory of the runner's, outside the agent's working directory. The runner saves it every two minutes when it changed and once more after the reply, alongside the final git push, so the next run, or a retry of a stopped one, continues the session instead of starting over. Nothing is saved before the reply starts. When the assignment has `resume`, the saved transcript is downloaded before the agent starts and given to the runtime that wrote it; a fallback runtime starts a new session from the text history.
