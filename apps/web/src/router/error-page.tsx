@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect } from "react";
 import { isRouteErrorResponse, useRouteError } from "react-router";
 
+import { ServerChoice } from "@/components/desktop/server-choice";
 import { useTitle } from "@/lib/page-title";
 
 const font =
@@ -78,6 +79,7 @@ function FailedPage({ error }: { error: unknown }) {
         >
           Reload
         </button>
+        <ServerChoice />
       </div>
     </div>
   );

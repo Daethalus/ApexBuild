@@ -119,6 +119,10 @@ async function launch(userData, env = {}) {
     env: { ...process.env, ANTHROPIC_API_KEY: "sk-ant-test", ANTHROPIC_AUTH_TOKEN: "", CLAUDE_CODE_OAUTH_TOKEN: "", ...env },
   });
   running = app;
+  if (!existsSync(path.join(userData, "settings.json"))) {
+    const welcome = await until(() => app.windows().find((p) => p.url().endsWith("welcome.html")), "the first start's question", 90_000);
+    await welcome.getByRole("button", { name: /^On this computer/ }).click();
+  }
   const page = await until(() => app.windows().find((p) => /^http:\/\/127\.0\.0\.1:\d+\/(?!api\/)/.test(p.url())), "the signed-in page", 90_000);
   page.setDefaultTimeout(60_000);
   const api = (method, url, body) =>
@@ -239,6 +243,21 @@ describe("packaged app", { timeout: 600_000 }, () => {
     const { page, api, go } = session;
     kept.origin = session.origin;
     assert.equal((await api("GET", "/api/auth/me")).status, 200);
+
+    // The first start leads to the setup, which asks how agents run here.
+    assert.equal(new URL(page.url()).pathname, "/onboarding");
+    await page.getByRole("heading", { name: "Where agents run" }).waitFor();
+    await page.getByText("This computer takes runs with these settings.").waitFor();
+    await shot(page, "setup");
+    await page.getByRole("button", { name: "Continue to dashboard" }).click();
+    // The menu under the user's name says which server this is.
+    await page.getByRole("button", { name: /account menu/ }).click();
+    assert.equal(await page.getByRole("menuitemcheckbox", { name: "Use this computer" }).isChecked(), true);
+    await shot(page, "user-menu");
+    await page.getByRole("menuitem", { name: "Connect to a server…" }).click();
+    const connect = await until(() => session.app.windows().find((p) => p.url().endsWith("connect.html")), "the dialog");
+    await connect.getByRole("button", { name: "Cancel" }).click().catch(() => {});
+    await until(() => session.app.windows().length === 1, "the dialog to close");
 
     await page.getByRole("button", { name: "Create workspace" }).click();
     const dialog = page.getByRole("dialog");
@@ -467,6 +486,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
 
   it("leaves a database of another version alone, and says which folder to delete", async () => {
     const other = mkdtempSync(path.join(root, "other-"));
+    writeFileSync(path.join(other, "settings.json"), JSON.stringify({ mode: "local" }));
     const data = path.join(other, "data");
     mkdirSync(data);
     const file = path.join(data, "apex.db");

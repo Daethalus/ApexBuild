@@ -64,8 +64,10 @@ function remoteServer(env = {}, port = 0) {
   });
 }
 
-function profile() {
+/** Someone's data directory. `settings` null: the app was never started there. */
+function profile(settings = { mode: "local" }) {
   const userData = mkdtempSync(path.join(root, "user-"));
+  if (settings) writeFileSync(path.join(userData, "settings.json"), JSON.stringify(settings));
   return { userData, pids: path.join(userData, "pids") };
 }
 
@@ -115,6 +117,21 @@ const statusPage = async (app, title) => {
   return page;
 };
 const click = (app, id) => app.evaluate(({ Menu }, id) => Menu.getApplicationMenu().getMenuItemById(id).click(), id);
+const welcomePage = async (app) => {
+  const page = await pageWhere(app, (url) => url.endsWith("welcome.html"), "the welcome page");
+  await page.waitForSelector("#local");
+  return page;
+};
+/** What a server's page is given: the user menu's "Use this computer" and "Connect to a server…". */
+const bridge = (page) => page.evaluate(() => window.apexDesktop && { local: window.apexDesktop.local, calls: Object.keys(window.apexDesktop).sort() });
+/** Not waited for: from an online server's page, the window it answers to is replaced. */
+const useLocal = (page) => page.evaluate(() => void window.apexDesktop.useLocal());
+const openDialog = async (app, page) => {
+  await page.evaluate(() => window.apexDesktop.connect());
+  const dialog = await pageWhere(app, (url) => url.endsWith("connect.html"), "the dialog");
+  await dialog.waitForSelector("#url");
+  return dialog;
+};
 
 const pids = (user) => readdirSync(user.pids).flatMap((f) => JSON.parse(readFileSync(path.join(user.pids, f), "utf8")));
 const info = (page) => page.evaluate(() => fetch("/__test/info").then((r) => r.json()));
@@ -154,6 +171,68 @@ after(() => {
 });
 
 describe("desktop app", { timeout: 180_000 }, () => {
+  it("asks on the first start where to work, and starts nothing before", async () => {
+    const user = profile(null);
+    let app = await launch(user);
+    let page = await welcomePage(app);
+    await shot(page, "welcome");
+    assert.equal(existsSync(user.pids), false, "no server yet");
+    // Moving the window saves the settings: that is no choice.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 700));
+    await quit(app);
+    assert.equal(settingsOf(user).mode, null);
+
+    app = await launch(user);
+    page = await welcomePage(app);
+    // Looking at the dialog isn't one either.
+    await page.click("#connect");
+    const dialog = await pageWhere(app, (url) => url.endsWith("connect.html"), "the dialog");
+    await dialog.waitForSelector("#url");
+    await dialog.click("#cancel").catch(() => {});
+    await until(async () => (await windows(app)) === 1, "the dialog to close");
+    assert.equal(settingsOf(user).mode, null);
+    await page.click("#local");
+    page = await serverPage(app);
+    assert.equal(settingsOf(user).mode, "local");
+    await quit(app);
+
+    app = await launch(user);
+    await serverPage(app);
+    await quit(app);
+    await nothingLeft(user);
+  });
+
+  it("goes from the first start to a server without starting its own", async () => {
+    const remote = await remoteServer();
+    const user = profile(null);
+    const app = await launch(user);
+    await (await welcomePage(app)).click("#connect");
+    const dialog = await pageWhere(app, (url) => url.endsWith("connect.html"), "the dialog");
+    await dialog.waitForSelector("#url");
+    await dialog.fill("#url", remote.url);
+    await dialog.click("#submit").catch(() => {});
+    await serverPage(app, remote.url);
+    assert.equal(await windows(app), 1);
+    assert.equal((await seen(app)).questions.length, 0, "there is nothing to stop");
+    assert.equal(existsSync(user.pids), false, "no server of its own");
+    assert.equal(settingsOf(user).mode, "remote");
+    await quit(app);
+  });
+
+  it("has no File menu, and keeps what else was in it", async () => {
+    const app = await launch(profile());
+    await serverPage(app);
+    const menu = await app.evaluate(({ Menu }) =>
+      Menu.getApplicationMenu().items.map(({ label, submenu }) => ({ label, items: submenu.items.map((item) => item.role ?? item.id).filter(Boolean) })),
+    );
+    const labels = menu.map(({ label }) => label);
+    assert.deepEqual(process.platform === "darwin" ? labels.slice(1) : labels, ["Edit", "View", "Window", "Help"]);
+    const items = menu.flatMap(({ items }) => items);
+    for (const item of ["close", "quit", "open-logs", "open-data", "home"]) assert.ok(items.includes(item), item);
+    for (const item of ["use-local", "connect"]) assert.ok(!items.includes(item), item);
+    await quit(app);
+  });
+
   it("starts the server, signs in, and quits leaving no process", async () => {
     const user = profile();
     const app = await launch(user);
@@ -171,7 +250,7 @@ describe("desktop app", { timeout: 180_000 }, () => {
       if (packaged) assert.ok(existsSync(state.env[name]) && state.env[name].startsWith(path.dirname(packaged)), `${name}: ${state.env[name]}`);
       else assert.equal(state.env[name], process.env[name]);
     }
-    assert.equal(await page.evaluate(() => typeof window.apexDesktop), "undefined");
+    assert.deepEqual(await bridge(page), { local: true, calls: ["connect", "local", "useLocal"] });
     assert.equal(await page.evaluate(() => typeof window.require + typeof window.process), "undefinedundefined");
     // The launch URL is not in the history.
     assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.navigationHistory.length()), 1);
@@ -352,9 +431,9 @@ describe("desktop app", { timeout: 180_000 }, () => {
     const localPid = (await info(page)).pid;
     await page.evaluate(() => localStorage.setItem("where", "local"));
 
-    await click(app, "connect");
-    const dialog = await pageWhere(app, (url) => url.endsWith("connect.html"), "the dialog");
-    await dialog.waitForSelector("#url");
+    // Already here: nothing happens.
+    await useLocal(page);
+    const dialog = await openDialog(app, page);
     assert.equal(await dialog.evaluate(() => typeof window.apexDesktop), "object");
     // A bundled page can't call another page's channel.
     await assert.rejects(dialog.evaluate(() => window.apexDesktop.status()), /Refused/);
@@ -379,7 +458,7 @@ describe("desktop app", { timeout: 180_000 }, () => {
     await dialog.click("#submit");
     page = await serverPage(app, remote.url);
     assert.equal(await page.locator("#mode").textContent(), "server");
-    assert.equal(await page.evaluate(() => typeof window.apexDesktop), "undefined");
+    assert.deepEqual(await bridge(page), { local: false, calls: ["connect", "local", "useLocal"] });
     await until(() => !alive(localPid), "the local server to stop");
     assert.equal(await windows(app), 1);
     assert.equal((await info(page)).signedIn, false);
@@ -394,9 +473,9 @@ describe("desktop app", { timeout: 180_000 }, () => {
     // Remembered, and no local server meanwhile.
     const servers = readdirSync(user.pids).length;
     const again = await launch(user);
-    await serverPage(again, remote.url);
+    page = await serverPage(again, remote.url);
     assert.equal(readdirSync(user.pids).length, servers);
-    await click(again, "use-local");
+    await useLocal(page);
     page = await serverPage(again, local);
     assert.equal(await page.evaluate(() => localStorage.getItem("where")), "local");
     assert.equal(settingsOf(user).mode, "local");
@@ -409,8 +488,7 @@ describe("desktop app", { timeout: 180_000 }, () => {
     let remote = await remoteServer();
     const port = Number(new URL(remote.url).port);
     await remote.stop();
-    const user = profile();
-    writeFileSync(path.join(user.userData, "settings.json"), JSON.stringify({ mode: "remote", remoteUrl: remote.url, recentServers: [remote.url] }));
+    const user = profile({ mode: "remote", remoteUrl: remote.url, recentServers: [remote.url] });
     const app = await launch(user);
     let page = await statusPage(app, "Can't reach the server");
     assert.deepEqual(await page.locator("button").allTextContents(), ["Retry", "Use this computer", "Connect to another server"]);
@@ -425,9 +503,13 @@ describe("desktop app", { timeout: 180_000 }, () => {
     remote = await remoteServer({}, port);
     await page.getByRole("button", { name: "Retry" }).click();
     await serverPage(app, remote.url);
+
+    // Gone while its page is shown: "Back to ApexBuild" leads to the way out too.
+    await remote.stop();
+    await click(app, "home");
+    await statusPage(app, "Can't reach the server");
     await quit(app);
 
-    await remote.stop();
     const again = await launch(user);
     page = await statusPage(again, "Can't reach the server");
     await page.getByRole("button", { name: "Use this computer" }).click();

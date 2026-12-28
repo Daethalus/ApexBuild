@@ -6,7 +6,7 @@ import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } fr
 import { userInfo } from "node:os";
 import { promisify } from "node:util";
 
-import { and, asc, eq, lt, ne } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, ne } from "drizzle-orm";
 
 import {
   type AuthUser,
@@ -118,12 +118,21 @@ export async function toAuthUser(row: UserRow, providers: OAuthProvider[]): Prom
     hasPassword: !!row.passwordHash,
     providers,
     serverAdmin: row.serverAdmin,
+    setupDone: row.setupDoneAt !== null,
   };
 }
 
 export async function userById(id: string): Promise<AuthUser | null> {
   const [row] = await db().select().from(users).where(eq(users.id, id));
   return row ? await toAuthUser(row, await providerRows(id)) : null;
+}
+
+/** They left the welcome setup for the app. The first time counts. */
+export async function finishSetup(userId: string): Promise<void> {
+  await db()
+    .update(users)
+    .set({ setupDoneAt: new Date() })
+    .where(and(eq(users.id, userId), isNull(users.setupDoneAt)));
 }
 
 export async function userByEmail(email: string): Promise<UserRow | null> {
@@ -455,8 +464,7 @@ export async function oauthUser(
 /**
  * Find the account for a provider identity, link it to an account with the
  * same verified email, or create a new account. OAuth-only accounts have no
- * password until the user sets one in Settings -> Account. `created` says a
- * new account was made, so its sign-in can start with the welcome setup.
+ * password until the user sets one in Settings -> Account.
  */
 export async function findOrCreateOAuthUser(input: {
   provider: OAuthProvider;
@@ -466,14 +474,13 @@ export async function findOrCreateOAuthUser(input: {
   avatarUrl?: string | null;
   /** The registration invite link the sign-in came from; lets a new account in when sign-up is closed. */
   invite?: string | null;
-}): Promise<{ user: AuthUser; created: boolean }> {
+}): Promise<AuthUser> {
   const existing = await oauthUser(input.provider, input.providerAccountId);
-  if (existing) return { user: existing, created: false };
+  if (existing) return existing;
 
   const email = normalizeEmail(input.email);
   const name = normalizeName(input.name);
   let row = await userByEmail(email);
-  let created = false;
   if (!row) {
     try {
       row = await db().transaction(async (tx) => {
@@ -488,7 +495,6 @@ export async function findOrCreateOAuthUser(input: {
         }
         return newRow;
       });
-      created = true;
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
       // Another callback created the account between our lookup and insert.
@@ -497,7 +503,7 @@ export async function findOrCreateOAuthUser(input: {
     }
   }
   await linkOAuthAccount(row.id, input.provider, input.providerAccountId);
-  return { user: await toAuthUser(row, await providerRows(row.id)), created };
+  return toAuthUser(row, await providerRows(row.id));
 }
 
 /** Whether the user has created (or joined) at least one workspace. */

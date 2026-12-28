@@ -99,6 +99,8 @@ export type CreateGitHubAppInput = {
   name?: string;
   /** Whether any GitHub account may install it (default), or only its owner. */
   public?: boolean;
+  /** `/onboarding` to come back from GitHub to the welcome setup, not the app's settings. */
+  returnTo?: string;
 };
 
 /** Response of `POST /api/github-app`: what the browser posts to GitHub. */

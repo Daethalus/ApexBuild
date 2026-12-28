@@ -188,11 +188,20 @@ unexpectedly: …".
   There is never a second one: registration and invites are refused, because
   an API key could otherwise make an account with a browser session (§10.1).
 - `GET /api/auth/local?token=<APEX_LAUNCH_TOKEN>` sets the session cookie and
-  redirects to `/`. A wrong or missing token is a 403. Without
-  `APEX_LAUNCH_TOKEN` the route is a 404.
+  redirects to `/`, or to the setup (below) until that is done. A wrong or
+  missing token is a 403. Without `APEX_LAUNCH_TOKEN` the route is a 404.
 - Requests whose `Host` isn't `127.0.0.1:<port>` or `localhost:<port>` are
   refused, against DNS rebinding. ApexAgent's cross-site check stays, in both
   modes.
+
+**The setup** (`/onboarding`, both modes) asks for model secrets and git access:
+a token, or GitHub through the server's GitHub App, which a server admin can
+create from there. In the desktop app it first asks where agents run, in containers
+or directly on the computer, and saves that as the built-in worker's `runtime`
+(runtimes.md §2). Nothing in it is required, and all of it is in Settings too.
+Every way to sign in leads there (`homePath` in `lib/auth/types.ts`) until the
+user leaves it with "Continue to dashboard", which sets `users.setup_done_at`. A
+sign-in that was asked for by a page (`next`) returns to that page.
 
 **Plan limits.** The usage icons, `list_agents` and the MCP tool
 `get_usage_limits` show the limits of the credentials a run could use
@@ -250,6 +259,8 @@ these instead (new routes marked *new*):
 | --- | --- |
 | `GET /api/auth/me` | as before; 401 when signed out |
 | `GET /api/auth/options?next=<path>` *new* | `{ mode, canRegister, providers }`: what `AuthScreen` takes. Public. |
+| `POST /api/account/setup` *new* | 204: the user is done with the setup (§5.3), so signing in leads to `/` |
+| `POST /api/github-app` | as before, and `returnTo`: `/onboarding` or, by default, the App's settings, where GitHub's answer leads |
 | `GET /api/overview` | as before; `recentSessions` has the director's sessions too, whose `workspace` is null |
 | `GET /api/knowledge` | as before |
 | `GET /api/knowledge/:slug` *new* | `{ article }`: a built-in article, as `knowledge/[slug]/page.tsx` loads it; 404 otherwise |
@@ -563,6 +574,9 @@ Same origin as the API, so requests use relative URLs.
 
 ## 7. Desktop contract
 
+- The first start asks where to work, on this computer or on a server, in a page
+  of the app's own (`src/pages/welcome.html`). No server is started before that.
+  The choice is remembered (`mode` in `settings.json`).
 - The main process starts the server as a child process in `local` mode, with
   Electron's own binary as Node (`ELECTRON_RUN_AS_NODE=1`), its data directory
   under Electron's `userData`, and a fresh launch token.
@@ -571,9 +585,10 @@ Same origin as the API, so requests use relative URLs.
   MCP client settings depend on it.
 - The window opens `/api/auth/local?token=…` on that server, again when the
   local page lands on `/login`.
-- The app names no page of the web app: it opens the server's `/`, at the start,
-  after a restart of the server and from the menu. A reload stays on the page,
-  a session's in the middle of a run too.
+- The app names no page of the web app: it signs in at the start and after a
+  restart of the server, and the server says where that leads (§5.3). "Back to
+  ApexBuild" in the menu opens the server's `/`. A reload stays on the page, a
+  session's in the middle of a run too.
 - It stops the server with the shutdown message, and kills its process tree
   after 10 seconds. The server removes its containers in that time, and doesn't
   wait for a download or a build.
@@ -590,7 +605,7 @@ Same origin as the API, so requests use relative URLs.
   channel closes, and the bundled runner ends itself and its agent when the
   process that started it is gone. A container a killed server left is removed at the
   next start.
-- The user can turn containers on, where Docker or Podman is. Its image is asked for by
+- The user can turn containers on, in the setup or later in Settings, where Docker or Podman is. Its image is asked for by
   the version of `apps/server`, so packaging fails when the app has another.
 - Without them the local provider's isolation is `none`, so agents run guarded (§10):
   Claude Code has a shell only where its OS sandbox works, Codex runs on macOS
@@ -600,10 +615,19 @@ Same origin as the API, so requests use relative URLs.
 - When the server can't start, the window shows its reason and the end of its
   log, e.g. for a database made by another development version (§5.5).
 - The user can instead connect to an online ApexBuild server by URL. The window
-  then opens that server's own web app. The choice is remembered and can be
-  changed from the application menu.
-- Pages run with context isolation, sandbox and no Node integration. A remote
-  server's page gets no access to the machine through the preload script.
+  then opens that server's own web app. "Use this computer" and "Connect to a
+  server…" are in the web app's menu under the user's name, and as links on the
+  pages without it: signing in, the setup, and a page that failed. The dialog
+  lists the recent servers.
+- The application menu has no File menu. The folders of the logs and the data are
+  under Help, Close and Quit under Window (on macOS Quit is in the app's own menu).
+- Pages run with context isolation, sandbox and no Node integration. The preload
+  script gives the pages of the server the window shows, local or remote, three
+  things (`DesktopApp` in `apps/web/src/lib/desktop.ts`): whether that server is
+  this computer's, a call that switches to this computer, and one that opens the
+  dialog to connect. They take nothing from the page, so a server can't name the
+  one to connect to. It has no other access to the machine, and any other page, like
+  a provider's sign-in, gets nothing. The main process checks the sender of each call.
 - The window's title is the page's (§11.1). Away from the server, at a sign-in,
   it is the host's name and the app's.
 - Links to other origins open in the system browser. A sign-in the server

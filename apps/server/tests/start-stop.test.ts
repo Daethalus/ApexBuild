@@ -138,12 +138,21 @@ test("local mode: the launch token signs the owner in, on this computer's names 
 
   const signedIn = await fetch(`${url}/api/auth/local?token=launch-secret`, { redirect: "manual" });
   assert.equal(signedIn.status, 302);
-  assert.equal(signedIn.headers.get("location"), "/");
+  // The welcome setup at every start until it is done, then the dashboard.
+  assert.equal(signedIn.headers.get("location"), "/onboarding");
   const cookie = signedIn.headers.getSetCookie()[0].split(";")[0];
   const me = (await (await fetch(`${url}/api/auth/me`, { headers: { Cookie: cookie } })).json()) as {
-    user: { serverAdmin: boolean };
+    user: { serverAdmin: boolean; setupDone: boolean };
   };
   assert.equal(me.user.serverAdmin, true);
+  assert.equal(me.user.setupDone, false);
+  assert.equal((await fetch(`${url}/api/account/setup`, { method: "POST" })).status, 401);
+  const landing = async () =>
+    (await fetch(`${url}/api/auth/local?token=launch-secret`, { redirect: "manual" })).headers.get("location");
+  assert.equal(await landing(), "/onboarding");
+  const done = await fetch(`${url}/api/account/setup`, { method: "POST", headers: { Cookie: cookie } });
+  assert.equal(done.status, 204);
+  assert.equal(await landing(), "/");
 
   // The owner's own organization is behind their workspaces, as on a server.
   const headers = { Cookie: cookie, "Content-Type": "application/json" };

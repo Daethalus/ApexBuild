@@ -139,9 +139,15 @@ describe("settings", () => {
   it("keeps what is valid", () => {
     const parsed = parseSettings(JSON.stringify({ port: 47801, mode: "remote", remoteUrl: null, window: { width: 10, height: 10 }, recentServers: [1, "https://a"] }));
     assert.equal(parsed.port, 47801);
-    assert.equal(parsed.mode, "local");
+    assert.equal(parsed.mode, null, "without its address there is no server to go to");
     assert.deepEqual(parsed.window, defaultSettings().window);
     assert.deepEqual(parsed.recentServers, ["https://a"]);
+  });
+  it("knows whether the user chose where to work", () => {
+    assert.equal(parseSettings(JSON.stringify({ port: 47801 })).mode, null);
+    assert.equal(parseSettings(JSON.stringify({ mode: "elsewhere" })).mode, null);
+    assert.equal(parseSettings(JSON.stringify({ mode: "local" })).mode, "local");
+    assert.equal(parseSettings(JSON.stringify({ mode: "remote", remoteUrl: "https://a.example" })).mode, "remote");
   });
   it("round-trips", () => {
     const settings = { ...defaultSettings(), port: 47805, mode: "remote" as const, remoteUrl: "https://a.example", window: { x: -5, y: 10, width: 900, height: 700, maximized: true } };

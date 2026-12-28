@@ -9,6 +9,7 @@ import {
   app,
   BrowserWindow,
   dialog,
+  type IpcMainEvent,
   type IpcMainInvokeEvent,
   ipcMain,
   Menu,
@@ -183,10 +184,17 @@ async function load(url: string): Promise<void> {
   await mainWindow?.loadURL(url).catch(() => {});
 }
 
-function showStatus(next: Status, partition = mainPartition || "persist:local"): void {
+function showStatus(next: Status, partition?: string): void {
   status = next;
+  showBundled("status.html", partition);
+}
+
+/** The first start: this computer or a server? Nothing runs until that is chosen. */
+const showWelcome = () => showBundled("welcome.html");
+
+function showBundled(name: string, partition = mainPartition || "persist:local"): void {
   const window = windowFor(partition);
-  void window.loadFile(page("status.html")).then(
+  void window.loadFile(page(name)).then(
     () => window.isDestroyed() || window.webContents.navigationHistory.clear(),
     () => {},
   );
@@ -230,7 +238,6 @@ const LOCK_WAIT_MS = 30_000;
 async function startLocal(retried = false, lockDeadline = Date.now() + LOCK_WAIT_MS): Promise<void> {
   settings.mode = "local";
   persist();
-  buildApplicationMenu();
   if (server?.running) {
     currentOrigin = localUrl;
     windowFor("persist:local");
@@ -333,7 +340,6 @@ function showUnreachable(origin: string, message: string): void {
 }
 
 async function openRemote(origin: string): Promise<void> {
-  buildApplicationMenu();
   const result = await probe(origin);
   if (quitting) return;
   if (!result.ok) return showUnreachable(origin, result.error);
@@ -385,6 +391,7 @@ async function connectTo(input: string): Promise<{ ok: true } | { ok: false; err
 /** A window for what is chosen, after it was closed or lost. */
 function reopen(): Promise<unknown> {
   return enqueue(async () => {
+    if (settings.mode === null) return showWelcome();
     if (settings.mode === "remote" && settings.remoteUrl) return openRemote(settings.remoteUrl);
     if (status && !server?.running) return showStatus(status, "persist:local");
     return startLocal();
@@ -393,8 +400,7 @@ function reopen(): Promise<unknown> {
 
 function useLocal(): void {
   void enqueue(async () => {
-    // The click has toggled the menu's checkbox: build it again either way.
-    if (settings.mode === "local" && server?.running && mainWindow) return buildApplicationMenu();
+    if (settings.mode === "local" && server?.running && mainWindow) return;
     await startLocal();
   });
 }
@@ -428,7 +434,7 @@ function openConnectDialog(): void {
   void window.loadFile(page("connect.html")).catch(() => {});
 }
 
-// ---- IPC: only the bundled pages may call ------------------------------------
+// ---- IPC: the bundled pages, and the two calls of a server's own pages --------
 
 function handle(channel: string, pageName: string, handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown): void {
   const expected = pathToFileURL(page(pageName)).href;
@@ -440,6 +446,18 @@ function handle(channel: string, pageName: string, handler: (event: IpcMainInvok
     return handler(event, ...args);
   });
 }
+
+/** For the page the main window shows, while that is one of its server's. */
+function handleServerPage(channel: string, handler: () => void): void {
+  ipcMain.handle(channel, (event) => {
+    const frame = event.senderFrame;
+    const shown = frame !== null && frame === event.sender.mainFrame && event.sender === mainWindow?.webContents;
+    if (!shown || !isShownServer(frame.url)) throw new Error("Refused.");
+    handler();
+  });
+}
+
+const isShownServer = (url: string) => currentOrigin !== null && parseUrl(url)?.origin === currentOrigin;
 
 function openFolder(directory: string): void {
   mkdirSync(directory, { recursive: true });
@@ -460,6 +478,16 @@ function registerIpc(): void {
     const origin = settings.remoteUrl;
     if (action === "retry" && origin) void enqueue(() => openRemote(origin));
   });
+  handle("welcome:choose", "welcome.html", (_event, choice) => {
+    if (choice === "local") return useLocal();
+    if (choice === "connect") return openConnectDialog();
+  });
+  // The preload script asks, before the page runs, whether to offer the calls below at all.
+  ipcMain.on("server:shown", (event: IpcMainEvent, origin: unknown) => {
+    event.returnValue = typeof origin === "string" && isShownServer(origin) ? { local: settings.mode === "local" } : null;
+  });
+  handleServerPage("server:use-local", useLocal);
+  handleServerPage("server:connect", openConnectDialog);
   handle("connect:get", "connect.html", () => ({ current: settings.remoteUrl, recent: settings.recentServers }));
   handle("connect:submit", "connect.html", async (_event, url) => {
     if (typeof url !== "string") return { ok: false, error: "Enter the server's URL." };
@@ -540,27 +568,11 @@ function restrict(target: Session): void {
 
 // ---- Application --------------------------------------------------------------
 
-function buildApplicationMenu(): void {
-  Menu.setApplicationMenu(
-    buildMenu(
-      {
-        useLocal,
-        connect: openConnectDialog,
-        connectTo: (origin) =>
-          void connectTo(origin).then((result) => {
-            // The check failed: nothing was switched.
-            if (!result.ok && result.error) dialog.showErrorBox("Can't connect", result.error);
-            buildApplicationMenu();
-          }),
-        openLogs,
-        openData: () => openFolder(DATA_DIR),
-        home: () => {
-          if (currentOrigin) void load(`${currentOrigin}/`);
-        },
-      },
-      { remote: settings.mode === "remote" ? settings.remoteUrl : null, recent: settings.recentServers },
-    ),
-  );
+/** The app's first page. An online server is checked first: one that doesn't answer has no menu to leave it with. */
+function goHome(): void {
+  const origin = settings.remoteUrl;
+  if (settings.mode === "remote" && origin) void enqueue(() => openRemote(origin));
+  else if (currentOrigin) void load(`${currentOrigin}/`);
 }
 
 function focus(): void {
@@ -604,7 +616,7 @@ function main(): void {
     user = userEnv();
     restrict(session.defaultSession);
     registerIpc();
-    buildApplicationMenu();
+    Menu.setApplicationMenu(buildMenu({ openLogs, openData: () => openFolder(DATA_DIR), home: goHome }));
     void reopen();
   });
 }

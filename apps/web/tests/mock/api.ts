@@ -28,6 +28,7 @@ const admin = {
   hasPassword: true,
   providers: [],
   serverAdmin: true,
+  setupDone: true,
 };
 
 type Workspace = { id: string; name: string; slug: string };

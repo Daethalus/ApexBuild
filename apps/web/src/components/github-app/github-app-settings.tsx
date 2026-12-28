@@ -16,7 +16,12 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { request } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
-import type { GitHubAppManifestForm, GitHubAppResponse, GitHubAppSummary } from "@apex/protocol/git";
+import type {
+  CreateGitHubAppInput,
+  GitHubAppManifestForm,
+  GitHubAppResponse,
+  GitHubAppSummary,
+} from "@apex/protocol/git";
 
 import { postManifest, takeSearchParams } from "./github-redirects";
 
@@ -138,7 +143,18 @@ export function GitHubAppSettings() {
           Loading the GitHub App…
         </p>
       ) : !app ? (
-        <CreateGitHubAppForm />
+        <SettingsGroup title="Create the GitHub App">
+          <div className="space-y-4 py-4">
+            <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
+              <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <p>
+                This server has no GitHub App, so people can only reach GitHub with access tokens. Create one:
+                GitHub registers it and hands its key to this server.
+              </p>
+            </div>
+            <CreateGitHubAppForm />
+          </div>
+        </SettingsGroup>
       ) : (
         <div className="space-y-10">
           <SettingsGroup title="App">
@@ -253,7 +269,12 @@ export function GitHubAppSettings() {
 }
 
 /** Create the server's app: ask who owns it and who may install it, then hand the browser to GitHub. */
-function CreateGitHubAppForm() {
+export function CreateGitHubAppForm({
+  returnTo,
+}: {
+  /** Where GitHub's answer lands, when that isn't the app's settings. */
+  returnTo?: string;
+}) {
   const [owner, setOwner] = useState<"organization" | "user">("organization");
   const [organization, setOrganization] = useState("");
   const [name, setName] = useState(defaultAppName);
@@ -274,7 +295,8 @@ function CreateGitHubAppForm() {
           organization: owner === "organization" ? organization : "",
           name,
           public: visibility === "public",
-        }),
+          returnTo,
+        } satisfies CreateGitHubAppInput),
       });
       postManifest(form);
     } catch (err) {
@@ -286,79 +308,68 @@ function CreateGitHubAppForm() {
   const ownerLabel = owner === "organization" ? organization.trim() || "the organization" : "your account";
 
   return (
-    <form onSubmit={submit}>
-      <SettingsGroup title="Create the GitHub App">
-        <div className="space-y-4 py-4">
-          <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
-            <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-            <p>
-              This server has no GitHub App, so people can only reach GitHub with access tokens. Create one:
-              GitHub registers it and hands its key to this server.
-            </p>
-          </div>
-          <Choice
-            label="Who owns the app?"
-            name="github-app-owner"
-            onChange={setOwner}
-            options={[
-              { value: "organization", label: "An organization", summary: "Usually the one that owns your repositories." },
-              { value: "user", label: "My account", summary: "Your personal GitHub account." },
-            ]}
-            value={owner}
+    <form className="space-y-4" onSubmit={submit}>
+      <Choice
+        label="Who owns the app?"
+        name="github-app-owner"
+        onChange={setOwner}
+        options={[
+          { value: "organization", label: "An organization", summary: "Usually the one that owns your repositories." },
+          { value: "user", label: "My account", summary: "Your personal GitHub account." },
+        ]}
+        value={owner}
+      />
+      {owner === "organization" && (
+        <label className="block space-y-1 text-sm">
+          <span className="font-medium">Organization</span>
+          <Input
+            maxLength={39}
+            onChange={(event) => setOrganization(event.target.value)}
+            placeholder="acme"
+            required
+            value={organization}
           />
-          {owner === "organization" && (
-            <label className="block space-y-1 text-sm">
-              <span className="font-medium">Organization</span>
-              <Input
-                maxLength={39}
-                onChange={(event) => setOrganization(event.target.value)}
-                placeholder="acme"
-                required
-                value={organization}
-              />
-              <span className="block text-muted-foreground text-xs">
-                As in github.com/acme. You need to own the organization or manage its GitHub Apps.
-              </span>
-            </label>
-          )}
-          <label className="block space-y-1 text-sm">
-            <span className="font-medium">App name</span>
-            <Input maxLength={APP_NAME_LIMIT} onChange={(event) => setName(event.target.value)} required value={name} />
-            <span className="block text-muted-foreground text-xs">
-              Unique across GitHub. If it&apos;s taken, change it on GitHub before creating the app.
-            </span>
-          </label>
-          <Choice
-            label="Who can install it?"
-            name="github-app-visibility"
-            onChange={setVisibility}
-            options={[
-              {
-                value: "public",
-                label: "Any GitHub account",
-                summary: "Workspaces can connect repositories of any organization.",
-              },
-              { value: "private", label: `Only ${ownerLabel}`, summary: "For a server that works with one account." },
-            ]}
-            value={visibility}
-          />
-          <p className="text-muted-foreground text-sm">
-            GitHub opens to create the app with the permissions agents need. Create it there and you come back
-            here.
-          </p>
-          {error && (
-            <p className="text-destructive text-sm" role="alert">
-              {error}
-            </p>
-          )}
-          <div className="flex justify-end">
-            <Button disabled={redirecting || !ready} type="submit">
-              {redirecting && <Spinner />}
-              {redirecting ? "Opening GitHub…" : "Continue to GitHub"}
-            </Button>
-          </div>
-        </div>
-      </SettingsGroup>
+          <span className="block text-muted-foreground text-xs">
+            As in github.com/acme. You need to own the organization or manage its GitHub Apps.
+          </span>
+        </label>
+      )}
+      <label className="block space-y-1 text-sm">
+        <span className="font-medium">App name</span>
+        <Input maxLength={APP_NAME_LIMIT} onChange={(event) => setName(event.target.value)} required value={name} />
+        <span className="block text-muted-foreground text-xs">
+          Unique across GitHub. If it&apos;s taken, change it on GitHub before creating the app.
+        </span>
+      </label>
+      <Choice
+        label="Who can install it?"
+        name="github-app-visibility"
+        onChange={setVisibility}
+        options={[
+          {
+            value: "public",
+            label: "Any GitHub account",
+            summary: "Workspaces can connect repositories of any organization.",
+          },
+          { value: "private", label: `Only ${ownerLabel}`, summary: "For a server that works with one account." },
+        ]}
+        value={visibility}
+      />
+      <p className="text-muted-foreground text-sm">
+        GitHub opens to create the app with the permissions agents need. Create it there and you come back
+        here.
+      </p>
+      {error && (
+        <p className="text-destructive text-sm" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end">
+        <Button disabled={redirecting || !ready} type="submit">
+          {redirecting && <Spinner />}
+          {redirecting ? "Opening GitHub…" : "Continue to GitHub"}
+        </Button>
+      </div>
     </form>
   );
 }

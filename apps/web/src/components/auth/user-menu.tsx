@@ -17,6 +17,7 @@ import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 
 import { initials } from "../landing/format";
 import { serverSettingsHref, settingsHref } from "../settings/settings-sections";
+import { ServerChoiceItems } from "../desktop/server-choice";
 import { useWorkspaces } from "../workspaces/workspaces-provider";
 import { useCurrentUser } from "./current-user-provider";
 
@@ -80,7 +81,7 @@ export function UserMenu() {
         {mode === "local" && (
           <DropdownMenuItem className="py-2" render={<Link href={settingsHref("", "workers")} />}>
             <MonitorIcon />
-            This computer
+            Computer settings
           </DropdownMenuItem>
         )}
         {/* The server's settings (accounts, GitHub App): server admins only. */}
@@ -90,6 +91,7 @@ export function UserMenu() {
             Server settings
           </DropdownMenuItem>
         )}
+        <ServerChoiceItems />
         {/* The desktop app has one account, always signed in. */}
         {mode !== "local" && (
           <>

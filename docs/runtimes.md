@@ -55,7 +55,8 @@ per worker on the server (Server settings → Workers; in the desktop app the sa
 page shows this computer alone). The worker gets them with every heartbeat.
 
 - A new worker starts with `defaultWorkerSettings(mode)`: containers online,
-  `local` in the desktop app.
+  `local` in the desktop app, whose setup asks for one or the other first
+  (architecture.md §5.3).
 - `slots` and `enabled` count at once. Any other change makes a new provider for
   the runs claimed from then on. The old one keeps its runs, and closes after the last.
 - Providers are made one at a time, whatever changes meanwhile, and only for the

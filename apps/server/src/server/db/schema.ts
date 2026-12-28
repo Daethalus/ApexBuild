@@ -140,6 +140,8 @@ export const users = sqliteTable("users", {
   gitAuthorEmail: text("git_author_email").notNull().default(""),
   /** Which of a provider's model secrets a run gets (Settings → Model secrets). */
   modelSecretStrategy: modelSecretStrategy("model_secret_strategy").notNull().default("round-robin"),
+  /** When they left the welcome setup (`/onboarding`) for the app. Null: signing in still leads there. */
+  setupDoneAt: timestamptz("setup_done_at"),
   createdAt: timestamptz("created_at").notNull().$defaultFn(now),
   updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
 }, (t) => [uniqueIndex("users_email_idx").on(t.email)]);
