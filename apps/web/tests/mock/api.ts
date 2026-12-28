@@ -283,7 +283,7 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
     const created = Object.entries(newSessions).find(([, id]) => path === `/api/sessions/${id}`);
     if (created) {
       return send(200, {
-        session: { ...newSession(created[0]), messages: [], subagents: [], repositories: [], queued: [], agent: null, agentId: null, cursor: 0 },
+        session: { ...newSession(created[0]), messages: [], runs: [], subagents: [], repositories: [], queued: [], agent: null, agentId: null, cursor: 0 },
       });
     }
     if (path === "/api/sessions" && !url.searchParams.has("archived")) return send(200, sessionList(url.searchParams));

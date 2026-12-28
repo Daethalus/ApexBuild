@@ -36,6 +36,7 @@ const EMPTY_SESSION: SessionState = {
   agent: null,
   activeRun: null,
   agentId: null,
+  runs: [],
   subagents: [],
   queued: [],
 };
@@ -392,6 +393,7 @@ export function useChatSession(
           agent: detail.agent,
           activeRun: detail.activeRun,
           agentId: detail.agentId,
+          runs: detail.runs,
           subagents: detail.subagents,
           autonomy: detail.autonomy,
           queued: detail.queued ?? [],

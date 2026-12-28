@@ -20,6 +20,8 @@
 // its output: what an agent would find there, without a real agent's tools.
 // `{"environment": true}` replies with what the agent was told about it.
 //
+// `{"usage": {"tokens": 1200, "costUsd": 0.5}}` reports what the run used so far.
+//
 // Loaded only when APEX_ENABLE_SCRIPTED_RUNTIME=1, so it never appears in a
 // normal run.
 import { spawn } from "node:child_process";
@@ -47,6 +49,7 @@ type Step =
   | { waitForFile: string }
   | { shell: string }
   | { environment: true }
+  | { usage: { tokens?: number; costUsd?: number } }
   | { title: string };
 
 export function createAgent(): Agent {
@@ -106,6 +109,10 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       continue;
     }
     if ("title" in step) continue;
+    if ("usage" in step) {
+      context.progress(step.usage);
+      continue;
+    }
     if ("sleep" in step) {
       await sleep(step.sleep, undefined, { signal: context.signal }).catch(() => {});
       if (context.signal.aborted) return { status: "aborted" };

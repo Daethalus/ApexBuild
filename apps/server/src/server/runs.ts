@@ -1262,6 +1262,28 @@ export async function ingestEvents(
       }
     }
 
+    // Before the subagent's mirror, which shows its runs as stored.
+    await tx
+      .update(runs)
+      .set({
+        status,
+        workerSeq,
+        attached: true,
+        ...(run.status === "queued" && status === "running" && { startedAt: sql`now()` }),
+        ...(lastAgent && {
+          agentName: lastAgent.manager.name,
+          model: lastAgent.manager.model,
+          runtime: lastAgent.manager.runtime ?? null,
+          tokens: lastAgent.manager.stats.tokens ?? null,
+          costUsd: lastAgent.manager.stats.costUsd ?? null,
+        }),
+        lastContactAt: sql`now()`,
+        ...(health && { runnerHealth: health }),
+        ...(finish?.workspace && { workspaceState: finish.workspace }),
+        // Once a cancel is pending the grace period is fixed; events don't extend it.
+        ...(!run.cancelRequested && { leaseExpiresAt: leaseFor(LEASE_MS) }),
+      })
+      .where(eq(runs.id, run.id));
     await appendEvents(tx, run.sessionId, out, run.id);
     // The child session is locked now; mirroring locks the parent second.
     if (subagentStarted || lastAgent) {
@@ -1271,19 +1293,6 @@ export async function ingestEvents(
         final: !!finish,
       });
     }
-    await tx
-      .update(runs)
-      .set({
-        status,
-        workerSeq,
-        attached: true,
-        lastContactAt: sql`now()`,
-        ...(health && { runnerHealth: health }),
-        ...(finish?.workspace && { workspaceState: finish.workspace }),
-        // Once a cancel is pending the grace period is fixed; events don't extend it.
-        ...(!run.cancelRequested && { leaseExpiresAt: leaseFor(LEASE_MS) }),
-      })
-      .where(eq(runs.id, run.id));
     if (finish) {
       await finishRun(tx, run, finish.status, finish.error, {
         kind: "runner_reported_failure",

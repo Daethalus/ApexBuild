@@ -101,6 +101,32 @@ export type ChatMessage = {
 
 export type AgentStatus = "running" | "completed" | "queued" | "failed";
 
+/** What a run used so far. A number is absent until its runtime reports it, and for good when it never does. */
+export type RunStats = {
+  tokens?: number;
+  /** US dollars, estimated from the model's prices. */
+  costUsd?: number;
+};
+
+/**
+ * One run of a session and what it used. A session's totals are the sum of its
+ * runs, so a new message adds to them instead of starting over.
+ */
+export type SessionRun = RunStats & {
+  id: string;
+  status: RunStatus;
+  trigger: RunTrigger;
+  /** The agent that ran it, its model and runtime; absent until the runner reports them. */
+  agentName?: string;
+  model?: string;
+  runtime?: string;
+  /** ISO 8601 */
+  createdAt: string;
+  /** Absent for a run that hasn't started, or ended before it did. */
+  startedAt?: string;
+  finishedAt?: string;
+};
+
 /** One delegated assignment, as the UI shows it. */
 export type Subagent = {
   id: string;
@@ -118,7 +144,8 @@ export type Subagent = {
   runtime?: string;
   task: { id: string; number: number } | null;
   error?: string;
-  stats?: { tokens: string; cost: string };
+  /** Its runs, one per attempt, oldest first. */
+  runs: SessionRun[];
   /** ISO 8601 */
   createdAt: string;
   startedAt?: string;
@@ -176,7 +203,8 @@ export type AgentSession = {
     thinking?: string;
     status: AgentStatus;
     step: string;
-    stats: { tokens: string; cost: string; elapsed: string };
+    /** Of the run that reported it alone; `SessionDetail.runs` has every run's. */
+    stats: RunStats;
   };
   /** Repository, branch and pull request are only known once the agent works on a repo. */
   repo?: {
@@ -382,6 +410,8 @@ export type SessionDetail = SessionSummary & {
   parent?: { sessionId: string; title: string; subagentId: string };
   /** For a task session: the task it works on. */
   task?: { id: string; number: number; title: string };
+  /** Every run of this session, oldest first. Its subagents' are in `subagents`. */
+  runs: SessionRun[];
   /** Subagents spawned in this session, oldest first. */
   subagents: Subagent[];
   /** Repositories and branches this session works on (empty: none yet). */

@@ -206,6 +206,8 @@ async function runTurn(
   const announcedTools = new Set<string>();
   let tokens = 0;
   let costUsd = 0;
+  /** What a continued session had used before this run; its statistics include it. */
+  let before = { tokens: 0, costUsd: 0 };
   let lastStop: string | undefined;
   let lastError: string | undefined;
   /** Jitters Pi's retry waits; set once the session's settings exist. */
@@ -407,6 +409,7 @@ async function runTurn(
       settingsManager,
     });
     session = created.session;
+    before = usageOf(session);
     // The session clamps the configured level to the model's catalog.
     progress({ thinking: session.thinkingLevel });
     if (created.modelFallbackMessage) log("[pi]", created.modelFallbackMessage);
@@ -432,8 +435,9 @@ async function runTurn(
     unsubscribe?.();
     if (session) {
       try {
-        const stats = session.getSessionStats();
-        if (!signal.aborted) progress({ tokens: stats.tokens.total, costUsd: stats.cost });
+        // After a stop too: what was used until then still counts.
+        const total = usageOf(session);
+        progress({ tokens: total.tokens - before.tokens, costUsd: Math.max(0, total.costUsd - before.costUsd) });
       } catch (err) {
         log("[pi]", `Could not read session statistics: ${errorMessage(err)}`);
       }
@@ -451,6 +455,12 @@ async function runTurn(
     };
   }
   return { status: "completed" };
+}
+
+/** What a session used since it began, in this run and the ones it continues. */
+function usageOf(session: AgentSession) {
+  const stats = session.getSessionStats();
+  return { tokens: stats.tokens.total, costUsd: stats.cost };
 }
 
 /**

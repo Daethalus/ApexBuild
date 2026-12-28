@@ -183,6 +183,46 @@ test("subagents work in parallel and report to their manager", async ({ ada, tea
   await expect(reply(page, "Both are on it.")).toBeVisible();
 });
 
+test("the session's usage adds up over its messages and subagents", async ({ ada, team }) => {
+  const { page, api } = ada;
+  await api.agent(team.slug, "Reader", "worker");
+  await page.goto("/sessions");
+  await say(page, script({ title: "Count" }, { usage: { tokens: 1200, costUsd: 0.5 } }, { reply: "One." }));
+  const panel = page.getByRole("complementary", { name: "Session details" });
+  const total = (label: string) => panel.locator("dl > div").filter({ hasText: label }).locator("dd");
+  await expect(reply(page, "One.")).toBeVisible();
+  await expect(total("Tokens")).toHaveText("1.2k");
+  await expect(total("Cost")).toHaveText("$0.5000");
+
+  // The page follows the next message's run without a reload.
+  await expect(working(page)).toHaveCount(0);
+  await say(page, script({ usage: { tokens: 800, costUsd: 0.75 } }, { reply: "Two." }));
+  await expect(reply(page, "Two.")).toBeVisible();
+  await expect(total("Tokens")).toHaveText("2.0k");
+  await expect(total("Cost")).toHaveText("$1.25");
+
+  await expect(working(page)).toHaveCount(0);
+  const prompt = script({ usage: { tokens: 3000, costUsd: 2 } }, { reply: "Read." });
+  await say(
+    page,
+    script({ tool: "spawn_subagents", input: { subagents: [{ agent: "Reader", title: "Read", prompt }] } })
+  );
+  await expect(total("Tokens")).toHaveText("5.0k");
+  await expect(total("Cost")).toHaveText("$3.25");
+  // The report woke the manager.
+  await expect(reply(page, "Scripted agent: no script found in the prompt.")).toBeVisible();
+  await expect(working(page)).toHaveCount(0);
+
+  await page.reload();
+  await expect(total("Tokens")).toHaveText("5.0k");
+  await expect(panel.getByRole("row", { name: "Manager" })).toContainText("2.0k$1.25");
+  await expect(panel.getByRole("row", { name: "Subagents" })).toContainText("3.0k$2.00");
+  await panel.getByRole("button", { name: "Breakdown" }).click();
+  const dialog = page.getByRole("dialog", { name: "Usage breakdown" });
+  await expect(dialog.getByRole("row", { name: /^Manager \(4\)/ })).toBeVisible();
+  await expect(dialog.getByRole("row", { name: /^Total/ })).toContainText("5.0k$3.25");
+});
+
 test("a running subagent is stopped", async ({ ada, team }) => {
   const { page, api } = ada;
   await api.agent(team.slug, "Reader", "worker");

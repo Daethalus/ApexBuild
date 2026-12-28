@@ -20,6 +20,18 @@ const rates = new Map<string, Rates>([
   ["gpt-5.5", [5, 0.5, 0, 30]],
 ]);
 
+/** What was used since `before`: Codex counts a thread from its start, also when a later run resumes it. */
+export function usageSince(total: Usage, before: Usage | undefined): Usage {
+  const since = (key: keyof Usage) => Math.max(0, (total[key] ?? 0) - (before?.[key] ?? 0));
+  return {
+    input_tokens: since("input_tokens"),
+    cached_input_tokens: since("cached_input_tokens"),
+    cache_write_input_tokens: since("cache_write_input_tokens"),
+    output_tokens: since("output_tokens"),
+    reasoning_output_tokens: since("reasoning_output_tokens"),
+  };
+}
+
 export function turnStats(provider: ProviderChoice["id"], model: string, usage: Usage) {
   const tokens = usage.input_tokens + usage.output_tokens;
   const price = provider === "openai" && rates.get(model);

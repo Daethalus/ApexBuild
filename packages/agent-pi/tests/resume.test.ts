@@ -12,7 +12,7 @@ import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 
-import type { AgentContext, AgentRequest, AgentResume } from "@apex/agent";
+import type { AgentContext, AgentProgress, AgentRequest, AgentResume } from "@apex/agent";
 import { RESUMED_NOTE } from "@apex/agent/history";
 import type { ChatMessage } from "@apex/protocol/sessions";
 
@@ -54,12 +54,12 @@ function scriptModel(responses: Scripted[]) {
       provider: model.provider,
       model: model.id,
       usage: {
-        input: 0,
-        output: 0,
+        input: 10,
+        output: 5,
         cacheRead: 0,
         cacheWrite: 0,
-        totalTokens: 0,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        totalTokens: 15,
+        cost: { input: 0.25, output: 0.25, cacheRead: 0, cacheWrite: 0, total: 0.5 },
       },
       stopReason: "text" in next ? "stop" : "toolUse",
       timestamp: Date.now(),
@@ -98,6 +98,7 @@ async function run(opts: {
   };
   let text = "";
   const logs: string[] = [];
+  let usage: AgentProgress = {};
   const context: AgentContext = {
     reply: {
       beginThinking() {},
@@ -109,14 +110,16 @@ async function run(opts: {
       tool() {},
       toolResult() {},
     },
-    progress() {},
+    progress(update) {
+      if (update.tokens !== undefined) usage = { tokens: update.tokens, costUsd: update.costUsd };
+    },
     workdir: opts.workdir,
     ...(opts.transcript && { transcript: opts.transcript }),
     signal: new AbortController().signal,
     log: (...args) => logs.push(args.join(" ")),
   };
   const outcome = await createAgent().run(request, context);
-  return { outcome, text, logs };
+  return { outcome, text, logs, usage };
 }
 
 /** What the model was sent, without the system prompt Pi sends as a message. */
@@ -149,6 +152,7 @@ test("the next run continues after the first working directory was deleted", asy
   });
   assert.deepEqual(one.outcome, { status: "completed" });
   assert.equal(sent.length, 2);
+  assert.deepEqual(one.usage, { tokens: 30, costUsd: 1 });
   const saved1 = await readFile(transcript1, "utf8");
   assert.ok(saved1.includes(first), "the transcript holds the first run's paths");
 
@@ -168,6 +172,7 @@ test("the next run continues after the first working directory was deleted", asy
   assert.deepEqual(two.outcome, { status: "completed" });
   assert.equal(two.text, "Still: a note.");
   assert.equal(sent.length, 3, "one request: nothing was explored again");
+  assert.deepEqual(two.usage, { tokens: 15, costUsd: 0.5 }, "only this run's, not the session's");
 
   // The model got the first run as it happened (prompt, tool call, result,
   // answer), in the new directory, then only the new message.

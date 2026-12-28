@@ -3,7 +3,7 @@
 // the runner itself.
 import type { RuntimeThinking } from "@apex/protocol/agents";
 import { isBranchName, type GitAccessRequest, type GitStateReport } from "@apex/protocol/git";
-import type { AgentSession, ChatSource, ChatTool } from "@apex/protocol/sessions";
+import type { AgentSession, ChatSource, ChatTool, RunStats } from "@apex/protocol/sessions";
 import {
   MAX_SESSION_TITLE_CHARS,
   MAX_WORKSPACE_DIRT,
@@ -139,6 +139,15 @@ function isAgent(v: unknown): v is AgentSession {
   );
 }
 
+/** The numbers of a runner's stats. An older runner sends them as text, which can't be added up. */
+function runStats({ tokens, costUsd }: Record<string, unknown>): RunStats {
+  const isAmount = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  return {
+    ...(isAmount(tokens) && { tokens: Math.round(tokens) }),
+    ...(isAmount(costUsd) && { costUsd }),
+  };
+}
+
 /**
  * Checks a runner's model report. A malformed report is rejected; the
  * backend ignores runtime ids it doesn't know when storing it.
@@ -249,7 +258,11 @@ export function parseRunnerEvent(raw: unknown): RunnerEvent | null {
       return { type: e.type, seq: e.seq, messageId: e.messageId };
     case "agent-updated":
       if (!isAgent(e.agent)) return null;
-      return { type: e.type, seq: e.seq, agent: e.agent };
+      return {
+        type: e.type,
+        seq: e.seq,
+        agent: { ...e.agent, manager: { ...e.agent.manager, stats: runStats(e.agent.manager.stats) } },
+      };
     case "session-title":
       if (
         typeof e.title !== "string" ||

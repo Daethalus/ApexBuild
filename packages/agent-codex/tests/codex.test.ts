@@ -64,6 +64,7 @@ type RunOptions = {
   transcript?: string;
   tools?: AgentTool[];
   resume?: string;
+  signal?: AbortSignal;
 };
 
 async function runTurn(fake: FakeResponses, scenario: Scenario, options: RunOptions = {}) {
@@ -90,7 +91,7 @@ async function runTurn(fake: FakeResponses, scenario: Scenario, options: RunOpti
       progress: (update) => captured.progress.push(update as Record<string, unknown>),
       workdir,
       ...(options.transcript && { transcript: options.transcript }),
-      signal: new AbortController().signal,
+      signal: options.signal ?? new AbortController().signal,
       log: () => {},
     }
   );
@@ -231,10 +232,37 @@ test("continues a saved thread after its working directory was deleted", { skip:
     const turn = (typeof raw === "string" ? JSON.parse(raw) : raw) as Record<string, unknown>;
     assert.equal(turn.history_initialization, "cold_resume");
     assert.match(captured.reply(), /The second answer\./);
+    // Codex counts the whole thread; the run reports its own part.
+    assert.equal(captured.progress.at(-1)?.tokens, 28);
   } finally {
     await second.close();
     await rm(secondDir, { recursive: true, force: true }).catch(() => {});
     await rm(transcriptDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test("a stopped turn reports what it used", { skip: !available }, async () => {
+  const scenario: Scenario = { kind: "tool", command: "sleep 60", answer: "Never sent." };
+  const fake = await fakeResponses(scenario);
+  const dir = await mkdtemp(path.join(tmpdir(), "apex-codex-test-"));
+  const stop = new AbortController();
+  // Once the model asked for the command, which then runs.
+  const timer = setInterval(() => {
+    if (!fake.requests.length) return;
+    clearInterval(timer);
+    setTimeout(() => stop.abort(), 1_500);
+  }, 50);
+  try {
+    const { outcome, captured } = await runTurn(fake, scenario, {
+      transcript: path.join(dir, "transcript.jsonl"),
+      signal: stop.signal,
+    });
+    assert.deepEqual(outcome, { status: "aborted" });
+    assert.equal(captured.progress.at(-1)?.tokens, 15);
+  } finally {
+    clearInterval(timer);
+    await fake.close();
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 });
 
