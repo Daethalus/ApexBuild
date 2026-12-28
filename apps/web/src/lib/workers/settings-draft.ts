@@ -3,7 +3,7 @@
 import type { SessionDataSettings, WorkerSettings, WorkerSettingsPatch } from "@apex/protocol/worker-settings";
 
 type Texts = "slots" | "defaultImage" | "cpus" | "memoryGb" | keyof SessionDataSettings;
-export type SettingsDraft = Pick<WorkerSettings, "enabled" | "runtime" | "engine" | "sandbox" | "gpu" | "repositoryCopies"> &
+export type SettingsDraft = Pick<WorkerSettings, "enabled" | "runtime" | "fullAccess" | "engine" | "sandbox" | "gpu" | "repositoryCopies"> &
   Record<Texts, string>;
 
 const SESSION_DATA = ["compactAfterHours", "keepDays", "subagentKeepDays", "maxGb"] as const;
@@ -11,10 +11,11 @@ const SESSION_DATA = ["compactAfterHours", "keepDays", "subagentKeepDays", "maxG
 const text = (value: number | null) => (value === null ? "" : String(value));
 
 export function draftOf(settings: WorkerSettings): SettingsDraft {
-  const { enabled, runtime, engine, sandbox, gpu, slots, defaultImage, cpus, memoryMib, repositoryCopies, sessionData } = settings;
+  const { enabled, runtime, fullAccess, engine, sandbox, gpu, slots, defaultImage, cpus, memoryMib, repositoryCopies, sessionData } = settings;
   return {
     enabled,
     runtime,
+    fullAccess,
     engine,
     sandbox,
     gpu,
@@ -39,7 +40,7 @@ function numberOf(value: string): number | null {
 
 /**
  * What saving `draft` changes; empty when nothing does. Without containers
- * there are no sandboxes and GPUs, and the fields that aren't shown stay as
+ * there are no sandboxes and GPUs, with them no full access, and the fields that aren't shown stay as
  * they are.
  */
 export function patchOf(settings: WorkerSettings, draft: SettingsDraft): WorkerSettingsPatch {
@@ -50,6 +51,7 @@ export function patchOf(settings: WorkerSettings, draft: SettingsDraft): WorkerS
     // An empty field is no number of runs either.
     slots: numberOf(draft.slots) ?? Number.NaN,
     runtime: draft.runtime,
+    fullAccess: !container && draft.fullAccess,
     sandbox: container && draft.sandbox,
     gpu: container && draft.gpu,
     ...(container && {

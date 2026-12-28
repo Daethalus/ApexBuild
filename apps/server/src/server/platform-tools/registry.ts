@@ -492,7 +492,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "update_workspace_agent",
     description:
-      "Change one of the user's own agents in a workspace: name, description, instructions (empty clears them), runtime chain or default-manager status. An agent with full access to the user's computer (`fullAccess` in list_workspace_agents) can't be changed here: only the user can, in Agents.",
+      "Change one of the user's own agents in a workspace: name, description, instructions (empty clears them), runtime chain or default-manager status.",
     roles: ["director"],
     level: "director",
     input: toolSchemas.update_workspace_agent,

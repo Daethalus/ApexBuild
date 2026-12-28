@@ -103,13 +103,13 @@ export type RunAssignment = {
    */
   filesOutdated?: boolean;
   /**
-   * The user gave this agent full access to their own computer (`local` mode
+   * The user gave agents full access to their own computer (`local` mode
    * only), so with isolation `none` it runs unguarded all the same. The
    * backend decides; anything but `true` means guarded.
    */
   fullAccess?: boolean;
   /**
-   * The agent runs guarded and its settings have the switch for full access,
+   * The agent runs guarded and the user has a switch for full access,
    * so a message about something guarded mode lacks can point to it.
    */
   fullAccessOffered?: boolean;

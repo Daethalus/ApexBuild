@@ -26,8 +26,14 @@ fill them in.
 | Role | **Manager**: talks to the user in sessions and coordinates the work. **Worker**: does the work managers hand it, and doesn't appear in the session picker. |
 | Instructions | The system prompt: who the agent is and how it works. |
 | Runtimes | Runtime, model and thinking (effort) level. The first is the primary. The others are fallbacks, tried in order when one can't start or fails before replying. |
-| Full access to this computer | Only in the desktop app, and off by default. Off: the agent works only in its own working folder, and some tools, such as the shell, may be missing. On: it can do anything the user can on their computer. Only the user can turn it on, and an agent that has it can be changed only by them, on the **Agents** page. |
 | Default manager | The manager the owner's new sessions start with. Exactly one of their managers has it. |
+
+In the desktop app, what agents may touch on the computer is no setting of an
+agent. It is under **Settings → This computer**: agents run in containers, or
+directly on the computer. Directly, they work only in their own working folders,
+and some tools, such as the shell, may be missing, unless the user turns on
+**Full access to this computer** there. That counts for every agent, and only the
+user can turn it on.
 
 Each member needs at least one manager and one worker of their own. Merge
 conflicts in their sessions are fixed by their **oldest** worker that can run,

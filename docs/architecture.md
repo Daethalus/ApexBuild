@@ -638,7 +638,7 @@ Same origin as the API, so requests use relative URLs.
 - Without them the local provider's isolation is `none`, so agents run guarded (§10):
   Claude Code has a shell only where its OS sandbox works, Codex runs on macOS
   and on Linux that allows its sandbox and refuses elsewhere, as on Windows, and
-  Pi has files but no shell. The user can give an agent full access to the
+  Pi has files but no shell. The user can give agents full access to the
   computer instead (§10.1); then all three run everywhere with every tool.
 - When the server can't start, the window shows its reason and the end of its
   log, e.g. for a database made by another development version (§5.5).
@@ -841,11 +841,13 @@ sandbox doesn't work, where `npm test` skips. The GitHub Actions workflow
 
 ### 10.1 Full access
 
-In `local` mode the machine belongs to the one user, so each agent has a switch,
-"Full access to this computer" (`fullAccess`, off by default). Its runs get the
-confinement `sandbox`, in which runtimes offer every tool without approval,
-although nothing contains them. There is no global switch, no override per
-session and no list of folders.
+In `local` mode the machine belongs to the one user, so Settings → This computer
+has a switch, "Full access to this computer" (`WorkerSettings.fullAccess`, off by
+default). It is there only while agents run directly on the computer: in
+containers they have every tool anyway, and choosing containers turns it off. With
+it, runs get the confinement `sandbox`, in which runtimes offer every tool without
+approval, although nothing contains them. It counts for every agent: there is no
+switch per agent or session and no list of folders.
 
 | Host | Claude | Codex | Pi |
 | --- | --- | --- | --- |
@@ -858,24 +860,23 @@ session and no list of folders.
 ◇ from documentation and source, not tried.
 
 **Who gets it.** The server decides when a runner fetches its job. All of these
-must hold: `local` mode, isolation `none`, not a director, the agent had it when
-the run was queued, and the agent still has it. So turning it off reaches every
+must hold: `local` mode, isolation `none`, not a director, the switch was on when
+the run was queued, and it still is. So turning it off reaches every
 run that hasn't started, and turning it on counts from the next run queued: a run
 already in the queue has instructions from before the user looked. A run that has
 started keeps what it got. The runner takes only `fullAccess: true`; anything
 else is guarded. Model checks and titles run no tools and don't change.
 
-**Who can turn it on.** Only a signed-in browser session. With an API key, an MCP
-client's token or a platform tool it is refused, and so is any other change to an
-agent that has it: whoever writes its instructions decides what it does. In
-`server` mode it is refused for everyone, reads as false, and a value left in the
-database ends with the agent's next edit.
+**Who can turn it on.** Only a signed-in browser session, like every setting of a
+worker (`PATCH /api/workers/:id/settings`). An API key, an MCP client's token and
+the platform tools can't. They can still change agents, whose runs then have it
+too. In `server` mode it is refused for everyone, and a stored value reads as false.
 
-**What it doesn't stop.** Whoever may start the agent can use its access: a
-manager that delegates to it, the director, a workflow, an API key, an MCP client.
-ApexBuild itself hands merge conflicts to the user's oldest worker, with whatever
-access that one has. And an agent with full access can read and write ApexBuild's
-own database and keys, so it can give the same access to others.
+**What it doesn't stop.** Whoever may start an agent can use its access: a
+manager that delegates, the director, a workflow, an API key, an MCP client.
+ApexBuild itself hands merge conflicts to the user's oldest worker. And an agent
+with full access can read and write ApexBuild's own database and keys, so it can
+turn the switch on again after the user turned it off.
 
 **The user's own setup.** None of it is loaded: Claude Code runs without setting
 sources, Codex with a private `CODEX_HOME`, and Pi with settings in memory, so

@@ -65,7 +65,7 @@ import {
   workerInstances,
   workers,
 } from "./db/schema.ts";
-import { hasFullAccess, managerForRun } from "./agents-store.ts";
+import { managerForRun } from "./agents-store.ts";
 import { isLocalMode } from "./config.ts";
 import {
   filesEnvironment,
@@ -121,6 +121,7 @@ import { signal, watch } from "./signals.ts";
 import { resumeForRun } from "./transcripts.ts";
 import { saveRuntimeModels } from "./runtimes.ts";
 import { MAX_DISPATCH_ATTEMPTS, QUEUE_CHECK_MS, WORKER_LEASE_MS, sweepLostWorkers } from "./dispatch.ts";
+import { hasFullAccess } from "./worker-settings-store.ts";
 import { sweepDiscoveries } from "./discoveries.ts";
 import { connectorToolSpecsFor, loadConnectorsEnvironment } from "./connectors.ts";
 import {
@@ -264,8 +265,7 @@ export async function queueRun(
       ...(opts.session.workspaceId ? await connectorToolSpecsFor(tx, opts.session.workspaceId, opts.role) : []),
     ],
     ...(opts.generateTitle && { generateTitle: true }),
-    ...(opts.role !== "director" &&
-      (await hasFullAccess(tx, opts.agent.id)) && { fullAccess: true }),
+    ...(opts.role !== "director" && (await hasFullAccess(tx)) && { fullAccess: true }),
     ...(files.length && { files }),
     ...(resume && { resume }),
   };
@@ -837,7 +837,7 @@ export async function getAssignment(
       isolation === "none" &&
       !director &&
       run.assignment.fullAccess === true &&
-      (await hasFullAccess(tx, run.assignment.agent.id));
+      (await hasFullAccess(tx));
     const fullAccessOffered = isolation === "none" && !director && !fullAccess && isLocalMode();
     const { git, repositories, merges } = director
       ? { git: null, repositories: [], merges: null }

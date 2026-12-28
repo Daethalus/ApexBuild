@@ -74,8 +74,8 @@ in that image and not in the app. On macOS and Windows this wasn't tried yet.
 **Directly on the computer**, the way the app starts out. They then run guarded, in a folder of
 their own: Claude Code has a shell only where its sandbox works, Codex needs its
 sandbox and refuses to run without it (always on Windows, and on Ubuntu 24.04 as
-installed), and Pi has no shell. "Full access to this computer" on an agent's
-page lifts that for one agent. What each system needs: `docs/architecture.md` §10.
+installed), and Pi has no shell. "Full access to this computer" in
+Settings → This computer lifts that for all agents. What each system needs: `docs/architecture.md` §10.
 
 ## Installers
 

@@ -54,8 +54,6 @@ export const agentTools = {
           model: first?.model ?? null,
           runtime: first?.runtime ?? null,
           available: !agent.issues.some((issue) => issue.level === "error"),
-          // The user gave it full access to their computer; the others are guarded.
-          ...(agent.fullAccess && { fullAccess: true }),
           // The plan its model bills: `null` when nothing is known about it.
           limits: limits.get(agent.id) ?? null,
         };

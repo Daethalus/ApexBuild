@@ -32,9 +32,9 @@ export function isolationEnvironment({
   fullAccessOffered = false,
 }: {
   isolation: SandboxIsolation;
-  /** The user gave this agent full access to their computer. */
+  /** The user gave agents full access to their computer. */
   fullAccess?: boolean;
-  /** It is guarded, and the user could change that in the agent's settings. */
+  /** It is guarded, and the user could change that in Settings → This computer. */
   fullAccessOffered?: boolean;
 }): string {
   if (isolation === "none" && fullAccess) {
@@ -44,7 +44,7 @@ You run on the user's own computer, with the user's own account and full shell, 
   }
   if (isolation === "none") {
     const offer = fullAccessOffered
-      ? ' If the task can\'t be done within these limits, say so: the user can turn on "Full access to this computer" in this agent\'s settings (Agents).'
+      ? ' If the task can\'t be done within these limits, say so: the user can turn on "Full access to this computer" in Settings → This computer.'
       : "";
     return `# Sandbox
 

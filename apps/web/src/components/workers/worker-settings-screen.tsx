@@ -200,8 +200,30 @@ function SettingsForm({
                 {settings.sandbox ? "The sandbox" : "The GPU"} works only with containers, so saving turns it off too.
               </p>
             )}
+            {container && settings.fullAccess && (
+              <p className="text-amber-700 text-xs dark:text-amber-400">
+                Full access is only for agents that run directly on this computer, so saving turns it off too.
+              </p>
+            )}
           </RuntimeChoice>
         </div>
+
+        {!container && local && (
+          <div className="py-4">
+            <Toggle
+              checked={draft.fullAccess}
+              description={
+                draft.fullAccess
+                  ? "Every agent can read, change and delete anything you can, use your network, and read ApexBuild's own database and keys. Nothing asks you first and nothing can be undone automatically. It counts for every run, also those started by the director, workflows, API keys and MCP clients. Turn it off to keep agents in their own working folders again, from their next run."
+                  : "Agents work only in their own working folders. Some tools, such as the shell, may be missing, and some runtimes may refuse to run. Turn it on to let every agent read, change and delete anything you can, use your network, and read ApexBuild's own database and keys. Do that only if you trust your agents and what they work on."
+              }
+              disabled={saving}
+              id="worker-full-access"
+              label="Full access to this computer"
+              onChange={(fullAccess) => edit({ fullAccess })}
+            />
+          </div>
+        )}
 
         {container && (
           <>

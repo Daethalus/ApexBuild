@@ -4,7 +4,7 @@ import type { WorkerSettings } from "@apex/protocol/worker-settings";
 import type { WorkerInfo } from "@apex/protocol/workers";
 
 import { expect, ids, pathOf, setCookies, test } from "./app.ts";
-import { fixtures, workerList } from "./mock/api.ts";
+import { workerList } from "./mock/api.ts";
 
 type Change = Omit<Partial<WorkerInfo>, "settings"> & { settings?: Partial<WorkerSettings> };
 
@@ -381,6 +381,13 @@ test("unsaved settings are still there after another page", async ({ page }) => 
   await expect(page.getByText("You have unsaved changes")).toBeVisible();
 });
 
+test("a server's workers have no switch for full access", async ({ page }) => {
+  await serve(page, { settings: { runtime: "local" } });
+  await page.goto("/settings/workers/local");
+  await expect(page.getByRole("radio", { name: /This machine/ })).toBeChecked();
+  await expect(page.getByText(/full access/i)).toHaveCount(0);
+});
+
 test("the settings search finds it", async ({ page }) => {
   await page.goto("/settings/github-app");
   await page.getByLabel("Search settings").fill("sandbox");
@@ -423,21 +430,25 @@ test.describe("the desktop app", () => {
     await expect(page.getByRole("radio", { name: /Containers/ })).toBeEnabled();
   });
 
-  test("full access says that it means nothing in containers", async ({ page }) => {
-    await serve(page, { settings: { runtime: "container" } }, "local");
-    const list = "/api/workspaces/acme/agents";
-    const { agents } = fixtures[list] as { agents: { id: string; name: string }[] };
-    await page.route(`**${list}`, (route) =>
-      route.fulfill({ json: { agents: agents.map((agent) => ({ ...agent, fullAccess: true })) } })
-    );
-    await page.goto(`/acme/agents/${ids.agent}`);
-    await expect(page.getByText(/Agents run in containers now, where each has every tool/)).toBeVisible();
-    await expect(page.getByText(/Has no effect while agents run in containers/)).toBeVisible();
-    await page.getByRole("link", { name: "Change how agents run" }).click();
-    await expect.poll(() => pathOf(page)).toBe("/settings/workers");
-    await page.goto("/acme/agents");
-    await expect(page.getByRole("link", { name: agents[0].name }).first()).toBeVisible();
-    await expect(page.getByText("Full access", { exact: true })).toHaveCount(0);
+  test("full access is a switch for agents that run directly on it", async ({ page }) => {
+    const state = await serve(page, {}, "local");
+    await page.goto("/settings/workers");
+    const box = page.getByRole("checkbox", { name: "Full access to this computer" });
+    await expect(box).not.toBeChecked();
+    await expect(box).toHaveAccessibleDescription(/work only in their own working folders/);
+    await box.check();
+    await expect(box).toHaveAccessibleDescription(/Every agent can read, change and delete anything you can/);
+    await save(page).click();
+    await expect.poll(() => state.sent).toEqual([{ fullAccess: true }]);
+
+    // Containers have no use for it: choosing them turns it off.
+    await page.getByRole("radio", { name: /Containers/ }).check({ force: true });
+    await expect(box).toHaveCount(0);
+    await expect(page.getByText(/so saving turns it off too/)).toBeVisible();
+    await save(page).click();
+    await expect.poll(() => state.sent[1]).toEqual({ runtime: "container", fullAccess: false });
+    await page.getByRole("radio", { name: /Directly on this computer/ }).check({ force: true });
+    await expect(box).not.toBeChecked();
   });
 });
 

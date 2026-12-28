@@ -17,7 +17,7 @@ import type { RunAssignment } from "@apex/protocol/runner";
  * What the agent may touch.
  * - "sandbox": everything, with no approval. Its sandbox is the boundary
  *   (isolation `container` or `vm`), or there is none, because the user gave
- *   the agent full access to their own computer (`RunAssignment.fullAccess`).
+ *   agents full access to their own computer (`RunAssignment.fullAccess`).
  * - "workdir": the agent runs on a machine that isn't a sandbox (isolation
  *   `none`). File tools stay inside `context.workdir`, shell commands run
  *   only inside an OS-level sandbox or not at all, web requests reach public
