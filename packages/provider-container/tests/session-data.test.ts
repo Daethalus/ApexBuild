@@ -163,6 +163,7 @@ test("sizes come later, and measuring makes way for a deletion", async (t) => {
   const { engine, provider } = await withFiles(t);
   writeFileSync(path.join(dir(engine, "files", "s")!, "big"), Buffer.alloc(300_000, 1));
   await until("it is measured", async () => ((await state(provider))?.bytes ?? 0) > 300_000);
+  assert.ok(provider.sessionData!.freeBytes!()! > 0);
   engine.onStart = (container) => (container.args[1] === "measure" ? new Promise(() => {}) : undefined);
   await run(provider, "s2");
   await until("it measures", () => engine.withRole("helper").some((each) => each.args[1] === "measure" && each.status === "running"));

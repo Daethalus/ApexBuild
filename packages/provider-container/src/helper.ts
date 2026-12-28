@@ -1,6 +1,6 @@
 // Short containers from ApexBuild's image that do what needs the volumes:
 // fill, measure, pack, probe. They have no network unless asked for.
-import { EngineError, type ContainerEngine } from "@apex/provider/engine";
+import { EngineError, type ContainerEngine, type EngineRole } from "@apex/provider/engine";
 
 import { containerLabels, removeForSure, uniqueName, type Log, type Owner } from "./names.ts";
 
@@ -25,7 +25,7 @@ export type HelperOptions = {
   options?: readonly string[];
   /** Default `none`. */
   network?: string;
-  role?: string;
+  role?: EngineRole;
   input?: string;
   signal?: AbortSignal;
   timeoutMs?: number;

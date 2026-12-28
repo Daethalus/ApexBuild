@@ -82,14 +82,14 @@ export async function pullImage(
 }
 
 /** ApexBuild's image, pulled when it isn't there. Rejects with what a person can do. */
-export async function ensureApexImage(engine: ContainerEngine, reference: string, log: Log): Promise<ImageInfo> {
+export async function ensureApexImage(engine: ContainerEngine, reference: string, log: Log, signal?: AbortSignal): Promise<ImageInfo> {
   let image = await inspectImage(engine, reference);
   if (!image) {
     if (reference === CHECKOUT_IMAGE) {
       throw new Error(`The image ${CHECKOUT_IMAGE} isn't there. Build it once with "npm run image".`);
     }
     log(`Pulling ApexBuild's image, ${reference}.`);
-    await pullImage(engine, reference);
+    await pullImage(engine, reference, { ...(signal && { signal }) });
     image = await inspectImage(engine, fullReference(reference));
     if (!image) throw new Error(`${reference} isn't there after pulling it.`);
   }

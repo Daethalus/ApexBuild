@@ -5,9 +5,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { imageTar, never, session, skip, spec, until, type World, world } from "./harness.ts";
+import { INSTANCE_ID, INSTANCE_LABEL } from "@apex/provider/engine";
 
-const LABELS = (workerId: string) => ["build.apex.install=install", `build.apex.worker=${workerId}`, "build.apex.role=sandbox-helper"];
+import { type imageTar, never, session, skip, spec, until, type World, world } from "./harness.ts";
 
 function check(name: string, body: (world: World) => Promise<void>) {
   test(name, { skip }, async () => {
@@ -28,23 +28,26 @@ function contents(directory: string): string {
     .join("\n");
 }
 
-check("the helper is privileged, labelled and has no port, and leaves with its volume kept", async ({ engine, provider, workerId }) => {
-  engine.foreign.set("predecessor", LABELS(workerId));
-  engine.foreign.set("other-worker", LABELS("another"));
-  engine.foreign.set("a-run", LABELS(workerId).slice(0, 2));
+check("the helper is privileged, labelled and has no port, and leaves with its volumes kept", async ({ engine, provider, workerId }) => {
   const made = await provider();
   assert.equal(made.name, "boxlite");
   assert.equal(made.isolation, "vm");
-  assert.deepEqual([...engine.foreign.keys()], ["other-worker", "a-run"]);
-  const run = engine.calls.find((call) => call[0] === "run" && call.includes("--detach"))!;
-  assert.ok(run.includes("--privileged") && run.includes("/dev/kvm"));
-  assert.ok(!run.some((arg) => arg === "--publish" || arg === "-p" || arg.includes("docker.sock")));
-  assert.deepEqual([...engine.containers.values()][0].config.deny, ["203.0.113.7", "172.17.0.1"]);
+  const [helper] = engine.helperContainers;
+  assert.ok(helper.raw.includes("--privileged") && helper.raw.includes("/dev/kvm"));
+  assert.ok(!helper.raw.some((arg) => arg === "--publish" || arg === "-p" || arg.includes("docker.sock")));
+  assert.equal(helper.labels["build.apex.install"], "install");
+  assert.equal(helper.labels["build.apex.worker"], workerId);
+  assert.equal(helper.labels[INSTANCE_LABEL], INSTANCE_ID);
+  // Nobody else is privileged, and what the helper only reads it can't write.
+  assert.equal(engine.calls.filter((call) => call.includes("--privileged")).length, 1);
+  assert.deepEqual(helper.mounts.map(({ target, options }) => [target, options]), [["/boxlite", ""], ["/boxlite/sessions", ""], ["/opt/apex", "ro"], ["/run/apex", ""]]);
+  assert.ok(helper.flags.get("--mount")![0].endsWith(",readonly"));
+  assert.deepEqual([...engine.helpers.values()][0].config.deny, ["203.0.113.7", "172.17.0.1"]);
   await made.close!();
   assert.equal(engine.containers.size, 0);
-  assert.equal(engine.volumes.size, 1);
+  assert.deepEqual([...engine.volumes.values()].map(({ labels }) => labels["build.apex.role"]).sort(), ["runtime", "sandbox-files", "sandbox-home"]);
   await provider();
-  assert.equal(engine.count("volume", "create"), 1);
+  assert.equal(engine.volumes.size, 3);
 });
 
 check("what a box gets", async ({ engine, provider }) => {
@@ -57,7 +60,7 @@ check("what a box gets", async ({ engine, provider }) => {
   assert.deepEqual(box.allowNet, ["1.1.1.0/24"]);
   assert.deepEqual(
     box.mounts.map(({ guest, readOnly }) => [guest, readOnly]),
-    [["/opt/apex-box", true], ["/opt/apex/node", true], ["/workspace", false]],
+    [["/opt/apex-box", true], ["/opt/apex", true], ["/workspace", false]],
   );
   const { env, cwd } = engine.boxlite.inputs.at(-1)!;
   assert.equal(cwd, "/workspace");
@@ -149,12 +152,13 @@ check("a box that can't boot rejects with BoxLite's reason; one that doesn't sto
 check("a helper that dies takes its runs with it and is started again", async ({ engine, provider, lines }) => {
   const made = await provider();
   const sandbox = await made.create(spec("sleep", session("s1")), never());
-  await engine.crash([...engine.containers.keys()][0]);
+  engine.crash();
   const { ok, reason } = await sandbox.exited;
   assert.equal(ok, false);
   assert.match(reason!, /^The sandbox was lost/);
   await sandbox.destroy();
-  await until("a new helper", () => engine.containers.size === 1);
+  await until("a new helper", () => engine.helpers.size === 1);
+  assert.equal(engine.helperContainers.length, 1, "the old one is removed");
   // With the images and the files it had.
   const again = await made.create(spec("work", session("s1")), never());
   assert.equal((await again.exited).ok, true);
@@ -175,7 +179,7 @@ check("a worker that goes silent loses its boxes", async ({ engine, provider }) 
 });
 
 check("messages for a person when sandboxes can't work", async ({ engine, provider }) => {
-  engine.refuse = 'docker: Error response from daemon: error gathering device information while adding custom device "/dev/kvm": no such file or directory.';
+  engine.refuse = 'Error response from daemon: error gathering device information while adding custom device "/dev/kvm": no such file or directory.';
   await assert.rejects(provider(), /This machine has no \/dev\/kvm/);
   engine.refuse = null;
   engine.problem = "BoxLite can't run here: no KVM";
@@ -188,7 +192,6 @@ check("two providers share the helper, and the last one out removes it", async (
   const running = await first.create(spec("sleep"), never());
   const second = await provider({ cpus: 1, memoryMib: 1000 });
   assert.equal(engine.containers.size, 1);
-  assert.equal(engine.count("run", "--detach"), 1);
   await second.images!.prune(new Set());
   await (await second.create(spec("exit"), never())).exited;
   await running.destroy();
@@ -202,12 +205,10 @@ check("two providers share the helper, and the last one out removes it", async (
   assert.equal(engine.containers.size, 1);
 });
 
-check("an image is brought over once, then named, reused and pruned", async ({ engine, provider, directory }) => {
+check("an image is brought over once, then named, reused and pruned", async ({ engine, provider }) => {
   const made = await provider();
   assert.equal(engine.count("save"), 1);
-  const add = (reference: string, id: string, options: Parameters<typeof imageTar>[1]) =>
-    engine.images.set(reference, { id, layout: imageTar(directory, options) });
-  add("ubuntu", "sha256:ubuntu", { zstd: true, text: "ubuntu" });
+  engine.offer("docker.io/library/ubuntu", "sha256:ubuntu", { zstd: true, text: "ubuntu" });
   const A = "img_aaaaaaaaaaaaaaaaaaaa";
   const B = "img_bbbbbbbbbbbbbbbbbbbb";
   const said: string[] = [];
@@ -218,7 +219,7 @@ check("an image is brought over once, then named, reused and pruned", async ({ e
   assert.equal(engine.count("save"), 2);
 
   // The same image under another id, now from a Dockerfile: nothing is copied.
-  add(`built:${B}`, "sha256:ubuntu", {});
+  engine.built = { id: "sha256:ubuntu" };
   const build = { id: B, kind: "dockerfile" as const, directory: "/x", dockerfile: "Dockerfile", context: ".", commit: "abc" };
   await made.images!.prepare(build, hooks, never());
   assert.equal(engine.count("save"), 2);
@@ -227,11 +228,14 @@ check("an image is brought over once, then named, reused and pruned", async ({ e
     { id: B, sizeBytes, commit: "abc" },
   ]);
 
+  // The engine keeps none of it.
+  assert.equal(engine.findImage("sha256:ubuntu"), undefined);
+
   // Its layers went once BoxLite had a disk of it.
-  const layouts = path.join(engine.volume, "images/layouts");
+  const layouts = path.join(engine.home, "images/layouts");
   for (const name of readdirSync(layouts)) assert.equal(readdirSync(path.join(layouts, name, "blobs/sha256")).filter((blob) => readFileSync(path.join(layouts, name, "blobs/sha256", blob), "utf8") === "ubuntu").length, 0);
 
-  const disks = path.join(engine.volume, "boxlite/images/disk-images");
+  const disks = path.join(engine.home, "boxlite/images/disk-images");
   const running = await made.create(spec("sleep", { imageId: B }), never());
   await made.images!.prune(new Set());
   assert.deepEqual(await made.images!.list(), []);
@@ -243,11 +247,11 @@ check("an image is brought over once, then named, reused and pruned", async ({ e
   await (await made.create(spec("exit"), never())).exited;
 });
 
-check("images that can't be used say why, and leave nothing", async ({ engine, provider, directory }) => {
+check("images that can't be used say why, and leave nothing", async ({ engine, provider }) => {
   const made = await provider();
   const id = "img_cccccccccccccccccccc";
   const attempt = async (options: Parameters<typeof imageTar>[1]) => {
-    engine.images.set("bad", { id: `sha256:bad-${Math.random()}`, layout: imageTar(directory, options) });
+    engine.offer("docker.io/library/bad", `sha256:bad-${Math.random()}`, options);
     await made.images!.prepare({ id, kind: "registry", image: "bad" }, { log() {} }, never());
   };
   await assert.rejects(attempt({ arch: "s390x" }), /The image has no version|is for linux\/s390x/);
@@ -255,8 +259,8 @@ check("images that can't be used say why, and leave nothing", async ({ engine, p
   await assert.rejects(attempt({ text: "alpine" }), /glibc/);
   engine.boxlite.fail = {};
   assert.deepEqual(await made.images!.list(), []);
-  assert.equal(readdirSync(path.join(engine.volume, "images/layouts")).length, 1);
-  assert.ok(!existsSync(path.join(engine.volume, "images/incoming")));
+  assert.equal(readdirSync(path.join(engine.home, "images/layouts")).length, 1);
+  assert.ok(!existsSync(path.join(engine.home, "images/incoming")));
   // The format of Podman behind Docker's client.
   await attempt({ legacy: true, text: "from podman" });
   assert.equal((await made.images!.list()).length, 1);

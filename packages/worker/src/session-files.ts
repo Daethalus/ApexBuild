@@ -118,7 +118,8 @@ export class SessionFiles {
       if (!this.#stopped && (minute || text !== this.#last)) {
         this.#last = text;
         this.#lastAt = Date.now();
-        this.#report = { items };
+        const freeBytes = store.freeBytes?.();
+        this.#report = { items, ...(freeBytes !== undefined && { freeBytes }) };
         changed();
       }
     } catch (err) {

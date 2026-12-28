@@ -113,7 +113,7 @@ check("after a crash there is one good copy", async ({ open, root }) => {
   for (const id of ["both", "packed"]) assert.equal(readFileSync(path.join((await take(next, id)).directory, "file"), "utf8"), id);
 });
 
-check("a damaged archive is kept, and says so", async ({ open, root }) => {
+check("a damaged archive costs the session its files, not its next run", async ({ open, root, logs }) => {
   const files = await open();
   (await take(files, "s1")).release();
   await compact(files, "s1");
@@ -121,10 +121,12 @@ check("a damaged archive is kept, and says so", async ({ open, root }) => {
   const data = readFileSync(archive);
   data[data.length - 6] ^= 0xff;
   writeFileSync(archive, data);
-  await assert.rejects(take(files, "s1"), /couldn't be unpacked/);
-  assert.deepEqual(states(files), { s1: "compacted" });
+  const { directory } = await take(files, "s1");
+  assert.deepEqual(readdirSync(directory), []);
+  assert.deepEqual(states(files), { s1: "ready" });
   assert.deepEqual(readdirSync(path.join(root, "tmp")), []);
-  assert.ok(existsSync(archive));
+  assert.ok(!existsSync(archive));
+  assert.match(logs.join(), /damaged/);
 });
 
 check("an id can't be a path", async ({ open }) => {

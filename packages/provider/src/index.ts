@@ -59,6 +59,8 @@ export interface SessionDataStore {
   list(): Promise<SessionDataItem[]>;
   /** Carry out what it can; an item in use is skipped. Never rejects. */
   apply(actions: readonly SessionDataAction[]): Promise<void>;
+  /** Free space where the files are, as it was seen last. Undefined while it isn't known. */
+  freeBytes?(): number | undefined;
 }
 
 export type SandboxSpec = {

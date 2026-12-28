@@ -66,6 +66,15 @@ test("a Dockerfile: BuildKit with Docker, the classic builder with Podman behind
     assert.deepEqual(build.slice(0, start.length), start);
     assert.deepEqual(build.slice(-3), ["--file", "/checkout/docker/Dockerfile", "/checkout"]);
     assert.deepEqual((await provider.images!.list())[0], { id: "img_b", commit: "abc", sizeBytes: 1000 });
+    // Podman's cache of the steps is told apart from other people's, and pruned. Docker's can't be, and is left alone.
+    await provider.images!.prune(new Set(["img_b"]));
+    const prune = engine.calls.find((args) => args[1] === "prune");
+    if (name === "podman") {
+      const label = build[build.indexOf("--layer-label") + 1]!;
+      assert.equal(label, `build.apex.layer=${prefixOf(OWNER)}`);
+      assert.deepEqual(prune, ["image", "prune", "--force", "--filter", `label=${label}`, "--filter", "until=336h"]);
+    } else assert.equal(prune, undefined);
+    assert.ok(!engine.calls.some((args) => args[0] === "builder" || (args[0] === "buildx" && args[1] === "prune")));
   }
 });
 

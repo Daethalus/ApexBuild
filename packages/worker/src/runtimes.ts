@@ -32,8 +32,12 @@ export type Detected = {
 export type ProviderSource = {
   /** What the machine can do. May take long; never awaited by a heartbeat. */
   detect(engine: WorkerEngine): Promise<Detected>;
-  /** `detected` is null for the local runtime, which needs nothing of it. */
-  create(config: WorkerConfig, detected: Detected | null): Promise<SandboxProvider>;
+  /**
+   * `detected` is null for the local runtime, which needs nothing of it.
+   * `signal` aborts when nobody wants the provider any more. It then rejects
+   * soon, with nothing left behind. One that is made anyway is used or closed.
+   */
+  create(config: WorkerConfig, detected: Detected | null, signal: AbortSignal): Promise<SandboxProvider>;
 };
 
 export type RuntimesOptions = ProviderSource & {
@@ -118,7 +122,7 @@ export class Runtimes {
   #current: Runtime | null = null;
   readonly #retired = new Set<Runtime>();
   /** Providers being made, by key. Those with an engine are made one at a time. */
-  readonly #making = new Map<string, { engine: boolean; done: Promise<void> }>();
+  readonly #making = new Map<string, { engine: boolean; done: Promise<void>; abort: AbortController }>();
   #preparing = false;
   #state: Omit<WorkerStatus, "revision"> = { state: "preparing" };
   #detected: { engine: WorkerEngine; at: number; result: Detected } | null = null;
@@ -178,6 +182,7 @@ export class Runtimes {
       }
       this.#superseded.abort();
       this.#superseded = new AbortController();
+      this.#abortMaking();
       if (!this.#current) this.#prepare();
     }
     this.#options.changed();
@@ -191,11 +196,17 @@ export class Runtimes {
     if (!this.#stopping.signal.aborted) {
       this.#stopping.abort();
       this.#superseded.abort();
+      this.#abortMaking();
       if (this.#timer) clearInterval(this.#timer);
       this.#retireCurrent();
     }
     while (this.#making.size) await Promise.allSettled([...this.#making.values()].map(({ done }) => done));
     await Promise.all([...this.#retired].map((runtime) => runtime.closed));
+  }
+
+  /** A download of gigabytes for settings that no longer count. */
+  #abortMaking() {
+    for (const { abort } of this.#making.values()) abort.abort();
   }
 
   #retireCurrent() {
@@ -276,32 +287,36 @@ export class Runtimes {
       detected = fresh && !lookAgain ? known.result : await unlessAborted(this.#detect(settings.engine), superseded);
       const missing = whatIsMissing(config, detected);
       if (missing) throw new Error(missing);
-      // Changed quickly several times: the one in the making can't be stopped,
-      // so the next waits for its end instead of starting beside it.
+      // Changed quickly several times: the one in the making was told to stop,
+      // and the next waits for that instead of starting beside it. Also one for
+      // these settings, when they were changed there and back.
       for (;;) {
-        const other = [...this.#making].find(([otherKey, making]) => making.engine && otherKey !== key)?.[1];
+        const other = [...this.#making].find(([otherKey, making]) => making.engine && (otherKey !== key || making.abort.signal.aborted))?.[1];
         if (!other) break;
         await unlessAborted(other.done.catch(() => {}), superseded);
+        // It was ready before it heard that it should stop, and is wanted again.
+        if (this.#current) return;
       }
     }
     this.#set({ state: "preparing", message: preparingMessage(config) });
     let making = this.#making.get(key);
-    if (!making) {
-      making = { engine: !local, done: this.#create(key, config, detected) };
+    if (!making || making.abort.signal.aborted) {
+      const abort = new AbortController();
+      making = { engine: !local, done: this.#create(key, config, detected, abort.signal), abort };
       this.#making.set(key, making);
       making.done.catch(() => {});
     }
     await unlessAborted(making.done, superseded);
   }
 
-  async #create(key: string, config: WorkerConfig, detected: Detected | null): Promise<void> {
+  async #create(key: string, config: WorkerConfig, detected: Detected | null, signal: AbortSignal): Promise<void> {
     try {
-      const provider = await this.#options.create(config, detected);
+      const provider = await this.#options.create(config, detected, signal);
       const runtime = new Runtime(key, provider, detected?.engine ?? null, this.#options.log);
       if (this.#key === key && !this.#current && !this.#stopping.signal.aborted) this.#adopt(runtime);
       else this.#dispose(runtime);
     } finally {
-      this.#making.delete(key);
+      if (this.#making.get(key)?.abort.signal === signal) this.#making.delete(key);
     }
   }
 

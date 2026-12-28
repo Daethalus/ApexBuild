@@ -5,7 +5,8 @@
   "description": "Sandbox provider that runs each run in a Docker or Podman container.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./relay-server": "./src/relay-server.ts"
   },
   "scripts": {
     "guest": "node scripts/embed-guest.ts",

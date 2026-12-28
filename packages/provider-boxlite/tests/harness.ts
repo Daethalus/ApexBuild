@@ -1,40 +1,35 @@
-// What the tests run against: the real provider, client command and daemon.
-// Fake are only BoxLite, whose "box" is a local process, and the engine, whose
-// "helper container" is the daemon in this process.
+// What the tests run against: the real providers, client command and daemon.
+// Fake are only BoxLite, whose "box" is a local process, and the engine.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import type { Server, Socket } from "node:net";
+import type { Server as HttpServer } from "node:http";
+import type { AddressInfo, Server, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 
 import { defaultWorkerSettings, type WorkerSettings } from "@apex/protocol/worker-settings";
-import type { SandboxSpec } from "@apex/provider";
-import { type ContainerEngine, EngineError, type EngineProcess, type EngineProviderOptions, type EngineRunOptions } from "@apex/provider/engine";
+import type { SandboxProvider, SandboxSpec } from "@apex/provider";
+import type { EngineProcess, EngineProviderOptions } from "@apex/provider/engine";
 import { killTree } from "@apex/provider-local";
 
 import { Boxes } from "../host/boxes.ts";
 import type { Box, BoxliteClient, BoxOptions } from "../host/boxlite.ts";
 import { ImageCache } from "../host/images.ts";
+import { startRelay } from "../host/relay.ts";
 import { startDaemon } from "../host/server.ts";
 import { SessionFiles } from "../host/session-files.ts";
-import type { ContainerParts } from "../src/parts.ts";
-import { type BoxRuntime, HELPER_CONFIG_ENV, HELPER_HOST_DIR, type HelperConfig } from "../src/protocol.ts";
-import { connectProvider } from "../src/provider.ts";
+import { createContainerProvider } from "../../provider-container/src/provider.ts";
+import { FakeEngine as ContainerFake, type FakeContainer, type Result } from "../../provider-container/tests/fake-engine.ts";
+import { HELPER_CONFIG_ENV, HELPER_HOST_DIR, type HelperConfig } from "../src/protocol.ts";
+import { createBoxliteProvider } from "../src/provider.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const guestDirectory = path.join(here, "../guest");
 const FIXTURE = path.join(here, "fixtures/runner.ts");
-
-export const RUNTIME: BoxRuntime = {
-  mounts: [{ host: "/usr/local", guest: "/opt/apex/node" }],
-  node: "/opt/apex/node/bin/node",
-  runner: "/opt/apex/runner/index.js",
-  env: { APEX_CLAUDE_PATH: "/opt/apex/agents/claude/claude" },
-};
 
 export const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -54,10 +49,14 @@ export class FakeBoxlite implements BoxliteClient {
   readonly inputs: { env: Record<string, string>; token: string; cwd: string }[] = [];
   fail: { start?: string; node?: number; destroy?: number; launcher?: string[] } = {};
   startDelayMs = 0;
-  readonly #home: string;
+  /** The helper's relay, for a runner in the mode `relay`. */
+  relayUrl = "";
+  /** Has a `sync` that does nothing: on a busy disk the real one takes minutes. */
+  path = process.env.PATH;
+  readonly home: string;
 
   constructor(home: string) {
-    this.#home = home;
+    this.home = home;
   }
 
   async removeAll() {}
@@ -71,7 +70,7 @@ export class FakeBoxlite implements BoxliteClient {
     const read = (file: string) => JSON.parse(readFileSync(path.join(options.imageDirectory, file), "utf8"));
     const manifest = read(`blobs/sha256/${read("index.json").manifests[0].digest.slice(7)}`);
     const hash = createHash("sha256").update(manifest.layers.map((layer: { digest: string }) => layer.digest).join("")).digest("hex");
-    const disks = path.join(this.#home, "images/disk-images");
+    const disks = path.join(this.home, "images/disk-images");
     mkdirSync(disks, { recursive: true });
     if (!readdirSync(disks).some((name) => name.includes(hash))) {
       for (const layer of manifest.layers) readFileSync(path.join(options.imageDirectory, "blobs/sha256", layer.digest.slice(7)));
@@ -104,9 +103,10 @@ export class FakeBoxlite implements BoxliteClient {
         Object.assign(sent, { command: [process.execPath, FIXTURE], cwd: workspace, home: path.join(own, "home"), tmp: path.join(own, "tmp") });
         // The relay is the worker's way to the server's URL.
         sent.env.APEX_BACKEND_URL = "http://backend.test";
+        sent.env.APEX_TEST_RELAY = this.relayUrl;
         const child = spawn(process.execPath, [path.join(guestDirectory, "launch.mjs")], {
           stdio: "pipe",
-          env: { PATH: process.env.PATH },
+          env: { PATH: this.path },
           detached: true,
         });
         children.add(child);
@@ -156,96 +156,90 @@ export function imageTar(directory: string, options: { zstd?: boolean; arch?: st
   return layout;
 }
 
-type Container = { id: string; labels: string[]; config: HelperConfig; server: Server; sockets: Set<Socket>; socketPath: string };
+type Helper = { config: HelperConfig; server: Server; relay: HttpServer; sockets: Set<Socket>; socketPath: string };
 
-/** Docker, as far as the provider uses it. Volumes outlive containers. */
-export class FakeEngine implements ContainerEngine {
-  readonly name: "docker" | "podman" = "docker";
-  readonly version = "29";
-  readonly rootless = false;
-  readonly calls: string[][] = [];
-  readonly containers = new Map<string, Container>();
-  /** Containers that somebody else made. */
-  readonly foreign = new Map<string, string[]>();
-  /** Reference → id and layout. */
-  readonly images = new Map<string, { id: string; layout: string }>();
-  readonly volumes = new Set<string>();
+/** provider-container's fake, with the daemon in this process where a real engine has BoxLite's helper. */
+export class FakeEngine extends ContainerFake {
+  /** By the container's name. */
+  readonly helpers = new Map<string, Helper>();
+  /** What `save` gives for an image, by id. Any other is made of its id. */
+  readonly layouts = new Map<string, string>();
   readonly logs: string[] = [];
   boxlite!: FakeBoxlite;
   refuse: string | null = null;
   problem: string | null = null;
   graceMs: number | undefined;
-  #counter = 0;
-  readonly volume: string;
 
-  constructor(directory: string) {
-    this.volume = path.join(directory, "volume");
-    this.images.set("apexbuild:test", { id: "sha256:apex", layout: imageTar(directory, { text: "apexbuild" }) });
+  constructor(name: "docker" | "podman" = "docker") {
+    super(name);
+    this.addApexImage("apexbuild:test");
+    this.programs.set("/app/boxlite/session-files-command.js", path.join(here, "../host/session-files-command.ts"));
+    this.onStart = (container) => this.standIn(container);
+  }
+
+  /** For tests that have an `onStart` of their own. */
+  standIn(container: FakeContainer): Promise<Result> | Result | undefined {
+    if (container.args[0] === "-e") return { code: 0, stdout: "203.0.113.7 172.17.0.1\n" };
+    if (container.entrypoint !== "tini") return undefined;
+    return this.refuse ? { code: 1, stderr: `${this.refuse}\n` } : this.#helper(container);
   }
 
   count = (...start: string[]) => this.calls.filter((call) => start.every((word, index) => call[index] === word)).length;
-
-  async run(args: readonly string[], options: EngineRunOptions = {}) {
-    options.signal?.throwIfAborted();
-    this.calls.push([...args]);
-    const ok = (stdout = "") => ({ stdout, stderr: "" });
-    const fail = (stderr: string): never => {
-      throw new EngineError(`docker ${args[0]} failed`, 1, stderr);
-    };
-    const values = (name: string) => args.flatMap((arg, index) => (args[index - 1] === name ? [arg] : []));
-    if (args[0] === "ps") {
-      const wanted = values("--filter").map((filter) => filter.replace("label=", ""));
-      const all = [...this.foreign, ...[...this.containers].map(([id, { labels }]) => [id, labels] as const)];
-      return ok(all.filter(([, labels]) => wanted.every((label) => labels.includes(label))).map(([id]) => id).join("\n"));
-    }
-    if (args[0] === "rm") {
-      this.foreign.delete(args.at(-1)!);
-      await this.crash(args.at(-1)!);
-      return ok();
-    }
-    if (args[0] === "image" && args[1] === "inspect") return ok(this.images.get(args.at(-1)!)?.id ?? fail("no such image"));
-    if (args[0] === "image" && args[1] === "rm") return ok(void this.images.delete(args.at(-1)!) as never);
-    if (args[0] === "inspect") return ok(String(this.containers.has(args.at(-1)!)));
-    if (args[0] === "run" && args.includes("--rm")) return ok("203.0.113.7 172.17.0.1\n");
-    if (args[0] === "run") {
-      if (this.refuse) return fail(this.refuse);
-      return ok(await this.#helper(values("--label"), values("--env")));
-    }
-    if (args[0] === "volume" && args[1] === "inspect") return this.volumes.has(args.at(-1)!) ? ok() : fail("no such volume");
-    if (args[0] === "volume" && args[1] === "create") {
-      if (this.volumes.has(args.at(-1)!)) return fail("volume already exists");
-      this.volumes.add(args.at(-1)!);
-      return ok();
-    }
-    if (args[0] === "logs" || args[0] === "pull" || args[0] === "build") return ok();
-    return fail(`unexpected: ${args.join(" ")}`);
+  get helperContainers() {
+    return this.withRole("sandbox-helper");
+  }
+  /** The directory of a volume, by the end of its name. */
+  place(end: string): string {
+    const found = [...this.volumes].find(([name]) => name.endsWith(end));
+    if (!found) throw new Error(`There is no volume ${end}.`);
+    return found[1].dir;
+  }
+  get home() {
+    return this.place("-sandbox-home");
   }
 
-  start(args: readonly string[]): EngineProcess {
-    this.calls.push([...args]);
+  /** An image to pull or build, with what is in it. */
+  offer(reference: string, id: string, options: Parameters<typeof imageTar>[1] = {}) {
+    this.registry.set(reference, { id });
+    this.layouts.set(id, imageTar(this.dir, options));
+  }
+
+  override start(args: readonly string[]): EngineProcess {
     if (args[0] === "save") {
-      const { layout } = this.images.get(args.at(-1)!)!;
-      return spawned("tar", ["--create", "--file=-", "--directory", layout, "."], {});
+      this.calls.push([...args]);
+      const { id } = this.findImage(args.at(-1)!)!;
+      if (!this.layouts.has(id)) this.layouts.set(id, imageTar(this.dir, { text: id }));
+      return spawned("tar", ["--create", "--file=-", "--directory", this.layouts.get(id)!, "."], {});
     }
     if (args[0] === "exec" && args.at(-1) === `${HELPER_HOST_DIR}/client.js`) {
-      const socketPath = this.containers.get(args[2])?.socketPath ?? "/nowhere.sock";
+      this.calls.push([...args]);
+      const socketPath = this.helpers.get(args[2])?.socketPath ?? "/nowhere.sock";
       return spawned(process.execPath, [path.join(here, "../host/client.ts")], { APEX_BOXLITE_SOCKET: socketPath });
     }
-    throw new Error(`unexpected: ${args.join(" ")}`);
+    return super.start(args);
   }
 
-  async #helper(labels: string[], env: string[]): Promise<string> {
-    const id = `helper-${++this.#counter}`;
-    const config = JSON.parse(env.find((entry) => entry.startsWith(HELPER_CONFIG_ENV))!.slice(HELPER_CONFIG_ENV.length + 1));
+  async #helper(container: FakeContainer): Promise<Result> {
+    const env = container.flags.get("--env")!;
+    const config = JSON.parse(env.find((entry) => entry.startsWith(HELPER_CONFIG_ENV))!.slice(HELPER_CONFIG_ENV.length + 1)) as HelperConfig;
+    const mounted = (target: string) => {
+      const { source, volume } = container.mounts.find((mount) => mount.target === target)!;
+      return volume ? this.volumes.get(source)!.dir : source;
+    };
     const log = (...args: unknown[]) => void this.logs.push(args.map(String).join(" "));
-    const home = path.join(this.volume, "boxlite");
-    this.boxlite ??= new FakeBoxlite(home);
-    const boxes = new Boxes({ boxlite: this.boxlite, runtime: config.runtime, allowNet: ["1.1.1.0/24"], guestDirectory, cpuLimits: true, log });
+    const volume = mounted("/boxlite");
+    const home = path.join(volume, "boxlite");
+    if (this.boxlite?.home !== home) this.boxlite = new FakeBoxlite(home);
+    const { boxlite } = this;
+    boxlite.path = `${this.dir}/bin:${process.env.PATH}`;
+    const relay = await startRelay(path.join(mounted("/run/apex"), path.basename(config.relay)), 0, log);
+    boxlite.relayUrl = `http://127.0.0.1:${(relay.address() as AddressInfo).port}`;
+    const boxes = new Boxes({ boxlite, runtime: config.runtime, allowNet: ["1.1.1.0/24"], guestDirectory, cpuLimits: true, log });
     const services = {
       boxes,
-      sessions: await SessionFiles.open(path.join(this.volume, "sessions"), log),
+      sessions: await SessionFiles.open(mounted("/boxlite/sessions"), log),
       images: await ImageCache.open({
-        root: path.join(this.volume, "images"),
+        root: path.join(volume, "images"),
         boxliteHome: home,
         tryOut: (directory, signal) => boxes.probe(directory, signal),
         log,
@@ -256,7 +250,7 @@ export class FakeEngine implements ContainerEngine {
       socketPath,
       services: this.problem ? { problem: this.problem } : services,
       graceMs: this.graceMs,
-      onAbandoned: () => void this.crash(id),
+      onAbandoned: () => container.end(0),
       log,
     });
     const sockets = new Set<Socket>();
@@ -264,18 +258,21 @@ export class FakeEngine implements ContainerEngine {
       sockets.add(socket);
       socket.on("close", () => sockets.delete(socket));
     });
-    this.containers.set(id, { id, labels, config, server, sockets, socketPath });
-    return id;
+    this.helpers.set(container.name, { config, server, relay, sockets, socketPath });
+    // However it ends, everything in it ends with it.
+    await container.ended;
+    this.helpers.delete(container.name);
+    for (const { kill } of [...boxlite.live.values()]) kill();
+    server.close();
+    relay.close();
+    relay.closeAllConnections();
+    for (const socket of sockets) socket.destroy();
+    return { code: container.exitCode };
   }
 
-  /** The container ends at once, with everything in it. */
-  async crash(id: string) {
-    const container = this.containers.get(id);
-    if (!container) return;
-    this.containers.delete(id);
-    for (const { kill } of [...this.boxlite.live.values()]) kill();
-    container.server.close();
-    for (const socket of container.sockets) socket.destroy();
+  /** The helper ends at once, without anybody having asked. */
+  crash() {
+    for (const container of this.helperContainers) container.end(137);
   }
 }
 
@@ -290,54 +287,46 @@ function spawned(command: string, args: string[], env: Record<string, string>): 
   };
 }
 
-export function fakeParts(engine: FakeEngine): ContainerParts {
-  return {
-    helper: async () => ({ args: [], relay: { url: "http://server.test" }, runtime: RUNTIME }),
-    prepareImage: async (request, _hooks, signal) => {
-      signal.throwIfAborted();
-      const reference = request.kind === "registry" ? request.image : `built:${request.id}`;
-      if (!engine.images.has(reference)) throw new Error(`There is no image ${reference}.`);
-      return { reference, release: async () => {} };
-    },
-  };
-}
+/** Not in a container, whatever the tests run in. */
+const INTERNALS = { self: { platform: "linux", hostname: "machine", read: async () => "" }, platform: "linux", measureDelayMs: 20 };
 
 export type World = Awaited<ReturnType<typeof world>>;
 
 /** An engine and a way to make providers on it. `end` closes them all. */
-export async function world() {
-  const directory = mkdtempSync(path.join(tmpdir(), "apex-boxlite-"));
-  const engine = new FakeEngine(directory);
+export async function world({ backendUrl = "http://server.test", engine = new FakeEngine() }: { backendUrl?: string; engine?: FakeEngine } = {}) {
   const lines: string[] = [];
-  const workerId = `worker-${path.basename(directory)}`;
+  const workerId = `worker-${path.basename(engine.dir)}`;
   const closing: (() => Promise<void>)[] = [];
-  const provider = async (settings: Partial<WorkerSettings> = {}, env: EngineProviderOptions["env"] = {}) => {
-    const made = await connectProvider(
-      {
-        engine,
-        installId: "install",
-        workerId,
-        apexImage: "apexbuild:test",
-        settings: { ...defaultWorkerSettings("server"), sandbox: true, cpus: 1, ...settings },
-        backendUrl: "http://server.test",
-        env,
-        log: (...args) => void lines.push(args.map(String).join(" ")),
-      },
-      fakeParts(engine),
-      { restartDelaysMs: [20], readyTimeoutMs: 20_000 },
-    );
+  const options = (settings: Partial<WorkerSettings>, env: EngineProviderOptions["env"], signal?: AbortSignal): EngineProviderOptions => ({
+    engine,
+    installId: "install",
+    workerId,
+    apexImage: "apexbuild:test",
+    settings: { ...defaultWorkerSettings("server"), sandbox: true, cpus: 1, ...settings },
+    backendUrl,
+    env,
+    log: (...args) => void lines.push(args.map(String).join(" ")),
+    ...(signal && { signal }),
+  });
+  const keep = (made: SandboxProvider) => {
     closing.push(() => made.close!());
     return made;
   };
+  const provider = async (settings: Partial<WorkerSettings> = {}, env: EngineProviderOptions["env"] = {}, signal?: AbortSignal) =>
+    keep(await createBoxliteProvider(options(settings, env, signal), { ...INTERNALS, restartDelaysMs: [20], readyTimeoutMs: 20_000 }));
+  const containers = async (settings: Partial<WorkerSettings> = {}, env: EngineProviderOptions["env"] = {}, signal?: AbortSignal) =>
+    keep(await createContainerProvider(options({ sandbox: false, cpus: null, ...settings }, env, signal), { ...INTERNALS, retryMs: 50 }));
   return {
-    directory,
+    directory: engine.dir,
     engine,
     lines,
     workerId,
     provider,
+    /** The other kind, on the same engine for the same worker. */
+    containers,
     end: async () => {
       for (const close of closing) await close();
-      await rm(directory, { recursive: true, force: true });
+      await engine.cleanup();
     },
   };
 }

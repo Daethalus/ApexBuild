@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { readFileSync, existsSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -37,6 +37,8 @@ test("a run: token and credentials on stdin only, own HOME, files in the session
   assert.ok(!logs.join("\n").includes(TOKEN));
   assert.equal(raw[raw.indexOf("--user") + 1], "0:0");
   assert.ok(raw.includes("--init") && !raw.includes("--privileged"));
+  // An agent is root in there: with a writable relay directory it could take the place of the relay of all.
+  assert.match(raw[raw.indexOf("--mount") + 1]!, /target=\/run\/apex,readonly$/);
 
   const files = [...engine.volumes].find(([name]) => name.endsWith("-files-s1"))![1];
   assert.equal(files.labels[INSTALL_LABEL], OWNER.installId);
@@ -197,7 +199,10 @@ test("the runtime volume: two at once, one interrupted, old ones deleted unless 
   other.onStart = (container) => (container.entrypoint === "node" ? { code: 137, stderr: "killed\n" } : undefined);
   await assert.rejects(setup(t, { engine: other }), /Couldn't copy the runner/);
   other.onStart = undefined;
+  const [half] = [...other.volumes.values()];
+  mkdirSync(path.join(half!.dir, ".fill-7-1-x"));
   await setup(t, { engine: other });
+  assert.deepEqual(readdirSync(half!.dir), ["current"]);
 });
 
 test("a run reaches the server's runner API, and nothing else of it", async (t) => {
@@ -217,6 +222,10 @@ test("a run reaches the server's runner API, and nothing else of it", async (t) 
     const { provider } = await setup(t, { engine, options: { backendUrl } });
     assert.equal(engine.withRole("relay").length, name === "helper" ? 1 : 0);
     const sandbox = await provider.create(spec("relay"), never);
+    if (name === "helper") {
+      const { raw } = [...engine.calls].map((args) => ({ raw: args })).find(({ raw }) => raw[0] === "create" && raw.includes("build.apex.role=run"))!;
+      assert.ok(raw.some((arg) => arg.endsWith(":/run/apex:ro")));
+    }
     assert.equal((await sandbox.exited).ok, true);
     assert.match(sandbox.output!(), new RegExp(`/api/runner/hello 200 /api/runner/hello Bearer ${TOKEN}`));
     assert.match(sandbox.output!(), /\/api\/workers 403/);

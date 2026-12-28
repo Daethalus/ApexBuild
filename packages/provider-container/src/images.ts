@@ -16,6 +16,10 @@ import { COMMIT_LABEL, isOwn, lines, ownerFilters, ownerLabels, prefixOf } from 
 /** For `git -c`-like settings in the environment, which the runner uses. */
 const MIN_GIT = [2, 31] as const;
 const BUILD_TIMEOUT_MS = 6 * 60 * 60_000;
+/** On what Podman keeps of a build's steps, its cache. One value for both ids: Podman's prune takes filters, and one can't be misread. */
+const LAYER_LABEL = "build.apex.layer";
+/** A step this old that no image stands on any more is deleted, and made again if a build needs it. */
+const LAYER_KEEP = "336h";
 const IMAGE_ID = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
 
 export type CheckOptions = {
@@ -76,6 +80,9 @@ export async function checkImage(context: HelperContext, options: CheckOptions):
     throw new Error(`${name} has git ${version[0]}. It needs ${MIN_GIT.join(".")} or newer.`);
   }
 }
+
+/** An image under a name of its own, which nobody else moves or deletes until `release`. */
+export type MadeImage = { image: ImageInfo; reference: string; release(): Promise<void> };
 
 export type ContainerImagesOptions = HelperContext & {
   arch: string;
@@ -149,11 +156,48 @@ export class ContainerImages implements ImageStore {
   }
 
   async prepare(request: ImageRequest, hooks: { log(text: string): void }, signal: AbortSignal): Promise<{ sizeBytes?: number }> {
-    const { engine } = this.#context;
     const reference = this.#reference(request.id);
-    // A name of its own until it is checked: an image that exists is ready.
+    const { image, reference: making, release } = await this.make(request, hooks, signal);
+    try {
+      if (signal.aborted) throw new Error("Stopped.");
+      await this.#context.engine.run(["tag", making, reference]);
+      hooks.log("The image is ready.\n");
+      return image.sizeBytes === undefined ? {} : { sizeBytes: image.sizeBytes };
+    } finally {
+      // Only the name: the image has its real one.
+      await release();
+    }
+  }
+
+  /** A name for `making`, and what drops it again. */
+  #temporary(): { making: string; release(): Promise<void> } {
     const making = this.#reference(`making-${randomBytes(4).toString("hex")}`);
     ContainerImages.#used.set(making, 1);
+    return {
+      making,
+      release: async () => {
+        await this.#context.engine.run(["image", "rm", making], { timeoutMs: 5 * 60_000 }).catch(() => {});
+        ContainerImages.#used.delete(making);
+      },
+    };
+  }
+
+  /** An image that is here already, under a name for the time it is needed. */
+  async borrow(image: ImageInfo): Promise<MadeImage> {
+    const { making, release } = this.#temporary();
+    try {
+      await this.#context.engine.run(["tag", image.id, making]);
+    } catch (error) {
+      await release();
+      throw error;
+    }
+    return { image, reference: making, release };
+  }
+
+  /** Pull or build an image and check it. It isn't in `list`: only `prepare` gives it its id. */
+  async make(request: ImageRequest, hooks: { log(text: string): void }, signal: AbortSignal): Promise<MadeImage> {
+    const { engine } = this.#context;
+    const { making, release } = this.#temporary();
     let forget: (() => Promise<void>) | null = null;
     try {
       const name = request.kind === "registry" ? request.image : "The image";
@@ -164,14 +208,12 @@ export class ContainerImages implements ImageStore {
       hooks.log("Checking that agents can run in it.\n");
       await checkImage(this.#context, { ...this.#context, image, name, signal });
       if (signal.aborted) throw new Error("Stopped.");
-      await engine.run(["tag", making, reference]);
-      hooks.log("The image is ready.\n");
-      return image.sizeBytes === undefined ? {} : { sizeBytes: image.sizeBytes };
+      return { image, reference: making, release };
+    } catch (error) {
+      await release();
+      throw error;
     } finally {
-      // Only the name, when the image got its real one.
-      await engine.run(["image", "rm", making], { timeoutMs: 5 * 60_000 }).catch(() => {});
       await forget?.();
-      ContainerImages.#used.delete(making);
     }
   }
 
@@ -217,7 +259,7 @@ export class ContainerImages implements ImageStore {
 
   async #buildCommand(): Promise<string[]> {
     const { engine } = this.#context;
-    if (engine.name === "podman") return ["build", "--layers"];
+    if (engine.name === "podman") return ["build", "--layers", "--layer-label", `${LAYER_LABEL}=${prefixOf(this.#context.owner)}`];
     // Podman behind Docker's client has no BuildKit. The classic builder's
     // request reaches Podman's own builder, which knows newer Dockerfiles too.
     if (isPodman(engine)) return ["build"];
@@ -227,6 +269,18 @@ export class ContainerImages implements ImageStore {
     );
     // `--load`: with another builder than Docker's own, the result would stay in its cache.
     return buildx ? ["buildx", "build", "--load", "--progress", "plain"] : ["build"];
+  }
+
+  /**
+   * What Podman kept of builds, once it is old. Docker's BuildKit has one cache
+   * for everybody on the engine and doesn't say whose a record is, so nothing of
+   * it is deleted here: the engine limits it itself (docs/runtimes.md §3).
+   */
+  async #pruneLayers(): Promise<void> {
+    const { engine, owner } = this.#context;
+    if (engine.name !== "podman") return;
+    const filters = ["--filter", `label=${LAYER_LABEL}=${prefixOf(owner)}`, "--filter", `until=${LAYER_KEEP}`];
+    await engine.run(["image", "prune", "--force", ...filters], { timeoutMs: 5 * 60_000 }).catch(() => {});
   }
 
   async prune(keep: ReadonlySet<string>): Promise<void> {
@@ -249,6 +303,7 @@ export class ContainerImages implements ImageStore {
       if (!image || image.RepoTags?.length || !isOwn(owner, image.Config?.Labels)) continue;
       await engine.run(["image", "rm", id], { timeoutMs: 5 * 60_000 }).catch(() => {});
     }
+    await this.#pruneLayers();
   }
 }
 

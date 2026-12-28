@@ -3,19 +3,22 @@ import { createHash } from "node:crypto";
 
 import type { ImageRequest, ImageStore } from "@apex/provider";
 import { type ContainerEngine, EngineError } from "@apex/provider/engine";
+import type { ContainerImages, ImageInfo, MadeImage } from "@apex/provider-container";
 
 import type { Helper } from "./helper.ts";
-import type { EngineImage } from "./parts.ts";
 
 type Hooks = { log(text: string): void };
 
 export class Images implements ImageStore {
   readonly #engine: ContainerEngine;
   readonly #helper: Helper;
+  /** Pulls, builds and checks them. The engine keeps none for a sandbox. */
+  readonly #maker: ContainerImages;
 
-  constructor(engine: ContainerEngine, helper: Helper) {
+  constructor(engine: ContainerEngine, helper: Helper, maker: ContainerImages) {
     this.#engine = engine;
     this.#helper = helper;
+    this.#maker = maker;
   }
 
   async list() {
@@ -27,46 +30,41 @@ export class Images implements ImageStore {
   }
 
   async prepare(request: ImageRequest, hooks: Hooks, signal: AbortSignal) {
-    const image = await this.#helper.parts.prepareImage(request, hooks, signal);
+    const made = await this.#maker.make(request, hooks, signal);
     try {
-      await this.#bring(request.id, image, request.kind === "dockerfile" ? request.commit : undefined, hooks, signal);
+      await this.#bring(request.id, made, request.kind === "dockerfile" ? request.commit : undefined, hooks, signal);
     } finally {
-      await image.release();
+      // The helper has its own copy now.
+      await made.release();
     }
+    hooks.log("The image is ready.\n");
     const sizeBytes = (await this.list()).find(({ id }) => id === request.id)?.sizeBytes;
     return { ...(sizeBytes && { sizeBytes }) };
   }
 
   async prune(keep: ReadonlySet<string>) {
+    // What was made for containers before the sandbox was turned on. Runs that
+    // still use one keep it.
+    await this.#maker.prune(new Set());
     await this.#helper.requestIfUp({ type: "image.prune", keep: [...keep, ...this.#helper.defaultImages.values()] });
   }
 
   /** The image of runs that name none. Returns its key, and whether it was tried out just now. */
-  async prepareDefault(owner: object, reference: string, apexImage: string, hooks: Hooks): Promise<{ key: string; tried: boolean }> {
-    const known = await this.#source(reference).catch(() => null);
-    const image: EngineImage =
-      known || reference === apexImage
-        ? { reference, release: async () => {} }
-        : await this.#helper.parts.prepareImage({ id: "default", kind: "registry", image: reference }, hooks, new AbortController().signal);
+  async prepareDefault(owner: object, image: ImageInfo, hooks: Hooks, signal: AbortSignal): Promise<{ key: string; tried: boolean }> {
+    const key = DEFAULT + createHash("sha256").update(image.id).digest("hex").slice(0, 32);
+    this.#helper.defaultImages.set(owner, key);
+    // Under a name of its own: the one in the settings may move on meanwhile.
+    const borrowed = await this.#maker.borrow(image);
     try {
-      const key = DEFAULT + createHash("sha256").update(await this.#source(image.reference)).digest("hex").slice(0, 32);
-      this.#helper.defaultImages.set(owner, key);
-      const tried = await this.#bring(key, image, undefined, hooks);
-      return { key, tried };
+      return { key, tried: await this.#bring(key, borrowed, undefined, hooks, signal) };
     } finally {
-      await image.release();
+      await borrowed.release();
     }
   }
 
-  async #source(reference: string, signal?: AbortSignal) {
-    const { stdout } = await this.#engine.run(["image", "inspect", "--format", "{{.Id}}", reference], { signal });
-    return stdout.trim();
-  }
-
   /** Give the helper the image under `key`. True when it didn't have it. */
-  async #bring(key: string, { reference }: EngineImage, commit: string | undefined, hooks: Hooks, signal?: AbortSignal): Promise<boolean> {
-    const source = await this.#source(reference, signal);
-    const named = { key, source, ...(commit && { commit }) };
+  async #bring(key: string, { image, reference }: MadeImage, commit: string | undefined, hooks: Hooks, signal: AbortSignal): Promise<boolean> {
+    const named = { key, source: image.id, ...(commit && { commit }) };
     if (await this.#helper.request({ type: "image.assign", ...named }, { signal })) return false;
     const abort = new AbortController();
     try {
@@ -79,7 +77,7 @@ export class Images implements ImageStore {
         },
       );
     } catch (error) {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       throw error;
     } finally {
       abort.abort();

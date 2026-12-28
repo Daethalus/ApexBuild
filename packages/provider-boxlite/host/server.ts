@@ -89,7 +89,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Server> {
         await images.prune(new Set(request.keep));
         return null;
       case "session.list":
-        return sessions.list();
+        return { sessions: sessions.list(), freeBytes: await sessions.freeBytes() };
       case "session.apply":
         await sessions.apply(request.actions, call.signal);
         return null;

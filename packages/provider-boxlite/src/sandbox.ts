@@ -2,9 +2,7 @@
 // as long as the box.
 import { createHash } from "node:crypto";
 
-import { MODEL_CREDENTIAL_ENV } from "@apex/protocol/model-secrets";
 import { type Sandbox, SANDBOX_OUTPUT_TAIL_CHARS, type SandboxExitInfo, type SandboxSpec } from "@apex/provider";
-import { allowlistedEnv } from "@apex/provider-local";
 
 import type { Helper } from "./helper.ts";
 import type { BoxExit, HelperEvent } from "./protocol.ts";
@@ -15,29 +13,6 @@ const DEADLINE_GRACE_MS = 30_000;
 /** `destroy` gives up waiting after this: a stuck helper must not hold the worker. */
 const DESTROY_WAIT_MS = 45_000;
 
-/**
- * What of the allowlist means something in a VM. Not PATH, HOME or a
- * certificate's file: those are places on the worker's machine.
- */
-const FROM_WORKER = new Set([
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "NO_PROXY",
-  "TZ",
-  "APEX_SHELL_ALLOWED_DOMAINS",
-  "APEX_GIT_ALLOWED_PROTOCOLS",
-  "APEX_ENABLE_SCRIPTED_RUNTIME",
-  ...MODEL_CREDENTIAL_ENV,
-]);
-
-export function boxEnv(workerEnv: Readonly<Record<string, string | undefined>>, specEnv: Record<string, string>): Record<string, string> {
-  return {
-    ...Object.fromEntries(Object.entries(allowlistedEnv(workerEnv)).filter(([name]) => FROM_WORKER.has(name))),
-    APEX_CREDENTIAL_ENV: MODEL_CREDENTIAL_ENV.join(","),
-    ...specEnv,
-  };
-}
-
 export type StartOptions = {
   helper: Helper;
   spec: SandboxSpec;
@@ -46,10 +21,11 @@ export type StartOptions = {
   cpus: number;
   memoryMib: number;
   env: Record<string, string>;
+  extraCa?: string;
   log(...args: unknown[]): void;
 };
 
-export async function startSandbox({ helper, spec, signal, image, cpus, memoryMib, env, log }: StartOptions): Promise<Sandbox> {
+export async function startSandbox({ helper, spec, signal, image, cpus, memoryMib, env, extraCa, log }: StartOptions): Promise<Sandbox> {
   const aborted = () => new Error("The sandbox creation was aborted.");
   if (signal.aborted) throw aborted();
   const tag = `[run ${spec.runId.slice(0, 12)}/${spec.attempt}]`;
@@ -84,6 +60,7 @@ export async function startSandbox({ helper, spec, signal, image, cpus, memoryMi
           timeoutMs: spec.timeoutMs,
           env,
           token: spec.runToken,
+          ...(extraCa && { extraCa }),
           ...(spec.session && { sessionId: spec.session.id }),
         },
       },

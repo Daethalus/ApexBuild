@@ -22,7 +22,7 @@ import type { SessionDataStore } from "@apex/provider";
 
 import { delay, errorText } from "./engine.ts";
 import { guestFile, runHelper, RUNTIME_NODE, type HelperContext } from "./helper.ts";
-import { createVolume, listVolumes, ownVolume, prefixOf, removeVolume, ROLE_LABEL, SESSION_KIND_LABEL, SESSION_LABEL } from "./names.ts";
+import { createVolume, listVolumes, ownVolume, prefixOf, removeVolume, SESSION_KIND_LABEL, SESSION_LABEL, volumeLabels } from "./names.ts";
 
 const PACK_TIMEOUT_MS = 6 * 60 * 60_000;
 const MEASURE_TIMEOUT_MS = 30 * 60_000;
@@ -59,6 +59,40 @@ export type SessionDataOptions = HelperContext & {
   runWaitMs?: number;
 };
 
+/**
+ * One store of a provider's own files and the other kind's, which stay when a
+ * worker's sandbox is turned on or off. The server knows only sessions: one
+ * with files of both kinds is one item, and what is done to it is done to both.
+ */
+export function bothKinds(own: SessionDataStore, other: SessionDataStore): SessionDataStore {
+  return {
+    async list() {
+      const items = new Map((await own.list()).map((item) => [item.sessionId, item]));
+      for (const item of await other.list()) {
+        const mine = items.get(item.sessionId);
+        if (!mine) {
+          items.set(item.sessionId, item);
+          continue;
+        }
+        const bytes = mine.bytes === undefined || item.bytes === undefined ? undefined : mine.bytes + item.bytes;
+        items.set(item.sessionId, {
+          sessionId: item.sessionId,
+          // As long as one of them can still be packed.
+          state: mine.state === "ready" ? "ready" : item.state,
+          ...(bytes !== undefined && { bytes }),
+          ...((mine.busy || item.busy) && { busy: true as const }),
+        });
+      }
+      return [...items.values()].sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0)).slice(0, MAX_SESSION_DATA_ITEMS);
+    },
+    async apply(actions) {
+      await own.apply(actions);
+      await other.apply(actions);
+    },
+    freeBytes: () => own.freeBytes?.() ?? other.freeBytes?.(),
+  };
+}
+
 export const isSessionId = (value: string): boolean => /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(value);
 
 export class SessionVolumes implements SessionDataStore {
@@ -68,6 +102,7 @@ export class SessionVolumes implements SessionDataStore {
   readonly #sizes = new Map<string, number>();
   /** Sessions whose files changed, or were never measured. */
   readonly #unmeasured = new Set<string>();
+  #free: number | undefined;
   #lastList: SessionDataItem[] = [];
   #timer: ReturnType<typeof setTimeout> | undefined;
   #measuring: Promise<void> | undefined;
@@ -144,12 +179,9 @@ export class SessionVolumes implements SessionDataStore {
 
   #exists = (name: string): Promise<boolean> => ownVolume(this.#options.engine, this.#options.owner, name);
 
-  async #create(name: string, id: string, role: string, kind?: string): Promise<void> {
-    await createVolume(this.#options.engine, this.#options.owner, name, {
-      [ROLE_LABEL]: role,
-      [SESSION_LABEL]: id,
-      ...(kind && { [SESSION_KIND_LABEL]: kind }),
-    });
+  async #create(name: string, id: string, role: "session" | "archive", kind?: string): Promise<void> {
+    const labels = volumeLabels(role, { [SESSION_LABEL]: id, ...(kind && { [SESSION_KIND_LABEL]: kind }) });
+    await createVolume(this.#options.engine, this.#options.owner, name, labels);
   }
 
   /** Only while the session is held. */
@@ -250,8 +282,12 @@ export class SessionVolumes implements SessionDataStore {
     let bytes: number;
     try {
       const { stdout } = await this.#helper(["pack"], [`${files}:/files:ro`, `${archive}:/archive`], signal);
-      bytes = (JSON.parse(stdout) as { bytes: number }).bytes;
+      const said = JSON.parse(stdout) as { bytes: number; free: number };
+      bytes = said.bytes;
+      this.#free = said.free;
     } catch (error) {
+      // The disk may be full. With a new look at it the server deletes instead.
+      if (!signal.aborted) this.#unmeasured.add(id);
       // Unless it was complete after all; then the next one to look sees that.
       if (!(await this.#isComplete(id).catch(() => true))) await this.#remove(archive, id).catch(() => {});
       throw error;
@@ -262,6 +298,10 @@ export class SessionVolumes implements SessionDataStore {
   }
 
   // ---- For the report -----------------------------------------------------
+
+  freeBytes(): number | undefined {
+    return this.#free;
+  }
 
   async #states(): Promise<Map<string, SessionDataItem["state"]>> {
     const states = new Map<string, SessionDataItem["state"]>();
@@ -340,7 +380,8 @@ export class SessionVolumes implements SessionDataStore {
       for (const id of here) this.#unmeasured.delete(id);
       try {
         const { stdout } = await this.#helper(["measure", String(here.length)], volumes, measurement.abort.signal, MEASURE_TIMEOUT_MS);
-        const sizes = JSON.parse(stdout) as (number | null)[];
+        const { sizes, free } = JSON.parse(stdout) as { sizes: (number | null)[]; free: number };
+        this.#free = free;
         here.forEach((id, index) => {
           const bytes = sizes[index];
           if (typeof bytes === "number") this.#sizes.set(id, bytes);

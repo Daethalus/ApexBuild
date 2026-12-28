@@ -23,7 +23,7 @@ export function realProviders(options: ProviderSourceOptions): ProviderSource {
       const { detect } = await import("@apex/provider-container");
       return detect({ engine, apexImage: options.apexImage, release: options.release, env, log });
     },
-    async create({ installId, workerId, settings }, detected) {
+    async create({ installId, workerId, settings }, detected, signal) {
       if (settings.runtime === "local") {
         return createLocalProvider({
           runnerEntry: options.runnerEntry,
@@ -48,6 +48,7 @@ export function realProviders(options: ProviderSourceOptions): ProviderSource {
         backendUrl: options.backendUrl,
         env,
         log,
+        signal,
       };
       if (settings.sandbox) return (await import("@apex/provider-boxlite")).createBoxliteProvider(engineOptions);
       return (await import("@apex/provider-container")).createContainerProvider(engineOptions);

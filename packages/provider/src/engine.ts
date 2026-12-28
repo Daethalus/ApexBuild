@@ -72,6 +72,25 @@ export const INSTANCE_LABEL = "build.apex.instance";
 /** This process. */
 export const INSTANCE_ID: string = randomUUID().slice(0, 8);
 
+/** On everything: what it is for. */
+export const ROLE_LABEL = "build.apex.role";
+export type EngineRole =
+  /** A run's container. */
+  | "run"
+  /** A short container that works on volumes or tries something out. */
+  | "helper"
+  /** The container that brings runs to the worker, and its socket's volume. */
+  | "relay"
+  /** The volume with Node, the runner and the agent runtimes. */
+  | "runtime"
+  /** A session's files, and the same packed. */
+  | "session"
+  | "archive"
+  /** BoxLite's container, the volume with its images, and the one with its sessions' files. */
+  | "sandbox-helper"
+  | "sandbox-home"
+  | "sandbox-files";
+
 /** What the providers on an engine are created with. */
 export type EngineProviderOptions = {
   engine: ContainerEngine;
@@ -87,4 +106,9 @@ export type EngineProviderOptions = {
   env: Readonly<Record<string, string | undefined>>;
   /** Diagnostics, and every line the runners print. */
   log(...args: unknown[]): void;
+  /**
+   * Gives up making the provider: whatever it waits for ends, and it rejects
+   * after it has cleaned up. Without meaning once there is a provider.
+   */
+  signal?: AbortSignal;
 };
