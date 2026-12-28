@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The web app's dark theme (apps/web/src/globals.css). -->
+<resources>
+    <color name="background">#0A0A0A</color>
+    <color name="foreground">#FAFAFA</color>
+    <color name="card">#171717</color>
+    <color name="muted">#A1A1A1</color>
+    <color name="input">#26FFFFFF</color>
+    <color name="primary">#E5E5E5</color>
+    <color name="primary_foreground">#171717</color>
+    <color name="destructive">#FF6467</color>
+    <color name="ripple">#33808080</color>
+</resources>

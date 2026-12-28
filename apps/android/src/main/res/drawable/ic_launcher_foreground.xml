@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The "A" of apps/desktop/assets/icon.png, within the part every launcher shows. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1296"
+    android:viewportHeight="1296">
+    <group
+        android:translateX="136"
+        android:translateY="148">
+        <path
+            android:pathData="M272,700 L512,300 L752,700 M408,590 L616,590"
+            android:strokeWidth="80"
+            android:strokeColor="#FAFAFA"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

@@ -37,6 +37,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { mobileApp } from "@/lib/mobile";
 import { cn } from "@/lib/utils";
 import type { ChatStatus, FileUIPart, SourceDocumentUIPart } from "ai";
 import {
@@ -985,7 +986,8 @@ export const PromptInputTextarea = ({
         if (isComposing || e.nativeEvent.isComposing) {
           return;
         }
-        if (e.shiftKey) {
+        // A phone's keyboard has no Shift+Enter: there Enter is a new line, and the button sends.
+        if (e.shiftKey || mobileApp()) {
           return;
         }
         e.preventDefault();

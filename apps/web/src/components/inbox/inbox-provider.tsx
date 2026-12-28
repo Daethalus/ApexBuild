@@ -8,12 +8,15 @@ import {
 } from "react";
 
 import { request } from "@/lib/api-client";
+import { mutedKinds } from "@/lib/inbox/notification-preferences";
 import {
   notificationPermission,
   showInboxNotification,
+  useInboxNotificationKinds,
   useInboxNotifications,
 } from "@/lib/inbox/notifications";
 import type { InboxResponse } from "@/lib/inbox/types";
+import { mobileApp } from "@/lib/mobile";
 import { useRouter } from "@/lib/navigation";
 import { inboxHref } from "@/lib/workspaces/links";
 
@@ -39,6 +42,7 @@ export const useUnreadInbox = () => useContext(UnreadContext);
 export function InboxProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [enabled] = useInboxNotifications();
+  const [muted] = useInboxNotificationKinds();
   const [unread, setUnread] = useState(0);
   const { workspaces, refresh: refreshWorkspaces } = useWorkspaces();
   const compareWorkspaces = useEffectEvent((ids: string[]) => {
@@ -46,6 +50,12 @@ export function InboxProvider({ children }: { children: ReactNode }) {
     const known = new Set(workspaces.map(({ id }) => id));
     if (ids.length !== known.size || ids.some((id) => !known.has(id))) void refreshWorkspaces();
   });
+
+  // The mobile app looks into the inbox itself while this page is stopped.
+  const mutedValue = JSON.stringify(muted);
+  useEffect(() => {
+    mobileApp()?.followInbox({ enabled, muted: mutedKinds(mutedValue) });
+  }, [enabled, mutedValue]);
 
   useEffect(() => {
     let cancelled = false;
