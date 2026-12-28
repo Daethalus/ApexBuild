@@ -493,3 +493,104 @@ test("a message written before the workspaces and agents have loaded goes out", 
   expect(await created).toMatchObject({ workspace: "acme" });
   options();
 });
+
+test("a list read before a session was archived doesn't bring it back", async ({ page }) => {
+  await page.goto("/sessions/all");
+  const main = page.getByRole("main").filter(visible);
+  await expect(main.getByRole("listitem")).toHaveCount(6);
+
+  // Showing the page reads the list again. That answer is from before the archive.
+  const id = (fixtures["/api/sessions"] as { sessions: { id: string; title: string }[] }).sessions
+    .find(({ title }) => title.startsWith("Compare queue"))!.id;
+  let reads = 0;
+  let archived = false;
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/sessions", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    reads += 1;
+    const { sessions } = fixtures["/api/sessions"] as { sessions: { id: string }[] };
+    const json = { sessions: archived ? sessions.filter((session) => session.id !== id) : sessions };
+    if (reads === 1) await released;
+    await route.fulfill({ json });
+  });
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(page.getByText("Workspace activity")).toBeVisible();
+  await page.goBack();
+  await expect.poll(() => reads).toBeGreaterThan(0);
+
+  await main.getByLabel(/Select "Compare queue/).check();
+  archived = true;
+  await main.getByRole("button", { name: "Archive selected" }).click();
+  await expect(main.getByRole("listitem")).toHaveCount(5);
+  release();
+  await page.waitForTimeout(300);
+  await expect(main.getByRole("listitem")).toHaveCount(5);
+});
+
+test("a first message goes out without taking a user who left along", async ({ page }) => {
+  await page.goto("/sessions");
+  await expect(select(page, "Lead")).toBeVisible();
+  await composer(page).fill("Read these notes");
+  await page.locator('input[type="file"]').first().setInputFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("notes"),
+  });
+  const release = await hold(page, `**/api/sessions/${newSessions.acme}/files**`);
+  const run = sentTo(page, `/api/sessions/${newSessions.acme}/runs`);
+  const uploading = page.waitForRequest(/\/files\?/);
+  await submit(page).click();
+  await uploading;
+  await page.getByRole("link", { name: "Knowledge", exact: true }).click();
+  await expect(page.getByText("Manager / worker knowledge")).toBeVisible();
+  release();
+  expect(await run).toMatchObject({ message: "Read these notes", attachments: ["file-notes.txt"] });
+  await page.waitForTimeout(300);
+  expect(pathOf(page)).toBe("/knowledge");
+
+  // The page it was written on is ready for the next one.
+  await page.getByRole("link", { name: "Sessions", exact: true }).click();
+  await expect(composer(page)).toHaveValue("");
+  await expect(page.getByRole("main").filter(visible)).not.toContainText("Read these notes");
+  await expect(page.getByText("notes.txt").filter(visible)).toHaveCount(0);
+});
+
+test("a message being written stays, however many pages are read meanwhile", async ({ page }) => {
+  const sidebar = page.getByRole("complementary").filter(visible).first();
+  const back = async () => {
+    await sidebar.getByRole("link", { name: "Sessions", exact: true }).click();
+    await expect.poll(() => pathOf(page)).toBe("/sessions");
+    await expect(composer(page)).toHaveValue("A half-written message");
+  };
+  await page.goto("/sessions");
+  await composer(page).fill("A half-written message");
+
+  // The account's other sections.
+  for (const name of ["Overview", "Tasks", "Knowledge"]) {
+    await sidebar.getByRole("link", { name, exact: true }).click();
+    await expect(composer(page)).toHaveCount(0);
+  }
+  await back();
+
+  // Other sessions.
+  for (const title of ["Audit the invoice", "Retry failed", "Plan the SDK"]) {
+    await sidebar.getByRole("link", { name: new RegExp(title) }).click();
+    await expect(page.getByRole("heading", { name: new RegExp(title) }).filter(visible)).toBeVisible();
+  }
+  await sidebar.getByRole("link", { name: "New session" }).click();
+  await expect(composer(page)).toHaveValue("A half-written message");
+
+  // Workspaces one after another, and the settings.
+  await sidebar.getByRole("link", { name: "Overview", exact: true }).click();
+  await sidebar.getByRole("link", { name: /^Acme/ }).click();
+  await page.getByRole("button", { name: "Acme, switch workspace" }).click();
+  await page.getByRole("menuitem", { name: /Research lab/ }).click();
+  await expect(page.getByRole("button", { name: "Research lab, switch workspace" })).toBeVisible();
+  await page.getByRole("button", { name: /account menu$/ }).filter(visible).click();
+  await page.getByRole("menuitem", { name: "Account settings" }).click();
+  await expect.poll(() => pathOf(page)).toBe("/settings/account");
+  await page.goBack();
+  await page.getByRole("link", { name: "Account home" }).filter(visible).click();
+  await back();
+});

@@ -809,9 +809,10 @@ workspace itself still names it, because that is what the page is about.
   redirects: nothing was released with them.
 - The slugs `sessions`, `tasks`, `inbox` and every other first segment the app
   or the server uses are reserved.
-- Account sidebar: Overview, Sessions, Tasks, Knowledge. In the sessions area
-  the list of sessions follows (New session, Pinned, Recent, View all), then the
-  workspaces with their unread counts, which open `/:workspace/tasks`.
+- Account sidebar: Overview, Tasks, Knowledge. On every page the list of
+  sessions follows (New session, Pinned, Recent, View all), then the workspaces
+  with their unread counts, which open `/:workspace/tasks`. New session, a
+  session's row and View all are marked while their page is shown.
 - Workspace sidebar: Account home, Inbox, Tasks, Workflows, Knowledge, Agents.
 - Both sidebars are the same shell with other content. Pages use one header and
   one way to open the sidebar on a phone.

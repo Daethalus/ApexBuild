@@ -1,6 +1,6 @@
 import type { FileUIPart } from "ai";
 import { HourglassIcon, SparklesIcon } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
   Conversation,
@@ -64,7 +64,7 @@ async function uploadFiles(sessionId: string, parts: FileUIPart[]): Promise<File
  */
 export function ChatScreen({ chatId }: { chatId: string | null }) {
   const router = useRouter();
-  const { createSession, queuePrompt } = useSessions();
+  const { createSession, queuePrompt, refresh: refreshSessions } = useSessions();
   const { workspaces, refresh: refreshWorkspaces } = useWorkspaces();
 
   const [input, setInput] = useState("");
@@ -128,8 +128,22 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
     !submitting &&
     (isDirector ? status === "ready" : workspace !== null && !noManagers);
 
-  /** Create the session, upload the files, then hand the prompt (with them) to its page. */
+  // Which visit of this page it is: it is only hidden when the user leaves, and
+  // what ends after that must not take them away from where they are.
+  const visitRef = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      visitRef.current += 1;
+    },
+    []
+  );
+
+  /**
+   * Create the session, upload the files, then hand the prompt (with them) to
+   * its page. When the user left meanwhile, send it from here and let them be.
+   */
   const start = async (prompt: PendingPrompt, parts: FileUIPart[]) => {
+    const visit = visitRef.current;
     chat.showDraft(null);
     setSubmitting(true);
     setError(null);
@@ -138,6 +152,16 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
         isDirector ? { kind: "director", autonomy: draftAutonomy } : { workspace: workspace! }
       );
       const attachments = await uploadFiles(created.id, parts);
+      if (visitRef.current !== visit) {
+        await sessionsApi.startRun(created.id, {
+          message: prompt.text,
+          messageId: prompt.messageId,
+          agentId: prompt.agentId,
+          attachments: attachments.map((file) => file.id),
+        });
+        void refreshSessions();
+        return;
+      }
       chat.showDraft({ ...prompt, attachments });
       queuePrompt(created.id, { ...prompt, attachments, session: created });
       setDraftAutonomy(DEFAULT_SESSION_AUTONOMY);

@@ -13,7 +13,7 @@ export function workspaceHref(workspace: string, path = ""): string {
 /** Where a workspace opens: its board. */
 export const workspaceHome = (workspace: string) => workspaceHref(workspace, "/tasks");
 
-/** The new session page, with the list of sessions beside it. */
+/** The new session page. */
 export const sessionsHref = "/sessions";
 
 /** Every session, with a filter. */

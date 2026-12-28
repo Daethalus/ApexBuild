@@ -47,11 +47,11 @@ function RootLayout() {
   );
 }
 
-/** A section with several pages. Each section keeps its own last pages. */
+/** A section with several pages. Each section keeps its own last pages, and its first one. */
 const section = (path: string, depth: number, children: RouteObject[]): RouteObject => ({
   path,
   Component: function Section() {
-    return <KeepAliveOutlet deep depth={depth} />;
+    return <KeepAliveOutlet deep depth={depth} keep="" />;
   },
   children,
 });
