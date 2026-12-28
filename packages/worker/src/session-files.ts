@@ -12,6 +12,7 @@ import type { SessionDataStore } from "@apex/provider";
 
 import { errorMessage } from "./backend.ts";
 import { engineId, type LeftBehind } from "./left-behind.ts";
+import type { Repositories } from "./repositories.ts";
 import type { Runtime } from "./runtimes.ts";
 
 const REPORT_MS = 60_000;
@@ -23,6 +24,8 @@ export type SessionFilesOptions = {
   runtime: Runtime;
   /** The runtime's own. None with `local`. */
   store?: SessionDataStore;
+  /** The copies of repositories, which are in the same report: these files may borrow from them. */
+  repositories?: Pick<Repositories, "list">;
   /** What is on other engines. */
   left: Pick<LeftBehind, "list" | "has" | "apply">;
   /** Whether a run of this session is on the worker, however far. */
@@ -60,6 +63,11 @@ export class SessionFiles {
     return this.#report ?? undefined;
   }
 
+  /** When the list in a report was begun, by `performance.now()`. */
+  listedAt(report: SessionDataReport): number {
+    return this.#listedAt.get(report) ?? 0;
+  }
+
   /** The server has this one. */
   delivered(report: SessionDataReport): void {
     if (this.#report === report) this.#report = null;
@@ -83,7 +91,7 @@ export class SessionFiles {
   apply(report: SessionDataReport, actions: readonly SessionDataAction[]): void {
     const { store, left, runtime, inUse, log } = this.#options;
     if (this.#stopped || this.#applying || !actions.length) return;
-    const listedAt = this.#listedAt.get(report) ?? 0;
+    const listedAt = this.listedAt(report);
     this.#applying = true;
     const release = this.#hold(runtime);
     void (async () => {
@@ -144,16 +152,18 @@ export class SessionFiles {
     // The one under way may have looked too early: look again after it.
     if (this.#listing) return this.soon();
     this.#listing = true;
-    const { store, left, runtime, changed, log } = this.#options;
+    const { store, repositories, left, runtime, changed, log } = this.#options;
     const release = this.#hold(runtime);
     try {
       const listedAt = performance.now();
+      // Before the files: one that a session begins to borrow from in between is in use.
+      const copies = await repositories?.list();
       const engine = this.#engine;
       const own = (await store?.list())?.map((item) => ({ ...item, ...(engine && { engine }) }));
       const others = await left.list();
       const found = [...(own ?? []), ...(others ?? [])];
       const items = found.toSorted((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0)).slice(0, MAX_SESSION_DATA_ITEMS);
-      const text = JSON.stringify(items);
+      const text = JSON.stringify([items, copies]);
       // The same list again is only worth sending once a minute: the server's
       // rules go by time.
       const minute = Date.now() - this.#lastAt >= (this.#options.reportMs ?? REPORT_MS);
@@ -164,7 +174,7 @@ export class SessionFiles {
         this.#last = text;
         this.#lastAt = Date.now();
         const freeBytes = store?.freeBytes?.();
-        this.#report = { items, ...(freeBytes !== undefined && { freeBytes }) };
+        this.#report = { items, ...(freeBytes !== undefined && { freeBytes }), ...(copies && { copies }) };
         this.#listedAt.set(this.#report, listedAt);
         changed();
       }

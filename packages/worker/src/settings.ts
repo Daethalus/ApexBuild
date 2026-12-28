@@ -34,7 +34,7 @@ export function configFrom(response: HeartbeatResponse, current: WorkerConfig | 
 
 /**
  * What a provider depends on. Two configurations with the same key can share
- * one: the rest (`enabled`, `slots`, `sessionData`) counts without a new one.
+ * one: the rest (`enabled`, `slots`, `repositoryCopies`, `sessionData`) counts without a new one.
  */
 export function providerKey({ installId, workerId, settings }: WorkerConfig): string {
   const { runtime, engine, sandbox, gpu, defaultImage, cpus, memoryMib } = settings;

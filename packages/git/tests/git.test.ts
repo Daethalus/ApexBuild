@@ -157,7 +157,18 @@ test("checkClone accepts a clean clone and refuses config git could run", async 
   const alternates = await checkClone(dir, { workdir, url });
   assert.equal(alternates.ok, false);
   assert.match(alternates.ok ? "" : alternates.problem, /alternates/);
+  const asked: string[] = [];
+  const may = (answer: boolean) => ({ workdir, url, mayBorrow: (objects: string) => (asked.push(objects), answer) });
+  assert.deepEqual(await checkClone(dir, may(true)), { ok: true });
+  assert.equal((await checkClone(dir, may(false))).ok, false);
+  assert.deepEqual(asked, ["/tmp/other", "/tmp/other"]);
+  // Two are never allowed, nor what isn't a plain list.
+  await writeFile(path.join(dir, ".git", "objects", "info", "alternates"), "/tmp/other\n/tmp/more\n");
+  assert.equal((await checkClone(dir, may(true))).ok, false);
   await rm(path.join(dir, ".git", "objects", "info", "alternates"));
+  await mkdir(path.join(dir, ".git", "objects", "info", "alternates"));
+  assert.equal((await checkClone(dir, { ...may(true), mayBorrow: (objects) => objects !== "" })).ok, false);
+  await rm(path.join(dir, ".git", "objects", "info", "alternates"), { recursive: true });
 
   const wrong = await checkClone(dir, { workdir, url: "https://example.com/acme/other.git" });
   assert.equal(wrong.ok, false);

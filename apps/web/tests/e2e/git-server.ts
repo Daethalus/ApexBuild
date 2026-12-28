@@ -17,6 +17,8 @@ export async function startGitServer() {
   const seed = path.join(root, "seed");
   git("init", "-q", "--bare", "-b", "main", bare);
   git("-C", bare, "config", "http.receivepack", "true");
+  // Clones without old files, as GitHub and GitLab allow them.
+  git("-C", bare, "config", "uploadpack.allowFilter", "true");
   git("init", "-q", "-b", "main", seed);
   await writeFile(path.join(seed, "README.md"), "# Web\n");
   git("-C", seed, "add", ".");

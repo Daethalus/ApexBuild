@@ -23,7 +23,7 @@ export type HelperOptions = {
   args?: readonly string[];
   /** More `create` options, e.g. mounts. */
   options?: readonly string[];
-  /** Default `none`. */
+  /** Default `none`. `default` is what runs have: the engine's own. */
   network?: string;
   role?: EngineRole;
   input?: string;
@@ -58,8 +58,7 @@ export async function runHelper(context: HelperContext, options: HelperOptions):
         "0:0",
         "--workdir",
         "/",
-        "--network",
-        options.network ?? "none",
+        ...(options.network === "default" ? [] : ["--network", options.network ?? "none"]),
         ...containerLabels(owner, role),
         ...(options.options ?? []),
         "--entrypoint",

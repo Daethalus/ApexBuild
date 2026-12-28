@@ -112,6 +112,26 @@ ENV APEX_RUNNER_ENTRY=/app/runner/index.js
     assert.equal((await run(provider, "relay")).info.ok, true);
   });
 
+  test("a clone borrows from a copy, which the run can't change and another run doesn't get", async () => {
+    const url = "https://github.com/octocat/Hello-World.git";
+    const [id, other] = ["aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002"];
+    const store = provider.repositories!;
+    for (const each of [id, other, id]) await store.update({ id: each, url, auth: null }, never);
+    assert.deepEqual((await store.list()).map((copy) => copy.id).sort(), [id, other]);
+    const env = { APEX_FAKE_MODE: "copies", APEX_FAKE_CLONE: `${url} ${id}` };
+    // Twice: the clone is there the second time, and works only with the copy.
+    for (let i = 0; i < 2; i++) {
+      const { info, output } = await run(provider, "copies", { ...session("borrows"), env, repositories: [id] });
+      assert.equal(info.ok, true, output);
+      assert.match(output, new RegExp(`got ${id}\n`));
+      assert.match(output, /borrowed: 0 objects, 0 kilobytes, clean, [1-9]\d* commits/);
+      assert.match(output, /refused EROFS/);
+    }
+    for (const each of [id, other]) await store.remove(each);
+    await provider.sessionData!.apply([{ sessionId: "borrows", action: "delete" }]);
+    assert.deepEqual((await listVolumes(engine, owner)).filter((name) => name.includes("-repository-")), []);
+  });
+
   test("a second provider beside a run of the first, and one that is given up", async () => {
     const sleeping = await provider.create({ runId: "sleeping", attempt: 1, owner: owner.workerId, env: { APEX_FAKE_MODE: "sleep" }, runToken: TOKEN, timeoutMs: 300_000 }, never);
     const second = await start({ cpus: 1 });

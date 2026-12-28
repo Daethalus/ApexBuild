@@ -11,6 +11,7 @@ import { runHelper, type HelperContext } from "./helper.ts";
 import { ContainerImages } from "./images.ts";
 import { removeLeftovers, RUN_LABEL, SESSION_LABEL, uniqueName, type Owner } from "./names.ts";
 import { deleteOldRelayVolumes, startRelay, type Relay } from "./relay.ts";
+import { RepositoryCopies } from "./repository-copies.ts";
 import { deleteOldRuntimeVolumes, fillRuntimeVolume, openRuntimeVolume, type RuntimeVolume } from "./runtime-volume.ts";
 import { SandboxVolumes } from "./sandbox-volumes.ts";
 import { bothKinds, SessionVolumes } from "./session-data.ts";
@@ -33,6 +34,7 @@ class ContainerProvider implements SandboxProvider {
   readonly isolation = "container" as const;
   readonly images: ImageStore;
   readonly sessionData: SessionDataStore;
+  readonly repositories: RepositoryCopies;
   readonly #images: ContainerImages;
   readonly #sessions: SessionVolumes;
   readonly #sandboxes: SandboxVolumes;
@@ -68,6 +70,7 @@ class ContainerProvider implements SandboxProvider {
       ...(internals.runWaitMs !== undefined && { runWaitMs: internals.runWaitMs }),
     });
     this.sessionData = bothKinds(this.#sessions, sandboxes);
+    this.repositories = new RepositoryCopies({ ...context, image: apexImage.id, runtime: runtime.options, kind: "container", env: options.env });
   }
 
   async create(spec: SandboxSpec, signal: AbortSignal): Promise<Sandbox> {
@@ -98,6 +101,9 @@ class ContainerProvider implements SandboxProvider {
         held.push(files.release);
         volumes = ["--volume", files.volume];
       }
+      const copies = await this.repositories.use(spec.repositories ?? []);
+      held.push(copies.release);
+      volumes = [...volumes, ...copies.options];
     } catch (error) {
       giveBack();
       throw signal.aborted ? new Error(ABORTED) : error;

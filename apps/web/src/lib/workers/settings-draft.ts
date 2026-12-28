@@ -3,7 +3,7 @@
 import type { SessionDataSettings, WorkerSettings, WorkerSettingsPatch } from "@apex/protocol/worker-settings";
 
 type Texts = "slots" | "defaultImage" | "cpus" | "memoryGb" | keyof SessionDataSettings;
-export type SettingsDraft = Pick<WorkerSettings, "enabled" | "runtime" | "engine" | "sandbox" | "gpu"> &
+export type SettingsDraft = Pick<WorkerSettings, "enabled" | "runtime" | "engine" | "sandbox" | "gpu" | "repositoryCopies"> &
   Record<Texts, string>;
 
 const SESSION_DATA = ["compactAfterHours", "keepDays", "subagentKeepDays", "maxGb"] as const;
@@ -11,13 +11,14 @@ const SESSION_DATA = ["compactAfterHours", "keepDays", "subagentKeepDays", "maxG
 const text = (value: number | null) => (value === null ? "" : String(value));
 
 export function draftOf(settings: WorkerSettings): SettingsDraft {
-  const { enabled, runtime, engine, sandbox, gpu, slots, defaultImage, cpus, memoryMib, sessionData } = settings;
+  const { enabled, runtime, engine, sandbox, gpu, slots, defaultImage, cpus, memoryMib, repositoryCopies, sessionData } = settings;
   return {
     enabled,
     runtime,
     engine,
     sandbox,
     gpu,
+    repositoryCopies,
     slots: String(slots),
     defaultImage: defaultImage ?? "",
     cpus: text(cpus),
@@ -56,6 +57,7 @@ export function patchOf(settings: WorkerSettings, draft: SettingsDraft): WorkerS
       defaultImage: draft.defaultImage.trim() || null,
       cpus: numberOf(draft.cpus),
       memoryMib: memoryGb === null ? null : Math.round(memoryGb * 1024),
+      repositoryCopies: draft.repositoryCopies,
     }),
   };
   const changed = <T extends object>(from: T, to: Partial<T>) =>

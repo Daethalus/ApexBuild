@@ -57,7 +57,7 @@ page shows this computer alone). The worker gets them with every heartbeat.
 - A new worker starts with `defaultWorkerSettings(mode)`: containers online,
   `local` in the desktop app, whose setup asks for one or the other first
   (architecture.md §5.3).
-- `slots` and `enabled` count at once. Any other change makes a new provider for
+- `slots`, `enabled`, `repositoryCopies` and `sessionData` count at once. Any other change makes a new provider for
   the runs claimed from then on. The old one keeps its runs, and closes after the last.
 - Providers are made one at a time, whatever changes meanwhile, and only for the
   newest settings; one that was overtaken is closed. So two providers of one
@@ -338,6 +338,54 @@ has it: the runner's git commands replace it with an empty folder of their own.
 Nothing is packed or deleted while a run holds it; a run that starts stops the packing. An agent wrote these files, so
 only a helper container touches them, never the worker's own process.
 
+### Copies of repositories
+
+Every new session, and every subagent, clones its repositories anew. With "Keep copies of
+repositories" (`repositoryCopies`, off by default) a worker keeps one bare clone of each,
+with everything in it, and new clones borrow from that: `git clone --reference` writes the
+path of the copy's objects into the clone (`objects/info/alternates`), and git downloads
+only what the copy lacks. Measured with vite: 0.1 MB instead of 26, a second instead of
+five, and 0.7 MB of `.git` instead of 29. It also has old versions of files at hand, which
+a clone of ours leaves out, and which the agent's shell can't fetch from a private
+repository: `git blame` and `git log -p` work.
+
+Not a worktree: that needs a repository all sessions can write to. When that was tried, a
+hook that one session planted there ran in another, and it could read the other's
+unpushed commits and delete its branch.
+
+- **Read-only, and only for who may read it.** A copy holds all of a repository. The
+  server names in each claim the repositories that sessions of the workspace worked on
+  in the last 30 days and that the run's person has access to, and the run gets those
+  copies and no others. A container has each as a volume of its own
+  (`…-repository-<id>`), at `/opt/apex-repositories/<id>`. Sandboxes have theirs in one
+  volume (§6).
+- **Nothing waits for them.** When a run is claimed, the worker makes or updates its copies
+  beside it, one at a time and each at most every 5 minutes. The run uses what is there,
+  and clones as usual without a copy. So the first run after turning it on, and the
+  first of a new repository, downloads both.
+- **Who writes them** is a short container of ApexBuild's image without privileges and
+  without any session's files. It gets a token to read that one repository, of the run's person, on
+  stdin. The copy doesn't have it.
+- **An object that was in a copy is never dropped**, also when its branch was rewritten or
+  deleted: a clone may need it. So there is no `git gc` in it, only putting small packs together
+  with all that is in them (`repack --geometric`).
+- **A clone is broken without its copy.** The runner reports from which copies the
+  directory's clones borrow (`RunWorkspaceState.copies`). The worker reports its copies with the
+  session files, and the server answers with those to delete: nobody worked on the
+  repository for 30 days, it was removed, or the setting is off, **and** no session's files
+  on the worker borrow from it. When that isn't known of one (its run is still going, or
+  ended without saying), all stay. When the setting is off, sessions that borrow still get their copies.
+- **A kind or an engine that isn't in use any more** gets no new clones, so its copies go with the
+  last session's files there.
+- **The runner checks a copy** before git may borrow from it. With a damaged one, whose branches
+  point to objects it lacks, git calls itself without end: 2,400 processes after five
+  seconds. Then the run clones without it, a clone that borrows from it is moved aside
+  (`./name.old`), and the next update replaces the copy. `checkClone` allows borrowing from
+  exactly the repository's own copy, and from nowhere else.
+- `maxGb` doesn't count them; the worker's page shows what they take.
+
+The `local` runtime has none: its agents have no place that they can read and not write.
+
 ## 6. Sandboxes (`packages/provider-boxlite`)
 
 [BoxLite](https://github.com/boxlite-ai/boxlite) (Apache-2.0, pinned to 0.18.0)
@@ -363,7 +411,14 @@ in its [README](../packages/provider-boxlite/README.md).
   A helper without a sign of life from a worker for 30 s ends its boxes and itself, also
   when a box doesn't stop.
   When the helper crashes its boxes end, and the worker starts a new one.
-- It has two volumes: `…-sandbox-home` with BoxLite's home and the images, which can be
+- **A box gets two directories, never more**: `/workspace`, and `/opt/apex` with all it only
+  reads (the runtime, two scripts, its copies of repositories), which the helper puts together for each box
+  with read-only bind mounts (`host/shared.ts`). Each is a device of the VM, and on x86 a third
+  one finds no interrupt line: the VM doesn't start. An image is tried out with as many
+  as a run has.
+- The copies of repositories (§5) are in a third volume, `…-sandbox-repositories`. The helper has it
+  read-only; short containers without privileges write to it.
+- It has two volumes of its own: `…-sandbox-home` with BoxLite's home and the images, which can be
   made again, and `…-sandbox-files` with the sessions' directories, which the container
   provider can look after without the first (§5). In a process one helper alone has them
   at a time; starting it isn't cut short, giving up removes it afterwards.
@@ -430,8 +485,13 @@ docker run -d --name apexbuild --stop-timeout 60 -p 127.0.0.1:3000:3000 \
 
 ## 8. What was tried
 
-Nothing yet on a machine with an engine, `/dev/kvm` or a GPU in this session's
-environment: agents' sandboxes here allow none of them. Tests use a fake engine;
+On 2026-12-28 `tests/real.test.ts` of both packages ran on Docker 26.1, Podman 5.4 and real micro-VMs
+(WSL's kernel, in a container with engines of its own). All passed but one thing: a run
+that uses up its box's memory is reported as killed, without saying that memory was
+the reason. Before a box had only two directories (§6), none with a session started there.
+Not tried there: a GPU, and copies of repositories over Podman's own network (it had none there).
+
+Other tests use a fake engine;
 `packages/provider-boxlite/tests/connected.test.ts` has both providers on one, in every
 order. Against real ones there is `tests/real.test.ts` in both packages. The GitHub Actions
 workflow "Runtimes", started by hand, runs them with Docker, Podman, Podman's Docker

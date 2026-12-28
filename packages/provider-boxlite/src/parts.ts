@@ -2,7 +2,7 @@
 // image, the volume with Node and the runner, and the relay to the server.
 import {
   ensureApexImage, fillRuntimeVolume, type HelperContext, type ImageInfo, inspectImage, openRuntimeVolume, RELAY_SOCKET, type Relay, type RelayOptions,
-  RUNTIME_DIR, RUNTIME_MOUNT, runtimePaths, type RuntimeVolume, startRelay,
+  RUNTIME_DIR, runtimePaths, type RuntimeVolume, startRelay,
 } from "@apex/provider-container";
 
 import type { BoxRuntime } from "./protocol.ts";
@@ -48,7 +48,7 @@ export class HelperParts {
       args: [...this.#runtime.options, ...this.#relay.options],
       relay: RELAY_SOCKET,
       runtime: {
-        mounts: [{ host: RUNTIME_MOUNT, guest: RUNTIME_MOUNT }],
+        mounts: [{ host: RUNTIME_DIR, guest: RUNTIME_DIR }],
         certificates: `${RUNTIME_DIR}/ca-certificates.crt`,
         ...runtimePaths(apexImage),
       },

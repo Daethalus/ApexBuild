@@ -38,6 +38,7 @@ await worker.stop();          // ends the runs, reports them, resolves
 | `checkout.ts` | The clone an image is built from. Nothing in it runs here, and no token stays in it |
 | `image-log.ts` | Sends a build's log, with the token masked |
 | `session-files.ts` | Lists what sessions keep, and does what the server answers |
+| `repositories.ts` | Makes and updates the copies of repositories that clones borrow from, beside the runs |
 | `left-behind.ts` | The same for an engine that isn't used any more, and deletes the rest of what is there |
 
 A heartbeat is written from memory only, so nothing a provider does can delay it.
@@ -49,6 +50,7 @@ A heartbeat is written from memory only, so nothing a provider does can delay it
 | `POST /api/worker/claim` | Long-poll for queued runs; returns a fresh run token per claim |
 | `POST /api/worker/heartbeat` | Every 5 s, and soon after something changed: the worker, its runs, status, images and session files. The answer has the settings, the images to have, and which runs and session files have to go |
 | `POST /api/worker/sandboxes/:runId/exited` | A runner couldn't start, or has stopped, with its exit code, signal and output tail |
+| `POST /api/worker/sandboxes/:runId/repositories/:id/git` | Access to read a repository for the worker's copy of it, as the run's person |
 | `POST /api/worker/images/:id/git` | Access to read the repository an image is built from |
 | `POST /api/worker/images/:id/log` | The next piece of an image's log |
 | `POST /api/worker/sandboxes/:runId/issues` | The last output of a runner the backend gave up on, read before it is destroyed |

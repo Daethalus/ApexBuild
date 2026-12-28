@@ -302,6 +302,16 @@ function SettingsForm({
         </div>
         {container && (
           <>
+            <div className="py-4">
+              <Toggle
+                checked={draft.repositoryCopies}
+                description="Keeps one complete copy of each repository that sessions use. New sessions and subagents then take their clones from it and download only what changed since, so they start sooner. The copies take disk space of their own, which “At most” below doesn't count."
+                disabled={saving}
+                id="worker-repository-copies"
+                label="Keep copies of repositories"
+                onChange={(repositoryCopies) => edit({ repositoryCopies })}
+              />
+            </div>
             <NumberRow
               description={`Compress the files of a session without new messages for this long. The default is ${defaults.sessionData.compactAfterHours}; empty means never.`}
               disabled={saving}
@@ -362,8 +372,10 @@ function SettingsForm({
 
 function sessionFilesNow({ sessionData, lastSeenAt }: WorkerInfo) {
   if (sessionData) {
-    const { sessions, bytes } = sessionData;
-    return `Now: ${sessions === 1 ? "1 session" : `${sessions} sessions`}, ${formatBytes(bytes)}.`;
+    const { sessions, bytes, copies } = sessionData;
+    const files = `${sessions === 1 ? "1 session" : `${sessions} sessions`}, ${formatBytes(bytes)}`;
+    const repositories = copies && `copies of ${copies.count === 1 ? "1 repository" : `${copies.count} repositories`}, ${formatBytes(copies.bytes)}`;
+    return `Now: ${files}${repositories ? `; ${repositories}` : ""}.`;
   }
   return sessionData === null && lastSeenAt ? "Now: none." : "How much it keeps isn't known yet.";
 }

@@ -275,6 +275,24 @@ test("without containers no files are kept, and their settings are neither shown
   await expect.poll(() => state.sent).toEqual([{ runtime: "local" }]);
 });
 
+test("copies of repositories: a switch of its own, and what they take", async ({ page }) => {
+  const GB = 1024 ** 3;
+  const state = await serve(page, { sessionData: { sessions: 1, bytes: 2 * GB, copies: { count: 3, bytes: GB } } });
+  await page.goto("/settings/workers/local");
+  await expect(page.getByText("Now: 1 session, 2 GB; copies of 3 repositories, 1 GB.")).toBeVisible();
+  const copies = page.getByRole("checkbox", { name: "Keep copies of repositories" });
+  await expect(copies).not.toBeChecked();
+  await copies.check();
+  await save(page).click();
+  await expect.poll(() => state.sent).toEqual([{ repositoryCopies: true }]);
+  await expect(copies).toBeChecked();
+  // Without containers there are none; the choice stays for when they are back.
+  await page.getByRole("radio", { name: /This machine/ }).check({ force: true });
+  await expect(copies).toHaveCount(0);
+  await save(page).click();
+  await expect.poll(() => state.sent.at(-1)).toEqual({ runtime: "local" });
+});
+
 test("a save without an answer says so, keeps the edits, and the keyboard stays where it was", async ({ page, allowed }) => {
   allowed.push(/ERR_FAILED/);
   const state = await serve(page);

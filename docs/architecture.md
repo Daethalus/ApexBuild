@@ -411,10 +411,10 @@ alone, and an external worker's token is refused.
 
 **Heartbeats.** A worker reports every 5 seconds: the sandboxes it holds, and as
 far as it has them its capabilities, its status, its images and, at most once a
-minute, the session files it keeps. A malformed optional part is dropped, never
+minute, the session files and copies of repositories it keeps. A malformed optional part is dropped, never
 the heartbeat, which keeps the lease. The answer names the sandboxes to destroy,
 this installation and the worker, the worker's settings, the images it should
-have and, after a report of session files, what to pack or delete. What didn't
+have and, after a report of what it keeps, what to pack or delete. What didn't
 change isn't written again.
 
 **Who gets a run.** A claim takes the oldest runs that this worker may have:

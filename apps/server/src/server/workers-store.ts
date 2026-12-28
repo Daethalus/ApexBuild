@@ -42,7 +42,7 @@ const toInfo = (
     revision: settings.revision,
     capabilities: row?.capabilities ?? null,
     status: row?.status ?? null,
-    ...((!row || row.sessionData) && { sessionData: row?.sessionData?.sessions ? row.sessionData : null }),
+    ...((!row || row.sessionData) && { sessionData: row?.sessionData?.sessions || row?.sessionData?.copies ? row.sessionData : null }),
   };
 };
 

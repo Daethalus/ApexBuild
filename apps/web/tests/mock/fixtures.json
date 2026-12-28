@@ -1885,6 +1885,7 @@
      "defaultImage": null,
      "cpus": null,
      "memoryMib": null,
+     "repositoryCopies": false,
      "sessionData": {
       "compactAfterHours": 24,
       "keepDays": 30,
@@ -1943,6 +1944,7 @@
      "defaultImage": null,
      "cpus": null,
      "memoryMib": null,
+     "repositoryCopies": false,
      "sessionData": {
       "compactAfterHours": 24,
       "keepDays": 30,

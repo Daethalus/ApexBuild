@@ -4,13 +4,14 @@
 // home directory and nothing in the helper depends on the settings.
 import {
   claimSandboxVolumes, containerLabels, createVolume, type HelperContext, isPodman, ownContainers, prefixOf, removeContainer, removeForSure,
-  runHelper, SANDBOX_FILES_MOUNT, sandboxVolumes, uniqueName, volumeLabels,
+  runHelper, SANDBOX_FILES_MOUNT, sandboxCopiesVolume, sandboxVolumes, uniqueName, volumeLabels,
 } from "@apex/provider-container";
 import { EngineError } from "@apex/provider/engine";
 
 import type { HelperParts } from "./parts.ts";
 import {
   HELPER_CONFIG_ENV,
+  HELPER_COPIES,
   HELPER_HOST_DIR,
   HELPER_VOLUME,
   type HelperConfig,
@@ -110,6 +111,8 @@ export class Helper {
     const volumes = sandboxVolumes(owner);
     await createVolume(engine, owner, volumes.home, volumeLabels("sandbox-home"));
     await createVolume(engine, owner, volumes.files, volumeLabels("sandbox-files"));
+    const copies = sandboxCopiesVolume(owner);
+    await createVolume(engine, owner, copies, volumeLabels("repository"));
     signal.throwIfAborted();
     const container = uniqueName(owner, "sandboxes");
     try {
@@ -132,6 +135,8 @@ export class Helper {
         ...(engine.rootless ? [] : ["--ulimit", "nofile=1048576:1048576"]),
         "--volume", `${volumes.home}:${HELPER_VOLUME}`,
         "--volume", `${volumes.files}:${SANDBOX_FILES_MOUNT}`,
+        // Short containers without privileges write to it, never this one.
+        "--volume", `${copies}:${HELPER_COPIES}:ro,nocopy`,
         "--env", `${HELPER_CONFIG_ENV}=${JSON.stringify(config)}`,
         "--workdir", "/",
         "--no-healthcheck",

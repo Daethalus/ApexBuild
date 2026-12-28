@@ -129,6 +129,15 @@ export class StubBackend implements WorkerBackend {
     };
   }
 
+  /** Who asked to read which repository, and the answer. */
+  readonly repositoryAsks: { runId: string; id: string }[] = [];
+  repositoryAccess: (runId: string, id: string) => GitAccessResponse | Promise<GitAccessResponse> = () => ({ ok: false, error: "No repository." });
+
+  async repositoryGit(runId: string, id: string) {
+    this.repositoryAsks.push({ runId, id });
+    return this.repositoryAccess(runId, id);
+  }
+
   async imageGit() {
     if (this.imageAccess instanceof Error) throw this.imageAccess;
     return this.imageAccess;
@@ -181,12 +190,13 @@ export class StubBackend implements WorkerBackend {
       throw new Error("connect ECONNREFUSED");
     }
     this.heartbeats.push(report);
-    const { sessionData, ...answer } = this.answer;
+    const { sessionData, deleteCopies, ...answer } = this.answer;
     return {
       destroy: this.destroyNext,
       ...(this.settings && { installId: "install", workerId: "tester", settings: this.settings }),
       ...answer,
       ...(report.sessionData && sessionData && { sessionData }),
+      ...(report.sessionData?.copies && deleteCopies && { deleteCopies }),
     };
   }
 

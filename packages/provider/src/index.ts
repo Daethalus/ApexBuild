@@ -1,7 +1,8 @@
 // What a worker runs: one sandbox per claimed run. A provider package creates
 // the sandbox (a process, a container or a micro-VM) and starts the runner
 // inside it. Design: docs/runtimes.md.
-import type { SandboxIsolation, SessionDataAction, SessionDataItem } from "@apex/protocol/dispatch";
+import type { RepositoryCopy, SandboxIsolation, SessionDataAction, SessionDataItem } from "@apex/protocol/dispatch";
+import type { GitAuth } from "@apex/protocol/git";
 import type { SessionKind } from "@apex/protocol/sessions";
 
 export type { SandboxIsolation };
@@ -24,6 +25,8 @@ export interface SandboxProvider {
   readonly images?: ImageStore;
   /** Present when a session's files stay between its runs. */
   readonly sessionData?: SessionDataStore;
+  /** Present when runs can borrow from copies of repositories. */
+  readonly repositories?: RepositoryStore;
   /**
    * Free what it holds besides the sandboxes (helper containers, timers).
    * Images and session files stay. Called once, after the last sandbox is gone.
@@ -63,6 +66,31 @@ export interface SessionDataStore {
   freeBytes?(): number | undefined;
 }
 
+/**
+ * The worker's copies of repositories. A sandbox gets those of
+ * `spec.repositories` that are there, read-only, at
+ * `$APEX_REPOSITORY_COPIES/<id>/repository.git`, and clones in it borrow from
+ * them. They are broken without it, so nothing that was in a copy is ever
+ * dropped from it.
+ */
+export interface RepositoryStore {
+  /** Those that are complete. Rejects while that can't be told. */
+  list(signal?: AbortSignal): Promise<RepositoryCopy[]>;
+  /** Make the copy, or bring it up to date, while runs may be using it. */
+  update(repository: RepositoryUpdate, signal: AbortSignal): Promise<void>;
+  /** Not while a sandbox has it. */
+  remove(id: string): Promise<void>;
+}
+
+export type RepositoryUpdate = {
+  /** The repository's id, a uuid. */
+  id: string;
+  /** Normalized, without credentials. */
+  url: string;
+  /** To read it. Null: it is public. Never written down. */
+  auth: GitAuth | null;
+};
+
 export type SandboxSpec = {
   runId: string;
   attempt: number;
@@ -84,6 +112,8 @@ export type SandboxSpec = {
   session?: { id: string; kind: SessionKind };
   /** An image of `SandboxProvider.images`. Absent: the default image. */
   imageId?: string;
+  /** The ids of repositories whose copies the run may read. */
+  repositories?: readonly string[];
 };
 
 export interface Sandbox {

@@ -293,6 +293,12 @@ export type RunWorkspaceState = {
   clean: boolean;
   /** Why not, at most `MAX_WORKSPACE_DIRT` entries. Absent when clean. */
   dirty?: RunWorkspaceDirt[];
+  /**
+   * Ids of the repositories from whose copies on the worker the clones in it
+   * borrow: without those copies they are broken. At most
+   * `MAX_WORKSPACE_COPIES`. Absent: it isn't known.
+   */
+  copies?: string[];
 };
 
 export type RunWorkspaceDirt = {
@@ -305,6 +311,7 @@ export type RunWorkspaceDirt = {
 };
 
 export const MAX_WORKSPACE_DIRT = 20;
+export const MAX_WORKSPACE_COPIES = 200;
 
 export type RunnerEvent = RunnerEventBody & {
   /**

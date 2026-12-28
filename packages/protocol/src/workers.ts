@@ -44,7 +44,12 @@ export type WorkerInfo = {
    * when it keeps none. Absent while a worker that connected hasn't said, e.g.
    * because an engine it may have files on doesn't answer.
    */
-  sessionData?: { sessions: number; bytes: number } | null;
+  sessionData?: {
+    sessions: number;
+    bytes: number;
+    /** The copies of repositories (`WorkerSettings.repositoryCopies`). Absent when there is none. */
+    copies?: { count: number; bytes: number };
+  } | null;
 };
 
 export type WorkersResponse = {

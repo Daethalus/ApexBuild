@@ -5,7 +5,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { HELPER_CONFIG_ENV, HELPER_SOCKET, HELPER_VOLUME, type HelperConfig } from "../src/protocol.ts";
+import { HELPER_CONFIG_ENV, HELPER_COPIES, HELPER_SOCKET, HELPER_VOLUME, type HelperConfig } from "../src/protocol.ts";
 import { Boxes } from "./boxes.ts";
 import { openBoxlite } from "./boxlite.ts";
 import { prepareCgroup } from "./cgroup.ts";
@@ -48,6 +48,7 @@ async function open(): Promise<Services | { problem: string }> {
       runtime: config.runtime,
       allowNet: buildAllowNet([...ownNetworks(), ...config.deny]),
       guestDirectory: path.join(path.dirname(fileURLToPath(import.meta.url)), "guest"),
+      copiesDirectory: HELPER_COPIES,
       cpuLimits: !noLimits,
       log,
     });

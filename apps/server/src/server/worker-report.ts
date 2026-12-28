@@ -7,6 +7,7 @@ import {
   type ImageReport,
   type ImageLogChunk,
   MAX_SESSION_DATA_ITEMS,
+  type RepositoryCopy,
   type SessionDataItem,
   type SessionDataReport,
   type WorkerIdentity,
@@ -19,6 +20,7 @@ import { isUuid } from "./db/index.ts";
 const MAX_MESSAGE_CHARS = 300;
 const MAX_DETAIL_CHARS = 200;
 const MAX_IMAGES = 2_000;
+const MAX_COPIES = 2_000;
 const IMAGE_STATES: readonly unknown[] = ["queued", "preparing", "ready", "failed"] satisfies ImageState[];
 
 /** `WantedImage.id`. */
@@ -113,7 +115,17 @@ export function parseSessionData(raw: unknown): SessionDataReport | undefined {
     const key = copyKey(parsed);
     if (!items.get(key)?.busy) items.set(key, parsed);
   }
-  return { items: [...items.values()], ...(isCount(raw.freeBytes) && { freeBytes: raw.freeBytes }) };
+  const copies = parseCopies(raw.copies);
+  return { items: [...items.values()], ...(isCount(raw.freeBytes) && { freeBytes: raw.freeBytes }), ...(copies && { copies }) };
+}
+
+/** The copies of repositories that can be read; undefined when there is no list. */
+function parseCopies(raw: unknown): RepositoryCopy[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .slice(0, MAX_COPIES)
+    .filter((copy): copy is { id: string; bytes?: unknown } => isObject(copy) && isUuid(copy.id))
+    .map(({ id, bytes }) => ({ id, ...(isCount(bytes) && { bytes }) }));
 }
 
 /** Checks the body of `POST /api/worker/images/:id/log`. Keeps the end of a chunk that is too long. */

@@ -6,6 +6,7 @@ import { isBranchName, type GitAccessRequest, type GitStateReport } from "@apex/
 import type { AgentSession, ChatSource, ChatTool, RunStats } from "@apex/protocol/sessions";
 import {
   MAX_SESSION_TITLE_CHARS,
+  MAX_WORKSPACE_COPIES,
   MAX_WORKSPACE_DIRT,
   type RunWorkspaceDirt,
   type RunWorkspaceState,
@@ -204,7 +205,9 @@ const DIRT_KINDS: readonly unknown[] = [
  */
 export function parseWorkspaceState(raw: unknown): RunWorkspaceState | undefined {
   if (!isObject(raw) || typeof raw.clean !== "boolean") return undefined;
-  if (raw.dirty === undefined) return { clean: raw.clean };
+  // Unreadable, it counts as not known.
+  const copies = Array.isArray(raw.copies) && raw.copies.length <= MAX_WORKSPACE_COPIES && raw.copies.every(isUuid) && { copies: raw.copies as string[] };
+  if (raw.dirty === undefined) return { clean: raw.clean, ...copies };
   if (!Array.isArray(raw.dirty) || raw.dirty.length > MAX_WORKSPACE_DIRT) return undefined;
   if (raw.clean && raw.dirty.length) return undefined;
   const dirty: RunWorkspaceDirt[] = [];
@@ -218,7 +221,7 @@ export function parseWorkspaceState(raw: unknown): RunWorkspaceState | undefined
       ...(item.detail !== undefined && { detail: item.detail }),
     });
   }
-  return { clean: raw.clean, ...(dirty.length && { dirty }) };
+  return { clean: raw.clean, ...(dirty.length && { dirty }), ...copies };
 }
 
 /**

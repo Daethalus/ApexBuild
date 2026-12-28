@@ -194,6 +194,13 @@ By default they are packed after a day without a run and deleted after 30 (3 for
 subagents). Change that under "Session files" in the app; "At most" limits them all together. To see
 what they take: `docker system df -v`.
 
+"Keep copies of repositories", there too, makes new sessions and subagents start sooner and
+download much less: the worker keeps one complete copy of each repository that sessions
+use, and their clones take what they need from it. It costs the disk space of a full clone per
+repository, which "At most" doesn't count. Don't delete the volumes named
+`…-repository-…` or `…-sandbox-repositories` by hand: sessions' clones need them. Turn the setting off
+instead; then each goes when the last session that needs it is gone.
+
 ## Back up
 
 While it runs:

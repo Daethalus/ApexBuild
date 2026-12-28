@@ -13,6 +13,7 @@ export {
   uniqueName, volumeLabels, type Owner,
 } from "./names.ts";
 export { prepareDefaultImage } from "./default-image.ts";
+export { deleteContainerCopies, RepositoryCopies, sandboxCopiesVolume } from "./repository-copies.ts";
 export { deleteOldRelayVolumes, RELAY_MOUNT, RELAY_SOCKET, startRelay, type Relay, type RelayOptions } from "./relay.ts";
 export { claimSandboxVolumes, SANDBOX_FILES_MOUNT, sandboxVolumes } from "./sandbox-volumes.ts";
 export { bothKinds, SessionVolumes } from "./session-data.ts";

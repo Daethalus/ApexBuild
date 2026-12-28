@@ -18,6 +18,7 @@ import {
 } from "./backend.ts";
 import { Images } from "./images.ts";
 import { engineId, LeftBehind } from "./left-behind.ts";
+import { Repositories } from "./repositories.ts";
 import { type ProviderSource, type Runtime, Runtimes, type RuntimesOptions } from "./runtimes.ts";
 import { SessionFiles, type SessionFilesOptions } from "./session-files.ts";
 import { configFrom } from "./settings.ts";
@@ -108,7 +109,7 @@ export class SandboxWorker {
   /** What is on engines that aren't used any more. */
   readonly #left: LeftBehind;
   /** What goes with the current provider. */
-  #stores: { runtime: Runtime; images: Images | null; files: SessionFiles } | null = null;
+  #stores: { runtime: Runtime; images: Images | null; files: SessionFiles; repositories: Repositories | null } | null = null;
   /** The images of the last provider end their work before those of the next begin. */
   #imagesBefore: Promise<void> = Promise.resolve();
   #wantedImages: HeartbeatResponse["images"];
@@ -184,6 +185,7 @@ export class SandboxWorker {
   /** Look after the images and session files of this provider instead of the last one's. */
   #useStores(runtime: Runtime | null) {
     this.#stores?.files.stop();
+    this.#stores?.repositories?.stop();
     const before = this.#stores?.images?.stop();
     if (before) this.#imagesBefore = before;
     this.#stores = null;
@@ -192,10 +194,20 @@ export class SandboxWorker {
     // Its last runs may go on beside the next one's.
     void runtime.closed.then(() => this.#left.soon());
     const { backend, instanceId, log, times, imageFolder } = this.#options;
-    const { images, sessionData } = runtime.provider;
+    const { images, sessionData, repositories: copies } = runtime.provider;
     const changed = () => this.#tellSoon();
+    const repositories = copies
+      ? new Repositories({
+          runtime,
+          store: copies,
+          git: (runId, id, signal) => backend.repositoryGit(runId, id, { instanceId }, signal),
+          changed: () => this.#stores?.files.soon(),
+          log,
+        })
+      : null;
     this.#stores = {
       runtime,
+      repositories,
       images: images
         ? new Images(
             {
@@ -217,6 +229,7 @@ export class SandboxWorker {
         ...times,
         runtime,
         ...(sessionData && { store: sessionData }),
+        ...(repositories && { repositories }),
         left: this.#left,
         inUse: (sessionId) => [...this.#held].some((held) => held.sessionId === sessionId),
         changed,
@@ -415,6 +428,8 @@ export class SandboxWorker {
     this.#tracked.set(tracked.runId, tracked);
     this.#held.add(tracked);
     if (run.session) this.#stores?.files.used(run.session.id);
+    // Claimed for the provider before: the copies there are that one's.
+    if (run.repositories && this.#stores?.runtime === runtime) this.#stores.repositories?.claimed(run.runId, run.repositories);
     tracked.creation = this.#create(tracked, run);
   }
 
@@ -442,6 +457,7 @@ export class SandboxWorker {
           timeoutMs: run.timeoutMs,
           ...(run.session && { session: run.session }),
           ...(run.imageId && { imageId: run.imageId }),
+          ...(run.repositories && { repositories: run.repositories.map(({ id }) => id) }),
         },
         tracked.creating.signal
       );
@@ -555,6 +571,7 @@ export class SandboxWorker {
     // weakest claim. Claims say what counts.
     const provider = current?.provider ?? this.tracked[0]?.runtime.provider ?? { name: "none", isolation: "none" };
     const files = this.#stores?.files ?? null;
+    const repositories = this.#stores?.repositories;
     const sessionData = files?.report;
     const images = this.#stores?.images?.report();
     const settled = this.#stores?.images?.settled !== false;
@@ -596,6 +613,7 @@ export class SandboxWorker {
         this.#stores?.images?.want(res.images);
       }
       if (sessionData && res.sessionData) files?.apply(sessionData, res.sessionData);
+      if (files && sessionData && res.deleteCopies?.length) void repositories?.remove(res.deleteCopies, files.listedAt(sessionData));
       return res;
     } catch (err) {
       if (signal.aborted || this.#fatal(err)) return null;
