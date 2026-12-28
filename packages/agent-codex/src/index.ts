@@ -126,9 +126,8 @@ function codexFor(home: CodexHome, plan: Plan): Codex {
     // On the command line too: a resumed thread keeps the permissions it was
     // saved with (another run's paths, or none at all) unless they are given there.
     ...(home.guard && { config: { default_permissions: PROFILE } }),
-    // `CODEX_API_KEY` wins over auth.json when both are configured, as
-    // Claude Code uses an API key over an OAuth token.
-    ...(plan.provider.id === "openai" && apiKey ? { apiKey } : {}),
+    // `CODEX_API_KEY` wins over auth.json, so a run with a sign-in gets none.
+    ...(plan.provider.id === "openai" && apiKey && !home.signIn ? { apiKey } : {}),
   });
 }
 
@@ -312,6 +311,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       builtinSubagents: request.builtinSubagents,
       tools: request.tools,
       signal,
+      ...(request.credential && { credential: request.credential }),
       ...(guarded && { guardedWorkdir: context.workdir }),
       ...(plan.provider.context !== undefined && { contextWindow: plan.provider.context }),
     });
@@ -423,6 +423,7 @@ async function complete(request: CompletionRequest, context: CompletionContext):
       instructions: request.instructions,
       builtinSubagents: false,
       once: true,
+      ...(request.credential && { credential: request.credential }),
       ...(provider.context !== undefined && { contextWindow: provider.context }),
     });
     const codex = codexFor(home, { provider });

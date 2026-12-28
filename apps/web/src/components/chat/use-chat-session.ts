@@ -43,6 +43,7 @@ const EMPTY_SESSION: SessionState = {
 const userMessage = (id: string, text: string, attachments?: FileAttachment[]): ChatMessage => ({
   id,
   role: "user",
+  sentAt: new Date().toISOString(),
   versions: [text],
   attachments,
 });

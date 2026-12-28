@@ -59,13 +59,14 @@ export function applySessionEvent(
     case "message-added": {
       // Idempotent: replaces an existing message with the same id (e.g. the
       // optimistic copy the client inserted before the server confirmed it).
-      const exists = state.messages.some((m) => m.id === event.message.id);
+      const message = { ...event.message, sentAt: event.message.sentAt ?? event.at };
+      const exists = state.messages.some((m) => m.id === message.id);
       return {
         ...state,
         updatedAt: event.at,
         messages: exists
-          ? state.messages.map((m) => (m.id === event.message.id ? event.message : m))
-          : [...state.messages, event.message],
+          ? state.messages.map((m) => (m.id === message.id ? message : m))
+          : [...state.messages, message],
       };
     }
 
@@ -90,7 +91,7 @@ export function applySessionEvent(
 
     case "message-finished":
       return {
-        ...updateMessage(state, event.messageId, finishMessage),
+        ...updateMessage(state, event.messageId, (m) => finishMessage(m, event.at)),
         updatedAt: event.at,
       };
 
@@ -107,7 +108,7 @@ export function applySessionEvent(
           state.activeRun && state.activeRun.id !== event.run.id
             ? state.agent
             : endedAgent(state.agent, event.run.status),
-        messages: state.messages.map((m) => (m.streaming ? finishMessage(m) : m)),
+        messages: state.messages.map((m) => (m.streaming ? finishMessage(m, event.at) : m)),
       };
     }
 
@@ -169,7 +170,7 @@ export function endedAgent(agent: AgentSession | null, status: RunStatus): Agent
   return { ...agent, manager: { ...agent.manager, ...end } };
 }
 
-function finishMessage(m: ChatMessage): ChatMessage {
+function finishMessage(m: ChatMessage, at: string): ChatMessage {
   // A run that ends (even abnormally) leaves nothing in a streaming state;
   // reasoning phases that never ended keep their text, just not the flag.
   return {
@@ -177,6 +178,7 @@ function finishMessage(m: ChatMessage): ChatMessage {
       blocks.map((b) => (b.type === "reasoning" && b.streaming ? { ...b, streaming: false } : b))
     ),
     streaming: false,
+    sentAt: at,
   };
 }
 

@@ -31,7 +31,7 @@ import {
   stillCreating,
   WORKER_LEASE_MS,
 } from "./dispatch.ts";
-import { loadUserModelSecrets } from "./model-secrets-store.ts";
+import { loadUserModelSecrets, modelSecretValues } from "./model-secrets-store.ts";
 import { isActive, leaseFor, type RunnerAccess } from "./runs.ts";
 import { catalogNeedsDiscovery, saveRuntimeModels } from "./runtimes.ts";
 import { signal } from "./signals.ts";
@@ -394,6 +394,19 @@ export async function sweepDiscoveries(): Promise<void> {
   }
 }
 
+/**
+ * The models the user can reach changed with their secrets: queue a model
+ * check, so the pickers follow without waiting for a run. Never throws: the
+ * secrets are saved either way.
+ */
+export async function checkModels(userId: string): Promise<void> {
+  try {
+    await requestDiscovery({ userId, workspaceId: null }, "secrets");
+  } catch (error) {
+    console.error(`[model-secrets] Couldn't queue a model check for user ${userId}:`, error);
+  }
+}
+
 /** `GET /api/runner/runs/:id` for a check: the runner starts it. */
 export async function getDiscoveryAssignment(
   id: string,
@@ -411,7 +424,7 @@ export async function getDiscoveryAssignment(
       status: "ok",
       // A check queued before model secrets belonged to users has no user:
       // it runs with the worker's own credentials.
-      value: { discoveryId: check.id, modelSecrets: await loadUserModelSecrets(tx, check.userId) },
+      value: { discoveryId: check.id, modelSecrets: modelSecretValues(await loadUserModelSecrets(tx, check.userId)) },
     };
   });
 }

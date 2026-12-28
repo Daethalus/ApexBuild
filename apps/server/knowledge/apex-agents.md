@@ -11,8 +11,10 @@ summary: How to set up manager and worker agents, which model suits each role, w
 Agents belong to people: every member of a workspace has their own, created
 and edited on the **Agents** page, and nobody sees or changes another
 member's. An agent runs with its owner's model secrets (Settings → Model
-secrets, an account setting), and the runs of a person's sessions only ever
-use their agents: their chats, the tasks they start a manager on, the
+secrets, an account setting). They can have several for one provider, such as
+two Claude subscriptions: an agent names only the model, and each run gets the
+best secret for it, by the strategy chosen there. The runs of a person's
+sessions only ever use their agents: their chats, the tasks they start a manager on, the
 subagents their managers spawn and the workflows they execute. Agents can't
 create agents. When a user asks for one, suggest the fields below and they
 fill them in.

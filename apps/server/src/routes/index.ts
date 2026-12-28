@@ -9,7 +9,7 @@ import * as r4 from "./api/account/git-credentials/[credentialId]/repositories/r
 import * as r5 from "./api/account/github/connect/route.ts";
 import * as r6 from "./api/account/github/installations/route.ts";
 import * as r7 from "./api/account/model-secrets/route.ts";
-import * as r8 from "./api/account/model-secrets/[name]/route.ts";
+import * as r8 from "./api/account/model-secrets/[id]/route.ts";
 import * as r9 from "./api/account/model-usage/route.ts";
 import * as r10 from "./api/api-keys/route.ts";
 import * as r11 from "./api/api-keys/[id]/route.ts";
@@ -148,7 +148,7 @@ export const routes: readonly (readonly [path: string, module: RouteModule])[] =
   ["/api/account/github/connect", r5],
   ["/api/account/github/installations", r6],
   ["/api/account/model-secrets", r7],
-  ["/api/account/model-secrets/:name", r8],
+  ["/api/account/model-secrets/:id", r8],
   ["/api/account/model-usage", r9],
   ["/api/api-keys", r10],
   ["/api/api-keys/:id", r11],

@@ -4,7 +4,7 @@ import { isRotatableModelSecret } from "@apex/protocol/model-secrets";
 
 import { db } from "../../../../../../../server/db/index.ts";
 import { sessions } from "../../../../../../../server/db/schema.ts";
-import { ModelSecretsError, setUserModelSecret } from "../../../../../../../server/model-secrets-store.ts";
+import { ModelSecretsError, saveRefreshedModelSecret } from "../../../../../../../server/model-secrets-store.ts";
 import { authorize } from "../../../../../../../server/runs.ts";
 import { readRunToken } from "../../../../../../../server/runner-protocol.ts";
 import type { RouteContext } from "../../../../../../../http/route.ts";
@@ -12,12 +12,13 @@ import type { RouteContext } from "../../../../../../../http/route.ts";
 /**
  * Runner API: a runtime refreshed a model secret and the worker sends the
  * new value back (Codex's ChatGPT sign-in rewrites auth.json's tokens, and
- * refreshing rotates the refresh token). Only secrets that rotate are
+ * refreshing rotates the refresh token): `{ value, id }`, the id of the
+ * secret it refreshed. Only secrets that rotate are
  * accepted, and they go back where the run got them: the model secrets of
  * the user whose session it is. Requires the run
  * token.
  *
- * 404: unknown run or wrong token. 400: unknown secret, invalid body, or a
+ * 404: unknown run or wrong token, or the secret was removed. 400: unknown secret, invalid body, or a
  * session with no user (its run had no model secrets to rotate).
  */
 export async function POST(
@@ -48,7 +49,9 @@ export async function POST(
     );
   }
   try {
-    await setUserModelSecret(session.userId, name, body);
+    if (!(await saveRefreshedModelSecret(session.userId, name, body, run.modelSecretId))) {
+      return Response.json({ error: "Model secret not found" }, { status: 404 });
+    }
   } catch (err) {
     if (err instanceof ModelSecretsError) {
       return Response.json({ error: err.message }, { status: err.status });

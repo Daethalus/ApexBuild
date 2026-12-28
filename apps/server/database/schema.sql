@@ -2,15 +2,19 @@
 -- `npm run db:generate -w apps/server`. Don't edit it.
 
 CREATE TABLE `account_model_secrets` (
+	`id` text PRIMARY KEY NOT NULL,
 	`user_id` text NOT NULL,
 	`name` text NOT NULL,
+	`label` text NOT NULL,
 	`value_ciphertext` text NOT NULL,
 	`value_hint` text NOT NULL,
+	`last_used_at` integer,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
-	PRIMARY KEY(`user_id`, `name`),
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
 );
+
+CREATE INDEX `account_model_secrets_user_idx` ON `account_model_secrets` (`user_id`,`created_at`);
 
 CREATE TABLE `agents` (
 	`id` text PRIMARY KEY NOT NULL,
@@ -363,6 +367,7 @@ CREATE TABLE `messages` (
 	`id` text NOT NULL,
 	`position` integer NOT NULL,
 	`role` text NOT NULL,
+	`sent_at` integer NOT NULL,
 	`run_id` text,
 	`versions` text NOT NULL,
 	`blocks` text,
@@ -545,6 +550,7 @@ CREATE TABLE `run_transcripts` (
 	`session_id` text NOT NULL,
 	`workspace_id` text,
 	`runtime` text NOT NULL,
+	`model_secret_id` text,
 	`storage_key` text NOT NULL,
 	`size` integer NOT NULL,
 	`updated_at` integer NOT NULL,
@@ -563,6 +569,7 @@ CREATE TABLE `runs` (
 	`token_hash` text,
 	`assignment` text NOT NULL,
 	`environment_variables_ciphertext` text,
+	`model_secret_id` text,
 	`attached` integer DEFAULT false NOT NULL,
 	`worker_id` text,
 	`dispatch_attempts` integer DEFAULT 0 NOT NULL,
@@ -806,6 +813,7 @@ CREATE TABLE `users` (
 	`server_admin` integer DEFAULT false NOT NULL,
 	`git_author_name` text DEFAULT '' NOT NULL,
 	`git_author_email` text DEFAULT '' NOT NULL,
+	`model_secret_strategy` text DEFAULT 'round-robin' NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL
 );

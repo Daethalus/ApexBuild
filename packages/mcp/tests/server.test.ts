@@ -299,11 +299,22 @@ test("get_usage_limits returns the sidebar's provider limits from the cached acc
         message: "OpenAI API keys bill per token, so there are no ChatGPT plan limits to show.",
         checkedAt: "2026-12-19T20:00:00.000Z",
       },
+      {
+        provider: "openai",
+        name: "Codex",
+        state: "ok",
+        plan: "ChatGPT plan",
+        secret: { id: "s2", name: "CODEX_AUTH_JSON", label: "Work" },
+        windows: [{ id: "primary_window", label: "Weekly", percent: 12, resetsAt: null, limited: false }],
+        message: null,
+        checkedAt: "2026-12-19T20:00:00.000Z",
+      },
     ],
   });
   const noLimits = (await client.callTool({ name: "get_usage_limits", arguments: {} })) as CallToolResult;
   assert.equal(noLimits.isError, undefined, text(noLimits));
   assert.match(text(noLimits), /Codex \(openai\) — state: no-limits \(billed per token\) · plan: API key/);
+  assert.match(text(noLimits), /Codex \(openai\) · model secret "Work" — state: ok · plan: ChatGPT plan/);
 
   await server.close();
 });

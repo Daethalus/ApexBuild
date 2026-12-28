@@ -1,8 +1,11 @@
 // Credentials a user keeps for the model providers their agents' runtimes
 // call (Settings → Model secrets), shared by the app's
-// settings API and the runner. Each secret is an environment variable the
-// runtime's SDK reads. The backend stores them encrypted and sends the
-// secrets of the session's user with every run's assignment; the runner puts
+// settings API and the runner. Each secret is a value for an environment
+// variable the runtime's SDK reads, and a user can have several for the same
+// one: two Claude subscriptions, say. Agents only choose a provider's model;
+// which secret pays for a run is decided when it starts
+// (`ModelSecretStrategy`). The backend stores them encrypted and sends the
+// chosen ones with the run's assignment; the runner puts
 // them in its environment before any runtime loads. Values are accepted but
 // never returned to a browser: `ModelSecret` only carries the last four
 // characters.
@@ -21,6 +24,8 @@ export type ModelSecretDefinition = {
   /** The environment variable, e.g. "ANTHROPIC_API_KEY". */
   name: string;
   label: string;
+  /** The runtimes that can sign in with it. */
+  runtimes: readonly ModelSecretRuntime[];
   /** Where to get it and how the runtimes use it. */
   description: string;
   placeholder: string;
@@ -59,17 +64,19 @@ export const MODEL_PROVIDERS = [
     name: "Anthropic",
     runtimes: ["claude-agent-sdk", "pi-coding-agent"],
     description:
-      "Claude models. Claude Code takes either secret and uses the API key when both are set; Pi uses the API key.",
+      "Claude models. Claude Code takes a subscription's token or an API key; Pi needs an API key.",
     secrets: [
       {
         name: "CLAUDE_CODE_OAUTH_TOKEN",
         label: "Claude Code OAuth token",
+        runtimes: ["claude-agent-sdk"],
         description: "Bills your Claude subscription, for Claude Code only. Create one with `claude setup-token`.",
         placeholder: "sk-ant-oat01-…",
       },
       {
         name: "ANTHROPIC_API_KEY",
         label: "API key",
+        runtimes: ["claude-agent-sdk", "pi-coding-agent"],
         description: "Bills your Anthropic API account. Create one in the Claude Console.",
         placeholder: "sk-ant-api03-…",
       },
@@ -86,17 +93,19 @@ export const MODEL_PROVIDERS = [
     name: "OpenAI",
     runtimes: ["codex-sdk", "pi-coding-agent"],
     description:
-      "GPT models. Codex accepts an API key or a ChatGPT sign-in; Pi uses the API key. Codex uses the API key when both are set.",
+      "GPT models. Codex takes a ChatGPT sign-in or an API key; Pi needs an API key.",
     secrets: [
       {
         name: "OPENAI_API_KEY",
         label: "API key",
+        runtimes: ["codex-sdk", "pi-coding-agent"],
         description: "Bills your OpenAI API account. Create one on the OpenAI platform.",
         placeholder: "sk-proj-…",
       },
       {
         name: "CODEX_AUTH_JSON",
         label: "ChatGPT sign-in",
+        runtimes: ["codex-sdk"],
         description:
           "Bills your ChatGPT plan, for Codex only. On your computer, set `cli_auth_credentials_store = \"file\"` in `~/.codex/config.toml`, run `codex login`, then paste the whole contents of `~/.codex/auth.json`.",
         placeholder: '{ "auth_mode": "chatgpt", "tokens": { … }, "last_refresh": "…" }',
@@ -114,6 +123,7 @@ export const MODEL_PROVIDERS = [
       {
         name: "OPENCODE_API_KEY",
         label: "API key",
+        runtimes: ["codex-sdk", "pi-coding-agent"],
         description: "Create one in your OpenCode account settings.",
         placeholder: "sk-…",
       },
@@ -130,6 +140,18 @@ export const MODEL_SECRET_NAMES: readonly ModelSecretName[] = MODEL_PROVIDERS.fl
 
 export const isModelSecretName = (value: unknown): value is ModelSecretName =>
   typeof value === "string" && (MODEL_SECRET_NAMES as readonly string[]).includes(value);
+
+/** The provider a secret belongs to, by `ModelProviderDefinition.id`. */
+export const providerOfSecret = (name: ModelSecretName): string =>
+  MODEL_PROVIDERS.find((provider) => provider.secrets.some((secret) => secret.name === name))!.id;
+
+/** Whether `runtime` (a `RuntimeInfo.id`) can sign in to its provider with the secret. */
+export const runtimeTakesSecret = (runtime: string, name: ModelSecretName): boolean =>
+  MODEL_PROVIDERS.some((provider) =>
+    provider.secrets.some(
+      (secret) => secret.name === name && (secret.runtimes as readonly string[]).includes(runtime)
+    )
+  );
 
 /**
  * Every variable the runtimes read a model credential from: each provider's
@@ -149,6 +171,25 @@ export const MODEL_CREDENTIAL_ENV: readonly string[] = [
 /** Longest value accepted. */
 export const MODEL_SECRET_VALUE_LIMIT = 10_000;
 
+/** Longest label accepted. */
+export const MODEL_SECRET_LABEL_LIMIT = 60;
+
+/**
+ * How a run's secret is chosen when its provider has several:
+ *
+ * - `round-robin`: share the runs out so that all plans stay about equally used.
+ * - `in-order`: use the first one until its plan is used up, then the next.
+ *
+ * Either way a plan with room comes before a key that bills per token, and a
+ * used-up plan is only tried when nothing else is left.
+ */
+export const MODEL_SECRET_STRATEGIES = ["round-robin", "in-order"] as const;
+
+export type ModelSecretStrategy = (typeof MODEL_SECRET_STRATEGIES)[number];
+
+export const isModelSecretStrategy = (value: unknown): value is ModelSecretStrategy =>
+  typeof value === "string" && (MODEL_SECRET_STRATEGIES as readonly string[]).includes(value);
+
 /**
  * The secrets a runtime may refresh during a run and write back, because the
  * provider rotates them (Codex rewrites auth.json's tokens). Everything else
@@ -161,7 +202,10 @@ export const isRotatableModelSecret = (value: unknown): value is ModelSecretName
 
 /** A stored secret as settings show it. */
 export type ModelSecret = {
+  id: string;
   name: ModelSecretName;
+  /** Tells the provider's secrets apart: the user's own, or one like "API key 2". */
+  label: string;
   /** The value's last 4 characters. */
   hint: string;
   /** False when the value can't be decrypted with the current key. */
@@ -171,13 +215,30 @@ export type ModelSecret = {
 
 /** Response of `GET /api/account/model-secrets`: the signed-in user's secrets. */
 export type ModelSecretList = {
+  /** By provider in catalog order, then in the order they were added, which `in-order` follows. */
   secrets: ModelSecret[];
+  strategy: ModelSecretStrategy;
   /** Secrets are encrypted with the built-in development key. */
   developmentKey: boolean;
 };
 
-/** Body of `PUT /api/account/model-secrets/:name`. */
-export type SetModelSecretInput = { value: string };
+/** Body of `POST /api/account/model-secrets`. Without a label it gets one. */
+export type AddModelSecretInput = { name: ModelSecretName; value: string; label?: string };
 
-/** The secrets a run gets, by variable name. */
+/** Body of `PATCH /api/account/model-secrets/:id`: what to change. */
+export type UpdateModelSecretInput = { value?: string; label?: string };
+
+/** Body of `PATCH /api/account/model-secrets`. */
+export type ModelSecretSettingsInput = { strategy: ModelSecretStrategy };
+
+/** The secrets a run gets, one per variable name. */
 export type ModelSecretValues = Partial<Record<ModelSecretName, string>>;
+
+/** A secret a run may sign in with. */
+export type ModelSecretChoice = {
+  /** `ModelSecret.id`. */
+  id: string;
+  name: ModelSecretName;
+  label: string;
+  value: string;
+};

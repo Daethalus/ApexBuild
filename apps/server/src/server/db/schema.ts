@@ -80,6 +80,7 @@ import type {
 } from "@apex/protocol/workflows";
 import type { OrganizationRole } from "../../lib/organizations/types.ts";
 import type { WorkspaceRole } from "../../lib/workspaces/types.ts";
+import { MODEL_SECRET_STRATEGIES } from "@apex/protocol/model-secrets";
 import type { KnowledgeLevel } from "@apex/protocol/knowledge";
 
 // Column types, under the names ApexAgent's Postgres schema used.
@@ -105,10 +106,12 @@ const enumColumn = <const T extends readonly [string, ...string[]]>(values: T) =
  */
 export type StoredRunAssignment = Omit<
   RunAssignment,
-  "isolation" | "fullAccessOffered" | "git" | "modelSecrets" | "environmentVariables"
+  "isolation" | "fullAccessOffered" | "git" | "modelSecrets" | "secretChoices" | "environmentVariables"
 >;
 
 export const sessionKind = enumColumn(["chat", "subagent", "workflow", "task", "director"]);
+
+export const modelSecretStrategy = enumColumn(MODEL_SECRET_STRATEGIES);
 
 /**
  * Accounts that can sign in. A user signs in with a password, an OAuth
@@ -135,6 +138,8 @@ export const users = sqliteTable("users", {
    */
   gitAuthorName: text("git_author_name").notNull().default(""),
   gitAuthorEmail: text("git_author_email").notNull().default(""),
+  /** Which of a provider's model secrets a run gets (Settings → Model secrets). */
+  modelSecretStrategy: modelSecretStrategy("model_secret_strategy").notNull().default("round-robin"),
   createdAt: timestamptz("created_at").notNull().$defaultFn(now),
   updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
 }, (t) => [uniqueIndex("users_email_idx").on(t.email)]);
@@ -164,7 +169,8 @@ export const directorAgents = sqliteTable(
 );
 
 /**
- * A user's model credentials (Settings → Model secrets):
+ * A user's model credentials (Settings → Model secrets), any number per
+ * provider and variable:
  * every run of a session the user owns gets them (chats, the task sessions
  * they start, subagents, the workflows they execute, their director), and
  * their model checks run with them. Values are encrypted and never returned
@@ -173,18 +179,23 @@ export const directorAgents = sqliteTable(
 export const accountModelSecrets = sqliteTable(
   "account_model_secrets",
   {
+    id: uuid("id").primaryKey().$defaultFn(randomUUID),
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     /** The environment variable, e.g. "ANTHROPIC_API_KEY". */
     name: text("name").notNull(),
+    /** Tells a provider's secrets apart, for people. */
+    label: text("label").notNull(),
     valueCiphertext: text("value_ciphertext").notNull(),
     /** The value's last 4 characters, for settings. */
     valueHint: text("value_hint").notNull(),
+    /** When a run last started with it. Null: never. */
+    lastUsedAt: timestamptz("last_used_at"),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
     updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.name] })]
+  (t) => [index("account_model_secrets_user_idx").on(t.userId, t.createdAt)]
 );
 
 /** A GitHub or Google identity linked to a user. */
@@ -1029,6 +1040,8 @@ export const messages = sqliteTable(
     /** Seq of the event that added the message; orders the conversation. */
     position: integer("position").notNull(),
     role: text("role").$type<ChatMessage["role"]>().notNull(),
+    /** When a person wrote the message, or the reply was finished (`ChatMessage.sentAt`). */
+    sentAt: timestamptz("sent_at").notNull().$defaultFn(now),
     /**
      * The run the message belongs to: the run a user message started, or the
      * run whose worker wrote an assistant message.
@@ -1180,6 +1193,12 @@ export const runs = sqliteTable(
      * after an edit or deletion, without exposing them in the assignment.
      */
     environmentVariablesCiphertext: text("environment_variables_ciphertext"),
+    /**
+     * The model secret chosen for the run when its runner fetched it. Null:
+     * none, so it uses the worker's own credentials. Not a FK: history
+     * outlives secrets.
+     */
+    modelSecretId: uuid("model_secret_id"),
     /** The runner has fetched its assignment or reported events. */
     attached: boolean("attached").notNull().default(false),
     /** The worker holding the current attempt. Not a FK: history outlives workers. */
@@ -1300,6 +1319,8 @@ export const runTranscripts = sqliteTable(
     workspaceId: uuid("workspace_id").references(() => workspaces.id, { onDelete: "cascade" }),
     /** `RuntimeInfo.id` of the runtime that wrote it; only it can read it. */
     runtime: text("runtime").notNull(),
+    /** The model secret it was written with, when one was chosen. Not a FK, as in `runs`. */
+    modelSecretId: uuid("model_secret_id"),
     /** `<workspace id or account>/<session id>/transcript-<run id>`. */
     storageKey: text("storage_key").notNull(),
     /** Compressed size in bytes. */

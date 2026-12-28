@@ -20,22 +20,39 @@ const mcpClient = async (url: string, token: string) => {
   return client;
 };
 
-test("model secrets: add a provider, replace the key, remove it", async ({ ada: { page } }) => {
+test("model secrets: add two for a provider, replace one, remove them", async ({ ada: { page } }) => {
   await page.goto("/settings/model-secrets");
-  await page.getByRole("button", { name: "Add provider" }).first().click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByPlaceholder("Search providers").fill("opencode");
-  await dialog.getByRole("option", { name: /OpenCode Go/ }).click();
-  await dialog.getByLabel(/key/i).fill("sk-or-first-1234");
-  await dialog.getByRole("button", { name: "Save" }).click();
+  const add = async (key: string, name?: string) => {
+    await page.getByRole("button", { name: "Add secret" }).first().click();
+    await dialog.getByPlaceholder("Search providers").fill("opencode");
+    await dialog.getByRole("option", { name: /OpenCode Go/ }).click();
+    await dialog.getByLabel(/key/i).fill(key);
+    if (name) await dialog.getByLabel(/^Name/).fill(name);
+    await dialog.getByRole("button", { name: "Save" }).click();
+  };
+  await add("sk-or-first-1234");
   await expect(page.getByText(/••••1234/)).toBeVisible();
-  await page.getByRole("button", { name: "Edit OpenCode Go" }).click();
+  await add("sk-or-other-9999", "Personal");
+  await expect(page.getByText(/••••9999/)).toBeVisible();
+  await expect(page.getByText(/••••1234/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Edit OpenCode Go API key" }).click();
   await dialog.getByLabel(/key/i).fill("sk-or-second-5678");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText(/••••5678/)).toBeVisible();
-  await page.getByRole("button", { name: "Remove OpenCode Go" }).click();
-  await dialog.getByRole("button", { name: "Remove" }).click();
-  await expect(page.getByText(/••••5678/)).toHaveCount(0);
+  await expect(page.getByText(/••••1234/)).toHaveCount(0);
+
+  await page.getByText("One after the other").click();
+  await page.reload();
+  await expect(page.getByRole("radio", { name: /One after the other/ })).toBeChecked();
+
+  for (const name of ["API key", "Personal"]) {
+    await page.getByRole("button", { name: `Remove OpenCode Go ${name}` }).click();
+    await dialog.getByRole("button", { name: "Remove" }).click();
+    await expect(page.getByRole("button", { name: `Remove OpenCode Go ${name}` })).toHaveCount(0);
+  }
+  await expect(page.getByText("No model secrets yet.")).toBeVisible();
 });
 
 test("environment variables: add, refuse a bad name, edit, remove", async ({ ada: { page }, team, allowed }) => {

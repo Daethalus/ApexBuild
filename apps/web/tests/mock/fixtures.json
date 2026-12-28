@@ -236,6 +236,11 @@
     "message": "Runs bill your Anthropic API account per token, so there are no plan limits to show.",
     "checkedAt": "2026-12-27T15:31:10.768Z",
     "source": "secret",
+    "secret": {
+     "id": "5f0d6c1e-3a52-4f0b-9a55-0c1f5d8b7a10",
+     "name": "ANTHROPIC_API_KEY",
+     "label": "API key"
+    },
     "state": "no-limits"
    },
    {
@@ -1817,12 +1822,15 @@
  "/api/account/model-secrets": {
   "secrets": [
    {
+    "id": "5f0d6c1e-3a52-4f0b-9a55-0c1f5d8b7a10",
     "name": "ANTHROPIC_API_KEY",
+    "label": "API key",
     "hint": "aaaa",
     "readable": true,
     "updatedAt": "2026-12-27T15:24:50.144Z"
    }
   ],
+  "strategy": "round-robin",
   "developmentKey": false
  },
  "/api/account/git-credentials": {

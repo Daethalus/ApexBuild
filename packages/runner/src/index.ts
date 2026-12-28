@@ -49,13 +49,13 @@ import { AgentTracker, ReplyWriter } from "./output.ts";
 import { platformTools } from "./platform-tools.ts";
 import { GitWorkspace } from "./git/workspace.ts";
 import { applyEnvironmentVariables } from "./environment-variables.ts";
-import { applyModelSecrets, knownCredentials } from "./model-secrets.ts";
+import { applyModelSecrets, knownCredentials, useModelSecret } from "./model-secrets.ts";
 import { addCredential, redactEvent, redactJsonLine, setRedactionValues } from "./redact.ts";
 // The agent implementations ("runtimes") the runner can run.
 import { loadRuntime, preloadRuntimes } from "./runtimes.ts";
 import { startTitling, TITLE_GRACE_MS } from "./title.ts";
 import { reportFatalSignals, RUNNER_TITLE, ToolActivity } from "./signals.ts";
-import { restoreTranscript, transcriptDir, TranscriptSync } from "./transcript.ts";
+import { canContinueWith, restoreTranscript, transcriptDir, TranscriptSync } from "./transcript.ts";
 import { hasEarlierFiles, workdirNote } from "./workdir.ts";
 import { workspaceState } from "./workspace-state.ts";
 
@@ -192,10 +192,13 @@ async function main() {
     return;
   }
   const job = assigned.assignment;
+  /** The user's secrets to try each runtime with, best first. */
+  const choices = job.secretChoices ?? [];
   // Mask the run's secret values in everything the runner logs or sends.
   setRedactionValues(Object.values(job.environmentVariables ?? {}), [
     token,
     ...(await knownCredentials(job.modelSecrets)),
+    ...choices.flat().map(({ value }) => value),
   ]);
   // The workspace's environment variables, before the model credentials and
   // before any runtime reads the environment.
@@ -349,11 +352,14 @@ async function main() {
     .join("\n\n");
 
   // Only secrets this run was given come back; a credential from the
-  // runner's own environment isn't the workspace's to change.
-  const saveSecret = async (name: string, value: string) => {
+  // runner's own environment isn't the user's to change.
+  const secretIds = new Map(choices.flat().map(({ id, value }) => [value, id]));
+  const saveSecret = async (name: string, value: string, previous: string) => {
     addCredential(value);
-    if (!(job.modelSecrets && Object.hasOwn(job.modelSecrets, name))) return;
-    if (await backend.saveModelSecret(name, value)) {
+    const id = secretIds.get(previous);
+    if (!id && !(job.modelSecrets && Object.hasOwn(job.modelSecrets, name))) return;
+    if (id) secretIds.set(value, id);
+    if (await backend.saveModelSecret(name, value, id)) {
       log(`Saved the refreshed ${name}.`);
     } else {
       log(`The backend didn't accept the refreshed ${name}.`);
@@ -367,6 +373,7 @@ async function main() {
         load: loadRuntime,
         log,
         saveSecret,
+        credential: (index) => choices[index]?.[0]?.name,
         report: (title) => emit({ type: "session-title", title }),
       })
     : undefined;
@@ -376,15 +383,20 @@ async function main() {
     load: loadRuntime,
     confinement,
     guardedAdvice,
-    run: async (agent, runtime) => {
+    secrets: (index) => choices[index] ?? [],
+    run: async (agent, runtime, secret) => {
+      if (secret) {
+        useModelSecret(secret);
+        log(`${runtimeLabel(runtime)} uses the model secret "${secret.label}" (${secret.name}).`);
+      }
       reply = new ReplyWriter(emit);
       // Stopped while the runtime was loading: the abort listener closed the old reply.
       if (stop.signal.aborted) reply.finish();
-      await transcript.begin(runtime.id);
-      // Only the runtime that wrote a transcript can read it; a fallback
-      // starts a new session.
+      await transcript.begin(runtime.id, secret?.id);
+      // Only the runtime that wrote a transcript can read it, and sometimes
+      // only with the same account; otherwise it starts a new session.
       const resume: AgentResume | undefined =
-        resumeFile && job.resume?.runtime === runtime.id
+        resumeFile && job.resume?.runtime === runtime.id && canContinueWith(job.resume, secret)
           ? {
               transcript: resumeFile,
               covered: job.resume.covered,
@@ -398,6 +410,7 @@ async function main() {
         environment,
         model: runtime.model,
         ...(runtime.thinking && { thinking: runtime.thinking }),
+        ...(secret && { credential: secret.name }),
         tools: [...platformTools(job.tools ?? [], backend), ...gitTools, ...fileTools],
         builtinSubagents: (job.role ?? "manager") === "worker",
         confinement,
@@ -421,6 +434,14 @@ async function main() {
         `${runtimeLabel(runtime)} failed before replying; falling back to ${runtimeLabel(next)}: ${error}`,
         { runtime: runtime.id, model: runtime.model.id, next: next.id, error }
       ),
+    onSecretFallback: (runtime, error, secret, next) => {
+      tracker.update({ step: "Trying another model secret" });
+      void reportIssue(
+        "runtime_failed",
+        `${runtimeLabel(runtime)} failed before replying with the model secret "${secret.label}"; trying "${next.label}": ${error}`,
+        { runtime: runtime.id, model: runtime.model.id, secret: secret.id, next: next.id, error }
+      );
+    },
     onAttempt: (runtime, index) =>
       tracker.update({
         status: "running",
