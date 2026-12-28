@@ -1,0 +1,26 @@
+{
+  "name": "@apex/provider-boxlite",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sandbox provider that runs each run in a BoxLite micro-VM, inside one helper container.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@apex/protocol": "*",
+    "@apex/provider": "*",
+    "@apex/provider-container": "*",
+    "@apex/provider-local": "*"
+  },
+  "devDependencies": {
+    "@boxlite-ai/boxlite": "0.18.0",
+    "@types/node": "^24.19.2",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}

@@ -20,6 +20,11 @@ It is read-only: copy from it, never edit it.
    components and texts. Only removed features disappear, the product name
    becomes ApexBuild, and sessions and tasks are on the account's pages (§11).
 
+Where agents run, now and later, is in [runtimes.md](runtimes.md): Docker or
+Podman containers by default, with a sandbox or a GPU as a switch in the app.
+Where this document says otherwise about workers, their environment variables,
+sandboxes, images or session files, runtimes.md is right until both are aligned.
+
 "No internet" is about the app itself. An agent still calls its model
 provider, and git still calls its remote.
 
@@ -62,7 +67,7 @@ use only erasable syntax and `.ts` import extensions in Node packages.
 | `packages/agent`, `agent-claude-sdk`, `agent-codex`, `agent-pi` | `@apex/agent…` | Agent runtimes |
 | `packages/git` | `@apex/git` | Git helpers |
 | `packages/runner` | `@apex/runner` | Runs one agent turn |
-| `packages/provider`, `provider-local` | `@apex/provider…` | Sandbox contract and the local provider |
+| `packages/provider`, `provider-local`, `provider-container`, `provider-boxlite` | `@apex/provider…` | Sandbox contract and its providers ([runtimes.md](runtimes.md)) |
 | `packages/worker` | `@apex/worker` | Worker loop, as a library |
 | `packages/mcp` | `@apex/mcp` | MCP server: HTTP handler and stdio command |
 | `apps/server` | `@apex/server` | API, database, everything in one process |
@@ -81,8 +86,9 @@ Not ported, with their tables, routes, screens, tools, texts and tests:
   servers, `.apex/deploy.yaml`.
 - Artifacts: `builds`, `build_artifacts`, public build links, `.apex/build.yaml`.
 - Executor (executor.sh). **Connectors and environment variables stay.**
-- Sandbox images, session disks, and the Railway, Firecracker, BoxLite and
-  Podman providers.
+- Sandbox images made from recipes, session disks, and the Railway and Firecracker
+  providers. OCI images, session volumes, Docker, Podman and BoxLite replace them
+  ([runtimes.md](runtimes.md)).
 - Worker extras: the Worker metrics page, priority, drain from the UI,
   dismissals, metrics history. Several workers and a small Workers page stay
   (§5.6).

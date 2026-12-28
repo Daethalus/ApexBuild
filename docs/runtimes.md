@@ -1,0 +1,235 @@
+# Where agents run: goals and design
+
+What ApexBuild runs agents in, now and later, and the contract between the
+parts that do it. Like [architecture.md](architecture.md), it is binding: if the
+code has to differ, change this document in the same commit.
+
+**Status (2026-12-28).** §1 is the plan agreed with the product owner. §2 to §7
+are being built. What was tried on a real machine, and what was not, is in §8.
+
+## 1. Goals
+
+### Comes with ApexBuild (this repository)
+
+| Runtime | Access agents get | What runs them | Status |
+| --- | --- | --- | --- |
+| **Default** | Full, inside a container | Docker or Podman: one container per run, from an OCI image | now |
+| … with **sandbox** on | Full, inside a micro-VM | BoxLite, started through the same Docker or Podman. Needs `/dev/kvm` | now |
+| … with **GPU** on | Full, plus the machine's NVIDIA GPUs | Docker or Podman with GPU passthrough | now |
+| Default on **Windows** | Full | WSL, and MXC | next session |
+| **Local** | Limited (guarded, architecture.md §10) | A process on the machine. For development and tests | exists |
+| **Kubernetes** | | On top of the OCI images | later, not designed |
+
+The default is the self-hosting option. It isn't a full sandbox unless the
+sandbox is turned on: a container shares its host's kernel.
+
+### Comes as plugins
+
+Other providers: Boat, Railway, Cloudflare and more. To be decided, not started.
+They will implement `SandboxProvider` (`packages/provider`), so nothing outside
+that contract may assume Docker.
+
+### Always closed source
+
+Apex's own host service: a closed plugin that runs only on Apex's premises, with
+Firecracker micro-VMs for full isolation. To be decided, not started. No code or
+document of it belongs in this repository.
+
+### Rules for all of them
+
+1. **Settings are in the app, not in the environment.** Turning the sandbox or
+   the GPU on is a switch on the worker's settings and needs no new deployment.
+   A worker's environment holds only what it needs to find its server.
+2. **The worker's deployment brings everything.** Nothing is installed by hand
+   except Docker or Podman, and for a GPU its driver and NVIDIA's toolkit.
+3. **No silent downgrade.** A worker that can't do what its settings say takes no
+   runs and says why. It never runs an agent with less isolation than was chosen.
+4. **Workspaces choose their image**, or use the default one (§4).
+5. **The desktop app can use the default runtime too.** It needs Docker or
+   Podman (and WSL on Windows). Without them it has the local one.
+
+## 2. Settings
+
+`WorkerSettings` in `packages/protocol/src/worker-settings.ts`. They are stored
+per worker on the server (Server settings → Workers; in the desktop app the same
+page shows this computer alone). The worker gets them with every heartbeat.
+
+- A new worker starts with `defaultWorkerSettings(mode)`: containers online,
+  `local` in the desktop app.
+- `slots` and `enabled` count at once. Any other change makes a new provider for
+  the runs claimed from then on. The old one keeps its runs, and closes after the last.
+- The worker reports `capabilities` (what its machine can do, each with a reason
+  when it can't) and `status` (whether the settings are applied). The page offers
+  a switch only where the capability is there, and shows the reason otherwise.
+- Only a `ready` worker claims. While none is ready, a waiting run says why in its
+  session, with the worker's own message.
+- Sandbox and GPU exclude each other: BoxLite has no GPU passthrough.
+- Settings change only from a signed-in browser session, not with an API key: an
+  agent that has one could otherwise turn its own sandbox off.
+
+Gone from the environment: `APEX_WORKER_SLOTS`, `APEX_LOCAL_SANDBOXED` and
+`APEX_WORKER_DRAIN_MS` (25 s, fixed). An external worker needs `APEX_SERVER_URL`
+and `APEX_WORKER_TOKEN` alone. `APEX_IMAGE` may name ApexBuild's own image, for a
+machine without access to the public one; otherwise it is found by itself (§3).
+
+## 3. Containers (`packages/provider-container`)
+
+**Engine.** The `docker` or `podman` command, called without a shell
+(`ContainerEngine` in `packages/provider/src/engine.ts`). The image ships
+Docker's client with buildx; it also drives Podman through Podman's
+Docker-compatible socket. On a machine where the worker is an ordinary process,
+its own `docker` or `podman` is used.
+
+**ApexBuild's image** (`apexImage`) has three uses: the runner's files, the
+helper containers and the default image. It is `APEX_IMAGE`, else the image of
+the container this process runs in, else `ghcr.io/daethalus/apexbuild:<version>`,
+or `apexbuild:dev` in a checkout (`npm run image` builds it).
+
+**The runner isn't in the workspaces' images.** Node, the runner and the agent
+runtimes are in a read-only volume, filled from ApexBuild's image, one per
+version of it, mounted at `/opt/apex`. So a workspace's image needs nothing from
+ApexBuild, and an update doesn't rebuild it. It has to be Linux with glibc for
+the machine's processor: Alpine's musl can't run the agents' binaries. That is
+checked when the image is prepared, with a message that says so.
+
+**A run** is one container:
+
+- its command is a launcher on that volume, with an init as process 1. The token
+  goes in on stdin, never in the environment, a label or a file;
+- the user is root inside the container, so an agent can install packages. No
+  added capabilities, not privileged, and never the engine's socket. With a
+  rootless engine that root is the ordinary user;
+- isolation is `container`, so agents run with every tool (architecture.md §10);
+- the working directory `/workspace` is the session's volume (§5). `HOME` and
+  `TMPDIR` are outside it and go with the container;
+- CPU and memory limits as set; a limit that killed the run is named in its error;
+- it ends at the run's deadline, also when no worker is left to end it.
+
+A worker doesn't take over a predecessor's containers: at its start it removes
+those with its labels. As before, a worker's runs end with it.
+
+**Labels.** Everything carries the installation's id and the worker's
+(`INSTALL_LABEL`, `WORKER_LABEL`). Both must match before anything is removed: one
+Docker may serve several ApexBuilds and the user's own containers.
+
+**Reaching the server.** Runs never need a route to it. The worker relays: it
+answers on a Unix socket in a directory mounted into the container, the launcher
+listens on the container's loopback and passes on. The relay forwards
+`/api/runner/*` and nothing else. Where a socket can't be shared (Docker Desktop
+with a worker outside of it), the relay listens on the machine's loopback, which
+containers reach as `host.docker.internal` or `host.containers.internal`.
+
+**Network.** Open, as the default runtime promises full access: the internet, and
+the networks the machine reaches.
+
+**GPU.** `--gpus all` for Docker, `--device nvidia.com/gpu=all` for Podman. The
+capability is checked by starting a container with it. When the GPU stops
+working the worker has a problem (rule 3), it doesn't go on without.
+
+## 4. Images
+
+`packages/protocol/src/workspace-image.ts`. Workspace settings → Image:
+
+- **Default**: the worker's default image, ApexBuild's own unless an admin set
+  another. It has git, Node, Python, a compiler and the usual command line tools.
+- **From a registry**: any image the machine can pull. Private registries work with
+  the sign-in of the machine's engine; ApexBuild stores no registry passwords yet.
+- **A Dockerfile** in one of the workspace's repositories, with its folder and branch.
+
+Each worker makes the image itself; ApexBuild has no registry.
+
+1. Saving, or Rebuild, gives the image a new id. The server lists the ids it wants
+   in the answer to each heartbeat: for every workspace the worker serves the
+   current one, and the last one that was ready.
+2. The worker pulls or builds one at a time, beside its runs, reports each state and
+   sends the log. For a Dockerfile it makes a fresh clone, with a token for that
+   repository alone, of the person who saved the setting. The token never gets
+   into the build.
+3. A run is claimed only by a worker that has an image of its workspace ready, the
+   newest one it has. Until then the run waits and its session says why ("The
+   workspace's image is being built", or how the build failed).
+4. Every 10 minutes the worker asks for the branch's newest commit and builds again
+   when it changed. The engine's cache makes that quick when the Dockerfile's
+   files didn't. Runs use the old image meanwhile, also when the new build fails.
+5. What the server no longer lists is deleted, but not while a run uses it.
+
+A build runs in the engine's own build containers, not in a sandbox, also when the
+sandbox is on. Who may push to the repository decides what is built there.
+
+## 5. Session files
+
+A session's working directory outlives its runs: clones, installed packages and
+build output are there for the next message. It is a cache. The conversation,
+the attachments and the pushed branches are on the server, and a run whose
+files are gone clones again.
+
+- One volume per session, mounted at `/workspace`. With the sandbox on, a
+  directory in the sandbox's own volume (§6). The two aren't shared: after
+  switching, a session starts from its pushed branches.
+- **The server decides, the worker carries out.** The worker lists what it keeps
+  (`SessionDataReport`); the server compares that with its database and answers with
+  actions. There is nothing to queue or acknowledge: what wasn't done is in the
+  next report.
+
+| The session | Its files |
+| --- | --- |
+| was deleted, or never existed here | are deleted |
+| is done: no run or queued message, its last run left a clean directory (`RunWorkspaceState`), and its branches are merged or it pushed none | are deleted after an hour for a subagent, a day for others |
+| is archived, or idle for `compactAfterHours` | are compacted |
+| is idle for `keepDays` (`subagentKeepDays`) | are deleted |
+| any, while the worker is over `maxGb` | longest idle first: compacted, then deleted |
+
+**Compacting** packs the files into one zstd archive and deletes the volume. The
+session's next run unpacks it first, which must not count against the time a run has
+to start. An archive replaces the files only once it is complete and was read
+back; a crash at any point leaves one good copy.
+
+Nothing is packed or deleted while a run holds it. An agent wrote these files, so
+only a helper container touches them, never the worker's own process.
+
+## 6. Sandboxes (`packages/provider-boxlite`)
+
+[BoxLite](https://github.com/boxlite-ai/boxlite) (Apache-2.0, pinned to 0.18.0)
+boots an OCI image in a micro-VM with its own kernel.
+
+- **One helper container per worker**, from ApexBuild's image, runs BoxLite with
+  all its boxes. The worker starts it through the engine when the sandbox is turned
+  on, so its own deployment never changes. BoxLite in a container needs
+  `--privileged` and `/dev/kvm`; only this helper gets them, and agents are in the
+  VMs inside it, not in the helper.
+- The helper is long-lived because BoxLite allows one process per home directory,
+  and that holds the converted images: a run starts from a copy-on-write layer.
+- The worker talks to it with `exec` and standard input and output. It has no port.
+- It keeps its home directory and the sessions' directories in one volume.
+- An image built or pulled by the engine reaches BoxLite as an OCI layout
+  (`rootfsPath`).
+- Isolation is `vm`.
+- **Network.** A sandbox reaches the internet and the relay, and nothing else: not
+  the host, private networks or other boxes.
+- It needs KVM: Linux with virtualization, or Docker Desktop on WSL with nested
+  virtualization. On a Mac there is none in Docker's VM, and the capability says so.
+
+## 7. Deployment
+
+One container and one volume, as before, plus the engine's socket:
+
+```sh
+docker run -d --name apexbuild --stop-timeout 60 -p 127.0.0.1:3000:3000 \
+  -v apexbuild:/data -v /var/run/docker.sock:/var/run/docker.sock \
+  ghcr.io/daethalus/apexbuild
+```
+
+- Whoever has the engine's socket is root on the machine. The server and the
+  worker have it, agents never do. To keep it away from the server, turn its
+  built-in worker off in the app and add an external one.
+- The container finds the socket's group by itself; nothing has to be set.
+- An external worker is the same image with `worker`, the socket, and its two variables.
+- The desktop app uses the computer's Docker or Podman. ApexBuild's image is pulled
+  the first time containers are turned on.
+
+## 8. What was tried
+
+Nothing yet on a machine with an engine, `/dev/kvm` or a GPU in this session's
+environment: agents' sandboxes here allow none of them. Tests use a fake engine.
+`tests/real.test.ts` in both packages runs against a real one, and the GitHub Actions
+workflow "Runtimes", started by hand, runs them with Docker, Podman and KVM.

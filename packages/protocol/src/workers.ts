@@ -5,10 +5,13 @@
 //   GET    /api/workers       → WorkersResponse
 //   POST   /api/workers       CreateWorkerRequest → 201 CreateWorkerResponse
 //   POST   /api/workers/:id/organization   SetWorkerOrganizationRequest → WorkerInfo
+//   PATCH  /api/workers/:id/settings       WorkerSettingsPatch → WorkerInfo
 //   DELETE /api/workers/:id   → RemoveWorkerResponse
 //
-// For server admins, in `server` mode only: `local` mode answers 404.
+// For server admins. `local` mode has the built-in worker alone: there only GET
+// and PATCH work, the rest answers 404.
 import type { RuntimeInfo } from "./agents.ts";
+import type { WorkerCapabilities, WorkerSettings, WorkerStatus } from "./worker-settings.ts";
 
 /** What an external worker's name may look like. It is the worker's id too. */
 export const WORKER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -30,6 +33,12 @@ export type WorkerInfo = {
   active: number;
   /** ISO 8601. Null for one that never connected. */
   lastSeenAt: string | null;
+  settings?: WorkerSettings;
+  /** As it last reported. Null for one that never connected. */
+  capabilities?: WorkerCapabilities | null;
+  status?: WorkerStatus | null;
+  /** The session files it keeps. Null when it keeps none or never said. */
+  sessionData?: { sessions: number; bytes: number } | null;
 };
 
 export type WorkersResponse = {
