@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { applyModelSecrets } from "../src/model-secrets.ts";
+import { applyModelSecrets, useModelSecret } from "../src/model-secrets.ts";
 
 test("no secrets leave the runner's environment alone", () => {
   const env: NodeJS.ProcessEnv = { ANTHROPIC_API_KEY: "runner-key", OPENCODE_API_KEY: "runner-oc" };
@@ -53,4 +53,11 @@ test("names outside the catalog and empty values are ignored", () => {
   );
   assert.deepEqual(set, []);
   assert.deepEqual(env, { ANTHROPIC_API_KEY: "runner-key", NODE_OPTIONS: "" });
+});
+
+test("a chosen secret replaces the one of its name, and leaves the provider's others for the model report", () => {
+  const env: NodeJS.ProcessEnv = {};
+  applyModelSecrets({ CLAUDE_CODE_OAUTH_TOKEN: "first", ANTHROPIC_API_KEY: "key" }, env);
+  useModelSecret({ id: "b", name: "CLAUDE_CODE_OAUTH_TOKEN", label: "Home", value: "second" }, env);
+  assert.deepEqual(env, { CLAUDE_CODE_OAUTH_TOKEN: "second", ANTHROPIC_API_KEY: "key" });
 });

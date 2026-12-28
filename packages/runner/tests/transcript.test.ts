@@ -5,7 +5,7 @@ import { appendFile, readFile, rm, writeFile } from "node:fs/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { after, test } from "node:test";
 
-import { restoreTranscript, transcriptDir, TranscriptSync } from "../src/transcript.ts";
+import { canContinueWith, restoreTranscript, transcriptDir, TranscriptSync } from "../src/transcript.ts";
 
 const roots: string[] = [];
 after(() => Promise.all(roots.map((dir) => rm(dir, { recursive: true, force: true }))));
@@ -136,4 +136,15 @@ test("saves run one at a time, in order", async () => {
   const second = sync.save();
   await Promise.all([first, second]);
   assert.equal(uploads.at(-1)?.text, '{"a":1}\n{"b":2}\n');
+});
+
+test("an OpenAI transcript only goes on with the secret it was written with", () => {
+  const resume = { runId: "r", runtime: "codex-sdk", covered: 2, secretId: "a" };
+  const secret = (id: string, name: "CODEX_AUTH_JSON" | "CLAUDE_CODE_OAUTH_TOKEN") => ({ id, name, label: id, value: id });
+  assert.equal(canContinueWith(resume, secret("a", "CODEX_AUTH_JSON")), true);
+  assert.equal(canContinueWith(resume, secret("b", "CODEX_AUTH_JSON")), false);
+  assert.equal(canContinueWith({ ...resume, secretId: undefined }, secret("a", "CODEX_AUTH_JSON")), false);
+  // Without a choice it is the same sign-in as ever, and Claude's can be read by any account.
+  assert.equal(canContinueWith(resume, undefined), true);
+  assert.equal(canContinueWith(resume, secret("b", "CLAUDE_CODE_OAUTH_TOKEN")), true);
 });

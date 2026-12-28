@@ -122,9 +122,6 @@ test("Claude with a full-scope OAuth token reads /api/oauth/usage", async () => 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].headers.get("authorization"), "Bearer sk-ant-oat01-full");
   assert.equal(calls[0].headers.get("anthropic-beta"), "oauth-2025-04-20");
-
-  const both = await readClaudeUsage({ oauthToken: "sk-ant-oat01-full", apiKey: "sk-ant-api03-x" }, { fetch, now });
-  assert.match(both.usage.message, /API key/, "runs bill the API key when both are set");
 });
 
 test("Claude with a setup-token falls back to a one-token probe's headers", async () => {
@@ -257,17 +254,17 @@ test("OpenCode Go errors explain themselves", async () => {
 const codexRoute = "GET https://chatgpt.com/backend-api/wham/usage";
 const authJson = JSON.stringify({ tokens: { access_token: "token", account_id: "acct" } });
 
-test("Codex scopes plan usage to the signed-in account and notes API key precedence", async () => {
+test("Codex scopes plan usage to the signed-in account", async () => {
   const { fetch, calls } = fakeFetch({
     [codexRoute]: () => json(200, { rate_limit: {
       primary_window: { used_percent: 17, limit_window_seconds: 18000, reset_at: NOW.getTime() / 1000 },
       secondary_window: { used_percent: 100, limit_window_seconds: 604800 },
     } }),
   });
-  const usage = await readCodexUsage(authJson, "key", { fetch, now });
+  const usage = await readCodexUsage(authJson, undefined, { fetch, now });
   assert.equal(calls[0].headers.get("authorization"), "Bearer token");
   assert.equal(calls[0].headers.get("chatgpt-account-id"), "acct");
-  assert.match(usage.message, /API key/);
+  assert.equal(usage.message, null);
   assert.deepEqual(usage.windows, [
     { id: "primary_window", label: "5-hour", percent: 17, resetsAt: NOW.toISOString(), limited: false },
     { id: "secondary_window", label: "Weekly", percent: 100, resetsAt: null, limited: true },

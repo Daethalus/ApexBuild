@@ -83,9 +83,9 @@ const IN_PROCESS_SUBAGENT_TOOLS = ["Agent", "Task", "Workflow"];
  * environment can turn it back on. Of the model credentials it has only
  * Claude Code's own (`./credentials.ts`).
  */
-function cliEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+function cliEnv(extra: NodeJS.ProcessEnv = {}, credential?: string): NodeJS.ProcessEnv {
   return {
-    ...claudeEnv(),
+    ...claudeEnv(credential),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? "1",
     CLAUDE_AGENT_SDK_CLIENT_APP: "apex-runner/0.1.0",
     ...extra,
@@ -246,7 +246,7 @@ async function complete(request: CompletionRequest, context: CompletionContext):
         verbatimPrompts: true,
         maxTurns: 1,
         cwd,
-        env: cliEnv(),
+        env: cliEnv({}, request.credential),
         ...cliOptions(),
       },
     });
@@ -852,7 +852,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     };
 
     for (;;) {
-      const env = cliEnv({ CLAUDE_CODE_TMPDIR: claudeTmp });
+      const env = cliEnv({ CLAUDE_CODE_TMPDIR: claudeTmp }, request.credential);
       // Guarded mode doesn't bypass permissions. Without it, Claude Code
       // refuses to skip them as root (the usual user in a sandbox container)
       // unless it is told it runs in a sandbox. Only root needs that: with full

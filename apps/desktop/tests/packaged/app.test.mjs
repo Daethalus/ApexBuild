@@ -418,7 +418,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
     const session = await launch(userData);
     const { page, api, go } = session;
     // Made up: Codex lists its models only for someone who has a key. No run uses it.
-    assert.equal((await api("PUT", "/api/account/model-secrets/OPENAI_API_KEY", { value: "sk-test-made-up" })).status, 200);
+    assert.equal((await api("POST", "/api/account/model-secrets", { name: "OPENAI_API_KEY", value: "sk-test-made-up" })).status, 201);
 
     // What the runner of the package reports, not the server's built-in lists.
     const file = path.join(userData, "data", "apex.db");

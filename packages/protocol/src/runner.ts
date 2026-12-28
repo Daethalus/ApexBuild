@@ -13,8 +13,9 @@
 //   POST /api/runner/runs/:id/files?name=<name>  raw body → `UploadFileResponse` (201)
 //   GET  /api/runner/runs/:id/commands  Server-Sent Events, one `RunnerCommand` per `data:` line
 //   GET  /api/runner/runs/:id/transcript  the transcript `RunAssignment.resume` continues (gzip)
-//   PUT  /api/runner/runs/:id/transcript?runtime=<id>  gzip body → 204: the run's own transcript
-//   POST /api/runner/runs/:id/model-secrets/:name  { value } → 204: a refreshed secret
+//   PUT  /api/runner/runs/:id/transcript?runtime=<id>&secret=<id>  gzip body → 204: the run's own
+//        transcript, and the model secret it was written with, if one was chosen
+//   POST /api/runner/runs/:id/model-secrets/:name  { value, id? } → 204: a refreshed secret
 //
 // A sandbox runs a run or a model check (`DiscoveryAssignment`). The worker
 // dispatches both the same way; the runner learns which one it got from
@@ -27,7 +28,7 @@ import type { SandboxIsolation } from "./dispatch.ts";
 import type { AssignedFile } from "./files.ts";
 import type { GitAuth } from "./git.ts";
 import type { AgentRole, RuntimeModel } from "./agents.ts";
-import type { ModelSecretValues } from "./model-secrets.ts";
+import type { ModelSecretChoice, ModelSecretValues } from "./model-secrets.ts";
 import type { RunnerHealth } from "./run-issues.ts";
 import type { AgentSession, ChatMessage, ChatSource, ChatTool } from "./sessions.ts";
 
@@ -118,6 +119,14 @@ export type RunAssignment = {
    */
   modelSecrets?: ModelSecretValues;
   /**
+   * For each of `agent.runtimes`, in the same order, the user's secrets it can
+   * sign in with, best first. The runner tries the next one when a runtime
+   * fails before writing any of the reply, and only then the next runtime.
+   * Empty for a runtime without any: it uses what is in the environment.
+   * Absent from an older backend: `modelSecrets` is all there is.
+   */
+  secretChoices?: ModelSecretChoice[][];
+  /**
    * The workspace's environment variables (Settings → Environment variables),
    * by name, decrypted for the runner. The
    * runner sets them in its own process environment before any runtime loads,
@@ -161,6 +170,8 @@ export type AssignedResume = {
    * reply was removed to try again: the run continues that attempt.
    */
   retry?: { error?: string };
+  /** The model secret it was written with (`ModelSecretChoice.id`), when one was chosen. */
+  secretId?: string;
 };
 
 /** Largest transcript a run may save, compressed. */

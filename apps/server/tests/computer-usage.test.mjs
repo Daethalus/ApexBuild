@@ -272,17 +272,20 @@ test("OpenCode Go's key: Pi's login first, also as a command or a variable; neve
 test("a model secret wins over the computer's sign-in, per provider", options, async () => {
   signInCodex();
   signInPi();
-  await api("/account/model-secrets/OPENCODE_API_KEY", { method: "PUT", body: JSON.stringify({ value: "canary-secret-key" }) });
+  const { secret } = await api("/account/model-secrets", {
+    method: "POST",
+    body: JSON.stringify({ name: "OPENCODE_API_KEY", value: "canary-secret-key" }),
+  });
   try {
     const { codex, go } = await usage();
     assert.deepEqual([go.state, go.source], ["ok", "secret"]);
     assert.deepEqual([codex.state, codex.source], ["ok", "computer"]);
     assert.deepEqual(asked(GO_USAGE).map(({ auth }) => auth), ["Bearer canary-secret-key"]);
     fake.answers[GO_USAGE] = () => [401, {}];
-    await api("/account/model-secrets/OPENCODE_API_KEY", { method: "PUT", body: JSON.stringify({ value: "canary-secret-other" }) });
+    await api(`/account/model-secrets/${secret.id}`, { method: "PATCH", body: JSON.stringify({ value: "canary-secret-other" }) });
     assert.equal((await usage()).go.message, "OpenCode rejected the API key. Replace it in Settings → Model secrets.");
   } finally {
-    await api("/account/model-secrets/OPENCODE_API_KEY", { method: "DELETE" });
+    await api(`/account/model-secrets/${secret.id}`, { method: "DELETE" });
   }
   fake.answers[GO_USAGE] = good()[GO_USAGE];
   assert.equal((await usage()).go.source, "computer", "without it, the computer's again");

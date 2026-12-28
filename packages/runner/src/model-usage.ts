@@ -149,6 +149,7 @@ export function parseClaudeRateLimitHeaders(headers: Headers): UsageWindow[] {
   return windows;
 }
 
+/** One of them, or neither: a run signs in with a single credential. */
 export type ClaudeCredentials = {
   /** `CLAUDE_CODE_OAUTH_TOKEN`: a Claude subscription. */
   oauthToken?: string;
@@ -304,8 +305,6 @@ export async function readClaudeUsage(
   }
 
   const plan = "Claude subscription";
-  // Claude Code and Pi both prefer the API key, so runs don't touch the plan.
-  const note = apiKey ? "Your runs use your API key while one is set, so they don't count against these limits." : null;
   let scopeDenied = false;
 
   if (!options.skipUsageEndpoint) {
@@ -315,7 +314,7 @@ export async function readClaudeUsage(
         state: "ok",
         plan,
         windows: answer.windows,
-        message: answer.windows.length ? note : "Anthropic reported no usage limits for this plan.",
+        message: answer.windows.length ? null : "Anthropic reported no usage limits for this plan.",
       });
       return { usage, scopeDenied, probed: false };
     }
@@ -327,7 +326,7 @@ export async function readClaudeUsage(
 
   const probe = await probeClaudeHeaders(oauthToken, options);
   if (probe.windows.length) {
-    return { usage: result({ state: "ok", plan, windows: probe.windows, message: note }), scopeDenied, probed: true };
+    return { usage: result({ state: "ok", plan, windows: probe.windows }), scopeDenied, probed: true };
   }
   let message: string;
   if (probe.status === 401) message = advice.claudeRejected;
@@ -503,6 +502,5 @@ export async function readCodexUsage(
   if (!response.ok) return result("error", `OpenAI didn't return Codex usage (HTTP ${response.status}).`);
   const windows = parseCodexUsage(await response.json().catch(() => null));
   if (!windows.length) return result("error", "OpenAI reported no Codex usage windows for this plan.");
-  const note = apiKey ? "Your Codex runs use your API key and don't count against these limits." : null;
-  return result("ok", note, windows);
+  return result("ok", null, windows);
 }

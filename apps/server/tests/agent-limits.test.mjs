@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const limits = await import("../src/server/agent-limits.ts");
+const { limitAppliesTo } = await import("../src/server/model-secret-choice.ts");
 
 /** One usage window, as `model-usage.ts` parses it. */
 const window = (id, label, percent, { limited = percent >= 100, resetsAt = null } = {}) => ({
@@ -105,16 +106,16 @@ const agent = (id, runtimes) => ({
 
 test("a per-model window applies only to the model it names", () => {
   const opus = window("model_scoped:Opus", "Weekly · Opus", 100);
-  assert.equal(limits.limitAppliesTo(OPUS, opus), true);
-  assert.equal(limits.limitAppliesTo(SONNET, opus), false);
+  assert.equal(limitAppliesTo(OPUS, opus), true);
+  assert.equal(limitAppliesTo(SONNET, opus), false);
   // Claude's fixed per-model windows name their model the same way.
-  assert.equal(limits.limitAppliesTo(OPUS, window("seven_day_opus", "Weekly · Opus", 100)), true);
-  assert.equal(limits.limitAppliesTo(SONNET, window("seven_day_opus", "Weekly · Opus", 100)), false);
+  assert.equal(limitAppliesTo(OPUS, window("seven_day_opus", "Weekly · Opus", 100)), true);
+  assert.equal(limitAppliesTo(SONNET, window("seven_day_opus", "Weekly · Opus", 100)), false);
   // Plan-wide windows apply to every model.
-  assert.equal(limits.limitAppliesTo(SONNET, window("five_hour", "5-hour", 12)), true);
-  assert.equal(limits.limitAppliesTo(SONNET, window("seven_day", "Weekly", 12)), true);
+  assert.equal(limitAppliesTo(SONNET, window("five_hour", "5-hour", 12)), true);
+  assert.equal(limitAppliesTo(SONNET, window("seven_day", "Weekly", 12)), true);
   // A per-model window that names nothing can't be matched, so it applies.
-  assert.equal(limits.limitAppliesTo(SONNET, window("model_scoped:", "Weekly · ", 12)), true);
+  assert.equal(limitAppliesTo(SONNET, window("model_scoped:", "Weekly · ", 12)), true);
 });
 
 test("limitsForModel reports an agent whose window is used up, and says which", () => {
@@ -221,6 +222,36 @@ test("agentLimitsFrom follows each agent's first usable runtime", () => {
   assert.equal(reported.has("stale"), false);
   // Without the catalog's match for the model, nothing is reported.
   assert.equal(limits.agentLimitsFrom([agent("a", [])], catalog, usage).size, 0);
+});
+
+test("with several model secrets an agent has the limits of the one with the most room", () => {
+  const secret = (label, name = "CLAUDE_CODE_OAUTH_TOKEN") => ({ id: label, name, label });
+  const busy = { ...claudeUsage, secret: secret("Work") };
+  const free = providerUsage({ windows: [window("five_hour", "5-hour", 30)], secret: secret("Personal") });
+  const key = providerUsage({ state: "no-limits", plan: "API key", secret: secret("Key", "ANTHROPIC_API_KEY") });
+  const pi = { ...catalog[2], models: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5", provider: "anthropic" }] };
+  const of = (providers, runtime = "claude-agent-sdk") =>
+    limits
+      .agentLimitsFrom([agent("a", [{ runtime, model: "claude-opus-5-5" }])], [catalog[0], pi], { providers })
+      .get("a");
+
+  const open = of([busy, free]);
+  assert.equal(open.limited, false);
+  assert.deepEqual(open.windows.map((entry) => entry.percent), [30]);
+  assert.match(open.note, /limits of "Personal", the one with the most room of the user's 2 Claude model secrets/);
+
+  // An API key takes over when every plan is used up.
+  assert.deepEqual([of([busy, key]).limited, of([busy, key]).plan], [false, "API key"]);
+
+  const later = { ...claudeUsage, windows: [window("five_hour", "5-hour", 100, { resetsAt: "2199-01-02T00:00:00.000Z" })] };
+  const sooner = { ...claudeUsage, windows: [window("five_hour", "5-hour", 100, { resetsAt: "2199-01-01T00:00:00.000Z" })] };
+  const full = of([{ ...later, secret: secret("Work") }, { ...sooner, secret: secret("Personal") }]);
+  assert.equal(full.limited, true);
+  assert.match(full.note, /^All of the user's 2 Claude model secrets are used up, and "Personal" resets first\. Claude's 5-hour limit is used up until 2199-01-01/);
+
+  // Pi can't sign in with a Claude Code token, so its plan says nothing about Pi.
+  assert.equal(of([free], "pi-coding-agent"), undefined);
+  assert.equal(of([free, key], "pi-coding-agent").plan, "API key");
 });
 
 test("agentLimits never throws and stops waiting for a slow usage read", async () => {

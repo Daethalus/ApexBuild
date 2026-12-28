@@ -183,11 +183,12 @@ export class Backend {
 
   /**
    * Replace a model secret the runtime refreshed (Codex's ChatGPT sign-in
-   * rotates auth.json's tokens). `false` when the backend refused it: the
-   * run ended, or the workspace no longer has that secret.
+   * rotates auth.json's tokens). `id` is the secret's, when the backend gave
+   * it. `false` when the backend refused it: the run ended, or the user no
+   * longer has that secret.
    */
-  async saveModelSecret(name: string, value: string): Promise<boolean> {
-    const res = await this.#request("POST", `/model-secrets/${encodeURIComponent(name)}`, { value });
+  async saveModelSecret(name: string, value: string, id?: string): Promise<boolean> {
+    const res = await this.#request("POST", `/model-secrets/${encodeURIComponent(name)}`, { value, ...(id && { id }) });
     return res !== null;
   }
 
@@ -308,14 +309,15 @@ export class Backend {
    * says why it wasn't saved (run ended, too large).
    */
   async uploadTranscript(
-    file: { path: string; size: number; runtime: string },
+    file: { path: string; size: number; runtime: string; secretId?: string },
     signal: AbortSignal
   ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const query = new URLSearchParams({ runtime: file.runtime, ...(file.secretId && { secret: file.secretId }) });
     try {
       return await withRetries(async () => {
         let res: Response;
         try {
-          res = await fetch(`${this.#base}/transcript?runtime=${encodeURIComponent(file.runtime)}`, {
+          res = await fetch(`${this.#base}/transcript?${query}`, {
             method: "PUT",
             headers: {
               Authorization: `Bearer ${this.#token}`,

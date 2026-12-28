@@ -318,18 +318,19 @@ test("model checks", { timeout: 180_000 }, async (t) => {
       const secret = `sk-ant-api03-${randomUUID()}`;
 
       // No worker online: the secret is saved, but nothing is queued.
-      await api("/account/model-secrets/ANTHROPIC_API_KEY", {
-        method: "PUT",
-        body: { value: secret },
+      const { secret: added } = await api("/account/model-secrets", {
+        method: "POST",
+        body: { name: "ANTHROPIC_API_KEY", value: `${secret}-old` },
+        status: 201,
       });
       assert.equal((await api("/runtimes/discovery", { workspace: ws.slug })).discovery, null);
 
       const worker = identity();
       await heartbeat(worker);
-      await api("/account/model-secrets/ANTHROPIC_API_KEY", {
-        method: "PUT",
-        body: { value: secret },
-      });
+      // A new name changes no model.
+      await api(`/account/model-secrets/${added.id}`, { method: "PATCH", body: { label: "Work" } });
+      assert.equal((await api("/runtimes/discovery", { workspace: ws.slug })).discovery, null);
+      await api(`/account/model-secrets/${added.id}`, { method: "PATCH", body: { value: secret } });
       const { discovery } = await api("/runtimes/discovery", { workspace: ws.slug });
       assert.equal(discovery.status, "queued");
       assert.equal(discovery.trigger, "secrets");
@@ -339,10 +340,7 @@ test("model checks", { timeout: 180_000 }, async (t) => {
       assert.equal(job.data.discovery.modelSecrets.ANTHROPIC_API_KEY, secret);
 
       // A running check may have read the old secrets: a change queues another.
-      await api("/account/model-secrets/ANTHROPIC_API_KEY", {
-        method: "DELETE",
-        status: 204,
-      });
+      await api(`/account/model-secrets/${added.id}`, { method: "DELETE", status: 204 });
       const next = (await api("/runtimes/discovery", { workspace: ws.slug })).discovery;
       assert.notEqual(next.id, discovery.id);
       assert.equal(next.trigger, "secrets");
