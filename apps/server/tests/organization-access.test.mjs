@@ -93,7 +93,7 @@ const requestsFor = ({ base, workspace, task, session, file }) => [
   [`${base}/connectors`, "GET"],
   [`${base}/environment-variables`, "GET"],
   [`${base}/workflows`, "GET"],
-  [`${base}/inbox`, "GET"],
+  [`/inbox?workspace=${workspace.slug}`, "GET"],
 ];
 
 async function mcpClient(as) {

@@ -301,65 +301,6 @@
    }
   ]
  },
- "/api/workspaces/acme/inbox": {
-  "items": [
-   {
-    "id": "f1b2b33f-0f7b-4dff-9a34-009aaea52d73",
-    "kind": "failure",
-    "title": "Something needs attention in Acme",
-    "from": "Watchdog",
-    "preview": "Claude Code returned an error result: Invalid API key · Fix external API key",
-    "body": "The watchdog escalated a warning in the workspace \"Acme\".\n\nClaude Code returned an error result: Invalid API key · Fix external API key\n\nIssue: runner_reported_failure\nWorker: dev-worker\n1 issue in the last 24 hours\nFirst seen: 2026-12-27T15:25:28.823199+00:00\nLast seen: 2026-12-27T15:25:28.823199+00:00\nRun: run-fd0017ba-a4a9-4616-9381-43cd18baa83d\nSession: [{\"title\":\"What is Acme working on?\"},{\"tool\":\"list_workspaces\",\"input\":{}},{\"r… (6d88e8a0-c423-41b5-b4d2-027b2340ed6a)\nOpen it: /sessions/6d88e8a0-c423-41b5-b4d2-027b2340ed6a",
-    "when": "2026-12-27T15:26:25.772Z",
-    "unread": true,
-    "sessionId": "6d88e8a0-c423-41b5-b4d2-027b2340ed6a"
-   },
-   {
-    "id": "906775f7-3790-45a2-aae4-ae0e31a1d1ae",
-    "kind": "failure",
-    "title": "Something needs attention in Acme",
-    "from": "Watchdog",
-    "preview": "Could not open the PDF.",
-    "body": "The watchdog escalated a warning in the workspace \"Acme\".\n\nCould not open the PDF.\n\nIssue: runner_reported_failure\nWorker: dev-worker\n1 issue in the last 24 hours\nFirst seen: 2026-12-27T15:24:57.147006+00:00\nLast seen: 2026-12-27T15:24:57.147006+00:00\nRun: run-68bdd1b4-1454-4872-9006-9851a25f5234\nSession: Reviewer: Check the PDF export (6e178854-2e17-4b49-9ba1-fd57bd2b8d9f)\nOpen it: /sessions/6e178854-2e17-4b49-9ba1-fd57bd2b8d9f",
-    "when": "2026-12-27T15:25:25.778Z",
-    "unread": true,
-    "sessionId": "6e178854-2e17-4b49-9ba1-fd57bd2b8d9f"
-   },
-   {
-    "id": "f55659c5-5125-4828-8e1f-770da515d672",
-    "kind": "failure",
-    "title": "Something needs attention in Acme",
-    "from": "Watchdog",
-    "preview": "The model provider answered 529: overloaded.",
-    "body": "The watchdog escalated a warning in the workspace \"Acme\".\n\nThe model provider answered 529: overloaded.\n\nIssue: runner_reported_failure\nWorker: dev-worker\n1 issue in the last 24 hours\nFirst seen: 2026-12-27T15:24:51.726024+00:00\nLast seen: 2026-12-27T15:24:51.726024+00:00\nRun: run-65791703-f313-4237-875f-3212a66371a4\nSession: Plan the SDK upgrade (1a4e5832-95c6-4cd8-9d03-104a79c439a7)\nOpen it: /sessions/1a4e5832-95c6-4cd8-9d03-104a79c439a7",
-    "when": "2026-12-27T15:25:25.772Z",
-    "unread": true,
-    "sessionId": "1a4e5832-95c6-4cd8-9d03-104a79c439a7"
-   },
-   {
-    "id": "c96efa4f-1320-5fe7-8560-ccf65547ef93",
-    "kind": "workflow",
-    "title": "Triage finished",
-    "from": "Nightly triage",
-    "preview": "3 new bugs, 1 urgent.",
-    "body": "3 new bugs, 1 urgent.",
-    "when": "2026-12-27T15:24:53.279Z",
-    "unread": true
-   },
-   {
-    "id": "1c7e7540-a1ee-4f09-89d3-f865e9147d5d",
-    "kind": "failure",
-    "title": "Run failed: Plan the SDK upgrade",
-    "from": "Manager agent",
-    "preview": "The model provider answered 529: overloaded.",
-    "body": "The manager agent's run in \"Plan the SDK upgrade\" failed.\n\nThe model provider answered 529: overloaded.",
-    "when": "2026-12-27T15:24:51.726Z",
-    "unread": true,
-    "sessionId": "1a4e5832-95c6-4cd8-9d03-104a79c439a7"
-   }
-  ],
-  "unread": 5
- },
  "/api/inbox": {
   "items": [
    {
@@ -839,10 +780,6 @@
    }
   ]
  },
- "/api/workspaces/research-lab/inbox": {
-  "items": [],
-  "unread": 0
- },
  "/api/sessions/db57c40b-0b6c-4653-b99a-51487ffc3c32": {
   "session": {
    "id": "db57c40b-0b6c-4653-b99a-51487ffc3c32",
@@ -857,6 +794,7 @@
    "lastRun": null,
    "waitingForSubagents": false,
    "kind": "chat",
+   "runs": [],
    "subagents": [],
    "messages": [
     {
@@ -889,11 +827,7 @@
      "name": "Lead",
      "step": "Reply delivered",
      "model": "Scripted",
-     "stats": {
-      "cost": "—",
-      "tokens": "—",
-      "elapsed": "0s"
-     },
+     "stats": {},
      "status": "completed",
      "runtime": "Scripted (test)"
     }
@@ -926,6 +860,19 @@
    },
    "waitingForSubagents": false,
    "kind": "chat",
+   "runs": [
+    {
+     "id": "run-65791703-f313-4237-875f-3212a66371a4",
+     "status": "failed",
+     "trigger": "user",
+     "agentName": "Lead",
+     "model": "Scripted",
+     "runtime": "Scripted (test)",
+     "createdAt": "2026-12-27T15:24:50.364Z",
+     "startedAt": "2026-12-27T15:24:50.364Z",
+     "finishedAt": "2026-12-27T15:24:51.736Z"
+    }
+   ],
    "subagents": [],
    "messages": [
     {
@@ -944,11 +891,7 @@
      "name": "Lead",
      "step": "Run failed",
      "model": "Scripted",
-     "stats": {
-      "cost": "—",
-      "tokens": "—",
-      "elapsed": "0s"
-     },
+     "stats": {},
      "status": "failed",
      "runtime": "Scripted (test)"
     }
@@ -980,6 +923,19 @@
    },
    "waitingForSubagents": false,
    "kind": "chat",
+   "runs": [
+    {
+     "id": "run-b29fa8d8-7844-4a01-ac22-9745dfeae06e",
+     "status": "completed",
+     "trigger": "wake",
+     "agentName": "Lead",
+     "model": "Scripted",
+     "runtime": "Scripted (test)",
+     "createdAt": "2026-12-27T15:24:50.335Z",
+     "startedAt": "2026-12-27T15:24:50.335Z",
+     "finishedAt": "2026-12-27T15:24:58.880Z"
+    }
+   ],
    "subagents": [
     {
      "id": "e0d5135f-0d8d-4d57-9eab-f4ccf948315f",
@@ -994,13 +950,22 @@
      "model": "Scripted",
      "runtime": "Scripted (test)",
      "task": null,
-     "stats": {
-      "cost": "—",
-      "tokens": "—"
-     },
      "createdAt": "2026-12-27T15:24:51.715Z",
      "startedAt": "2026-12-27T15:24:53.210Z",
-     "finishedAt": "2026-12-27T15:24:53.302Z"
+     "finishedAt": "2026-12-27T15:24:53.302Z",
+     "runs": [
+      {
+       "id": "run-e0d5135f-0d8d-4d57-9eab-f4ccf948315f",
+       "status": "completed",
+       "trigger": "subagent",
+       "agentName": "Developer",
+       "model": "Scripted",
+       "runtime": "Scripted (test)",
+       "createdAt": "2026-12-27T15:24:51.715Z",
+       "startedAt": "2026-12-27T15:24:53.210Z",
+       "finishedAt": "2026-12-27T15:24:53.302Z"
+      }
+     ]
     },
     {
      "id": "7260f44c-0557-4b21-ae2e-0a45e5d49162",
@@ -1016,13 +981,22 @@
      "runtime": "Scripted (test)",
      "task": null,
      "error": "Could not open the PDF.",
-     "stats": {
-      "cost": "—",
-      "tokens": "—"
-     },
      "createdAt": "2026-12-27T15:24:51.736Z",
      "startedAt": "2026-12-27T15:24:54.172Z",
-     "finishedAt": "2026-12-27T15:24:57.163Z"
+     "finishedAt": "2026-12-27T15:24:57.163Z",
+     "runs": [
+      {
+       "id": "run-7260f44c-0557-4b21-ae2e-0a45e5d49162",
+       "status": "failed",
+       "trigger": "subagent",
+       "agentName": "Reviewer",
+       "model": "Scripted",
+       "runtime": "Scripted (test)",
+       "createdAt": "2026-12-27T15:24:51.736Z",
+       "startedAt": "2026-12-27T15:24:54.172Z",
+       "finishedAt": "2026-12-27T15:24:57.163Z"
+      }
+     ]
     }
    ],
    "messages": [
@@ -1144,11 +1118,7 @@
      "name": "Lead",
      "step": "Reply delivered",
      "model": "Scripted",
-     "stats": {
-      "cost": "—",
-      "tokens": "—",
-      "elapsed": "0s"
-     },
+     "stats": {},
      "status": "completed",
      "runtime": "Scripted (test)"
     }
@@ -1180,6 +1150,19 @@
    },
    "waitingForSubagents": false,
    "kind": "chat",
+   "runs": [
+    {
+     "id": "run-0a663daa-3740-41c4-bf4f-dba009a487cc",
+     "status": "completed",
+     "trigger": "user",
+     "agentName": "Lead",
+     "model": "Scripted",
+     "runtime": "Scripted (test)",
+     "createdAt": "2026-12-27T15:24:50.299Z",
+     "startedAt": "2026-12-27T15:24:50.299Z",
+     "finishedAt": "2026-12-27T15:24:51.787Z"
+    }
+   ],
    "subagents": [],
    "messages": [
     {
@@ -1321,11 +1304,7 @@
      "name": "Lead",
      "step": "Reply delivered",
      "model": "Scripted",
-     "stats": {
-      "cost": "—",
-      "tokens": "—",
-      "elapsed": "0s"
-     },
+     "stats": {},
      "status": "completed",
      "runtime": "Scripted (test)"
     }
@@ -1523,6 +1502,19 @@
    },
    "waitingForSubagents": false,
    "kind": "director",
+   "runs": [
+    {
+     "id": "run-fd0017ba-a4a9-4616-9381-43cd18baa83d",
+     "status": "completed",
+     "trigger": "user",
+     "agentName": "Director",
+     "model": "Claude Opus 5.6",
+     "runtime": "Claude Agent SDK",
+     "createdAt": "2026-12-27T15:24:50.616Z",
+     "startedAt": "2026-12-27T15:24:50.616Z",
+     "finishedAt": "2026-12-27T15:25:28.827Z"
+    }
+   ],
    "subagents": [],
    "messages": [
     {
@@ -1555,11 +1547,7 @@
      "name": "Director",
      "step": "Finished",
      "model": "Claude Opus 5.6",
-     "stats": {
-      "cost": "$0.0000",
-      "tokens": "0",
-      "elapsed": "1s"
-     },
+     "stats": {},
      "status": "done",
      "runtime": "Claude Agent SDK",
      "thinking": "adaptive"
@@ -2678,6 +2666,19 @@
    },
    "autonomy": "ask_first",
    "kind": "chat",
+   "runs": [
+    {
+     "id": "run-1f7a0c1e-9b0d-4f6c-8a63-5b1c0a4f7d20",
+     "status": "completed",
+     "trigger": "user",
+     "agentName": "Scholar",
+     "model": "Scripted",
+     "runtime": "Scripted (test)",
+     "createdAt": "2026-12-27T15:24:50.310Z",
+     "startedAt": "2026-12-27T15:24:50.310Z",
+     "finishedAt": "2026-12-27T15:24:52.900Z"
+    }
+   ],
    "subagents": [],
    "repositories": [],
    "messages": [
@@ -2709,11 +2710,7 @@
      "name": "Scholar",
      "step": "Reply delivered",
      "model": "Scripted",
-     "stats": {
-      "cost": "—",
-      "tokens": "—",
-      "elapsed": "0s"
-     },
+     "stats": {},
      "status": "completed",
      "runtime": "Scripted (test)"
     }

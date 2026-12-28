@@ -29,6 +29,7 @@ export type Step =
   | { waitForFile: string }
   | { shell: string }
   | { environment: true }
+  | { usage: { tokens?: number; costUsd?: number } }
   | { error: string }
   | { errorUnlessRetry: string }
   | { resume: true }

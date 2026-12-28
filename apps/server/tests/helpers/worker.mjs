@@ -8,8 +8,9 @@
 //   [{"tool": "spawn_subagents", "input": {…}}, {"reply": "Started."}]
 //
 // Steps: `reply`, `thinking`, `tool` + `input`, `sleep` (ms), `error`,
-// `errorUnlessRetry`, `title` (the session's title) and `resume: true`, which
-// replies with what the run resumed. `send_file` works on the session's files.
+// `errorUnlessRetry`, `title` (the session's title), `usage` (what the run used
+// so far, as `RunStats`) and `resume: true`, which replies with what the run
+// resumed. `send_file` works on the session's files.
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -156,6 +157,7 @@ class Runner {
       const lines = gunzipSync(Buffer.from(await saved.arrayBuffer())).toString("utf8");
       this.resumed = lines.split("\n").filter(Boolean).map((line) => JSON.parse(line).prompt);
     }
+    let usage = {};
     const agent = (status, step) => ({
       type: "agent-updated",
       agent: {
@@ -165,7 +167,7 @@ class Runner {
           runtime: job.agent.runtimes[0].name,
           status,
           step,
-          stats: { tokens: "—", cost: "—", elapsed: "0s" },
+          stats: usage,
         },
       },
     });
@@ -186,6 +188,10 @@ class Runner {
         return { status: "failed", error };
       }
       if (step.sleep) await sleep(step.sleep, undefined, { signal: this.stop.signal }).catch(() => {});
+      if (step.usage) {
+        usage = step.usage;
+        await this.emit(agent("running", "Working"));
+      }
       if (step.thinking) await this.write({ type: "reasoning-delta", delta: step.thinking });
       if (step.reply) await this.text(step.reply);
       if (step.resume) {

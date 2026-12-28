@@ -39,7 +39,7 @@ async function expectEnded(api: Api, route: string, reason: string) {
   assert.equal(session.agent.manager.status, "failed", "the panel");
   assert.equal(session.agent.manager.step, "Run failed");
   assert.equal(session.messages.at(-1).streaming ?? false, false);
-  const { items } = await api("/workspaces/desk/inbox");
+  const { items } = await api("/inbox");
   assert.equal(items.length, 1);
   assert.equal(items[0].title, "Run failed: Cut off");
   assert.equal(items[0].preview, reason);

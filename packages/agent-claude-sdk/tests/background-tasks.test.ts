@@ -14,7 +14,7 @@ import { after, before, test } from "node:test";
 
 import "../../../scripts/test-env.ts";
 
-import type { AgentContext, AgentRequest } from "@apex/agent";
+import type { AgentContext, AgentProgress, AgentRequest } from "@apex/agent";
 
 import { createAgent } from "../src/index.ts";
 
@@ -210,7 +210,7 @@ after(async () => {
 });
 
 /** One sandbox turn of the agent, its reply and diagnostics; cleans up after itself. */
-async function runTurn(savedSession?: string) {
+async function runTurn(savedSession?: string, signal = AbortSignal.timeout(60_000)) {
   const dir = await mkdtemp(path.join(tmpdir(), "apex-claude-run-"));
   const workdir = path.join(dir, "work");
   const transcript = path.join(dir, "transcript.jsonl");
@@ -232,6 +232,7 @@ async function runTurn(savedSession?: string) {
   /** What was written, and where a block ended. */
   const writes: string[] = [];
   const logs: string[] = [];
+  const usage: AgentProgress[] = [];
   const context: AgentContext = {
     reply: {
       beginThinking() {},
@@ -245,10 +246,12 @@ async function runTurn(savedSession?: string) {
       tool() {},
       toolResult() {},
     },
-    progress() {},
+    progress: (update) => {
+      if (update.tokens !== undefined) usage.push({ tokens: update.tokens, costUsd: update.costUsd });
+    },
     workdir,
     transcript,
-    signal: AbortSignal.timeout(60_000),
+    signal,
     log: (...args) => void logs.push(args.join(" ")),
   };
   const started = Date.now();
@@ -256,7 +259,7 @@ async function runTurn(savedSession?: string) {
     const outcome = await createAgent().run(request, context);
     const seconds = (Date.now() - started) / 1000;
     const saved = await readFile(transcript, "utf8").catch(() => "");
-    return { outcome, reply, writes, logs, seconds, transcript: saved };
+    return { outcome, reply, writes, logs, usage, seconds, transcript: saved };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -350,4 +353,39 @@ test("continues from the transcript after losing both workdir and Claude config"
   assert.match(text(messages[0]), /go/);
   assert.match(text(messages[1]), /The first answer/);
   assert.match(text(messages[2]), /continue/);
+});
+
+test("a resumed session reports only what each run used", options, async () => {
+  // The scripted API counts one token in and one out per request.
+  api.reset(() => "HELLO");
+  const first = await runTurn();
+  assert.equal(first.usage.at(-1)?.tokens, 2);
+  const cost = first.usage.at(-1)!.costUsd!;
+  assert.ok(cost > 0);
+
+  let saved = first.transcript;
+  for (let i = 0; i < 2; i++) {
+    const next = await runTurn(saved);
+    assert.deepEqual(next.outcome, { status: "completed" });
+    assert.equal(next.usage.at(-1)?.tokens, 2);
+    assert.ok(Math.abs(next.usage.at(-1)!.costUsd! - cost) < 1e-9);
+    saved = next.transcript;
+  }
+});
+
+test("a stopped run reports what it used", options, async () => {
+  const stop = new AbortController();
+  api.reset(() => {
+    setTimeout(() => stop.abort(), 1_000);
+    return bash({ command: "sleep 60", description: "Wait" });
+  });
+  const run = await runTurn(undefined, stop.signal);
+  assert.deepEqual(run.outcome, { status: "aborted" });
+  assert.equal(run.usage.at(-1)?.tokens, 2);
+
+  // The next run goes on from the stopped one's totals.
+  api.reset(() => "HELLO");
+  const next = await runTurn(run.transcript);
+  assert.deepEqual(next.outcome, { status: "completed" });
+  assert.equal(next.usage.at(-1)?.tokens, 2);
 });

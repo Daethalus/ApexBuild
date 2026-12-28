@@ -46,7 +46,7 @@ import { buildPrompt, buildResumePrompt } from "@apex/agent/history";
 import type { RuntimeModel, RuntimeThinking } from "@apex/protocol/agents";
 
 import { claudeEnv, credentialStaysInEnv, spawnClaude, unsetCredentialsHooks } from "./credentials.ts";
-import { readTranscript, TranscriptStore } from "./transcript.ts";
+import { readTranscript, sessionUsage, TranscriptStore, type SessionUsage } from "./transcript.ts";
 
 /** Stderr kept per attempt to recognise a start that failed for want of a sandbox. */
 const STDERR_TAIL_CHARS = 4_096;
@@ -721,6 +721,16 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
    */
   let background: BackgroundTask[] = [];
 
+  /** Report what this run used: the totals of a resumed session include its earlier runs. */
+  const reportUsage = (total: SessionUsage) => {
+    // Lower totals didn't go on from the saved ones (a failed start reports zeros).
+    const before = store?.before && total.tokens >= store.before.tokens ? store.before : { tokens: 0, costUsd: 0 };
+    progress({
+      tokens: total.tokens - before.tokens,
+      costUsd: Math.max(0, total.costUsd - before.costUsd),
+    });
+  };
+
   const handle = (message: SDKMessage) => {
     switch (message.type) {
       case "system":
@@ -810,7 +820,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         ) {
           sandboxMissing = true;
         }
-        progress({ tokens: totalTokens(message), costUsd: message.total_cost_usd });
+        reportUsage(sessionUsage(message.modelUsage, message.total_cost_usd));
         return;
     }
   };
@@ -979,6 +989,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     signal.removeEventListener("abort", onAbort);
     run?.close();
     const writeError = await store?.flush();
+    // A stopped run ends before its result, but what it used was saved.
+    if (!result && store?.usage) reportUsage(store.usage);
     if (writeError) context.log(`[claude] Writing the transcript failed: ${errorMessage(writeError)}`);
     // The transcript has the session; Claude Code's own copy must not pile up
     // in a host's ~/.claude.
@@ -1020,14 +1032,6 @@ function describeApiError(kind: string, text: string) {
     return "Claude Code could not authenticate with Anthropic. Add an OAuth token or API key in Settings → Model secrets.";
   }
   return text || `The model request failed (${kind}).`;
-}
-
-function totalTokens(result: SDKResultMessage) {
-  let total = 0;
-  for (const u of Object.values(result.modelUsage)) {
-    total += u.inputTokens + u.outputTokens + u.cacheReadInputTokens + u.cacheCreationInputTokens;
-  }
-  return total;
 }
 
 function toRecord(value: unknown): Record<string, unknown> {

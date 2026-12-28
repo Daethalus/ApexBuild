@@ -18,6 +18,7 @@ import {
   type Session,
   session,
   shell,
+  type Tray,
   type WebContents,
 } from "electron";
 
@@ -29,6 +30,7 @@ import { agentEnv, bundledPaths } from "./paths.ts";
 import { choosePort } from "./port.ts";
 import { ServerProcess } from "./server.ts";
 import { addRecent, loadSettings, saveSettings, type Settings } from "./settings.ts";
+import { createTray } from "./tray.ts";
 import { isWebUrl, normalizeServerUrl, parseUrl, probeServer } from "./urls.ts";
 
 const BACKGROUND = "#0a0a0a";
@@ -63,6 +65,7 @@ let localUrl = "";
 let mainWindow: BrowserWindow | null = null;
 let mainPartition = "";
 let connectWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
 /** The server the main window shows (or is meant to show); null while none. */
 let currentOrigin: string | null = null;
 /** What the bundled status page shows. */
@@ -95,7 +98,8 @@ function windowBounds() {
 let saveTimer: NodeJS.Timeout | undefined;
 function rememberWindow(window: BrowserWindow): void {
   clearTimeout(saveTimer);
-  if (window.isDestroyed() || window.isMinimized() || window.isFullScreen()) return;
+  // Hidden in the tray, it was remembered when it was closed.
+  if (window.isDestroyed() || !window.isVisible() || window.isMinimized() || window.isFullScreen()) return;
   settings.window = { ...window.getNormalBounds(), maximized: window.isMaximized() };
   persist();
 }
@@ -107,6 +111,20 @@ function persist(): void {
     log.write(`desktop: could not save the settings: ${error}`);
   }
 }
+
+/** Closing the main window leaves its page and the server running; the tray icon brings it back. */
+function hideToTray(window: BrowserWindow): void {
+  rememberWindow(window);
+  for (const other of BrowserWindow.getAllWindows()) if (other !== window) other.close();
+  // macOS leaves a black screen behind a full-screen window that is hidden.
+  if (process.platform === "darwin" && window.isFullScreen()) {
+    window.once("leave-full-screen", () => window.hide());
+    window.setFullScreen(false);
+  } else window.hide();
+}
+
+/** The main window as a dialog's parent: a dialog on a hidden one couldn't be seen. */
+const visibleWindow = () => (mainWindow?.isVisible() ? mainWindow : null);
 
 /** The main window on `partition`. A server's cookies live in its own, so changing server replaces the window. */
 function windowFor(partition: string): BrowserWindow {
@@ -133,11 +151,13 @@ function windowFor(partition: string): BrowserWindow {
   };
   window.on("resize", later);
   window.on("move", later);
-  window.on("close", () => rememberWindow(window));
+  window.on("close", (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    hideToTray(window);
+  });
   window.on("closed", () => {
-    if (mainWindow !== window) return;
-    mainWindow = null;
-    for (const other of BrowserWindow.getAllWindows()) other.close();
+    if (mainWindow === window) mainWindow = null;
   });
 
   const contents = window.webContents;
@@ -288,7 +308,7 @@ async function startLocal(retried = false, lockDeadline = Date.now() + LOCK_WAIT
     currentOrigin = null;
     for (const window of BrowserWindow.getAllWindows()) if (window !== mainWindow) window.close();
     status = { title: "The local server stopped", message: reason, log: child.tail(30), actions: ["restart", "logs"] };
-    // With the window closed (macOS), it is shown when one is opened again.
+    // In the tray, it is seen once the window is opened again.
     if (mainWindow) showStatus(status);
   };
 
@@ -359,7 +379,7 @@ async function confirmLeavingLocal(): Promise<boolean> {
     message: "Stop working on this computer?",
     detail: "The local server stops when you switch. Agents that are still working on this computer will be interrupted.",
   };
-  const parent = connectWindow ?? mainWindow;
+  const parent = connectWindow ?? visibleWindow();
   const { response } = await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
   return response === 0;
 }
@@ -383,6 +403,7 @@ async function connectTo(input: string): Promise<{ ok: true } | { ok: false; err
     settings.recentServers = addRecent(settings.recentServers, origin);
     persist();
     await openRemote(origin);
+    showWindow();
     return true;
   });
   return switched ? { ok: true } : { ok: false, error: "" };
@@ -409,7 +430,7 @@ function useLocal(): void {
 
 function openConnectDialog(): void {
   if (connectWindow) return connectWindow.focus();
-  const parent = mainWindow ?? undefined;
+  const parent = visibleWindow() ?? undefined;
   const window = new BrowserWindow({
     parent,
     modal: parent !== undefined && process.platform !== "darwin",
@@ -434,7 +455,7 @@ function openConnectDialog(): void {
   void window.loadFile(page("connect.html")).catch(() => {});
 }
 
-// ---- IPC: the bundled pages, and the two calls of a server's own pages --------
+// ---- IPC: the bundled pages, and the few calls of a server's own pages --------
 
 function handle(channel: string, pageName: string, handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown): void {
   const expected = pathToFileURL(page(pageName)).href;
@@ -450,11 +471,15 @@ function handle(channel: string, pageName: string, handler: (event: IpcMainInvok
 /** For the page the main window shows, while that is one of its server's. */
 function handleServerPage(channel: string, handler: () => void): void {
   ipcMain.handle(channel, (event) => {
-    const frame = event.senderFrame;
-    const shown = frame !== null && frame === event.sender.mainFrame && event.sender === mainWindow?.webContents;
-    if (!shown || !isShownServer(frame.url)) throw new Error("Refused.");
+    if (!isServerPage(event)) throw new Error("Refused.");
     handler();
   });
+}
+
+function isServerPage(event: IpcMainInvokeEvent | IpcMainEvent): boolean {
+  const frame = event.senderFrame;
+  const shown = frame !== null && frame === event.sender.mainFrame && event.sender === mainWindow?.webContents;
+  return shown && isShownServer(frame.url);
 }
 
 const isShownServer = (url: string) => currentOrigin !== null && parseUrl(url)?.origin === currentOrigin;
@@ -494,6 +519,10 @@ function registerIpc(): void {
     return connectTo(url);
   });
   handle("connect:cancel", "connect.html", () => connectWindow?.close());
+  // Not from a bundled page: the server's own, whose notification was clicked (src/preload.ts).
+  ipcMain.on("window:focus", (event) => {
+    if (isServerPage(event)) showWindow();
+  });
 }
 
 // ---- Rules for every page ----------------------------------------------------
@@ -570,17 +599,23 @@ function restrict(target: Session): void {
 
 /** The app's first page. An online server is checked first: one that doesn't answer has no menu to leave it with. */
 function goHome(): void {
+  showWindow();
   const origin = settings.remoteUrl;
   if (settings.mode === "remote" && origin) void enqueue(() => openRemote(origin));
   else if (currentOrigin) void load(`${currentOrigin}/`);
 }
 
-function focus(): void {
-  if (quitting || !app.isReady()) return;
-  if (!mainWindow) return void reopen();
+function showWindow(): void {
+  if (quitting || !mainWindow) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+}
+
+function focus(): void {
+  if (quitting || !app.isReady()) return;
+  if (mainWindow) showWindow();
+  else void reopen();
 }
 
 function main(): void {
@@ -589,9 +624,8 @@ function main(): void {
   app.on("activate", focus);
   app.on("web-contents-created", (_event, contents) => guard(contents));
   app.on("session-created", restrict);
-  app.on("window-all-closed", () => {
-    if (process.platform !== "darwin") app.quit();
-  });
+  // Listening keeps the app from quitting: it stays in the tray.
+  app.on("window-all-closed", () => {});
   app.on("before-quit", (event) => {
     if (quitDone) return;
     event.preventDefault();
@@ -599,6 +633,8 @@ function main(): void {
     quitting = true;
     if (mainWindow) rememberWindow(mainWindow);
     for (const window of BrowserWindow.getAllWindows()) window.hide();
+    tray?.destroy();
+    tray = null;
     void stopLocal().finally(() => {
       quitDone = true;
       app.quit();
@@ -617,6 +653,7 @@ function main(): void {
     restrict(session.defaultSession);
     registerIpc();
     Menu.setApplicationMenu(buildMenu({ openLogs, openData: () => openFolder(DATA_DIR), home: goHome }));
+    tray = createTray(ICON, { open: focus, quit: () => app.quit() });
     void reopen();
   });
 }

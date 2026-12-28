@@ -154,9 +154,9 @@ All tools act as the API key's user. Workspace tools accept `workspace` (slug or
 | `list_workflow_runs` | The workflow's runs, newest first. |
 | `get_workflow_run` | One run's node statuses, agent outputs and (optionally) the log. |
 | `cancel_workflow_run` | Cancel a running workflow run. |
-| `list_inbox` | The user's notifications in a workspace, with the unread count. |
-| `mark_inbox_read` | Mark one item or everything read. |
-| `archive_inbox_item` | Move one item, or every item, out of the inbox. |
+| `list_inbox` | The user's notifications of all their workspaces, or of one, with the unread count. |
+| `mark_inbox_read` | Mark one item or everything read, in all workspaces or in one. |
+| `archive_inbox_item` | Move one item, or every item, out of the inbox, in all workspaces or in one. |
 | `list_registration_invites` | Whether public sign-up is open and which invite links work. Server admins. |
 | `create_registration_invite` | Create a one-use invite link (returned once, 1–30 days). Server admins. |
 | `revoke_registration_invite` | Revoke an invite link. Server admins. |

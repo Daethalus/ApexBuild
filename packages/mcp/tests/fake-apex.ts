@@ -119,6 +119,19 @@ function send(res: ServerResponse, status: number, body?: unknown): void {
   res.end(payload);
 }
 
+/** The caller's inbox: one for all workspaces, each item with its own. */
+const inboxItems = [
+  { id: "item-1", kind: "failure", title: "Run failed", from: "Manager agent", slug: "acme" },
+  { id: "item-2", kind: "workflow", title: "Triage finished", from: "Nightly triage", slug: "lab" },
+].map(({ slug, ...item }) => ({
+  ...item,
+  preview: "",
+  body: "",
+  when: "2026-12-27T15:24:53.279Z",
+  unread: true,
+  workspace: { id: `id-${slug}`, name: slug, slug },
+}));
+
 export async function startFakeApex(): Promise<FakeApex> {
   const requests: RecordedRequest[] = [];
   const workspaces = [
@@ -513,6 +526,37 @@ export async function startFakeApex(): Promise<FakeApex> {
         return;
       }
     }
+    if (parts[0] === "api" && parts[1] === "inbox") {
+      if (parts.length === 2 && req.method === "GET") {
+        const only = url.searchParams.get("workspace");
+        const items = inboxItems.filter(({ workspace }) => !only || workspace.slug === only);
+        send(res, 200, { items, unread: items.length, counts: {} });
+        return;
+      }
+      if (parts.length === 2 && req.method === "PATCH") {
+        const action = (body as { action?: string } | null)?.action;
+        if (action === "archive-all") {
+          send(res, 200, { archived: 2 });
+          return;
+        }
+        if (action === "read-all") {
+          send(res, 200, { marked: 1 });
+          return;
+        }
+        send(res, 400, { error: "`action` must be read-all or archive-all" });
+        return;
+      }
+      if (parts.length === 3 && req.method === "PATCH") {
+        send(res, 200, { item: inboxItems[0] });
+        return;
+      }
+      if (parts.length === 3 && req.method === "DELETE") {
+        send(res, 204);
+        return;
+      }
+      send(res, 404, { error: "Not found" });
+      return;
+    }
     // Sessions and tasks are named by their id alone; the rest names its workspace.
     const byId = parts[0] === "api" && (parts[1] === "sessions" || parts[1] === "tasks");
     if (byId || (parts[0] === "api" && parts[1] === "workspaces" && parts.length >= 4)) {
@@ -870,31 +914,6 @@ export async function startFakeApex(): Promise<FakeApex> {
             });
             return;
           }
-        }
-        send(res, 404, { error: "Not found" });
-        return;
-      }
-      if (rest[0] === "inbox") {
-        if (rest.length === 1 && req.method === "GET") {
-          send(res, 200, { items: [], unread: 0 });
-          return;
-        }
-        if (rest.length === 1 && req.method === "PATCH") {
-          const action = (body as { action?: string } | null)?.action;
-          if (action === "archive-all") {
-            send(res, 200, { archived: 2 });
-            return;
-          }
-          if (action === "read-all") {
-            send(res, 200, { marked: 1 });
-            return;
-          }
-          send(res, 400, { error: "`action` must be read-all or archive-all" });
-          return;
-        }
-        if (rest.length === 2 && req.method === "DELETE") {
-          send(res, 204);
-          return;
         }
         send(res, 404, { error: "Not found" });
         return;

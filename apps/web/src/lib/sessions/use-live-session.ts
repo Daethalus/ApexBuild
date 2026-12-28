@@ -70,6 +70,7 @@ export function useLiveSession(
           agent: snapshot.agent,
           activeRun: snapshot.activeRun,
           agentId: snapshot.agentId,
+          runs: snapshot.runs,
           subagents: snapshot.subagents,
           queued: snapshot.queued ?? [],
         });

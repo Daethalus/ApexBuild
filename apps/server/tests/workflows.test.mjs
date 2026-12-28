@@ -1546,7 +1546,7 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
       );
 
       // The inbox of the member who ran it has the item, unread.
-      const inbox = (await api("/inbox", { workspace: workspaceSlug })).data;
+      const inbox = (await api(`/inbox?workspace=${workspaceSlug}`)).data;
       const item = inbox.items.find((entry) => entry.title === `Nightly report: ${reply}`);
       assert.ok(item, "the notification is in the inbox");
       assert.equal(item.kind, "workflow");
@@ -1561,7 +1561,7 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
         const runs = (await api(`/workflows/${workflow.id}/runs`, { workspace: workspaceSlug })).data.runs;
         return runs.length === 2 && runs[0].status !== "running" ? runs : null;
       });
-      const inboxAgain = (await api("/inbox", { workspace: workspaceSlug })).data;
+      const inboxAgain = (await api(`/inbox?workspace=${workspaceSlug}`)).data;
       const items = inboxAgain.items.filter((entry) => entry.title === `Nightly report: ${reply}`);
       assert.equal(items.length, 2);
       assert.ok(items.every((entry) => entry.kind === "workflow"));

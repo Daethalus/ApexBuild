@@ -51,6 +51,7 @@ import {
   appendEvents,
   clearQueuedMessages,
   hasQueuedMessages,
+  loadSessionRuns,
   loadSubagents,
   lockSession,
   newMessageId,
@@ -110,17 +111,22 @@ async function taskNumbers(tx: Tx, ids: (string | null)[]): Promise<Map<string, 
 
 /** The UI's shape for one row. */
 export async function subagentView(tx: Tx, row: SubagentRow): Promise<Subagent> {
-  const numbers = await taskNumbers(tx, [row.taskId]);
-  return toSubagent(row, row.taskId ? (numbers.get(row.taskId) ?? null) : null);
+  return (await subagentViews(tx, [row]))[0];
 }
 
-/** Rows for the UI, with task numbers in one query. */
+/** Rows for the UI, with their runs and task numbers in one query each. */
 export async function subagentViews(tx: Tx, rows: SubagentRow[]): Promise<Subagent[]> {
   const numbers = await taskNumbers(
     tx,
     rows.map((r) => r.taskId)
   );
-  return rows.map((row) => toSubagent(row, row.taskId ? (numbers.get(row.taskId) ?? null) : null));
+  const runsOf = await loadSessionRuns(
+    tx,
+    rows.map((r) => r.sessionId)
+  );
+  return rows.map((row) =>
+    toSubagent(row, runsOf.get(row.sessionId) ?? [], row.taskId ? (numbers.get(row.taskId) ?? null) : null)
+  );
 }
 
 type SpawnInput = {
@@ -450,7 +456,6 @@ export async function retrySubagent(tx: Tx, ctx: ToolContext, input: RetryInput)
       agentName: agent.name,
       model: null,
       runtime: null,
-      stats: null,
       result: null,
       error: null,
       // Back in its batch: the manager hears of it with the rest.
@@ -637,7 +642,6 @@ type MirrorUpdate = {
       step: string;
       model: string;
       runtime?: string;
-      stats: { tokens: string; cost: string };
     };
   };
   /** The batch also finishes the run: write the last progress unthrottled. */
@@ -645,7 +649,7 @@ type MirrorUpdate = {
 };
 
 /**
- * Mirror the child run's progress (step, model, stats) into the parent's
+ * Mirror the child run's progress (step, model, what it used) into the parent's
  * panel. Only `finishSubagentRun` sets a final status: the worker's own
  * "completed" comes before the run is closed and its result stored.
  */
@@ -688,7 +692,6 @@ function mirrorPatch(row: SubagentRow, update: MirrorUpdate, now: Date) {
       patch.step = manager.step;
       patch.model = manager.model;
       patch.runtime = manager.runtime ?? null;
-      patch.stats = { tokens: manager.stats.tokens, cost: manager.stats.cost };
       patch.mirroredAt = now;
     }
   }

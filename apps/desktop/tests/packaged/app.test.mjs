@@ -416,7 +416,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
     await panel.getByText("Failed", { exact: true }).waitFor();
     for (const text of ["Live", "Running"]) assert.equal(await panel.getByText(text, { exact: true }).count(), 0, text);
     await shot(page, "interrupted-run");
-    await go("/desk/inbox");
+    await go("/inbox");
     await page.getByRole("button", { name: /Run failed: Streaming/ }).first().click();
     await page.getByText(reason).filter({ visible: true }).first().waitFor();
     assert.equal(await page.getByText("stopped unexpectedly").count(), 0);

@@ -457,6 +457,16 @@ with 40 runs on 5 workers, each writing 20 pieces of text a second, watched by
 5 browsers, and the data in memory, the server used about 85 % of a core and
 text reached the browser in 60 ms (p50) and 130 ms (p95).
 
+**What runs used.** Each run keeps its own tokens, cost, start and end in `runs`,
+from its runner's `agent-updated` events. A session's snapshot lists its runs and
+each subagent's (`SessionRun`), the page follows them with the session's events, and
+the totals of the panel are sums of that list, made where they are shown.
+
+A runtime reports what its run alone used. Claude Code, Codex and Pi all go on
+counting from the saved session's total when they resume one, so each runtime takes
+off what the transcript says was used before. A stopped run counts too: Claude Code
+and Codex save what they used in the transcript, which is read once they have ended.
+
 ### 5.7 Organizations
 
 As in ApexAgent: an organization owns workspaces, people and workers.
@@ -589,6 +599,12 @@ Same origin as the API, so requests use relative URLs.
   restart of the server, and the server says where that leads (§5.3). "Back to
   ApexBuild" in the menu opens the server's `/`. A reload stays on the page, a
   session's in the middle of a run too.
+- Closing the window hides it: its page, the server and the runs go on, and the
+  app stays in the tray (macOS: the menu bar) with "Open ApexBuild" and "Quit".
+  A click on the icon (not on macOS, where it opens the menu), on a notification
+  or a second start shows the window again. Only quitting, there or in the
+  application menu, ends the app. A Linux desktop without a tray (GNOME without
+  its AppIndicator extension) shows no icon: starting the app again shows the window.
 - It stops the server with the shutdown message, and kills its process tree
   after 10 seconds. The server removes its containers in that time, and doesn't
   wait for a download or a build.
@@ -622,11 +638,12 @@ Same origin as the API, so requests use relative URLs.
 - The application menu has no File menu. The folders of the logs and the data are
   under Help, Close and Quit under Window (on macOS Quit is in the app's own menu).
 - Pages run with context isolation, sandbox and no Node integration. The preload
-  script gives the pages of the server the window shows, local or remote, three
-  things (`DesktopApp` in `apps/web/src/lib/desktop.ts`): whether that server is
-  this computer's, a call that switches to this computer, and one that opens the
-  dialog to connect. They take nothing from the page, so a server can't name the
-  one to connect to. It has no other access to the machine, and any other page, like
+  script gives the pages of the server the window shows, local or remote, four
+  things: whether that server is this computer's, a call that switches to this
+  computer, one that opens the dialog to connect (`DesktopApp` in
+  `apps/web/src/lib/desktop.ts`), and a `window.focus()` that also shows a hidden
+  window. They take nothing from the page, so a server can't name the one to
+  connect to. It has no other access to the machine, and any other page, like
   a provider's sign-in, gets nothing. The main process checks the sender of each call.
 - The window's title is the page's (§11.1). Away from the server, at a sign-in,
   it is the host's name and the app's.
@@ -897,10 +914,10 @@ as a whole. It doesn't recognise other encodings, shorter pieces, a sign-in Clau
 Code refreshed in the keychain or its file during the run, or what the agent
 writes to files, commits, uploads or sends over the network.
 
-## 11. Account home: sessions and tasks across workspaces
+## 11. Account home: sessions, tasks and the inbox across workspaces
 
-People work in several workspaces at once, so sessions and their own tasks are
-on the account's pages, not inside one workspace. This is where ApexBuild
+People work in several workspaces at once, so sessions, their own tasks and their
+inbox are on the account's pages, not inside one workspace. This is where ApexBuild
 leaves ApexAgent's layout on purpose. The style stays: same components,
 classes, spacing and words.
 
@@ -915,33 +932,40 @@ workspace itself still names it, because that is what the page is about.
 | `/sessions` | New session | account |
 | `/sessions/all` | All sessions, of every workspace and the director | account |
 | `/sessions/:id` | Any session the user may read: a chat, a director session, a task's conversation, a subagent's or workflow's transcript | account |
+| `/inbox` | The user's one inbox, with the notifications of every workspace. `?workspace=` (a slug) shows one's, `?item=` opens an item | account |
 | `/tasks` | Every task assigned to the user, of every workspace | account |
 | `/tasks/new` | New task, with a workspace select | account |
 | `/tasks/:id` | One task | account |
 | `/knowledge`, `/settings/…` | as before, plus `/settings/archived-sessions` | as before |
 | `/:workspace` | opens `/:workspace/tasks` | – |
 | `/:workspace/tasks` | The workspace's board, with everyone's tasks | workspace |
-| `/:workspace/{inbox,workflows,knowledge,agents,settings}/…` | as before, without archived sessions | workspace |
+| `/:workspace/{workflows,knowledge,agents,settings}/…` | as before, without archived sessions | workspace |
 
 - Gone: `/director/…`, `/:workspace/sessions/…`, `/:workspace/tasks/new`,
-  `/:workspace/tasks/:id` and `/:workspace/settings/archived-sessions`. No
-  redirects: nothing was released with them.
+  `/:workspace/tasks/:id`, `/:workspace/inbox` and
+  `/:workspace/settings/archived-sessions`. No redirects: nothing was released
+  with them.
 - The slugs `sessions`, `tasks`, `inbox` and every other first segment the app
   or the server uses are reserved.
-- Account sidebar: Overview, Tasks, Knowledge. On every page the list of
+- Account sidebar: Overview, Inbox, Tasks, Knowledge. On every page the list of
   sessions follows (New session, Pinned, Recent, View all). New session, a
   session's row and View all are marked while their page is shown.
-- Workspace sidebar: Account home, Inbox, Tasks, Workflows, Knowledge, Agents.
+- Workspace sidebar: Account home, Tasks, Workflows, Knowledge, Agents.
   New session is only on the account's pages.
 - The top of both is one menu, named after the place the user is in:
   "ApexBuild" on the account's pages, else the workspace. It is where the
-  workspaces are listed, by organization in `server` mode, each with its unread
-  count, and they open `/:workspace/tasks`. Account home is in it too. The
-  current place is marked, and picking the current workspace stays on the page.
-  On the account's pages the button has the unread count of all workspaces.
+  workspaces are listed, by organization in `server` mode, and they open
+  `/:workspace/tasks`. Account home is in it too. The current place is marked, and
+  picking the current workspace stays on the page.
+- The inbox's unread count is at its link in the account sidebar, and in a
+  workspace at Account home, which leads to it. The overview's table has the
+  count of each workspace, which opens the inbox with only its items.
+- In the inbox every item says which workspace it is about. With two or more
+  workspaces it has the workspace select as a filter; "Mark all read" and
+  "Archive all" then change only the chosen one's items.
 - Both sidebars are the same shell with other content. Pages use one header and
   one way to open the sidebar on a phone.
-- Desktop notifications cover the inboxes of all workspaces, on every page.
+- Desktop notifications are shown for the inbox's new items, on every page.
 - The browser's tab says what the page shows: `<what> · ApexBuild`, and
   `<what> · <workspace> · ApexBuild` on a workspace's own pages. `<what>` is the
   name of the session, task (`#4 Title`), article, workflow or agent, else the
@@ -1066,6 +1090,9 @@ issues or escalations: they count in the totals of its owner's overview.
 | `POST /api/runs/:id/cancel`, `GET /api/files/:id` | as under a workspace before |
 | `GET /api/tasks?archived=` | `AccountTasksResponse`: the tasks assigned to the caller, and their workspaces' labels, each with its `workspaceId`. `archived` as on the board |
 | `GET /api/tasks/:id` | `AccountTaskDetailResponse` |
+| `GET /api/inbox?workspace=&archived=` | `InboxResponse`: the caller's items of every workspace they can open, newest first, each with its `workspace`, and the unread `counts` of all. `workspace`: only that one's (a slug or id). `archived=true`: the archived ones, last archived first |
+| `PATCH /api/inbox` | `InboxActionRequest`: `read-all` or `archive-all`, of every workspace or of `workspace` |
+| `PATCH`, `DELETE /api/inbox/:id`, `POST /api/inbox/:id/restore` | `{ unread }`, archive, and back from the archive |
 | `PATCH`, `DELETE /api/tasks/:id`, `…/:id/{comments,comments/:commentId,session}` | as under a workspace before |
 
 - `POST …/:id/runs` in a director session answers like in a chat, but never
@@ -1090,7 +1117,7 @@ issues or escalations: they count in the totals of its owner's overview.
   and create), `tasks/archive`, `tasks/labels/…`, and everything else.
   `/api/director` keeps the director's settings.
 - These are the only addresses: nothing under `/api/workspaces/:workspace` or
-  `/api/director` answers for a session, a run, a file or one task.
+  `/api/director` answers for a session, a run, a file, one task or the inbox.
   `tests/access-by-id.test.mjs` has a rule for every route by id and fails for
   one without, or for one under the old addresses.
 - Every link the server writes (tool results, escalations, inbox, the watchdog,

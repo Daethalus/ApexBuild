@@ -716,38 +716,38 @@ export class ApexClient {
 
   // Inbox and repositories -------------------------------------------------
 
-  async inbox(workspace: string): Promise<InboxResponse> {
-    return this.request(workspacePath(workspace, "/inbox"));
+  /** The user's inbox: the items of all their workspaces, or of one. */
+  async inbox(workspace?: string): Promise<InboxResponse> {
+    return this.request("/inbox", { query: { workspace } });
   }
 
-  async markInboxRead(workspace: string): Promise<number> {
-    const data = await this.request<{ marked: number }>(workspacePath(workspace, "/inbox"), {
+  /** Mark every item read, or one workspace's; answers how many changed. */
+  async markInboxRead(workspace?: string): Promise<number> {
+    const data = await this.request<{ marked: number }>("/inbox", {
       method: "PATCH",
-      body: { action: "read-all" },
+      body: { action: "read-all", workspace },
     });
     return data.marked;
   }
 
-  async setInboxItemRead(workspace: string, itemId: string, unread: boolean): Promise<InboxItemResponse["item"]> {
+  async setInboxItemRead(itemId: string, unread: boolean): Promise<InboxItemResponse["item"]> {
     return (
-      await this.request<InboxItemResponse>(
-        workspacePath(workspace, `/inbox/${segment(itemId)}`),
-        { method: "PATCH", body: { unread } }
-      )
+      await this.request<InboxItemResponse>(`/inbox/${segment(itemId)}`, {
+        method: "PATCH",
+        body: { unread },
+      })
     ).item;
   }
 
-  async archiveInboxItem(workspace: string, itemId: string): Promise<void> {
-    await this.request(workspacePath(workspace, `/inbox/${segment(itemId)}`), {
-      method: "DELETE",
-    });
+  async archiveInboxItem(itemId: string): Promise<void> {
+    await this.request(`/inbox/${segment(itemId)}`, { method: "DELETE" });
   }
 
-  /** Archive every item in the user's inbox; answers how many left. */
-  async archiveAllInbox(workspace: string): Promise<number> {
-    const data = await this.request<{ archived: number }>(workspacePath(workspace, "/inbox"), {
+  /** Archive every item in the inbox, or one workspace's; answers how many left. */
+  async archiveInbox(workspace?: string): Promise<number> {
+    const data = await this.request<{ archived: number }>("/inbox", {
       method: "PATCH",
-      body: { action: "archive-all" },
+      body: { action: "archive-all", workspace },
     });
     return data.archived;
   }

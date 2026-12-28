@@ -12,6 +12,7 @@ import {
   type ThreadEvent,
   type ThreadItem,
   type ThreadOptions,
+  type Usage,
 } from "@openai/codex-sdk";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -26,6 +27,7 @@ import type {
   CompletionRequest,
 } from "@apex/agent";
 import { buildPrompt, buildResumePrompt } from "@apex/agent/history";
+import { readJsonLines } from "@apex/agent/transcript";
 
 import {
   codexBinary,
@@ -37,7 +39,7 @@ import {
   selectProvider,
   type ProviderChoice,
 } from "./catalog.ts";
-import { turnStats } from "./cost.ts";
+import { turnStats, usageSince } from "./cost.ts";
 import {
   codexEnv,
   createCodexHome,
@@ -50,6 +52,7 @@ import { PROFILE, sandboxProblem, unsupportedPlatform } from "./guarded.ts";
 import {
   readTranscript,
   restoreSession,
+  threadUsage,
   TranscriptWriter,
 } from "./transcript.ts";
 
@@ -158,6 +161,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
   /** The turn completed (`turn.completed` arrived). */
   let completed = false;
   let lastError: string | undefined;
+  /** What a resumed thread had used before this run. */
+  let before: Usage | undefined;
   /** How much of each item's text has been written to the reply. */
   const written = new Map<string, { text: number; reasoning: number }>();
   /** Tool calls already added, so a later update doesn't add the block again. */
@@ -172,6 +177,10 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     return created;
   };
 
+  /** Report what this run used, given what its thread did. */
+  const reportUsage = (total: Usage) =>
+    progress(turnStats(plan.provider.id, request.model.id, usageSince(total, before)));
+
   const handle = (event: ThreadEvent) => {
     switch (event.type) {
       case "thread.started":
@@ -181,7 +190,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         return;
       case "turn.completed":
         completed = true;
-        progress(turnStats(plan.provider.id, request.model.id, event.usage));
+        reportUsage(event.usage);
         return;
       case "turn.failed":
         failure = event.error.message;
@@ -341,6 +350,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         const saved = await readTranscript(request.resume.transcript, workdir);
         await restoreSession(saved, home.dir);
         threadId = saved.threadId;
+        before = threadUsage(saved.lines);
         savedFile = saved.sessionFile;
         log("[codex]", `Continuing thread ${threadId} (${saved.lines.length} entries).`);
       } catch (err) {
@@ -380,6 +390,11 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     }
   } finally {
     await writer?.stop().catch(() => {});
+    // A stopped or failed turn doesn't say what it used, but its rollout does.
+    if (!completed && writer && context.transcript) {
+      const total = threadUsage(await readJsonLines(context.transcript).catch(() => []));
+      if (total) reportUsage(total);
+    }
     if (home) {
       await keepRefreshedSignIn(home, context);
       await removeCodexHome(home);

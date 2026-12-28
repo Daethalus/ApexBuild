@@ -434,6 +434,7 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
           pullBusy={chat.pullRequests.busy}
           pullNotes={chat.pullRequests.notes}
           repositories={chat.repositories}
+          runs={session?.runs ?? []}
           stopping={chat.stoppingAll}
           subagents={session?.subagents ?? []}
           waitingForSubagents={chat.waitingForSubagents}

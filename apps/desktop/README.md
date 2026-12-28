@@ -19,6 +19,10 @@ The first start asks whether to work on this computer or on a server. Later that
 changed in the menu under your name. To be asked again, quit the app and
 delete `settings.json`, next to the folder that Help → Open data folder opens.
 
+Closing the window leaves the app in the tray (macOS: the menu bar), with its agents
+still working. Quit from the icon's menu, or with Window → Quit (macOS: ApexBuild → Quit).
+On a Linux desktop without a tray, start the app again to get the window back.
+
 ## Work on it
 
 In `apps/desktop`:

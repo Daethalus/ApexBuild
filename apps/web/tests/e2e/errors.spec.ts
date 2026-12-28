@@ -28,10 +28,10 @@ test("empty pages say what to do first", async ({ ada: { page }, team }) => {
   for (const [path, text] of [
     ["/sessions", /manager/i],
     ["/sessions/all", /No sessions/],
+    ["/inbox", "Nothing here — you're all caught up."],
     ["tasks", "No tasks yet"],
     ["workflows", /No workflows yet/],
     ["agents", /No .*agents/i],
-    ["inbox", "Nothing here — you're all caught up."],
     ["settings/repositories", "No repositories yet."],
     ["settings/connectors", "No connectors yet"],
   ] as const) {

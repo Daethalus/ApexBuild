@@ -200,9 +200,13 @@ export type AgentProgress = {
    * Shown in the agent panel and on the workers page.
    */
   thinking?: string;
-  /** Tokens used by the run so far (a running total). */
+  /**
+   * Tokens used by the run so far (a running total). Only this run's: an SDK
+   * that continues a saved session (`AgentRequest.resume`) goes on counting
+   * from its earlier runs' total, which the runtime takes off.
+   */
   tokens?: number;
-  /** Cost of the run so far in US dollars (a running total). */
+  /** Cost of the run so far in US dollars (a running total), counted like `tokens`. */
   costUsd?: number;
 };
 

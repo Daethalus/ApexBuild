@@ -12,6 +12,8 @@
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import type { Usage } from "@openai/codex-sdk";
+
 import { readJsonLines, rebasePaths } from "@apex/agent/transcript";
 
 export const TRANSCRIPT_TYPE = "apex-transcript";
@@ -87,6 +89,18 @@ export async function readTranscript(file: string, cwd: string): Promise<SavedSe
   }
   if (!rollout.length) throw new Error("it has no entries");
   return { threadId: header.threadId, sessionFile, lines: rollout };
+}
+
+/** What the thread had used by the end of these rollout lines, or undefined when they don't say. */
+export function threadUsage(lines: string[]): Usage | undefined {
+  for (const line of lines.toReversed()) {
+    if (!line.includes('"token_count"')) continue;
+    const { payload } = JSON.parse(line) as {
+      payload?: { type?: string; info?: { total_token_usage?: Usage } | null };
+    };
+    if (payload?.type === "token_count" && payload.info?.total_token_usage) return payload.info.total_token_usage;
+  }
+  return undefined;
 }
 
 /** Write the saved rollout where Codex looks for it: CODEX_HOME/<sessionFile>. */

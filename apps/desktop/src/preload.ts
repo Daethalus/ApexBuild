@@ -1,7 +1,8 @@
 // The bridge between a page and the app. The bundled pages (file:) get the calls
 // they are made of. The pages of the server the window shows, this computer's or
-// an online one, get only the way to another server; every other page, such as a
-// sign-in's, gets nothing. The main process checks the sender of each call as well.
+// an online one, get the way to another server and a `window.focus()` that works
+// from the tray; every other page, such as a sign-in's, gets nothing. The main
+// process checks the sender of each call as well.
 import { contextBridge, ipcRenderer } from "electron";
 
 if (location.protocol === "file:") {
@@ -21,6 +22,18 @@ if (location.protocol === "file:") {
       local: shown.local,
       useLocal: () => ipcRenderer.invoke("server:use-local"),
       connect: () => ipcRenderer.invoke("server:connect"),
+    });
+    // The page focuses itself when its notification is clicked. Electron does nothing then
+    // while the window is hidden, so the main process is asked to show it.
+    contextBridge.executeInMainWorld({
+      func: (show: () => void) => {
+        const focus = window.focus.bind(window);
+        window.focus = () => {
+          show();
+          focus();
+        };
+      },
+      args: [() => ipcRenderer.send("window:focus")],
     });
   }
 }
