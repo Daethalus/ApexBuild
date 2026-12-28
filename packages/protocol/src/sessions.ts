@@ -67,6 +67,13 @@ export type ChatBlock =
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
+  /**
+   * ISO 8601. When the message was sent: a person's when they wrote it (also
+   * if it waited in the queue), a reply's when it was finished, or started
+   * while it is streaming. `applySessionEvent` sets it, so a `message-added`
+   * event only carries one that differs from the event's own time.
+   */
+  sentAt?: string;
   /** One entry per branch; most messages have a single version. */
   versions: string[];
   /** Segments of an assistant reply in order; absent in messages written before blocks existed. */

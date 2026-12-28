@@ -1034,6 +1034,8 @@ export const messages = sqliteTable(
     /** Seq of the event that added the message; orders the conversation. */
     position: integer("position").notNull(),
     role: text("role").$type<ChatMessage["role"]>().notNull(),
+    /** When a person wrote the message, or the reply was finished (`ChatMessage.sentAt`). */
+    sentAt: timestamptz("sent_at").notNull().$defaultFn(now),
     /**
      * The run the message belongs to: the run a user message started, or the
      * run whose worker wrote an assistant message.

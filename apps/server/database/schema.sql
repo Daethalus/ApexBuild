@@ -361,6 +361,7 @@ CREATE TABLE `messages` (
 	`id` text NOT NULL,
 	`position` integer NOT NULL,
 	`role` text NOT NULL,
+	`sent_at` integer NOT NULL,
 	`run_id` text,
 	`versions` text NOT NULL,
 	`blocks` text,

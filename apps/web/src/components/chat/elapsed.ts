@@ -9,17 +9,17 @@ export function formatElapsed(from: string, to: string | undefined, now: number 
   return s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`;
 }
 
-/** A ticking clock for elapsed times; `null` until mounted. */
-export function useNow() {
+/** A clock that ticks every `intervalMs`, for elapsed times; `null` until mounted. */
+export function useNow(intervalMs = 1_000) {
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
     const tick = () => setNow(Date.now());
     const first = setTimeout(tick, 0);
-    const timer = setInterval(tick, 1_000);
+    const timer = setInterval(tick, intervalMs);
     return () => {
       clearTimeout(first);
       clearInterval(timer);
     };
-  }, []);
+  }, [intervalMs]);
   return now;
 }
