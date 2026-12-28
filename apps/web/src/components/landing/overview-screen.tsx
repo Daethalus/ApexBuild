@@ -21,7 +21,7 @@ const REFRESH_MS = 30_000;
 
 /**
  * The account's home (docs/directors.md §7): the cross-workspace overview,
- * with KPIs, workspace activity and recent sessions.
+ * with KPIs and workspace activity.
  */
 export function OverviewScreen({ loaded }: { loaded: PlatformOverview }) {
   const router = useRouter();
