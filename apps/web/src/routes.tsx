@@ -207,7 +207,14 @@ export const routes: RouteObject[] = [
                     ...lazy(settings, "RegistrationSettings"),
                   },
                   { path: "github-app", ...lazy(settings, "GitHubAppSettings") },
-                  { path: "workers", loader: serverModeOnly("/settings/github-app"), ...lazy(settings, "WorkersScreen") },
+                  section("workers", 2, [
+                    { index: true, ...lazy(settings, "WorkersPage") },
+                    {
+                      path: ":worker",
+                      loader: serverModeOnly("/settings/workers"),
+                      ...lazy(settings, "WorkerPage"),
+                    },
+                  ]),
                 ],
               },
             ],
@@ -248,6 +255,7 @@ export const routes: RouteObject[] = [
                   { path: "github-app", loader: to("/settings/github-app") },
                   { path: "repositories", ...lazy(settings, "RepositoriesSettings") },
                   { path: "environment-variables", ...lazy(settings, "EnvironmentVariablesSettings") },
+                  { path: "image", ...lazy(settings, "WorkspaceImageSettings") },
                   {
                     // Members get the pages above; the rest are the admins'.
                     loader: ({ params }) =>

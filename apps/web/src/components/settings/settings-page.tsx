@@ -2,12 +2,12 @@ import type { ReactNode } from "react";
 
 import { useAppMode } from "@/lib/app-mode";
 
-import { type SettingsSlug, settingsSection } from "./settings-sections";
+import { type SettingsSlug, settingsSection, sectionLabel } from "./settings-sections";
 
 export function SettingsPageHeader({ slug, children }: { slug: SettingsSlug; children?: ReactNode }) {
   const mode = useAppMode();
   const section = settingsSection(slug);
-  const { label } = section;
+  const label = sectionLabel(section, mode);
   const description =
     "localDescription" in section && mode === "local"
       ? section.localDescription
