@@ -4,9 +4,14 @@ A workspace where people run and manage AI coding agents: chat with them, give t
 tasks and repositories, and follow what they do. It is one program with everything in
 it (web app, API, database, agents), as a desktop app or as a server for a team.
 
+Agents work in Docker or Podman containers, each with full access inside its own; a
+switch in the app gives them small virtual machines or the machine's GPU instead. More
+places to run them come as plugins: [the goals](docs/runtimes.md#1-goals).
+
 ## Use the desktop app
 
-Everything stays on your computer, and no server is needed. There are no
+Everything stays on your computer, and no server is needed. With Docker or Podman
+installed, agents can work in containers there too. There are no
 published installers yet: build one with
 [apps/desktop](apps/desktop/README.md). The app can also connect to an online server.
 
@@ -16,14 +21,17 @@ One container and one volume. With Docker, on your own computer:
 
 ```sh
 docker run -d --name apexbuild --stop-timeout 60 \
-  -p 127.0.0.1:3000:3000 -v apexbuild:/data ghcr.io/daethalus/apexbuild
+  -p 127.0.0.1:3000:3000 -v apexbuild:/data \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  ghcr.io/daethalus/apexbuild
 ```
 
 Open <http://localhost:3000> and register: the first account is the admin.
 
-For a server with a domain, https and agents that can use a shell, follow
-[docs/deploy.md](docs/deploy.md). If the image can't be downloaded, run
-`docker compose build` in this repository first.
+The last `-v` lets it start the agents' containers, and
+[makes it as powerful as root](docs/deploy.md#what-the-engines-socket-means) on that machine.
+For a server with a domain and https, follow [docs/deploy.md](docs/deploy.md). If the image
+can't be downloaded, run `docker compose up -d --build` in this repository instead.
 
 ## Develop
 
@@ -35,6 +43,8 @@ npm run dev           # the server and the web app
 npm run dev:desktop   # the desktop app
 npm run typecheck
 npm test              # one package: npm test -w @apex/worker
+npm run image         # ApexBuild's image, for agents in containers
 ```
 
 [How it is built, and the contracts between its parts](docs/architecture.md).
+[Where agents run](docs/runtimes.md).

@@ -13,17 +13,16 @@ It is read-only: copy from it, never edit it.
    own. API, database, worker and MCP server ship inside it.
 2. The same code also runs online as one server, used from a browser or from
    the desktop app.
-3. Deploying the online version is one container and one volume. There is no
-   separate worker, database or MCP service to set up, and no required
-   environment variable.
+3. Deploying the online version is one container and one volume, with the
+   socket of Docker or Podman. There is no separate worker, database or MCP
+   service to set up, and no required environment variable.
 4. The UI looks and behaves exactly like ApexAgent's: same layout, styles,
    components and texts. Only removed features disappear, the product name
    becomes ApexBuild, and sessions and tasks are on the account's pages (§11).
 
 Where agents run, now and later, is in [runtimes.md](runtimes.md): Docker or
 Podman containers by default, with a sandbox or a GPU as a switch in the app.
-Where this document says otherwise about workers, their environment variables,
-sandboxes, images or session files, runtimes.md is right until both are aligned.
+Workers' settings, images and session files are there too.
 
 "No internet" is about the app itself. An agent still calls its model
 provider, and git still calls its remote.
@@ -41,14 +40,18 @@ apps/desktop (Electron) ──starts──▶ apps/server ◀── browser
                                       │  static files of apps/web
                                       │  MCP endpoint at /mcp
                                       │  worker loop (in process)
-                                      └──▶ runner: one child process per run
+                                      └──▶ runner: one per run, in a container
+                                           or as a child process
 ```
 
-The runner stays a child process that talks to `/api/runner/*` over HTTP with
-its run token, as in ApexAgent. The worker loop runs inside the server process
+The runner is a process of its own that talks to `/api/runner/*` over HTTP with
+its run token, as in ApexAgent. Where it runs is a setting of the worker: in a
+container made by Docker or Podman, the default online, or as a child process, the
+default in the desktop app ([runtimes.md](runtimes.md)). A container has no way
+to the server but through its worker (runtimes.md §3). The worker loop runs inside the server process
 and uses `/api/worker/*` over loopback with a token generated at each start.
 The online version can have more workers on other machines, which use the same
-protocol with a token of their own (§5.6). OCI sandboxes can come later.
+protocol with a token of their own (§5.6).
 
 | Mode (`APEX_MODE`) | Used by | Listens on | Sign-in |
 | --- | --- | --- | --- |
@@ -92,18 +95,17 @@ Not ported, with their tables, routes, screens, tools, texts and tests:
 - Worker extras: the Worker metrics page, priority, drain from the UI,
   dismissals, metrics history. Several workers and a small Workers page stay
   (§5.6).
-- The per-agent "sandbox" choice and run routing by sandbox. Every run is
-  claimable by every worker. A run must never wait for a sandbox.
+- The per-agent "sandbox" choice and run routing by sandbox. Whether runs get one
+  is a setting of the worker. What a run may still wait for is in §5.6.
 - S3 file storage. Files are stored in the data directory.
 - Data backfills from older ApexAgent versions.
 
 Protocol modules that go: `deploy-gateway`, `deploys`, `deploy-mcp`,
-`executor`, `builds`, `images`, and `configs`, which only read their YAML
+`executor`, `builds`, `images` (`workspace-image` is new), and `configs`, which only read their YAML
 files. `RepositoryBranchesResponse` goes too: only the deploy and build dialogs
 listed branches. `workers` keeps `RuntimeAvailability` and gets the types of the
-Workers page (§5.6). The runner no
-longer reports the state of its working directory at the end of a run, which
-only served session disks. All other modules keep their type and field names,
+Workers page (§5.6). At the end of a run the runner says whether its working
+directory can go (`RunWorkspaceState`, runtimes.md §5). All other modules keep their type and field names,
 minus fields that only served a removed feature.
 
 The MCP tools `list_workers` and `dismiss_worker` go with the Workers page. The
@@ -153,7 +155,8 @@ own variables, and reads none of the server's above except
 | `APEX_WORKER_TOKEN` | required | The token shown when the worker was added |
 
 Data directory: `apex.db`, `secrets.key` (generated on first start, mode
-0600), `files/`, `sandboxes/`, and `apex.lock` while a server runs: a second
+0600), `files/`, `sandboxes/` (runs of the `local` runtime and the clones images
+are built from; with containers, session files are in the engine's volumes), and `apex.lock` while a server runs: a second
 server on the same directory refuses to start. A run's temp directory is in the
 system's temp folder instead, because Claude Code's sandbox needs a short path.
 
@@ -346,7 +349,7 @@ RabbitMQ couldn't do, and it would be one more service to deploy.
 
 An external worker is the same image with another command
 (`node index.js worker`, or `node apps/server/dist/index.js worker` in a
-checkout), and needs two settings:
+checkout). It needs two variables and, in a container, the engine's socket:
 
 ```sh
 docker run -d --name apexbuild-worker --restart unless-stopped --stop-timeout 60 \
@@ -572,16 +575,24 @@ Same origin as the API, so requests use relative URLs.
   after a restart of the server and from the menu. A reload stays on the page,
   a session's in the middle of a run too.
 - It stops the server with the shutdown message, and kills its process tree
-  after 10 seconds. It gives the server the login shell's `PATH` and no
-  inherited `APEX_*`, `ELECTRON_*` or `NODE_OPTIONS` variables. Tests add
+  after 10 seconds. The server removes its containers in that time, and doesn't
+  wait for a download or a build.
+- It gives the server its own environment, without `APEX_*`, `ELECTRON_*` and
+  `NODE_OPTIONS`. From the login shell come `PATH`, what else says where Docker or
+  Podman is (`DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, …) and `APEX_IMAGE`: an
+  app started from the dock has none of it. The folders of Docker's and Podman's
+  installers are searched last. Tests add
   `APEX_ENABLE_SCRIPTED_RUNTIME` with `resources/test-env.json`, the only name
   it may set.
 - When another server still holds the data directory (an app that was just
   killed), the start is retried for 30 seconds.
 - Nothing stays behind a killed app or server: the server stops when its IPC
   channel closes, and the bundled runner ends itself and its agent when the
-  process that started it is gone.
-- The local provider's isolation is `none`, so agents run guarded (§10):
+  process that started it is gone. A container a killed server left is removed at the
+  next start.
+- The user can turn containers on, where Docker or Podman is. Its image is asked for by
+  the version of `apps/server`, so packaging fails when the app has another.
+- Without them the local provider's isolation is `none`, so agents run guarded (§10):
   Claude Code has a shell only where its OS sandbox works, Codex runs on macOS
   and on Linux that allows its sandbox and refuses elsewhere, as on Windows, and
   Pi has files but no shell. The user can give an agent full access to the
@@ -622,32 +633,22 @@ Same origin as the API, so requests use relative URLs.
 ## 8. Online deployment
 
 ```sh
-docker run -p 3000:3000 -v apexbuild:/data ghcr.io/daethalus/apexbuild
+docker run -p 3000:3000 -v apexbuild:/data \
+  -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/daethalus/apexbuild
 ```
 
-The steps for a person with a server are in [deploy.md](deploy.md). The first
+The steps for a person with a server are in [deploy.md](deploy.md), and how the image
+is made and what the socket means in [runtimes.md](runtimes.md) §7. The first
 account to register becomes the server admin, and registration then closes unless
 an admin opens it.
 
-One image (`Dockerfile`) has two roles: without an argument it is the server, with
-`worker` an external worker (§5.6). It runs as the user `node` (1000), keeps
-everything in `/data`, and holds the same three bundles as the desktop app, with
-the runtimes' own files at `/app/agents`. `tini` is process 1: it passes the stop
-signal on and reaps what agents' commands leave behind. A stop with live runs can
-take longer than Docker's 10 seconds, so `compose.yaml` allows 60.
-
-**Agents run in a worker container.** The server's built-in worker works without
-one, but it runs beside the database and keys, so its agents are guarded (§10), and
-default Docker gives a guarded agent no shell. What would allow it takes away most of
-the container's own isolation, exactly where the keys are. So `compose.yaml` has a
-second container from the same image, with `APEX_LOCAL_SANDBOXED=true`, no volume and
-Docker's default confinement: that container is the sandbox. Setting
-`APEX_WORKER_TOKEN` turns the built-in worker off.
-
-Runs in one worker share its container and user: an agent can read other runs'
-files there and the worker's token, and with it receive other people's runs and
-their credentials. So an online server is for people who trust each other. A
-sandbox per run would be needed to change that.
+One image (`Dockerfile`) is the server without an argument, an external worker (§5.6)
+with `worker`, and what workers make containers from. It keeps everything in `/data`,
+and holds the same three bundles as the desktop app, with the runtimes' own files at
+`/app/agents`. It starts as root only to find the group of the engine's socket; the server
+runs as the user `node` (1000) without capabilities. `tini` is process 1: it passes the
+stop signal on and reaps what commands leave behind. A stop with live runs can take
+longer than Docker's 10 seconds, so `compose.yaml` allows 60.
 
 ## 9. Plan
 
@@ -662,6 +663,9 @@ agent alone owns the root files (`package.json`, `package-lock.json`,
 `tsconfig` base, `.gitignore`) and `packages/`.
 
 ## 10. Guarded mode
+
+This is about the `local` runtime: the desktop app without containers, and development.
+In a container or a sandbox agents have every tool, and nothing of this applies.
 
 The local provider isn't a sandbox (isolation `none`), so the runner asks the
 runtimes for the confinement `workdir`: no writes outside the working directory
@@ -678,8 +682,8 @@ agent (§10.1). Shell commands reach the sites in
 | Linux that allows user namespaces | files, shell ✓ | files, shell ✓ | files |
 | Ubuntu 24.04 as installed | files ✓ | refuses ✓ | files |
 | Windows | files, no shell ◇ | refuses ◇ | files ◇ |
-| Docker, default options | files; shell is offered but each command fails ✓ | refuses ✓ | files |
-| Docker, with the options below | files, shell ✓ | files, shell ✓ | files |
+| ApexBuild's own container, default options | files; shell is offered but each command fails ✓ | refuses ✓ | files |
+| ApexBuild's own container, with the options below | files, shell ✓ | files, shell ✓ | files |
 
 ✓ tried with the real binary and a fake model, on Ubuntu 24.04 (kernel 6.8) and
 Docker 29. In the row "Linux that allows user namespaces" (Ubuntu 24.04 with the
@@ -715,7 +719,8 @@ What a host needs:
 
   Ubuntu's own `bwrap-userns-restrict` profile is enough for Codex, but every
   command of Claude's fails with it.
-- **Docker**: `bubblewrap` and `socat` in the image, the profile above on an
+- **ApexBuild's own container**, with the `local` runtime chosen for its worker, which
+  containers make needless: `bubblewrap` and `socat` in the image, the profile above on an
   Ubuntu host, and all three of these options (or `--privileged`, which is
   worse). They weaken the container's own isolation from its host.
 
@@ -835,8 +840,7 @@ in the working directory. What does reach a run:
 or without, also those of subagents and background commands. The workspace's own
 environment variables do reach them; one can't have the name of a model
 credential (settings refuse it and the runner skips it). A runtime's own process
-gets only the credentials it can use. The same holds for external workers with
-isolation `container`.
+gets only the credentials it can use. The same holds in containers and sandboxes.
 
 | | How | Tested |
 | --- | --- | --- |
