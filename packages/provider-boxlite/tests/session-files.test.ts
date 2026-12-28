@@ -3,6 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
 import { SessionFiles } from "../host/session-files.ts";
 import { never, skip, until } from "./harness.ts";
@@ -111,6 +112,29 @@ check("after a crash there is one good copy", async ({ open, root }) => {
   assert.deepEqual(readdirSync(path.join(root, "tmp")), []);
   assert.deepEqual(readdirSync(path.join(root, "packed")), ["packed.tar.zst"]);
   for (const id of ["both", "packed"]) assert.equal(readFileSync(path.join((await take(next, id)).directory, "file"), "utf8"), id);
+});
+
+check("an archive is read to its end, also when tar needs no more of it", async ({ open, root, logs }) => {
+  const files = await open();
+  const first = await take(files, "s1");
+  writeFileSync(path.join(first.directory, "file"), "content");
+  first.release();
+  await compact(files, "s1");
+  const archive = path.join(root, "packed/s1.tar.zst");
+  const checksum = { params: { [constants.ZSTD_c_checksumFlag]: 1 } };
+  // tar has ended long before these zeros have.
+  const long = zstdCompressSync(Buffer.concat([zstdDecompressSync(readFileSync(archive)), Buffer.alloc(64 << 20)]), checksum);
+  writeFileSync(archive, long);
+  const again = await take(files, "s1");
+  assert.equal(readFileSync(path.join(again.directory, "file"), "utf8"), "content");
+  again.release();
+  await compact(files, "s1");
+  long[long.length - 1] ^= 1;
+  writeFileSync(archive, long);
+  const last = await take(files, "s1");
+  assert.deepEqual(readdirSync(last.directory), []);
+  last.release();
+  assert.match(logs.join(), /damaged/);
 });
 
 check("a damaged archive costs the session its files, not its next run", async ({ open, root, logs }) => {

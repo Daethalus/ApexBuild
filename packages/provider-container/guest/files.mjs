@@ -95,14 +95,24 @@ async function unpack() {
     "inherit",
     "inherit",
   ]);
+  const packed = createReadStream(archive);
+  exited.catch(() => packed.destroy());
+  // tar ends at the archive's end mark. What follows is read all the same: the
+  // checksum comes last.
+  const { stdin } = child;
+  stdin.on("error", () => {});
+  const all = new Writable({
+    write: (chunk, _encoding, done) => void stdin.write(chunk, () => done()),
+    final: (done) => void (stdin.end(), done()),
+    destroy: (error, done) => void (error && stdin.destroy(), done(error)),
+  });
   try {
-    await pipeline(createReadStream(archive), createZstdDecompress(), child.stdin);
+    await pipeline(packed, createZstdDecompress(), all);
   } catch (error) {
-    // tar that gave up first (a full disk) closes the pipe: its own error counts.
     if (/^(ZSTD|Z_|ERR_ZSTD)/.test(error.code ?? "")) process.exit(4);
+    // tar that gave up first (a full disk) says why.
     await exited;
-    // It ended well: it had everything, and was only faster than this pipe's end.
-    if (!/^(EPIPE|ERR_STREAM_PREMATURE_CLOSE)$/.test(error.code ?? "")) throw error;
+    throw error;
   }
   await exited;
   // The archive is deleted next: a power failure must not find neither.

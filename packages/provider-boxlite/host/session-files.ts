@@ -218,11 +218,11 @@ export class SessionFiles {
       await mkdir(temporary);
       const tar = new PassThrough();
       await all([
-        pipeline(createReadStream(this.#packed(id)), createZstdDecompress(), tar, { signal }),
         run("tar", ["--extract", "--file=-", "--preserve-permissions", "--numeric-owner", "--directory", temporary], {
           input: tar,
           signal,
         }),
+        pipeline(createReadStream(this.#packed(id)), createZstdDecompress(), tar, { signal }),
       ]);
       // All of it on the disk before the archive goes.
       await run("sync", ["--file-system", temporary]);

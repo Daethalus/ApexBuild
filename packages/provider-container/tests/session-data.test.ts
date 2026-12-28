@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
 import type { SandboxProvider } from "@apex/provider";
 
@@ -118,6 +119,22 @@ test("a damaged archive: the session starts without its files instead of never",
   const { engine, provider, logs } = await withFiles(t);
   await compact(provider);
   truncateSync(path.join(dir(engine, "archive", "s")!, "files.tar.zst"), 60);
+  assert.match(await run(provider, "s"), /run 1/);
+  assert.ok(logs.some((line) => /damaged/.test(line)));
+});
+
+test("an archive is read to its end, also when tar needs no more of it", async (t) => {
+  const { engine, provider, logs } = await withFiles(t);
+  await compact(provider);
+  const archive = () => path.join(dir(engine, "archive", "s")!, "files.tar.zst");
+  const checksum = { params: { [constants.ZSTD_c_checksumFlag]: 1 } };
+  // tar has ended long before these zeros have.
+  const long = zstdCompressSync(Buffer.concat([zstdDecompressSync(readFileSync(archive())), Buffer.alloc(64 << 20)]), checksum);
+  writeFileSync(archive(), long);
+  assert.match(await run(provider, "s"), /run 2/);
+  await compact(provider);
+  long[long.length - 1]! ^= 1;
+  writeFileSync(archive(), long);
   assert.match(await run(provider, "s"), /run 1/);
   assert.ok(logs.some((line) => /damaged/.test(line)));
 });

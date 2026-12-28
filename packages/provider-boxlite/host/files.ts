@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { open, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { Readable, Writable } from "node:stream";
+import { type Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 export type RunOptions = { input?: Readable; output?: Writable; signal?: AbortSignal };
@@ -28,13 +28,13 @@ export async function run(command: string, args: string[], { input, output, sign
   });
   const pipes: Promise<void>[] = [];
   if (input) {
+    ended.catch(() => input.destroy());
     pipes.push(
-      pipeline(input, child.stdin!).catch((error: NodeJS.ErrnoException) => {
-        // It stopped reading. Its status says whether that was in order.
-        if (error.code !== "EPIPE") {
-          child.kill("SIGKILL");
-          throw error;
-        }
+      pipeline(input, takesAll(child.stdin!)).catch(async (error: NodeJS.ErrnoException) => {
+        // The program gave up first: it says why.
+        if (error.code === "ERR_STREAM_PREMATURE_CLOSE") await ended;
+        else child.kill("SIGKILL");
+        throw error;
       }),
     );
   }
@@ -54,6 +54,19 @@ export async function run(command: string, args: string[], { input, output, sign
     throw error;
   }
   return stdout;
+}
+
+/**
+ * A program's stdin that takes everything, also once the program has read
+ * enough: tar ends at the archive's end mark, and a checksum comes after it.
+ */
+function takesAll(stdin: Writable): Writable {
+  stdin.on("error", () => {});
+  return new Writable({
+    write: (chunk, _encoding, done) => void stdin.write(chunk, () => done()),
+    final: (done) => void (stdin.end(), done()),
+    destroy: (error, done) => void (error && stdin.destroy(), done(error)),
+  });
 }
 
 /** Like `Promise.all`, but also a failure is only told when nothing works on it any more. */
