@@ -394,7 +394,10 @@ function LiveTaskSession({
               ...prev,
               messages: prev.messages.some((m) => m.id === id)
                 ? prev.messages
-                : [...prev.messages, { id, role: "user", versions: [text] }],
+                : [
+                    ...prev.messages,
+                    { id, role: "user", sentAt: new Date().toISOString(), versions: [text] },
+                  ],
               ...(!prev.activeRun && !finishedRunsRef.current.has(run.id) && { activeRun: run }),
             }
         );

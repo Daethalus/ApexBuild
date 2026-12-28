@@ -578,6 +578,7 @@ export async function startNextQueuedMessage(
   const message: ChatMessage = {
     id: next.messageId,
     role: "user",
+    sentAt: next.createdAt.toISOString(),
     versions: [next.text],
     ...(attachments.length && { attachments }),
   };

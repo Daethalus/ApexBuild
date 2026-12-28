@@ -55,6 +55,8 @@ import type {
 } from "@apex/protocol/sessions";
 
 import { MessageAttachments } from "./attachments";
+import { useNow } from "./elapsed";
+import { MessageTime } from "./message-time";
 import { hasPlatformSummary, isSendFile, PlatformTool, SendFileTool } from "./platform-tool";
 import { confirmationRequestOf, ToolConfirmationCard } from "./tool-confirmation";
 
@@ -75,6 +77,8 @@ export function ConversationMessages({
   /** The director replies, not a workspace's manager. */
   director?: boolean;
 }) {
+  const now = useNow(30_000);
+
   // The codes the user confirmed after each message, for its confirmation cards.
   const confirmedAfter: ReadonlySet<string>[] = [];
   let later = new Set<string>();
@@ -91,15 +95,17 @@ export function ConversationMessages({
   return messages.map((message, index) =>
     message.role === "user" ? (
       message.kind === "subagent-report" ? (
-        <SubagentReportMessage key={message.id} message={message} />
+        <SubagentReportMessage key={message.id} message={message} now={now} />
       ) : message.kind === "task-assignment" ? (
-        <TaskAssignmentMessage key={message.id} message={message} />
+        <TaskAssignmentMessage key={message.id} message={message} now={now} />
       ) : (
-        <Message from="user" key={message.id}>
+        <Message className="relative" from="user" key={message.id}>
           {message.attachments && message.attachments.length > 0 && (
             <MessageAttachments align="end" attachments={message.attachments} />
           )}
           {message.versions[0] && <MessageContent>{message.versions[0]}</MessageContent>}
+          {/* In the gap below the message, so showing it moves nothing. */}
+          <MessageTime className="absolute top-full right-0 pt-1" message={message} now={now} />
         </Message>
       )
     ) : (
@@ -110,6 +116,7 @@ export function ConversationMessages({
         isLast={index === messages.length - 1}
         key={message.id}
         message={message}
+        now={now}
         onConfirm={onConfirm}
         onRegenerate={onRegenerate}
       />
@@ -121,7 +128,7 @@ export function ConversationMessages({
  * The brief a manager gets when a task is assigned to it or started
  * (docs/task-sessions.md): written by the platform, not typed by a person.
  */
-function TaskAssignmentMessage({ message }: { message: ChatMessage }) {
+function TaskAssignmentMessage({ message, now }: { message: ChatMessage; now: number | null }) {
   const text = message.versions[0] ?? "";
   // The brief is written for the manager ("assigned to you by Alice"); say it
   // for the people reading along (`taskAssignmentPrompt`).
@@ -134,10 +141,11 @@ function TaskAssignmentMessage({ message }: { message: ChatMessage }) {
     : "The task was handed to the manager";
   const note = /\n\nNote[^\n]*:\n([\s\S]*?)\n\nget_task /.exec(text)?.[1];
   return (
-    <div className="rounded-xl border bg-muted/30 p-3 text-sm">
+    <div className="group/message rounded-xl border bg-muted/30 p-3 text-sm">
       <div className="flex items-center gap-2">
         <ClipboardListIcon className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 font-medium">{summary}</span>
+        <MessageTime className="ml-auto" message={message} now={now} />
       </div>
       {note && (
         <p className="mt-2 whitespace-pre-wrap rounded-md bg-background px-2 py-1.5 text-[13px]">
@@ -159,6 +167,7 @@ function TaskAssignmentMessage({ message }: { message: ChatMessage }) {
 
 export function AssistantMessage({
   message,
+  now,
   isLast,
   canRegenerate,
   onRegenerate,
@@ -167,6 +176,7 @@ export function AssistantMessage({
   director = false,
 }: {
   message: ChatMessage;
+  now: number | null;
   isLast: boolean;
   canRegenerate: boolean;
   onRegenerate: () => void;
@@ -241,6 +251,7 @@ export function AssistantMessage({
                 <RefreshCcwIcon className="size-4" />
               </MessageAction>
             )}
+            <MessageTime className="ml-1" message={message} now={now} />
           </MessageActions>
         </MessageToolbar>
       )}
@@ -308,14 +319,20 @@ function ReplySegment({
 }
 
 /** A platform-written report of finished subagents, not a user message. */
-export function SubagentReportMessage({ message }: { message: ChatMessage }) {
+export function SubagentReportMessage({
+  message,
+  now,
+}: {
+  message: ChatMessage;
+  now: number | null;
+}) {
   const report: SubagentReport | undefined = message.report;
   const n = report?.subagents.length ?? 0;
   // A failure reported before the rest of its batch finished.
   const early = report?.stillRunning ?? 0;
   const failed = report?.subagents.filter((s) => s.status === "failed").length ?? 0;
   return (
-    <div className="rounded-xl border bg-muted/30 p-3 text-sm">
+    <div className="group/message rounded-xl border bg-muted/30 p-3 text-sm">
       <div className="flex items-center gap-2">
         <BotIcon className="size-4 text-muted-foreground" />
         <span className="font-medium">
@@ -335,6 +352,7 @@ export function SubagentReportMessage({ message }: { message: ChatMessage }) {
         {report && !report.continued && (
           <Badge variant="outline">Needs a reply</Badge>
         )}
+        <MessageTime className="ml-auto" message={message} now={now} />
       </div>
       {report && n > 0 && (
         <ul className="mt-2 space-y-1">
