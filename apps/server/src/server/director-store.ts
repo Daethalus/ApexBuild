@@ -32,6 +32,7 @@ import { toolSpecsFor } from "./platform-tools/registry.ts";
 import { getRuntimes, parseChain, resolveChain } from "./runtimes.ts";
 import { FILES_ONLY_PROMPT, queueRun } from "./runs.ts";
 import {
+  announceArchived,
   appendEvents,
   deleteSession,
   DIRECTOR_SESSION_TITLE,
@@ -394,6 +395,7 @@ export async function startDirectorRun(
       // workspace chat. Directors don't spawn subagents today, but the field
       // belongs to the session.
       await tx.update(sessions).set({ autoWakes: 0, archivedAt: null }).where(eq(sessions.id, sessionId));
+      if (session.archivedAt) await announceArchived(tx, sessionId, null);
     });
   } catch (err) {
     // `runs_one_active_per_session_idx`: another run is already in progress.

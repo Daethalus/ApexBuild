@@ -455,7 +455,9 @@ async function setArchived(
         { archivedAt: session.archivedAt ?? new Date(), lastRun: null, autoWakes: 0 }
       : { archivedAt: null };
     await tx.update(sessions).set(change).where(eq(sessions.id, id));
-    if (workspaceId && !!session.archivedAt !== archived) {
+    const changed = !!session.archivedAt !== archived;
+    if (changed) await announceArchived(tx, id, change.archivedAt);
+    if (workspaceId && changed) {
       const { dispatchSessionEvents } = await import("./workflow-triggers.ts");
       await dispatchSessionEvents(tx, {
         workspaceId,
@@ -480,6 +482,10 @@ async function setArchived(
   }
   return "updated";
 }
+
+/** Tell whoever has the session open that it was archived, or is back (`null`). */
+export const announceArchived = (tx: Tx, id: string, archivedAt: Date | null) =>
+  appendEvents(tx, id, [{ type: "archive-updated", archivedAt: archivedAt?.toISOString() ?? null }]);
 
 /** What became of a change to a session: `not-listed` for a kind that is in no list. */
 export type SessionUpdate = "updated" | "not-found" | "not-listed" | "no-autonomy";
@@ -972,8 +978,8 @@ export async function appendEvents(
     .set({
       title: state.title,
       updatedAt: new Date(state.updatedAt),
-      // Every event here (including deltas and tool updates) is real activity.
-      lastActivityAt: at,
+      // Every other event (including deltas and tool updates) is real activity.
+      ...(events.some((e) => e.type !== "archive-updated") && { lastActivityAt: at }),
       agent: state.agent,
       activeRun: state.activeRun,
       agentId: state.agentId,

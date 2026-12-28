@@ -225,6 +225,7 @@ function summarizeEvent(event: SessionEvent): string | null {
     // Agent steps change frequently and are already the session's `activity`.
     case "agent-updated":
     case "autonomy-updated":
+    case "archive-updated":
     case "repository-updated":
       return null;
   }

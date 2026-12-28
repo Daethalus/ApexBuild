@@ -96,6 +96,7 @@ import { loadUserModelSecrets } from "./model-secrets-store.ts";
 import { loadRunEnvValues, loadWorkspaceEnvValues, openRunEnvValues, sealRunEnvValues } from "./env-vars-store.ts";
 import { redactSecrets, redactSecretsIn } from "./secrets.ts";
 import {
+  announceArchived,
   appendEvents,
   autoTitle,
   countQueuedMessages,
@@ -375,6 +376,7 @@ export async function startRun(
           .update(sessions)
           .set({ archivedAt: null })
           .where(eq(sessions.id, sessionId));
+        await announceArchived(tx, sessionId, null);
         session.archivedAt = null;
       }
       // A run in progress, or messages already waiting for one to end: either

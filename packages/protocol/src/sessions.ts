@@ -498,6 +498,8 @@ export type SessionEvent =
   | { type: "queue-updated"; queued: QueuedMessage[] }
   /** The session's autonomy level changed (`SessionDetail.autonomy`). */
   | { type: "autonomy-updated"; autonomy: SessionAutonomy }
+  /** The session was archived, or is back (`null`). */
+  | { type: "archive-updated"; archivedAt: string | null }
   /** Insert or replace one of the session's repositories (matched by `id`): its pull request changed. */
   | { type: "repository-updated"; repository: SessionRepository };
 

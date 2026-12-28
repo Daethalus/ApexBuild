@@ -350,6 +350,14 @@ export function useChatSession(
           // session is no longer waiting for subagents.
           if (event.message.kind === "subagent-report") void refresh();
           break;
+        case "archive-updated": {
+          // Archived or restored in another tab, or on another device.
+          const { archivedAt } = event;
+          setLoaded((meta) => meta && { ...meta, archivedAt });
+          listChangedRef.current = true;
+          break;
+        }
+
       }
     };
 

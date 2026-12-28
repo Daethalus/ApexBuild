@@ -104,6 +104,86 @@ test("archived sessions have a list of their own, last archived first", async ()
   await api("/sessions?archived=only", { as, status: 400 });
 });
 
+test("`limit` gives the first ones and how many there are", async () => {
+  const { as, one, chatOne, chatTwo, director } = await setup();
+  await patch(as, chatOne.id, { pinned: true });
+  const list = async (query) => {
+    const { sessions, total } = await api(`/sessions?${query}`, { as });
+    return [sessions.map(({ id }) => id), total];
+  };
+  assert.deepEqual(await list("limit=2"), [[director.id, chatTwo.id], 3]);
+  assert.deepEqual(await list("limit=50"), [[director.id, chatTwo.id, chatOne.id], 3]);
+  assert.deepEqual(await list(`limit=1&workspace=${one.slug}`), [[chatOne.id], 1]);
+  assert.deepEqual(await list("limit=1&workspace=director"), [[director.id], 1]);
+  await patch(as, director.id, { archived: true });
+  assert.deepEqual(await list("limit=1"), [[chatTwo.id], 2]);
+  assert.deepEqual(await list("limit=1&archived=true"), [[director.id], 1]);
+  for (const limit of ["0", "-1", "1.5", "all", ""]) await api(`/sessions?limit=${limit}`, { as, status: 400 });
+});
+
+test("`recent` gives what the sidebar shows: the pinned sessions, the last others and the open one", async () => {
+  const { as, one, chatOne, chatTwo, director } = await setup();
+  const [old, newer, newest] = await Promise.all([1, 2, 3].map(() => create(as, { workspace: one.slug })));
+  for (const [at, { id }] of [[1, old], [2_000, newer], [3_000, newest]]) {
+    await sql`update sessions set updated_at = ${at} where id = ${id}`;
+  }
+  assert.deepEqual(await ids(as, "?recent=2"), [newest.id, newer.id]);
+  // A pinned one is there however old it is, and takes no place of a recent one.
+  await patch(as, chatOne.id, { pinned: true });
+  assert.deepEqual(await ids(as, "?recent=2"), [newest.id, newer.id, chatOne.id]);
+  // So is the one whose page is open; once, when it is there anyway.
+  assert.deepEqual(await ids(as, `?recent=2&open=${old.id}`), [newest.id, newer.id, chatOne.id, old.id]);
+  assert.deepEqual(await ids(as, `?recent=2&open=${newest.id}`), [newest.id, newer.id, chatOne.id]);
+  assert.deepEqual(await ids(as, "?recent=2&open=nonsense"), [newest.id, newer.id, chatOne.id]);
+  // Never an archived one, or someone else's.
+  await patch(as, newest.id, { archived: true });
+  await patch(as, chatOne.id, { archived: true });
+  assert.deepEqual(await ids(as, `?recent=2&open=${newest.id}`), [newer.id, director.id]);
+  const other = await setup();
+  assert.deepEqual(await ids(as, `?recent=2&open=${other.chatOne.id}`), [newer.id, director.id]);
+  assert.deepEqual(await ids(as, "?recent=50"), [newer.id, director.id, chatTwo.id, old.id]);
+  await api("/sessions?recent=0", { as, status: 400 });
+});
+
+test("archiving and restoring reach whoever has the session open", async () => {
+  const { as, chatOne, director } = await setup();
+  const events = (id) => sql`
+    select event from session_events where session_id = ${id} and event->>'type' = 'archive-updated' order by seq`.then(
+    (rows) => rows.map(({ event }) => Boolean(event.archivedAt))
+  );
+  for (const { id } of [chatOne, director]) {
+    const [before] = await sql`select updated_at, last_activity_at from sessions where id = ${id}`;
+    // One event per change; the second time nothing changes.
+    for (const archived of [true, true, false, false]) await patch(as, id, { archived });
+    assert.deepEqual(await events(id), [true, false]);
+    assert.deepEqual(await sql`select updated_at, last_activity_at from sessions where id = ${id}`.then(([row]) => row), before);
+    await api("/sessions/bulk", { as, method: "POST", body: { action: "archive", ids: [id] } });
+  }
+  // Writing in it brings it back.
+  await api(`/sessions/${director.id}/runs`, { as, method: "POST", body: { message: "Hi" }, status: 202 });
+  assert.deepEqual(await events(director.id), [true, false, true, false]);
+});
+
+test("an inbox item names its session when the user's own list has it", async () => {
+  const { as, one, chatOne } = await setup();
+  const other = await signUp();
+  const [theirs] = await sql`
+    insert into sessions (workspace_id, user_id, title) values (${one.id}, ${other.id}, 'Theirs') returning id`;
+  for (const id of [chatOne.id, theirs.id, null]) {
+    await sql`
+      insert into inbox_items (workspace_id, user_id, kind, title, sender, session_id)
+      values (${one.id}, ${as.id}, 'failure', 'Look', 'Watchdog', ${id})`;
+  }
+  const titles = async () => {
+    const { items } = await api(`/workspaces/${one.slug}/inbox`, { as });
+    assert.equal(items.length, 3);
+    return items.flatMap(({ sessionId, sessionTitle }) => (sessionTitle ? [[sessionId, sessionTitle]] : []));
+  };
+  assert.deepEqual(await titles(), [[chatOne.id, "First"]]);
+  await patch(as, chatOne.id, { archived: true });
+  assert.deepEqual(await titles(), []);
+});
+
 test("someone without a workspace has empty lists and can still use the director", async () => {
   const as = await signUp();
   assert.deepEqual(await api("/sessions", { as }), { sessions: [] });

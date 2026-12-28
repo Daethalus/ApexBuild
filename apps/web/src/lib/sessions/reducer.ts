@@ -142,6 +142,11 @@ export function applySessionEvent(
     case "autonomy-updated":
       return { ...state, updatedAt: event.at, autonomy: event.autonomy };
 
+    case "archive-updated":
+      // Beside the conversation too (`SessionSummary.archivedAt`), and no change
+      // of it: the session keeps its place in the lists.
+      return state;
+
     case "repository-updated":
       // Repositories sit beside the conversation (`SessionDetail.repositories`),
       // not in this state: the page keeps them in its own copy.
