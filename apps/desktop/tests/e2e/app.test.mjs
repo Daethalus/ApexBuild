@@ -12,6 +12,7 @@ import { after, afterEach, describe, it } from "node:test";
 
 import { _electron } from "playwright";
 
+import { killApp, rememberProcess } from "../app-process.mjs";
 import { keepFailure } from "../keep-failure.mjs";
 
 const desktop = path.resolve(import.meta.dirname, "../..");
@@ -92,6 +93,7 @@ async function launch(user, env = {}) {
   let output = "";
   for (const stream of [app.process().stdout, app.process().stderr]) stream.on("data", (d) => (output += d));
   app.output = () => output;
+  await rememberProcess(app);
   // Record instead of opening a browser, a folder or a question.
   await app.evaluate(({ shell, dialog }) => {
     const seen = (globalThis.seen = { external: [], folders: [], questions: [], answer: 0 });
@@ -170,7 +172,7 @@ async function shot(page, name) {
 afterEach(async (test) => {
   await keepFailure(test, running);
   if (running) {
-    running.process().kill("SIGKILL");
+    killApp(running);
     running = null;
   }
 });
@@ -371,7 +373,7 @@ describe("desktop app", { timeout: 180_000 }, () => {
     }),
   );
 
-  it("stops the server on SIGTERM", () => endsCompletely((app) => app.process().kill("SIGTERM")));
+  it("stops the server on SIGTERM", () => endsCompletely((app) => killApp(app, "SIGTERM")));
 
   it("focuses the window on a second start", async () => {
     const user = profile();

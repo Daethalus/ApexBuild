@@ -22,6 +22,7 @@ import { after, afterEach, before, describe, it } from "node:test";
 
 import { _electron } from "playwright";
 
+import { killApp, rememberProcess } from "../app-process.mjs";
 import { startFakeDocker } from "../fake-docker.mjs";
 import { startFakeModel } from "../fake-model.mjs";
 import { keepFailure } from "../keep-failure.mjs";
@@ -119,6 +120,7 @@ async function launch(userData, env = {}) {
     env: { ...process.env, ANTHROPIC_API_KEY: "sk-ant-test", ANTHROPIC_AUTH_TOKEN: "", CLAUDE_CODE_OAUTH_TOKEN: "", ...env },
   });
   running = app;
+  await rememberProcess(app);
   if (!existsSync(path.join(userData, "settings.json"))) {
     const welcome = await until(() => app.windows().find((p) => p.url().endsWith("welcome.html")), "the first start's question", 90_000);
     await welcome.getByRole("button", { name: /^On this computer/ }).click();
@@ -222,7 +224,7 @@ before(async () => {
 afterEach(async (test) => {
   await keepFailure(test, running);
   model.release();
-  running?.process().kill("SIGKILL");
+  if (running) killApp(running);
   running = null;
 });
 after(async () => {
@@ -496,6 +498,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
 
     const app = await _electron.launch({ executablePath: executable, args: [...flags, `--user-data-dir=${other}`] });
     running = app;
+    await rememberProcess(app);
     const page = await until(() => app.windows().find((p) => p.url().endsWith("status.html")), "the status page", 90_000);
     const message = page.locator("#message");
     await until(async () => (await message.textContent()).includes("another development version"), "the reason");
@@ -555,7 +558,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
       const [left] = engine.containers.keys();
       const server = descendants(session.app.process().pid).find((p) => /[\\/]server[\\/]index\.js/.test(p.command));
       process.kill(server.pid, "SIGKILL");
-      session.app.process().kill("SIGKILL");
+      killApp(session.app);
       running = null;
       await gone([server], "the server");
       assert.ok(engine.containers.has(left), "the container goes on");
@@ -617,7 +620,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
   it("leaves no process behind when the app is killed", async () => {
     const session = await launch(userData);
     const { all } = await startClaudeRun(session);
-    session.app.process().kill("SIGKILL");
+    killApp(session.app);
     running = null;
     // Opened again at once, while the old server may still be stopping.
     const again = await launch(userData);
