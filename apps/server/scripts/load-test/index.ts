@@ -108,9 +108,9 @@ try {
   const { url } = JSON.parse((await printed(server, /^APEX_READY (.*)$/m))[1]) as { url: string };
 
   let cookie = "";
-  const api = async (route: string, body?: unknown) => {
+  const api = async (route: string, body?: unknown, method = body === undefined ? "GET" : "POST") => {
     const response = await fetch(`${url}/api${route}`, {
-      method: body === undefined ? "GET" : "POST",
+      method,
       // No reuse: the server may close an idle connection just as we use it.
       headers: { "Content-Type": "application/json", Cookie: cookie, Connection: "close" },
       ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -132,6 +132,8 @@ try {
 
   for (let i = 0; i < workerCount; i++) {
     const { token } = await api("/workers", { name: `load-${i}` });
+    // As processes on this machine: the default needs Docker.
+    await api(`/workers/load-${i}/settings`, { runtime: "local", slots }, "PATCH");
     const worker = start([entry, "worker"], {
       APEX_SERVER_URL: url,
       APEX_WORKER_TOKEN: token,
