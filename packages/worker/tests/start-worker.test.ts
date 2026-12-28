@@ -16,6 +16,7 @@ import "../../../scripts/test-env.ts";
 import type { ClaimedRun, ClaimRequest, Heartbeat, SandboxExit } from "@apex/protocol/dispatch";
 import type { RunAssignment, RunnerEvent } from "@apex/protocol/runner";
 import { API_HEADER, API_HEADER_VALUE } from "@apex/protocol/version";
+import { defaultWorkerSettings } from "@apex/protocol/worker-settings";
 
 import { startWorker, type RunningWorker, type StartWorkerOptions } from "../src/index.ts";
 
@@ -49,6 +50,12 @@ class FakeBackend {
   readonly heartbeats: Heartbeat[] = [];
   readonly exits: { runId: string; exit: SandboxExit }[] = [];
   readonly events = new Map<string, RunnerEvent[]>();
+  /** What a server says about the worker; empty for one that doesn't yet. */
+  answer: object = {
+    installId: "install",
+    workerId: "test-worker",
+    settings: { revision: 1, value: { ...defaultWorkerSettings("local"), slots: 2 } },
+  };
 
   constructor() {
     this.#server = createServer(async (req, res) => {
@@ -67,7 +74,7 @@ class FakeBackend {
         const route = url.slice("/api/worker/".length);
         if (route === "heartbeat") {
           this.heartbeats.push(JSON.parse(body));
-          return json({ destroy: [] });
+          return json({ destroy: [], ...this.answer });
         }
         if (route === "claim") {
           this.claims.push(JSON.parse(body));
@@ -149,9 +156,9 @@ async function setup(t: TestContext, options: Partial<StartWorkerOptions> = {}) 
   const worker: RunningWorker = await startWorker({
     backendUrl: `http://127.0.0.1:${port}`,
     token: TOKEN,
-    owner: "test-worker",
-    slots: 2,
     sandboxRoot: path.join(root, "sandboxes"),
+    apexImage: null,
+    release: null,
     runnerEntry: RUNNER_ENTRY,
     log: (...args) => logs.push(args.map(String).join(" ")),
     env: { ...process.env, APEX_ENABLE_SCRIPTED_RUNTIME: "1" },
@@ -228,18 +235,25 @@ test("a refused worker stops and says why", { timeout: 10_000 }, async (t) => {
   assert.equal(backend.claims.length, 0);
 });
 
+test("a server that sends no settings yet gets a local worker with four slots", { timeout: 60_000 }, async (t) => {
+  const { backend, port } = await setup(t);
+  backend.answer = {};
+  await backend.listen(port);
+  backend.add("run-3", [{ reply: "Hi." }]);
+  await waitFor("the end of the run", () => backend.exits.length > 0);
+  assert.deepEqual([backend.claims[0].slots, backend.claims[0].provider], [4, "local"]);
+});
+
 test("options that can't work are refused at the start", async () => {
   const options: StartWorkerOptions = {
     backendUrl: "http://127.0.0.1:9",
     token: TOKEN,
-    owner: "test-worker",
-    slots: 1,
+    apexImage: null,
+    release: null,
     sandboxRoot: path.join(tmpdir(), "apex-worker-unused"),
     runnerEntry: RUNNER_ENTRY,
     log: () => {},
   };
-  await assert.rejects(startWorker({ ...options, slots: 0 }), /slots must be an integer from 1 to 32/);
-  await assert.rejects(startWorker({ ...options, owner: "../x" }), /owner must match/);
   await assert.rejects(startWorker({ ...options, runnerEntry: "/nonexistent/runner.js" }), {
     message: `No runner found at ${path.resolve("/nonexistent/runner.js")}.`,
   });

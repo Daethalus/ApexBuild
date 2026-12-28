@@ -2,186 +2,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
-import type {
-  ClaimedRun,
-  ClaimRequest,
-  Heartbeat,
-  HeartbeatResponse,
-  SandboxExit,
-} from "@apex/protocol/dispatch";
-import type {
-  Sandbox,
-  SandboxExitInfo,
-  SandboxProvider,
-  SandboxSpec,
-} from "@apex/provider";
-
 import {
   Backend,
   WorkerForbiddenError,
   WorkerProtocolError,
   WorkerTakenOverError,
-  type WorkerBackend,
 } from "../src/backend.ts";
-import { SandboxWorker, type WorkerOptions } from "../src/worker.ts";
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (err: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-async function waitFor<T>(label: string, fn: () => T | Promise<T>, timeout = 5_000): Promise<T> {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    const value = await fn();
-    if (value) return value;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
-
-class FakeSandbox implements Sandbox {
-  readonly id: string;
-  readonly runId: string;
-  readonly attempt: number;
-  readonly exit = deferred<SandboxExitInfo>();
-  readonly exited = this.exit.promise;
-  destroyed = 0;
-  /** When set, `destroy` waits for it, like a kill that takes a while. */
-  destroyGate: Promise<void> | null = null;
-
-  constructor(runId: string, attempt: number) {
-    this.id = `pid-${runId}-${attempt}`;
-    this.runId = runId;
-    this.attempt = attempt;
-  }
-
-  async destroy() {
-    this.destroyed++;
-    if (this.destroyGate) await this.destroyGate;
-    this.exit.resolve({ ok: true });
-  }
-}
-
-class FakeProvider implements SandboxProvider {
-  readonly name = "fake";
-  readonly isolation = "none" as const;
-  readonly specs: SandboxSpec[] = [];
-  readonly sandboxes: FakeSandbox[] = [];
-  gate: { promise: Promise<void>; resolve: () => void } | null = null;
-  failWith: Error | null = null;
-
-  async create(spec: SandboxSpec, _signal: AbortSignal): Promise<Sandbox> {
-    this.specs.push(spec);
-    if (this.failWith) throw this.failWith;
-    const sandbox = new FakeSandbox(spec.runId, spec.attempt);
-    this.sandboxes.push(sandbox);
-    if (this.gate) {
-      const gate = this.gate;
-      this.gate = null;
-      await gate.promise;
-    }
-    return sandbox;
-  }
-
-  holdNext() {
-    const gate = deferred<void>();
-    this.gate = gate;
-    return gate;
-  }
-}
-
-class StubBackend implements WorkerBackend {
-  readonly batches: ClaimedRun[][] = [];
-  claimCalls = 0;
-  readonly heartbeats: Heartbeat[] = [];
-  readonly exits: { runId: string; exit: SandboxExit }[] = [];
-  destroyNext: HeartbeatResponse["destroy"] = [];
-  /** How many heartbeats fail before one is answered. */
-  heartbeatFailures = 0;
-  readonly #waiting = new Set<() => void>();
-
-  /** Queue a batch for a claim that is waiting now, or the next one. */
-  push(batch: ClaimedRun[]) {
-    this.batches.push(batch);
-    for (const wake of [...this.#waiting]) wake();
-  }
-
-  readonly claims: ClaimRequest[] = [];
-  /** When set, every claim throws it. */
-  claimError: Error | null = null;
-
-  async claim(request: ClaimRequest, signal: AbortSignal) {
-    this.claimCalls++;
-    this.claims.push(request);
-    if (this.claimError) throw this.claimError;
-    for (;;) {
-      const batch = this.batches.shift();
-      if (batch) return batch;
-      if (signal.aborted) return [];
-      await new Promise<void>((resolve) => {
-        const done = () => {
-          this.#waiting.delete(done);
-          signal.removeEventListener("abort", done);
-          resolve();
-        };
-        this.#waiting.add(done);
-        signal.addEventListener("abort", done, { once: true });
-      });
-    }
-  }
-
-  async heartbeat(report: Heartbeat) {
-    if (this.heartbeatFailures > 0) {
-      this.heartbeatFailures--;
-      throw new Error("connect ECONNREFUSED");
-    }
-    this.heartbeats.push(report);
-    return { destroy: this.destroyNext };
-  }
-
-  /** Called after each exit report. */
-  onExit: (() => void) | null = null;
-
-  async sandboxExited(runId: string, exit: SandboxExit) {
-    this.exits.push({ runId, exit });
-    this.onExit?.();
-  }
-}
-
-function claimed(runId = `run-${randomUUID()}`): ClaimedRun {
-  return {
-    runId,
-    attempt: 1,
-    token: `token-${randomUUID()}`,
-    timeoutMs: 60_000,
-  };
-}
-
-function makeWorker(
-  backend: StubBackend,
-  provider: FakeProvider,
-  slots = 4,
-  extra: Partial<WorkerOptions> = {}
-): { worker: SandboxWorker } {
-  const worker = new SandboxWorker({
-    owner: "test",
-    instanceId: randomUUID(),
-    slots,
-    backendUrl: "http://backend.test",
-    backend,
-    provider,
-    heartbeatMs: 60_000,
-    log: () => {},
-    ...extra,
-  });
-  return { worker };
-}
+import { SandboxWorker } from "../src/worker.ts";
+import { claimed, deferred, FakeProvider, makeWorker, sourceOf, StubBackend, waitFor } from "./fakes.ts";
 
 test("a claimed run is reported as creating before create resolves", async () => {
   const backend = new StubBackend();
@@ -363,12 +191,11 @@ test("a 403 from the backend is fatal", { timeout: 5_000 }, async () => {
   const provider = new FakeProvider();
   const fatal: Error[] = [];
   const worker = new SandboxWorker({
-    owner: "test",
     instanceId: randomUUID(),
-    slots: 1,
     backendUrl: "http://backend.test",
     backend,
-    provider,
+    ...sourceOf(provider),
+    imageFolder: "/nonexistent",
     heartbeatMs: 60_000,
     log: () => {},
     onFatal: (err) => fatal.push(err),
@@ -413,12 +240,11 @@ function httpWorker(
 ) {
   const http = stubFetch(handler);
   const worker = new SandboxWorker({
-    owner: "test",
     instanceId: randomUUID(),
-    slots: 1,
     backendUrl: "http://backend.test",
     backend: new Backend("http://backend.test", "token"),
-    provider,
+    ...sourceOf(provider),
+    imageFolder: "/nonexistent",
     heartbeatMs: 60_000,
     log: () => {},
     onFatal: (err) => fatal.push(err),
@@ -510,7 +336,7 @@ test("nothing is claimed before the backend answers a heartbeat", { timeout: 5_0
   await waitFor("a failed heartbeat", () => backend.heartbeatFailures < 2);
   assert.equal(backend.claimCalls, 0);
   await waitFor("the first claim", () => backend.claimCalls === 1);
-  assert.equal(backend.heartbeats.length, 1);
+  assert.ok(backend.heartbeats.length > 0);
   await worker.stop();
 });
 

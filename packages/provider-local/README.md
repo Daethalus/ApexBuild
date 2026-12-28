@@ -10,7 +10,7 @@ const provider = await createLocalProvider({ runnerEntry, sandboxRoot, owner, de
 
 **Isolation: `none`.** A runner and its agent run as this process's OS user and can see the machine's files, processes and network. The runner therefore runs the agent guarded: file tools stay inside the working directory, shell commands run only inside the runtime's OS sandbox (or not at all), fetches reach public addresses only, and secret files are denied. That is policy inside the agent runtimes, not isolation.
 
-**`sandboxed: true`** (an external worker's `APEX_LOCAL_SANDBOXED=true`) is for a machine that is itself a sandbox: a container or VM that holds this worker and nothing else. The provider then declares isolation `container`, so agents run with full permissions and can read anything the worker can, including its token. The server's own worker never sets it, because the database and keys are on its machine.
+There is no way to declare the machine itself a sandbox. Agents that should have every tool run in containers or sandboxes ([docs/runtimes.md](../../docs/runtimes.md)), which a worker's settings choose. Nothing of a session stays between its runs: this provider has no `images` and no `sessionData`.
 
 ## The runner
 
