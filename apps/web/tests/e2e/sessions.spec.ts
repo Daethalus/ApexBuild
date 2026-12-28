@@ -60,17 +60,18 @@ test("the overview shows the worker at work on a session, until it ends", async 
   await expect(reply(page, "On it.")).toBeVisible();
   await page.getByRole("link", { name: "Overview", exact: true }).click();
   const workers = page.getByRole("region", { name: "Workers" });
-  const session = workers.getByRole("link", { name: "Tidy the shelves" });
-  await expect(session).toBeVisible();
+  const worker = workers.getByRole("listitem").first();
   // With the numbers of the machine this test runs on. The heartbeats bring them.
   await expect(workers.getByRole("meter", { name: "CPU" })).toBeVisible({ timeout: 20_000 });
   if (process.platform !== "darwin") await expect(workers.getByRole("meter", { name: "Memory" })).toBeVisible();
-  await session.click();
+  await worker.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("link", { name: "Tidy the shelves" }).click();
   await end.open();
   await expect(reply(page, "Tidied.")).toBeVisible();
   await page.getByRole("link", { name: "Overview", exact: true }).click();
-  await expect(workers).toContainText("Online");
-  await expect(session).toHaveCount(0);
+  await worker.click();
+  await expect(dialog).toContainText("No sessions right now.");
 });
 
 test("attachments go up with a message and come back from the agent", async ({ ada: { page } }) => {

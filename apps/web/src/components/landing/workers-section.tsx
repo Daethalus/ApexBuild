@@ -1,8 +1,11 @@
-import { Building2Icon } from "lucide-react";
-import type { ReactNode } from "react";
+import { Building2Icon, ChevronRightIcon } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { useCurrentUser } from "@/components/auth/current-user-provider";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Meter } from "@/components/ui/meter";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FILL, level } from "@/components/usage/model-usage";
 import { StateBadge } from "@/components/workers/worker-state";
 import { useAppMode } from "@/lib/app-mode";
@@ -10,15 +13,21 @@ import Link from "@/lib/link";
 import { cn } from "@/lib/utils";
 import { displayName, formatAgo, runsWith, workerHref, workerState } from "@/lib/workers/state";
 import { sessionHref } from "@/lib/workspaces/links";
-import type { OverviewWorker, OverviewWorkerSession } from "@apex/protocol/director";
+import type { OverviewWorker } from "@apex/protocol/director";
 import { formatBytes } from "@apex/protocol/files";
 
-import { plural, relativeTime } from "./format";
+import { plural } from "./format";
 import { SectionHeading } from "./section-heading";
 
-/** The workers there for the user: how busy each one is, and the sessions it runs. */
+/** The workers there for the user and how busy each one is. Clicking one shows the sessions it runs. */
 export function WorkersSection({ workers }: { workers: OverviewWorker[] }) {
   const { user } = useCurrentUser();
+  const [openId, setOpenId] = useState<string | null>(null);
+  // The router (`@/router/keep-alive`) hides pages instead of unmounting them:
+  // without this the dialog would be there again when the user comes back.
+  useEffect(() => () => setOpenId(null), []);
+  // From the latest list, so what the dialog shows stays current.
+  const open = workers.find((worker) => worker.id === openId);
   return (
     <section aria-labelledby="workers-heading" className="scroll-mt-20" id="workers">
       <SectionHeading
@@ -29,37 +38,42 @@ export function WorkersSection({ workers }: { workers: OverviewWorker[] }) {
             </Link>
           )
         }
-        description="Where your agents run, how busy each machine is and what it works on."
+        description="Where your agents run and how busy each machine is. Click one to see its running sessions."
         id="workers-heading"
         title="Workers"
       />
       <ul className={cn("grid items-start gap-3", workers.length > 1 && "lg:grid-cols-2")}>
         {workers.map((worker) => (
-          <WorkerCard key={worker.id} manageable={user.serverAdmin} worker={worker} />
+          <WorkerCard key={worker.id} onOpen={() => setOpenId(worker.id)} worker={worker} />
         ))}
       </ul>
+      <Dialog onOpenChange={(next) => !next && setOpenId(null)} open={open !== undefined}>
+        {open && <WorkerSessions manageable={user.serverAdmin} worker={open} />}
+      </Dialog>
     </section>
   );
 }
 
-function WorkerCard({ worker, manageable }: { worker: OverviewWorker; manageable: boolean }) {
-  const local = useAppMode() === "local";
-  const { online, lastSeenAt, organization, sessions, otherRuns } = worker;
+const useWorkerName = (worker: OverviewWorker) => (useAppMode() === "local" ? "This computer" : displayName(worker));
+
+function WorkerCard({ worker, onOpen }: { worker: OverviewWorker; onOpen: () => void }) {
+  const { online, lastSeenAt, organization } = worker;
   const state = workerState(worker);
-  const name = local ? "This computer" : displayName(worker);
+  const name = useWorkerName(worker);
   const message = state === "preparing" || state === "problem" ? worker.status?.message : undefined;
   return (
-    <li aria-label={name} className="min-w-0 rounded-xl border bg-card">
+    // The whole box opens it. The button in it is for the keyboard and screen readers: its click comes up to here too.
+    <li
+      aria-label={name}
+      className="min-w-0 cursor-pointer rounded-xl border bg-card transition-colors hover:bg-muted/50 has-focus-visible:outline-2 has-focus-visible:outline-ring"
+      onClick={onOpen}
+    >
       <div className="space-y-1 p-4 pb-3">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <h3 className="min-w-0 truncate font-medium text-sm">
-            {manageable ? (
-              <Link className="hover:underline" href={local ? "/settings/workers" : workerHref(worker.id)}>
-                {name}
-              </Link>
-            ) : (
-              name
-            )}
+            <button aria-haspopup="dialog" className="cursor-pointer outline-none" type="button">
+              {name}
+            </button>
           </h3>
           <StateBadge state={state} />
           {organization && (
@@ -71,19 +85,18 @@ function WorkerCard({ worker, manageable }: { worker: OverviewWorker; manageable
               <span className="truncate">{organization.name}</span>
             </span>
           )}
-          {!online && (
-            <span className="ml-auto text-muted-foreground text-xs tabular-nums">
-              {lastSeenAt ? (
-                <span title={new Date(lastSeenAt).toLocaleString()}>
-                  seen {formatAgo(Date.parse(lastSeenAt), Date.now())}
-                </span>
-              ) : worker.builtIn ? (
-                "not running"
-              ) : (
-                "never connected"
-              )}
-            </span>
-          )}
+          <span className="ml-auto flex items-center gap-2 text-muted-foreground text-xs tabular-nums">
+            {online ? null : lastSeenAt ? (
+              <span title={new Date(lastSeenAt).toLocaleString()}>
+                seen {formatAgo(Date.parse(lastSeenAt), Date.now())}
+              </span>
+            ) : worker.builtIn ? (
+              "not running"
+            ) : (
+              "never connected"
+            )}
+            <ChevronRightIcon className="size-4 shrink-0" />
+          </span>
         </div>
         <p className="text-muted-foreground text-xs">
           {[runsWith(worker), keeps(worker)].filter(Boolean).join(" · ")}
@@ -95,24 +108,6 @@ function WorkerCard({ worker, manageable }: { worker: OverviewWorker; manageable
         )}
       </div>
       {online && <Usage worker={worker} />}
-      {(online || sessions.length > 0 || otherRuns > 0) && (
-        <div className="border-t px-4 py-3">
-          <h4 className="font-medium text-muted-foreground text-xs">Running sessions</h4>
-          {sessions.length > 0 && (
-            <ul className="mt-1.5 max-h-60 space-y-1 overflow-y-auto">
-              {sessions.map((session) => (
-                <SessionRow key={session.id} session={session} />
-              ))}
-            </ul>
-          )}
-          {otherRuns > 0 && (
-            <p className="mt-1.5 text-muted-foreground text-xs">
-              {plural(otherRuns, sessions.length ? "more session" : "session")} of other people
-            </p>
-          )}
-          {!sessions.length && !otherRuns && <p className="mt-1.5 text-muted-foreground text-sm">None right now.</p>}
-        </div>
-      )}
     </li>
   );
 }
@@ -176,22 +171,83 @@ function Use({
   );
 }
 
-function SessionRow({ session: { id, title, workspace, status, since } }: { session: OverviewWorkerSession }) {
+/** The sessions a worker runs now, in a table. */
+function WorkerSessions({ worker, manageable }: { worker: OverviewWorker; manageable: boolean }) {
+  const local = useAppMode() === "local";
+  const name = useWorkerName(worker);
+  const { sessions, otherRuns } = worker;
+  // Focus on the first session would look as if it were chosen.
+  const popup = useRef<HTMLDivElement>(null);
   return (
-    <li className="flex min-w-0 items-center gap-2 text-sm">
-      <span
-        aria-hidden
-        className={cn("size-1.5 shrink-0 rounded-full", status === "running" ? "bg-sky-500" : "bg-muted-foreground/50")}
-      />
-      <Link className="min-w-0 truncate hover:underline" href={sessionHref(id)}>
-        {title}
-      </Link>
-      <span className="ml-auto max-w-32 shrink-0 truncate pl-2 text-muted-foreground text-xs">
-        {workspace?.name ?? "Director"}
-      </span>
-      <span className="shrink-0 text-muted-foreground text-xs tabular-nums" title={new Date(since).toLocaleString()}>
-        {status === "starting" ? "starting" : relativeTime(since)}
-      </span>
-    </li>
+    <DialogContent className="sm:max-w-2xl" initialFocus={popup} ref={popup}>
+      <DialogHeader>
+        <DialogTitle className="flex min-w-0 items-center gap-2 pr-8">
+          <span className="truncate">{name}</span>
+          <StateBadge state={workerState(worker)} />
+        </DialogTitle>
+        <DialogDescription>The sessions it is running now.</DialogDescription>
+      </DialogHeader>
+      {sessions.length > 0 && (
+        <div className="min-w-0 overflow-hidden rounded-xl border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Session</TableHead>
+                <TableHead className="hidden sm:table-cell">Workspace</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Started</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {sessions.map(({ id, title, workspace, status, since }) => (
+                <TableRow key={id}>
+                  {/* Takes the room the others leave, and cuts a long title. */}
+                  <TableCell className="w-full max-w-0">
+                    <Link className="block truncate font-medium hover:underline" href={sessionHref(id)} title={title}>
+                      {title}
+                    </Link>
+                    <span className="block truncate text-muted-foreground text-xs sm:hidden">
+                      {workspace?.name ?? "Director"}
+                    </span>
+                  </TableCell>
+                  <TableCell className="hidden max-w-40 truncate text-muted-foreground sm:table-cell">
+                    {workspace?.name ?? "Director"}
+                  </TableCell>
+                  <TableCell>
+                    <span className="flex items-center gap-1.5">
+                      <span
+                        aria-hidden
+                        className={cn("size-1.5 rounded-full", status === "running" ? "bg-sky-500" : "bg-muted-foreground/50")}
+                      />
+                      {status === "running" ? "Running" : "Starting"}
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-right text-muted-foreground tabular-nums" title={new Date(since).toLocaleString()}>
+                    {formatAgo(Date.parse(since), Date.now())}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+      {otherRuns > 0 && (
+        <p className="text-muted-foreground">
+          {plural(otherRuns, sessions.length ? "more session" : "session")} of other people
+        </p>
+      )}
+      {!sessions.length && !otherRuns && <p className="text-muted-foreground">No sessions right now.</p>}
+      {manageable && (
+        <DialogFooter>
+          <Button
+            nativeButton={false}
+            render={<Link href={local ? "/settings/workers" : workerHref(worker.id)} />}
+            variant="outline"
+          >
+            Worker settings
+          </Button>
+        </DialogFooter>
+      )}
+    </DialogContent>
   );
 }

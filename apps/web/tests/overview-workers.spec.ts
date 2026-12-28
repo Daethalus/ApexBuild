@@ -18,7 +18,7 @@ async function serve(page: Page, ...workers: OverviewWorker[]) {
   return state;
 }
 
-test("the overview lists the workers, how busy they are and what they run", async ({ page }) => {
+test("the overview lists the workers and how busy they are, and a click on one shows its sessions", async ({ page }) => {
   await page.goto("/");
   const first = card(page, "Built-in worker");
   await expect(first).toContainText("Online");
@@ -34,24 +34,56 @@ test("the overview lists the workers, how busy they are and what they run", asyn
   await expect(second).toContainText("Acme Inc");
   await expect(second).toContainText("never connected");
   await expect(second.getByRole("meter")).toHaveCount(0);
-  await expect(second).not.toContainText("Running sessions");
 
-  const session = first.getByRole("listitem").filter({ hasText: "Compare queue libraries" });
-  await expect(session).toContainText("Acme");
+  // Its sessions are only in the dialog. Anywhere on the box opens it.
+  await expect(section(page)).not.toContainText("Retry failed webhook deliveries");
+  await first.getByText("Memory").click();
+  const dialog = page.getByRole("dialog", { name: "Built-in worker" });
+  const session = dialog.getByRole("row").filter({ hasText: "Retry failed webhook deliveries" });
+  await expect(session.getByRole("cell").nth(1)).toHaveText("Acme");
+  await expect(session.getByRole("cell").nth(2)).toHaveText("Running");
   await session.getByRole("link").click();
   await expect(page).toHaveURL(`/sessions/${builtIn.sessions[0].id}`);
+  await expect(dialog).toHaveCount(0);
+
+  // Back on the overview it is closed.
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(first).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await first.click();
+  await expect(dialog).toBeVisible();
+  await page.goBack();
+  await page.goForward();
+  await expect(first).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+});
+
+test("the keyboard opens a worker and closes it", async ({ page }) => {
+  await page.goto("/");
+  const button = card(page, "build-box").getByRole("button", { name: "build-box" });
+  await button.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "build-box" });
+  await expect(dialog).toContainText("No sessions right now.");
+  await expect(dialog.getByRole("table")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(button).toBeFocused();
 });
 
 test("only a server admin gets the way to the workers' settings", async ({ page, context }) => {
   await page.goto("/");
   await expect(section(page).getByRole("link", { name: "Manage workers" })).toBeVisible();
-  await card(page, "build-box").getByRole("link", { name: "build-box" }).click();
+  await card(page, "build-box").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Worker settings" }).click();
   await expect(page).toHaveURL("/settings/workers/build-box");
 
   await setCookies(context, { mock: "member" });
   await page.goto("/");
-  await expect(card(page, "build-box")).toBeVisible();
-  await expect(section(page).getByRole("link", { name: /Manage workers|build-box|Built-in/ })).toHaveCount(0);
+  await card(page, "build-box").click();
+  await expect(page.getByRole("dialog", { name: "build-box" })).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("Worker settings")).toHaveCount(0);
+  await expect(section(page).getByText("Manage workers")).toHaveCount(0);
 });
 
 test("the desktop app's one worker is this computer", async ({ page, context }) => {
@@ -59,7 +91,8 @@ test("the desktop app's one worker is this computer", async ({ page, context }) 
   await page.goto("/");
   await expect(section(page).getByRole("heading", { level: 3 })).toHaveText(["This computer"]);
   await expect(card(page, "This computer")).toContainText("This machine, limited access");
-  await card(page, "This computer").getByRole("link", { name: "This computer" }).click();
+  await card(page, "This computer").click();
+  await page.getByRole("dialog", { name: "This computer" }).getByRole("button", { name: "Worker settings" }).click();
   await expect(page).toHaveURL("/settings/workers");
 });
 
@@ -74,14 +107,19 @@ test("a worker's problem, sessions of others and unknown numbers are said", asyn
   const first = card(page, "Built-in worker");
   await expect(first).toContainText("Problem");
   await expect(first).toContainText("Docker doesn't answer.");
-  await expect(first).toContainText("1 session of other people");
   await expect(first.getByRole("meter")).toHaveCount(1);
-  await expect(card(page, "build-box")).toContainText("None right now.");
+  await expect(card(page, "build-box")).toBeVisible();
+  await first.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("1 session of other people");
+  await expect(dialog.getByRole("table")).toHaveCount(0);
 
-  // The page follows by itself.
+  // The page follows by itself, and so does the open dialog.
   state.workers = [{ ...builtIn, otherRuns: 2 }];
   await page.clock.runFor(11_000);
-  await expect(first).toContainText("Compare queue libraries");
-  await expect(first).toContainText("2 more sessions of other people");
+  await expect(dialog.getByRole("row")).toHaveCount(2);
+  await expect(dialog).toContainText("Retry failed webhook deliveries");
+  await expect(dialog).toContainText("2 more sessions of other people");
+  await page.keyboard.press("Escape");
   await expect(card(page, "build-box")).toHaveCount(0);
 });
