@@ -1,0 +1,28 @@
+# Sandboxes on a machine with /dev/kvm: BoxLite boots real micro-VMs in its
+# helper container. Started by hand: Actions → Runtimes (KVM) → Run workflow.
+# It needs no secrets.
+name: Runtimes (KVM)
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  boxlite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: ls -l /dev/kvm
+      - run: npm ci --ignore-scripts
+      - run: npm run build -w @apex/provider-boxlite
+      - run: npm test -w @apex/provider-boxlite
+        env:
+          APEX_REAL_KVM: "1"
+      # The helper is gone after a test that failed; what the kernel said is not.
+      - if: failure()
+        run: sudo dmesg | tail -100
