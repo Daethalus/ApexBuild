@@ -274,6 +274,7 @@
     "description": "Payments platform team",
     "nextTaskNumber": 7,
     "autoMerge": false,
+    "waitForCi": false,
     "createdAt": "2026-12-27T15:24:49.506Z",
     "updatedAt": "2026-12-27T15:24:49.506Z",
     "role": "admin",
@@ -290,6 +291,7 @@
     "description": "",
     "nextTaskNumber": 1,
     "autoMerge": false,
+    "waitForCi": false,
     "createdAt": "2026-12-27T15:24:49.514Z",
     "updatedAt": "2026-12-27T15:24:49.514Z",
     "role": "admin",
@@ -1295,7 +1297,8 @@
       "mergeable": true,
       "conflictSubagentId": null
      },
-     "autoMerge": null
+     "autoMerge": null,
+     "ci": null
     }
    ],
    "autonomy": "ask_first",

@@ -19,7 +19,7 @@ import type {
 import type { SessionAutoMerge } from "@apex/protocol/git";
 
 import type { Tx } from "./db/index.ts";
-import { repositories, sessionRepositories, sessions } from "./db/schema.ts";
+import { ciWatches, repositories, sessionRepositories, sessions } from "./db/schema.ts";
 import { sessionRepositoryFor } from "./git-store.ts";
 import { MERGE_CLAIM_STALE_MS, finishAutoMergeInTx } from "./pull-requests.ts";
 import { appendEvents, lockSession } from "./sessions-store.ts";
@@ -46,6 +46,7 @@ type MergeRow = {
   attempts: number;
   mergeSha: string | null;
   error: string | null;
+  ci: MergeEntry["ci"];
   claimSessionId: string | null;
   claimAgent: string | null;
   claimAt: Date | null;
@@ -68,6 +69,7 @@ const rowSelection = {
   attempts: sessionRepositories.autoMergeAttempts,
   mergeSha: sessionRepositories.autoMergeSha,
   error: sessionRepositories.autoMergeError,
+  ci: sql<MergeEntry["ci"]>`(select state from ${ciWatches} w where w.session_id = ${sessionRepositories.sessionId} and w.repository_id = ${sessionRepositories.repositoryId} and w.sha = ${sessionRepositories.pushedSha})`,
   claimSessionId: sessionRepositories.mergeClaimSessionId,
   claimAgent: sessionRepositories.mergeClaimAgent,
   claimAt: sessionRepositories.mergeClaimAt,
@@ -106,6 +108,7 @@ function toEntry(row: MergeRow): MergeEntry {
           note: row.note,
         }
       : null,
+    ci: row.ci,
     attempts: row.attempts,
     mergeSha: row.mergeSha,
     error: row.error,

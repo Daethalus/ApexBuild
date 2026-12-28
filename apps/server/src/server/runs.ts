@@ -1490,8 +1490,12 @@ export function startRunSweeper() {
       await sweepWorkflowRuns();
       const { sweepScheduledWorkflows } = await import("./workflow-triggers.ts");
       await sweepScheduledWorkflows();
-      const { sweepAutoMerges } = await import("./pull-requests.ts");
       // Not awaited: a slow GitHub call must not hold up the lease checks.
+      const { sweepCiWatches } = await import("./ci-watch.ts");
+      void sweepCiWatches().catch((err) =>
+        console.error("[ci-watch] Sweeping failed:", err)
+      );
+      const { sweepAutoMerges } = await import("./pull-requests.ts");
       void sweepAutoMerges().catch((err) =>
         console.error("[auto-merge] Sweeping failed:", err)
       );

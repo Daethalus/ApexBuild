@@ -60,6 +60,7 @@ import type {
   ChatMessage,
   ChatSource,
   ChatTool,
+  CiFailureReport,
   RunInfo,
   SessionAutonomy,
   SessionEvent,
@@ -67,7 +68,7 @@ import type {
 } from "@apex/protocol/sessions";
 import type { ConnectorAuthConfig } from "@apex/protocol/connectors";
 import type { FileAttachment } from "@apex/protocol/files";
-import type { SessionAutoMerge, SessionPullRequest } from "@apex/protocol/git";
+import type { CiRun, SessionAutoMerge, SessionCi, SessionPullRequest } from "@apex/protocol/git";
 import type { RuntimeChoice, RuntimeModel } from "@apex/protocol/agents";
 import type { TaskActor, TaskActivityKind, TaskLabelColor } from "@apex/protocol/tasks";
 import type { PlatformToolResult, RunAssignment, RunWorkspaceState } from "@apex/protocol/runner";
@@ -430,6 +431,11 @@ export const workspaces = sqliteTable("workspaces", {
    * (Settings → Repositories). Off unless an admin opts in.
    */
   autoMerge: boolean("auto_merge").notNull().default(false),
+  /**
+   * Watch GitHub Actions on what sessions push (`ci_watches`): merges into the
+   * default branch wait for it. Off unless an admin opts in.
+   */
+  waitForCi: boolean("wait_for_ci").notNull().default(false),
   createdAt: timestamptz("created_at").notNull().$defaultFn(now),
   updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
 }, (t) => [index("workspaces_organization_idx").on(t.organizationId)]);
@@ -1030,6 +1036,60 @@ export const sessionRepositories = sqliteTable(
   (t) => [primaryKey({ columns: [t.sessionId, t.repositoryId] })]
 );
 
+/** One workflow run as a watch remembers it. */
+export type WatchedCiRun = CiRun & {
+  /** GitHub's id and attempt: a re-run keeps the id and is the next attempt. */
+  id: number;
+  attempt: number;
+  /** Its failure is in `ci_watches.failures`, or was sent to the manager. */
+  reported?: boolean;
+};
+
+/** A failed workflow run, with what the manager needs to fix it. */
+export type CiFailure = {
+  workflow: string;
+  url: string;
+  /** GitHub's conclusion in words: "failure", "timed out"… */
+  conclusion: string;
+  /** The failed jobs; `log` is the part around the error, null when it can't be read. */
+  jobs: { name: string; url: string; step: string | null; log: string | null }[];
+};
+
+/**
+ * GitHub Actions on a commit a session pushed, for workspaces that wait for it
+ * (`workspaces.wait_for_ci`, see `ci-watch.ts`). A row says something only
+ * while `sha` is the `pushed_sha` of its `session_repositories` row: after
+ * another push it is about an old commit, and the next watch replaces it.
+ */
+export const ciWatches = sqliteTable(
+  "ci_watches",
+  {
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    repositoryId: uuid("repository_id")
+      .notNull()
+      .references(() => repositories.id, { onDelete: "cascade" }),
+    sha: text("sha").notNull(),
+    state: text("state").$type<SessionCi["state"]>().notNull().default("waiting"),
+    runs: jsonb("runs").$type<WatchedCiRun[]>().notNull().$defaultFn(() => []),
+    /** Why the workflows can't be read. */
+    error: text("error"),
+    /** Failures the manager hasn't been told about yet. */
+    failures: jsonb("failures").$type<CiFailure[]>(),
+    /** The commit's workflow files were read, and a pull request opened if they need one. */
+    prepared: boolean("prepared").notNull().default(false),
+    /** When the wait began; again after a re-run or a new pull request. */
+    startedAt: timestamptz("started_at").notNull().$defaultFn(now),
+    /** When to ask GitHub next. Null: never again. */
+    checkAt: timestamptz("check_at").$defaultFn(now),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.repositoryId] }),
+    index("ci_watches_check_idx").on(t.checkAt),
+  ]
+);
+
 export const messages = sqliteTable(
   "messages",
   {
@@ -1058,6 +1118,8 @@ export const messages = sqliteTable(
     kind: text("kind").$type<NonNullable<ChatMessage["kind"]>>(),
     /** For kind 'subagent-report': which subagents the report covers (for the UI). */
     report: jsonb("report").$type<SubagentReport>(),
+    /** For kind 'ci-failure': the workflows that failed (for the UI). */
+    ci: jsonb("ci").$type<CiFailureReport>(),
     /** The files on the message, in the order added. Null: none. */
     attachments: jsonb("attachments").$type<FileAttachment[]>(),
   },

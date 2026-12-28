@@ -83,7 +83,7 @@ export const settingsSections = [
     members: true,
     description:
       "The git repositories agents in this workspace work on, your own access to each, and whether finished work is merged into the default branch.",
-    keywords: ["git", "github", "gitlab", "clone", "repository", "branch", "access", "merge", "auto-merge"],
+    keywords: ["git", "github", "gitlab", "clone", "repository", "branch", "access", "merge", "auto-merge", "ci", "actions", "checks"],
   },
   {
     // Remote MCP servers every agent of the workspace gets (docs/connectors.md).

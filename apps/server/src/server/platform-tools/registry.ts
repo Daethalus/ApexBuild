@@ -332,7 +332,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "update_workspace",
     description:
-      "Change a workspace's name, description or auto-merge, or move it to another `organization` (id or name) the user administers too: then the people of that organization can open it, and those only in the old one no longer can. Admins only. The slug never changes. (The git commit author is each user's own, in Settings → Git access.)",
+      "Change a workspace's name, description, auto-merge (`autoMerge`) or whether merges wait for GitHub Actions (`waitForCi`), or move it to another `organization` (id or name) the user administers too: then the people of that organization can open it, and those only in the old one no longer can. Admins only. The slug never changes. (The git commit author is each user's own, in Settings → Git access.)",
     roles: ["director"],
     level: "director",
     input: toolSchemas.update_workspace,

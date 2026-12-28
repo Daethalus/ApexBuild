@@ -213,6 +213,11 @@ export type MergeEntry = {
     since: string;
     note: string | null;
   } | null;
+  /**
+   * GitHub Actions on `sha`, when the workspace waits for it: a pending merge
+   * with `waiting` goes on by itself once the workflows pass. Null: not watched.
+   */
+  ci: "waiting" | "passed" | "failed" | null;
   /** Conflict fixers started for this commit. */
   attempts: number;
   /** The merge commit on `into`, when one was made. */
@@ -333,6 +338,8 @@ export type UpdateWorkspaceInput = {
   name?: string;
   description?: string;
   autoMerge?: boolean;
+  /** Merge only commits whose GitHub Actions workflows passed. */
+  waitForCi?: boolean;
   /** Move it to this organization. The caller administers both. */
   organization?: OrganizationRef;
 };

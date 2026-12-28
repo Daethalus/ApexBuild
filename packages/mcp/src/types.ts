@@ -97,6 +97,8 @@ export type Workspace = {
   /** The organization that owns it. Absent from an older server. */
   organization?: { id: string; name: string } | null;
   autoMerge: boolean;
+  /** Merges wait for GitHub Actions. Absent from an older server. */
+  waitForCi?: boolean;
   createdAt: string;
   updatedAt: string;
 };

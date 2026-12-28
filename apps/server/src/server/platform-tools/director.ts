@@ -240,6 +240,7 @@ function workspaceView(workspace: Workspace, role: WorkspaceRole) {
     ? {
         ...base,
         autoMerge: workspace.autoMerge,
+        waitForCi: workspace.waitForCi,
       }
     : base;
 }
@@ -483,6 +484,7 @@ export const directorTools = {
         ...(input.name !== undefined && { name: input.name }),
         ...(input.description !== undefined && { description: input.description }),
         ...(input.autoMerge !== undefined && { autoMerge: input.autoMerge }),
+        ...(input.waitForCi !== undefined && { waitForCi: input.waitForCi }),
         ...(organization && { organizationId: organization.id }),
       })
     );
