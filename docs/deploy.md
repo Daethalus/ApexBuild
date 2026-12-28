@@ -242,7 +242,8 @@ A backup can only be restored to the version that made it.
 
 What ApexBuild makes on the machine is named `apex-…` or `apexbuild-sandboxes-…` and labelled with
 `build.apex.install`, the id of this installation. One machine may have several.
-These commands delete what belongs to this one, session files included:
+These commands delete what belongs to this one, session files included. Go on only when the
+first line printed an id:
 
 ```sh
 id=$(docker compose exec -T server sh /app/install-id.sh); echo "$id"
