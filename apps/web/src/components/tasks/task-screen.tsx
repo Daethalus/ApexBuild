@@ -16,6 +16,8 @@ import { type TaskFailure, taskFailure, TaskUnavailable } from "./task-unavailab
 export function TaskScreen({ taskId }: { taskId: string }) {
   const [detail, setDetail] = useState<AccountTaskDetailResponse | null>(null);
   const [failure, setFailure] = useState<TaskFailure | null>(null);
+  /** Bumped by "Try again". */
+  const [attempt, setAttempt] = useState(0);
 
   // `TaskDetail` reads the task again whenever the page is shown.
   useEffect(() => {
@@ -32,7 +34,7 @@ export function TaskScreen({ taskId }: { taskId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [detail, taskId]);
+  }, [attempt, detail, taskId]);
 
   if (detail) {
     return (
@@ -41,7 +43,13 @@ export function TaskScreen({ taskId }: { taskId: string }) {
       </WorkspaceScope>
     );
   }
-  if (failure) return <TaskUnavailable failure={failure} />;
+  if (failure) {
+    const retry = () => {
+      setFailure(null);
+      setAttempt((n) => n + 1);
+    };
+    return <TaskUnavailable failure={failure} onRetry={retry} />;
+  }
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       <PageHeader title="Task" />

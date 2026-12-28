@@ -121,6 +121,8 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
   const [activity, setActivity] = useState<TaskActivity[]>(initial.activity);
   /** Why the task can't be shown any more. */
   const [failure, setFailure] = useState<TaskFailure | null>(null);
+  /** Bumped by "Try again". */
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -158,7 +160,7 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
     return () => {
       cancelled = true;
     };
-  }, [taskId]);
+  }, [attempt, taskId]);
 
   useEffect(() => {
     if (!copied) return;
@@ -299,7 +301,13 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
     </span>
   );
 
-  if (failure) return <TaskUnavailable failure={failure} />;
+  if (failure) {
+    const retry = () => {
+      setFailure(null);
+      setAttempt((n) => n + 1);
+    };
+    return <TaskUnavailable failure={failure} onRetry={retry} />;
+  }
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">

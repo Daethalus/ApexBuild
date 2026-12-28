@@ -484,3 +484,33 @@ test("a task's page leads back to where it was opened", async ({ page }) => {
   await expect(page.getByLabel("Title").filter({ visible: true })).toHaveValue(webhooks);
   await leaveTask(page, "/acme/tasks");
 });
+
+test.describe("a task that doesn't load", () => {
+  test.use({ allowed: [/500/] });
+
+  test("is loaded again with a button", async ({ page }) => {
+    let failing = true;
+    await page.route(`**/api/tasks/${ids.task}`, (route) =>
+      failing ? route.fulfill({ status: 500, json: { error: "Broken" } }) : route.fallback()
+    );
+    const { task } = fixtures[`/api/tasks/${ids.task}`] as { task: { title: string } };
+    const main = page.getByRole("main").filter({ visible: true });
+    await page.goto(`/tasks/${ids.task}`);
+    await expect(main.getByText("Couldn't load this task")).toBeVisible();
+    await main.getByRole("button", { name: "Try again" }).click();
+    await expect(main.getByText("Couldn't load this task")).toBeVisible();
+    failing = false;
+    await main.getByRole("button", { name: "Try again" }).click();
+    await expect(main.getByRole("heading", { level: 1 })).toContainText(task.title);
+
+    // The same when it was there, and fails as the page is shown again.
+    failing = true;
+    await page.getByRole("link", { name: "Knowledge", exact: true }).click();
+    await expect(page.getByText("Manager / worker knowledge")).toBeVisible();
+    await page.goBack();
+    await expect(main.getByText("Couldn't load this task")).toBeVisible();
+    failing = false;
+    await main.getByRole("button", { name: "Try again" }).click();
+    await expect(main.getByRole("heading", { level: 1 })).toContainText(task.title);
+  });
+});
