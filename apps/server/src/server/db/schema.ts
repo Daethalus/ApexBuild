@@ -48,7 +48,6 @@ import {
   index,
   integer,
   primaryKey,
-  real,
   sqliteTable,
   text,
   uniqueIndex,
@@ -62,6 +61,7 @@ import type {
   ChatTool,
   CiFailureReport,
   RunInfo,
+  RunStats,
   SessionAutonomy,
   SessionEvent,
   SubagentReport,
@@ -1289,12 +1289,12 @@ export const runs = sqliteTable(
     startedAt: timestamptz("started_at"),
     finishedAt: timestamptz("finished_at"),
     trigger: runTrigger("trigger").notNull().default("user"),
-    /** Who ran it and what it used, as its runner last reported (`SessionRun`). */
+    /** Who ran it, as its runner last reported (`SessionRun`). */
     agentName: text("agent_name"),
     model: text("model"),
     runtime: text("runtime"),
-    tokens: integer("tokens"),
-    costUsd: real("cost_usd"),
+    /** What it used, from the same report. */
+    stats: jsonb("stats").$type<RunStats>(),
     /** For a subagent's run: the manager run that spawned it. Not a FK. */
     parentRunId: text("parent_run_id"),
     /**

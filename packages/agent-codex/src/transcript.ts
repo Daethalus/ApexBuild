@@ -9,12 +9,13 @@
 // A resumed run writes the saved rollout back to the same path in its new
 // CODEX_HOME, with the paths moved to the new working directory, and Codex
 // continues the thread instead of starting over.
-import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import type { Usage } from "@openai/codex-sdk";
 
 import { readJsonLines, rebasePaths } from "@apex/agent/transcript";
+import type { ContextUse } from "@apex/protocol/sessions";
 
 export const TRANSCRIPT_TYPE = "apex-transcript";
 
@@ -91,16 +92,97 @@ export async function readTranscript(file: string, cwd: string): Promise<SavedSe
   return { threadId: header.threadId, sessionFile, lines: rollout };
 }
 
-/** What the thread had used by the end of these rollout lines, or undefined when they don't say. */
-export function threadUsage(lines: string[]): Usage | undefined {
-  for (const line of lines.toReversed()) {
-    if (!line.includes('"token_count"')) continue;
-    const { payload } = JSON.parse(line) as {
-      payload?: { type?: string; info?: { total_token_usage?: Usage } | null };
+export type RolloutUsage = {
+  /** What the thread used since it began. */
+  total?: Usage;
+  context?: ContextUse;
+  /** Times these lines say the conversation was summarized. */
+  compactions: number;
+};
+
+/** What rollout lines say, the last word of each. */
+export function rolloutUsage(lines: string[]): RolloutUsage {
+  const found: RolloutUsage = { compactions: 0 };
+  for (const line of lines) {
+    // Most lines are messages, some of them long.
+    if (!line.includes('"token_count"') && !line.includes('"compacted"')) continue;
+    const { type, payload } = JSON.parse(line) as {
+      type?: string;
+      payload?: {
+        type?: string;
+        info?: {
+          total_token_usage?: Usage;
+          /** The last response's, or after a compaction an estimate of what is left. */
+          last_token_usage?: { total_tokens?: number };
+          model_context_window?: number | null;
+        } | null;
+      };
     };
-    if (payload?.type === "token_count" && payload.info?.total_token_usage) return payload.info.total_token_usage;
+    if (type === "compacted") found.compactions++;
+    if (payload?.type !== "token_count" || !payload.info) continue;
+    const { total_token_usage: total, last_token_usage: last, model_context_window: window } = payload.info;
+    if (total) found.total = total;
+    if (last?.total_tokens) found.context = { tokens: last.total_tokens, ...(window && { window }) };
   }
-  return undefined;
+  return found;
+}
+
+/**
+ * Reads what Codex adds to a thread's rollout while it works. Its events only
+ * say what a turn used once it is over; the rollout says it after every response.
+ */
+export class RolloutReader {
+  readonly #home: string;
+  readonly #threadId: string;
+  #file: string | undefined;
+  #offset = 0;
+
+  constructor(home: string, threadId: string) {
+    this.#home = home;
+    this.#threadId = threadId;
+  }
+
+  /** Leaves out what a restored rollout already has. */
+  async skip(file: string): Promise<void> {
+    this.#file = file;
+    this.#offset = (await stat(file)).size;
+  }
+
+  /** The whole lines written since the last call. */
+  async read(): Promise<string[]> {
+    if (!this.#file) {
+      const found = await findSessionFile(this.#home, this.#threadId);
+      if (!found) return [];
+      this.#file = path.join(this.#home, ...found.split("/"));
+    }
+    const file = await open(this.#file);
+    try {
+      const length = (await file.stat()).size - this.#offset;
+      if (length <= 0) return [];
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, this.#offset);
+      const end = buffer.subarray(0, bytesRead).lastIndexOf("\n") + 1;
+      this.#offset += end;
+      return jsonLines(buffer.toString("utf8", 0, end));
+    } finally {
+      await file.close();
+    }
+  }
+}
+
+/** Codex names the rollout after the thread id, in a date folder. */
+async function findSessionFile(home: string, threadId: string): Promise<string | undefined> {
+  let entries: string[];
+  try {
+    entries = (await readdir(path.join(home, "sessions"), { recursive: true })) as string[];
+  } catch {
+    return undefined;
+  }
+  const matches = entries
+    .map((entry) => entry.replaceAll("\\", "/"))
+    .filter((entry) => entry.endsWith(".jsonl") && entry.includes(threadId))
+    .sort();
+  const found = matches.at(-1);
+  return found ? `sessions/${found}` : undefined;
 }
 
 /** Write the saved rollout where Codex looks for it: CODEX_HOME/<sessionFile>. */
@@ -167,7 +249,7 @@ export class TranscriptWriter {
 
   async #write(): Promise<void> {
     if (!this.#file || !this.#threadId) return;
-    const sessionFile = this.#sessionFile ?? (await this.#findSessionFile());
+    const sessionFile = this.#sessionFile ?? (await findSessionFile(this.#home, this.#threadId));
     if (!sessionFile) return;
     let rollout: string;
     try {
@@ -190,21 +272,5 @@ export class TranscriptWriter {
     await writeFile(temporary, text, "utf8");
     await rename(temporary, this.#file);
     this.#sessionFile = sessionFile;
-  }
-
-  /** Codex names the rollout after the thread id, in a date folder. */
-  async #findSessionFile(): Promise<string | undefined> {
-    let entries: string[];
-    try {
-      entries = (await readdir(path.join(this.#home, "sessions"), { recursive: true })) as string[];
-    } catch {
-      return undefined;
-    }
-    const matches = entries
-      .map((entry) => entry.replaceAll("\\", "/"))
-      .filter((entry) => entry.endsWith(".jsonl") && entry.includes(this.#threadId!))
-      .sort();
-    const found = matches.at(-1);
-    return found ? `sessions/${found}` : undefined;
   }
 }

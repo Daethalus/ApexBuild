@@ -24,6 +24,7 @@ import type {
   Agent,
   AgentContext,
   AgentOutcome,
+  AgentProgress,
   AgentRequest,
   AgentTool,
   CompletionContext,
@@ -34,6 +35,7 @@ import type {
 import { withoutModelCredentials } from "@apex/agent/credentials";
 import { buildPrompt, buildResumePrompt } from "@apex/agent/history";
 import type { RuntimeModel } from "@apex/protocol/agents";
+import { addTokens, NO_TOKENS, type TokenCounts, tokensSince, totalTokens } from "@apex/protocol/sessions";
 
 import { GUARDED_TOOL_NAMES, guardedToolDefinitions } from "./guard.ts";
 import { createModelRuntime } from "./model-runtime.ts";
@@ -204,10 +206,11 @@ async function runTurn(
   let streamedThinking = false;
   /** Tool calls already given their final input by `toolcall_end`. */
   const announcedTools = new Set<string>();
-  let tokens = 0;
+  let tokens = NO_TOKENS;
   let costUsd = 0;
   /** What a continued session had used before this run; its statistics include it. */
-  let before = { tokens: 0, costUsd: 0 };
+  let before = { tokens: NO_TOKENS, costUsd: 0 };
+  let compactions = 0;
   let lastStop: string | undefined;
   let lastError: string | undefined;
   /** Jitters Pi's retry waits; set once the session's settings exist. */
@@ -221,6 +224,11 @@ async function runTurn(
     setTimeout(() => session?.dispose(), 2_000).unref();
   };
   signal.addEventListener("abort", onAbort, { once: true });
+
+  const contextUse = (used: number | undefined): Pick<AgentProgress, "context"> => {
+    const window = session?.model?.contextWindow;
+    return used ? { context: { tokens: used, ...(window && { window }) } } : {};
+  };
 
   const handle = (event: AgentSessionEvent) => {
     switch (event.type) {
@@ -290,9 +298,16 @@ async function runTurn(
         }
         // Also for a stream that broke off before its block's end.
         reply.endBlock?.();
-        tokens += message.usage.totalTokens;
+        tokens = addTokens(tokens, countsOf(message.usage));
         costUsd += message.usage.cost.total;
-        progress({ tokens, costUsd });
+        progress({
+          tokens,
+          costUsd,
+          // A failed request says nothing about the context.
+          ...(message.stopReason !== "error" &&
+            message.stopReason !== "aborted" &&
+            contextUse(totalTokens(countsOf(message.usage)))),
+        });
         lastStop = message.stopReason;
         lastError =
           message.stopReason === "error"
@@ -319,6 +334,16 @@ async function runTurn(
       case "tool_execution_end":
         reply.toolResult(event.toolCallId, toolResultText(event.result), event.isError);
         progress({ step: "Reading the results" });
+        return;
+
+      case "compaction_start":
+        progress({ step: "Summarizing the conversation" });
+        return;
+
+      case "compaction_end":
+        if (!event.result) return;
+        // The size is an estimate until the next response.
+        progress({ compactions: ++compactions, ...contextUse(event.result.estimatedTokensAfter) });
         return;
 
       case "auto_retry_start":
@@ -437,7 +462,10 @@ async function runTurn(
       try {
         // After a stop too: what was used until then still counts.
         const total = usageOf(session);
-        progress({ tokens: total.tokens - before.tokens, costUsd: Math.max(0, total.costUsd - before.costUsd) });
+        progress({
+          tokens: tokensSince(total.tokens, before.tokens),
+          costUsd: Math.max(0, total.costUsd - before.costUsd),
+        });
       } catch (err) {
         log("[pi]", `Could not read session statistics: ${errorMessage(err)}`);
       }
@@ -460,8 +488,15 @@ async function runTurn(
 /** What a session used since it began, in this run and the ones it continues. */
 function usageOf(session: AgentSession) {
   const stats = session.getSessionStats();
-  return { tokens: stats.tokens.total, costUsd: stats.cost };
+  return { tokens: countsOf(stats.tokens), costUsd: stats.cost };
 }
+
+const countsOf = ({ input, cacheRead, cacheWrite, output }: TokenCounts): TokenCounts => ({
+  input,
+  cacheRead,
+  cacheWrite,
+  output,
+});
 
 /**
  * The catalog model to run with. Anthropic is preferred; a local Pi login for

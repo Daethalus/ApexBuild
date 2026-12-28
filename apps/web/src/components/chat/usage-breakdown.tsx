@@ -20,10 +20,23 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import Link from "@/lib/link";
-import { formatCost, formatTokens, sumUsage, type Usage } from "@/lib/sessions/usage";
+import {
+  contextPercent,
+  formatCost,
+  formatTokens,
+  sumUsage,
+  TOKEN_KINDS,
+  type Usage,
+} from "@/lib/sessions/usage";
 import { cn } from "@/lib/utils";
 import { sessionHref } from "@/lib/workspaces/links";
-import type { RunStatus, RunTrigger, SessionRun, Subagent } from "@apex/protocol/sessions";
+import {
+  type RunStatus,
+  type RunTrigger,
+  type SessionRun,
+  type Subagent,
+  totalTokens,
+} from "@apex/protocol/sessions";
 
 import { ModelLogo } from "../agents/model-icon";
 import { fullDate } from "../tasks/task-meta";
@@ -66,12 +79,14 @@ export function UsageBreakdown({
         <ListIcon className="size-3.5" />
         Breakdown
       </DialogTrigger>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent className="sm:max-w-6xl">
         <DialogHeader>
           <DialogTitle>Usage breakdown</DialogTitle>
           <DialogDescription>
-            What every run used. Elapsed is time spent working, added up: subagents work at the same
-            time, so it can be longer than you waited.
+            What every run used. Context is how much the model held at the end of the run. Every request
+            sends it again, mostly from the model&apos;s cache, so the tokens add up to far more. Elapsed is
+            time spent working, added up: subagents work at the same time, so it can be longer than you
+            waited.
           </DialogDescription>
         </DialogHeader>
         <Table>
@@ -80,7 +95,13 @@ export function UsageBreakdown({
               <TableHead>Run</TableHead>
               <TableHead>Model</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead className="text-right">Tokens</TableHead>
+              <TableHead className="text-right">Context</TableHead>
+              {TOKEN_KINDS.map(({ kind, label, hint }) => (
+                <TableHead className="text-right" key={kind} title={hint}>
+                  {label}
+                </TableHead>
+              ))}
+              <TableHead className="text-right">Total</TableHead>
               <TableHead className="text-right">Cost</TableHead>
               <TableHead className="text-right">Elapsed</TableHead>
             </TableRow>
@@ -130,7 +151,8 @@ export function UsageBreakdown({
           </TableBody>
           <TableFooter>
             <TableRow>
-              <TableCell colSpan={3}>Total</TableCell>
+              {/* Contexts don't add up: each is what one run held at its end. */}
+              <TableCell colSpan={4}>Total</TableCell>
               <UsageCells usage={sumUsage(all, now)} />
             </TableRow>
           </TableFooter>
@@ -149,7 +171,7 @@ export function UsageBreakdown({
 function GroupRow({ label, usage }: { label: string; usage: Usage }) {
   return (
     <TableRow className="bg-muted/30 font-medium">
-      <TableCell className="py-2" colSpan={3}>
+      <TableCell className="py-2" colSpan={4}>
         {label}
       </TableCell>
       <UsageCells className="py-2" usage={usage} />
@@ -181,18 +203,41 @@ function RunRow({ name, run, now }: { name: ReactNode; run: SessionRun; now: num
       <TableCell className={cn("py-2 text-muted-foreground text-xs", status.className)}>
         {status.label}
       </TableCell>
+      <TableCell className="py-2 text-right tabular-nums">
+        <RunContext run={run} />
+      </TableCell>
       <UsageCells className="py-2" usage={sumUsage([run], now)} />
     </TableRow>
   );
 }
 
-function UsageCells({ usage, className }: { usage: Usage; className?: string }) {
-  const cell = cn("text-right tabular-nums", className);
+function RunContext({ run: { context, compactions } }: { run: SessionRun }) {
+  const percent = context && contextPercent(context);
+  const details = [
+    percent !== undefined && `${percent}% of ${formatTokens(context?.window)}`,
+    !!compactions && `compacted ${compactions}×`,
+  ].filter(Boolean);
   return (
     <>
-      <TableCell className={cell} title={usage.tokens?.toLocaleString()}>
-        {formatTokens(usage.tokens)}
-      </TableCell>
+      <div title={context?.tokens.toLocaleString()}>{formatTokens(context?.tokens)}</div>
+      {details.length > 0 && <div className="text-muted-foreground text-xs">{details.join(" · ")}</div>}
+    </>
+  );
+}
+
+function UsageCells({ usage, className }: { usage: Usage; className?: string }) {
+  const cell = cn("text-right tabular-nums", className);
+  const counts = [
+    ...TOKEN_KINDS.map(({ kind }) => ({ key: kind, tokens: usage.tokens?.[kind] })),
+    { key: "total", tokens: usage.tokens && totalTokens(usage.tokens) },
+  ];
+  return (
+    <>
+      {counts.map(({ key, tokens }) => (
+        <TableCell className={cell} key={key} title={tokens?.toLocaleString()}>
+          {formatTokens(tokens)}
+        </TableCell>
+      ))}
       <TableCell className={cell}>{formatCost(usage.costUsd)}</TableCell>
       <TableCell className={cell}>{formatDuration(usage.elapsedMs)}</TableCell>
     </>

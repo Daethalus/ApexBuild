@@ -15,6 +15,7 @@ import { appendFile, writeFile } from "node:fs/promises";
 import type { ModelUsage, SessionKey, SessionStore, SessionStoreEntry } from "@anthropic-ai/claude-agent-sdk";
 
 import { readJsonLines, rebasePaths } from "@apex/agent/transcript";
+import { addTokens, NO_TOKENS, type TokenCounts } from "@apex/protocol/sessions";
 
 export const TRANSCRIPT_TYPE = "apex-transcript";
 
@@ -29,14 +30,16 @@ export type TranscriptHeader = {
 };
 
 /** What a session used since it began, in every run that continued it. */
-export type SessionUsage = { tokens: number; costUsd: number };
+export type SessionUsage = { tokens: TokenCounts; costUsd: number };
 
 export function sessionUsage(modelUsage: Record<string, ModelUsage>, costUsd: number): SessionUsage {
-  let tokens = 0;
-  for (const u of Object.values(modelUsage)) {
-    tokens += u.inputTokens + u.outputTokens + u.cacheReadInputTokens + u.cacheCreationInputTokens;
-  }
-  return { tokens, costUsd };
+  const tokens = Object.values(modelUsage).map((u) => ({
+    input: u.inputTokens,
+    cacheRead: u.cacheReadInputTokens,
+    cacheWrite: u.cacheCreationInputTokens,
+    output: u.outputTokens,
+  }));
+  return { tokens: tokens.reduce(addTokens, NO_TOKENS), costUsd };
 }
 
 /** The totals Claude Code saves in the transcript, and goes on from when it resumes the session. */

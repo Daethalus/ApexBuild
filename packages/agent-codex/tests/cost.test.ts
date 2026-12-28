@@ -10,13 +10,15 @@ const usage = {
   reasoning_output_tokens: 50,
 };
 
+const tokens = { input: 500, cacheRead: 400, cacheWrite: 100, output: 200 };
+
 test("prices each input and output token once", () => {
-  assert.deepEqual(turnStats("openai", "gpt-6.3-astra", usage), { tokens: 1200, costUsd: 0.01316 });
+  assert.deepEqual(turnStats("openai", "gpt-6.3-astra", usage), { tokens, costUsd: 0.01316 });
 });
 
 test("does not invent prices for unknown models or other providers", () => {
-  assert.deepEqual(turnStats("openai", "unknown", usage), { tokens: 1200 });
-  assert.deepEqual(turnStats("opencode-go", "gpt-6.3-astra", usage), { tokens: 1200 });
+  assert.deepEqual(turnStats("openai", "unknown", usage), { tokens });
+  assert.deepEqual(turnStats("opencode-go", "gpt-6.3-astra", usage), { tokens });
 });
 
 test("a resumed thread's usage counts from where the run began", () => {

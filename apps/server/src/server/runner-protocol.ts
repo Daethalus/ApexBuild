@@ -140,13 +140,25 @@ function isAgent(v: unknown): v is AgentSession {
   );
 }
 
-/** The numbers of a runner's stats. An older runner sends them as text, which can't be added up. */
-function runStats({ tokens, costUsd }: Record<string, unknown>): RunStats {
+/** What is well-formed of a runner's stats. An older runner's tokens are one number, or text. */
+function runStats({ tokens, costUsd, context, compactions }: Record<string, unknown>): RunStats {
   const isAmount = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
-  return {
-    ...(isAmount(tokens) && { tokens: Math.round(tokens) }),
-    ...(isAmount(costUsd) && { costUsd }),
-  };
+  const stats: RunStats = {};
+  if (isObject(tokens)) {
+    const { input, cacheRead, cacheWrite, output } = tokens;
+    if (isAmount(input) && isAmount(cacheRead) && isAmount(cacheWrite) && isAmount(output)) {
+      stats.tokens = { input, cacheRead, cacheWrite, output };
+    }
+  }
+  if (isAmount(costUsd)) stats.costUsd = costUsd;
+  if (isObject(context) && isAmount(context.tokens)) {
+    stats.context = {
+      tokens: context.tokens,
+      ...(isAmount(context.window) && context.window > 0 && { window: context.window }),
+    };
+  }
+  if (isAmount(compactions)) stats.compactions = compactions;
+  return stats;
 }
 
 /**

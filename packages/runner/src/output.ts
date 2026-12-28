@@ -2,9 +2,17 @@
 // message (`ReplyWriter`) and the session panel's view of the agent
 // (`AgentTracker`).
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import type { AgentProgress, AgentReply } from "@apex/agent";
-import type { AgentSession, AgentStatus, ChatTool, RunStats } from "@apex/protocol/sessions";
+import {
+  addTokens,
+  type AgentSession,
+  type AgentStatus,
+  type ChatTool,
+  NO_TOKENS,
+  type RunStats,
+} from "@apex/protocol/sessions";
 import type { RunnerEventBody } from "@apex/protocol/runner";
 
 import { redactText, StreamRedactor } from "./redact.ts";
@@ -206,19 +214,16 @@ export class AgentTracker {
       thinking: patch.thinking ?? m.thinking,
       stats: {
         ...m.stats,
-        ...(patch.tokens !== undefined && { tokens: (this.#before.tokens ?? 0) + patch.tokens }),
+        ...(patch.tokens && { tokens: addTokens(this.#before.tokens ?? NO_TOKENS, patch.tokens) }),
         ...(patch.costUsd !== undefined && { costUsd: (this.#before.costUsd ?? 0) + patch.costUsd }),
+        ...(patch.compactions !== undefined && {
+          compactions: (this.#before.compactions ?? 0) + patch.compactions,
+        }),
+        // Not a sum: each attempt fills a context of its own.
+        ...(patch.context && { context: patch.context }),
       },
     };
-    const unchanged =
-      next.status === m.status &&
-      next.step === m.step &&
-      next.model === m.model &&
-      next.runtime === m.runtime &&
-      next.thinking === m.thinking &&
-      next.stats.tokens === m.stats.tokens &&
-      next.stats.costUsd === m.stats.costUsd;
-    if (unchanged && patch.status === undefined) return;
+    if (patch.status === undefined && isDeepStrictEqual(next, m)) return;
     this.#agent = { ...this.#agent, manager: next };
     this.#emit({ type: "agent-updated", agent: structuredClone(this.#agent) });
   }

@@ -27,7 +27,6 @@ import type {
   CompletionRequest,
 } from "@apex/agent";
 import { buildPrompt, buildResumePrompt } from "@apex/agent/history";
-import { readJsonLines } from "@apex/agent/transcript";
 
 import {
   codexBinary,
@@ -52,7 +51,8 @@ import { PROFILE, sandboxProblem, unsupportedPlatform } from "./guarded.ts";
 import {
   readTranscript,
   restoreSession,
-  threadUsage,
+  RolloutReader,
+  rolloutUsage,
   TranscriptWriter,
 } from "./transcript.ts";
 
@@ -163,6 +163,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
   let lastError: string | undefined;
   /** What a resumed thread had used before this run. */
   let before: Usage | undefined;
+  let rollout: RolloutReader | undefined;
+  let compactions = 0;
   /** How much of each item's text has been written to the reply. */
   const written = new Map<string, { text: number; reasoning: number }>();
   /** Tool calls already added, so a later update doesn't add the block again. */
@@ -177,9 +179,25 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     return created;
   };
 
-  /** Report what this run used, given what its thread did. */
-  const reportUsage = (total: Usage) =>
-    progress(turnStats(plan.provider.id, request.model.id, usageSince(total, before)));
+  /** What this run used, given what its thread did. */
+  const statsOf = (total: Usage) => turnStats(plan.provider.id, request.model.id, usageSince(total, before));
+
+  /** Report what the rollout says is new, one read at a time. */
+  let following = Promise.resolve();
+  const followRollout = () =>
+    (following = following
+      .then(async () => {
+        const { total, context, compactions: more } = rolloutUsage((await rollout?.read()) ?? []);
+        if (!total && !context && !more) return;
+        compactions += more;
+        progress({
+          ...(total && statsOf(total)),
+          ...(context && { context }),
+          ...(compactions > 0 && { compactions }),
+        });
+      })
+      // The turn goes on without its numbers.
+      .catch((err: unknown) => log("[codex]", `Couldn't read the rollout: ${errorMessage(err)}`)));
 
   const handle = (event: ThreadEvent) => {
     switch (event.type) {
@@ -190,7 +208,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         return;
       case "turn.completed":
         completed = true;
-        reportUsage(event.usage);
+        progress(statsOf(event.usage));
         return;
       case "turn.failed":
         failure = event.error.message;
@@ -205,6 +223,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       case "item.updated":
       case "item.completed":
         handleItem(event.item, event.type);
+        if (event.type !== "item.updated") void followRollout();
         return;
     }
   };
@@ -348,9 +367,11 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     if (request.resume) {
       try {
         const saved = await readTranscript(request.resume.transcript, workdir);
-        await restoreSession(saved, home.dir);
+        const file = await restoreSession(saved, home.dir);
         threadId = saved.threadId;
-        before = threadUsage(saved.lines);
+        before = rolloutUsage(saved.lines).total;
+        rollout = new RolloutReader(home.dir, threadId);
+        await rollout.skip(file);
         savedFile = saved.sessionFile;
         log("[codex]", `Continuing thread ${threadId} (${saved.lines.length} entries).`);
       } catch (err) {
@@ -380,6 +401,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       if (event.type === "thread.started" && !threadId) {
         // A new thread: from here on the transcript follows its rollout.
         writer.start(event.thread_id);
+        rollout = new RolloutReader(home.dir, event.thread_id);
       }
       handle(event);
     }
@@ -390,11 +412,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     }
   } finally {
     await writer?.stop().catch(() => {});
-    // A stopped or failed turn doesn't say what it used, but its rollout does.
-    if (!completed && writer && context.transcript) {
-      const total = threadUsage(await readJsonLines(context.transcript).catch(() => []));
-      if (total) reportUsage(total);
-    }
+    // The last response's, and all there is for a turn that was stopped or failed.
+    await followRollout();
     if (home) {
       await keepRefreshedSignIn(home, context);
       await removeCodexHome(home);
