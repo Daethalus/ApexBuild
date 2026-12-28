@@ -210,7 +210,9 @@ When it can't read them it repeats the ones it read within the last hour, withou
 saying so; signed out, it doesn't.
 
 Answers are kept for 2 minutes (5 when reading them cost a request to a model, 1
-after an error). A sign-in on the computer shows up when that ends, or at once
+after an error). The sidebar's request returns after a second with the providers
+that are ready and asks again for the rest: a browser has six connections to a
+server, and a slow read mustn't hold them. A sign-in on the computer shows up when that ends, or at once
 with the refresh button.
 
 **Codex's refreshed sign-in.** A run works on a copy of `~/.codex/auth.json`, and

@@ -166,16 +166,15 @@ test("signed out: how to sign in on this computer, and the model secret as the o
 });
 
 test("signing in shows at once with a refresh; good answers are kept and shared", options, async () => {
-  assert.equal((await usage("?provider=openai")).codex.state, "not-configured");
+  assert.equal((await usage()).codex.state, "not-configured");
   signInCodex();
-  assert.equal((await usage("?provider=openai")).codex.state, "not-configured", "kept for a poll");
+  assert.equal((await usage()).codex.state, "not-configured", "kept for a poll");
   const before = fake.started().length;
-  const [one, two] = await Promise.all([usage("?provider=openai&refresh=1"), usage("?provider=openai&refresh=1")]);
+  const [one, two] = await Promise.all([usage("?refresh=1"), usage("?refresh=1")]);
   assert.deepEqual([one.codex.state, two.codex.state], ["ok", "ok"]);
-  await usage("?provider=openai&refresh=1");
-  assert.equal(fake.started().length, before + 1, "one read for all");
-  assert.deepEqual(Object.keys(one), ["codex"]);
-  assert.equal((await fetch(`${baseUrl}/api/account/model-usage?provider=x`, { headers: { cookie } })).status, 400);
+  await usage("?refresh=1");
+  const jobs = fake.started().slice(before);
+  assert.equal(jobs.filter((job) => job === "model-usage openai").length, 1, "one read for all");
 });
 
 test("expired: Claude Code renews its own, a refused sign-in says what to do", options, async () => {
@@ -194,12 +193,12 @@ test("expired: Claude Code renews its own, a refused sign-in says what to do", o
   signInClaude({ expiresAt: Date.now() - 1000 });
   fake.answers[CLAUDE_TOKEN] = () => [400, { error: "invalid_grant" }];
   fake.answers[CLAUDE_USAGE] = () => [401, {}];
-  ({ claude } = await usage("?provider=anthropic&refresh=1")); // within the floor: still the good one
+  ({ claude } = await usage("?refresh=1")); // within the floor: still the good one
   assert.equal(claude.state, "ok");
   // Claude Code repeats the limits it read within the hour when it can't read them; without those:
   rmSync(path.join(home, ".claude.json"));
   globalThis.__apexModelUsage = undefined;
-  ({ claude } = await usage("?provider=anthropic"));
+  ({ claude } = await usage());
   // Claude Code calls it signed out or only has no limits, depending on what it notices first.
   assert.match(claude.state, /^(not-configured|error)$/);
   assert.match(claude.message, /[Rr]un `claude`.* sign in/);
@@ -207,19 +206,19 @@ test("expired: Claude Code renews its own, a refused sign-in says what to do", o
 
 test("signing out hides the limits Claude Code still remembers", options, async () => {
   signInClaude();
-  assert.equal((await usage("?provider=anthropic")).claude.state, "ok");
+  assert.equal((await usage()).claude.state, "ok");
   rmSync(path.join(home, ".claude/.credentials.json"));
   globalThis.__apexModelUsage = undefined;
-  assert.equal((await usage("?provider=anthropic")).claude.state, "not-configured");
+  assert.equal((await usage()).claude.state, "not-configured");
 });
 
 test("Claude's limits can't be read: an error, not an empty plan", options, async () => {
   signInClaude();
   fake.answers[CLAUDE_USAGE] = () => [500, {}];
-  let { claude } = await usage("?provider=anthropic");
+  let { claude } = await usage();
   assert.deepEqual([claude.state, claude.windows], ["error", []]);
   signInClaude({ scopes: ["user:inference"] });
-  ({ claude } = await usage("?provider=anthropic&refresh=1"));
+  ({ claude } = await usage("?refresh=1"));
   assert.equal(claude.state, "error");
   assert.match(claude.message, /`\/login`/);
 });
@@ -240,19 +239,19 @@ test("an API key in the environment is billed per token, whatever else is signed
   delete process.env.OPENAI_API_KEY;
   process.env.CODEX_ACCESS_TOKEN = "canary-codex-token";
   globalThis.__apexModelUsage = undefined;
-  assert.match((await usage("?provider=openai")).codex.message, /CODEX_ACCESS_TOKEN/);
+  assert.match((await usage()).codex.message, /CODEX_ACCESS_TOKEN/);
   assert.deepEqual(asked(CODEX_USAGE), [], "not the limits of the sign-in runs don't use");
 });
 
 test("OpenCode Go's key: Pi's login first, also as a command or a variable; never a login to Zen", options, async () => {
   process.env.OPENCODE_API_KEY = "canary-env-key";
-  assert.equal((await usage("?provider=opencode-go")).go.state, "ok");
+  assert.equal((await usage()).go.state, "ok");
   signInPi("!echo canary-from-command");
   globalThis.__apexModelUsage = undefined;
-  await usage("?provider=opencode-go");
+  await usage();
   signInPi("$OPENCODE_API_KEY");
   globalThis.__apexModelUsage = undefined;
-  await usage("?provider=opencode-go");
+  await usage();
   assert.deepEqual(asked(GO_USAGE).map(({ auth }) => auth), ["Bearer canary-env-key", "Bearer canary-from-command", "Bearer canary-env-key"]);
 
   delete process.env.OPENCODE_API_KEY;
@@ -263,7 +262,7 @@ test("OpenCode Go's key: Pi's login first, also as a command or a variable; neve
   ]) {
     broken();
     globalThis.__apexModelUsage = undefined;
-    const { go } = await usage("?provider=opencode-go");
+    const { go } = await usage();
     if (state) assert.equal(go.state, state);
     else assert.match(go.state, /^(error|not-configured)$/);
   }
@@ -281,12 +280,29 @@ test("a model secret wins over the computer's sign-in, per provider", options, a
     assert.deepEqual(asked(GO_USAGE).map(({ auth }) => auth), ["Bearer canary-secret-key"]);
     fake.answers[GO_USAGE] = () => [401, {}];
     await api("/account/model-secrets/OPENCODE_API_KEY", { method: "PUT", body: JSON.stringify({ value: "canary-secret-other" }) });
-    assert.equal((await usage("?provider=opencode-go")).go.message, "OpenCode rejected the API key. Replace it in Settings → Model secrets.");
+    assert.equal((await usage()).go.message, "OpenCode rejected the API key. Replace it in Settings → Model secrets.");
   } finally {
     await api("/account/model-secrets/OPENCODE_API_KEY", { method: "DELETE" });
   }
   fake.answers[GO_USAGE] = good()[GO_USAGE];
-  assert.equal((await usage("?provider=opencode-go")).go.source, "computer", "without it, the computer's again");
+  assert.equal((await usage()).go.source, "computer", "without it, the computer's again");
+});
+
+test("a slow provider keeps nobody waiting: the others come first, and it follows", options, async () => {
+  signInCodex();
+  // Never answered: the reader gives up after 15 seconds.
+  fake.answers[CODEX_USAGE] = undefined;
+  const all = usage();
+  let ready = {};
+  while (Object.keys(ready).length < 2) {
+    const started = Date.now();
+    ready = await usage("?partial=1");
+    assert.ok(Date.now() - started < 3_000, "a partial answer doesn't wait for the read");
+  }
+  assert.deepEqual(Object.keys(ready).sort(), ["claude", "go"]);
+  const limits = await userModelUsage(userId, { waitMs: 10 }); // as list_agents asks
+  assert.equal(limits.providers.length, 2);
+  assert.match((await all).codex.message, /Couldn't reach OpenAI/);
 });
 
 test("in server mode the machine's sign-ins are never read", options, async () => {

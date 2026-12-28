@@ -50,5 +50,5 @@ export type ProviderUsage = {
   checkedAt: string;
 };
 
-/** Response of `GET /api/account/model-usage`, one entry per `USAGE_PROVIDERS`, or only that of `?provider=`. */
+/** Response of `GET /api/account/model-usage`, one entry per `USAGE_PROVIDERS`, or fewer with `?partial=1` while some are still being read. */
 export type ModelUsageList = { providers: ProviderUsage[] };

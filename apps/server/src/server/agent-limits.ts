@@ -175,7 +175,10 @@ export async function agentLimits(
 ): Promise<Map<string, AgentLimits>> {
   if (!agents.length) return new Map();
   const catalog = options.catalog ?? (await getRuntimes());
-  const read = (options.usage ?? userModelUsage)(userId).catch(() => null);
-  const usage = await within(read, options.waitMs ?? USAGE_WAIT_MS);
+  const waitMs = options.waitMs ?? USAGE_WAIT_MS;
+  // A slow provider doesn't take the others' limits with it.
+  const usage = await (options.usage
+    ? within(options.usage(userId).catch(() => null), waitMs)
+    : userModelUsage(userId, { waitMs }).catch(() => null));
   return agentLimitsFrom(agents, catalog, usage);
 }

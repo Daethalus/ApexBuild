@@ -23,6 +23,8 @@ export const MODEL_SECRETS_CHANGE = "apex-model-secrets-change";
 const POLL_MS = 5 * 60_000;
 /** A tab that comes back after this long asks again. */
 const STALE_MS = 2 * 60_000;
+/** How soon to ask again for a provider the server is still reading. */
+const PENDING_MS = 1_000;
 /** At or above, the window is nearly used up. */
 const WARNING_PERCENT = 75;
 const CRITICAL_PERCENT = 90;
@@ -74,14 +76,14 @@ const FILL: Record<Level, string> = {
  * the desktop app without one the computer's own sign-in.
  */
 export function ModelUsage() {
-  const { usage, errors, refreshing, refresh } = useModelUsage();
+  const { usage, error, refreshing, refresh } = useModelUsage();
 
   return (
     <div aria-label="Model usage" className="flex items-center gap-1 px-0.5 pb-1.5" role="group">
       {USAGE_PROVIDERS.map((id) => (
         <UsageIndicator
           canConfigure
-          error={usage[id] ? null : (errors[id] ?? null)}
+          error={usage[id] ? null : error}
           key={id}
           meta={PROVIDERS[id]}
           onRefresh={refresh}
@@ -96,29 +98,34 @@ export function ModelUsage() {
 /** The signed-in account's usage, polled while the tab is visible and re-read when its secrets change. */
 function useModelUsage() {
   const [usage, setUsage] = useState<Partial<Record<UsageProviderId, ProviderUsage>>>({});
-  const [errors, setErrors] = useState<Partial<Record<UsageProviderId, string>>>({});
+  const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const loadedAt = useRef(0);
+  /** The load that may still ask again: only the last one started, and none once unmounted. */
+  const latest = useRef(0);
 
   const load = useCallback(
     async (refresh: boolean): Promise<void> => {
       loadedAt.current = Date.now();
-      // One request each: a slow provider doesn't keep the others from showing.
-      await Promise.all(
-        USAGE_PROVIDERS.map(async (id) => {
-          try {
-            const list = await request<ModelUsageList>(
-              `/api/account/model-usage?provider=${id}${refresh ? "&refresh=1" : ""}`
-            );
-            const found = list.providers.find((provider) => provider.provider === id);
-            if (found) setUsage((last) => ({ ...last, [id]: found }));
-          } catch (err) {
-            // The last answer stays; a failed poll only matters when there's none.
-            const error = err instanceof Error ? err.message : "Could not load the usage.";
-            setErrors((last) => ({ ...last, [id]: error }));
-          }
-        })
-      );
+      const mine = ++latest.current;
+      const missing = new Set<UsageProviderId>(USAGE_PROVIDERS);
+      // Each provider shows as soon as it is read: an answer has those that are
+      // ready, and the next request asks for the rest.
+      for (let first = true; missing.size && mine === latest.current; first = false) {
+        if (!first) await new Promise((resolve) => setTimeout(resolve, PENDING_MS));
+        try {
+          const { providers } = await request<ModelUsageList>(
+            `/api/account/model-usage?partial=1${refresh && first ? "&refresh=1" : ""}`
+          );
+          for (const { provider } of providers) missing.delete(provider);
+          setUsage((last) => ({ ...last, ...Object.fromEntries(providers.map((one) => [one.provider, one])) }));
+          setError(null);
+        } catch (err) {
+          // The last answers stay; a failed poll only matters when there's none.
+          setError(err instanceof Error ? err.message : "Could not load the usage.");
+          return;
+        }
+      }
     },
     []
   );
@@ -136,6 +143,7 @@ function useModelUsage() {
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener(MODEL_SECRETS_CHANGE, onSecretsChange);
     return () => {
+      latest.current++;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener(MODEL_SECRETS_CHANGE, onSecretsChange);
@@ -151,7 +159,7 @@ function useModelUsage() {
     }
   }, [load]);
 
-  return { usage, errors, refreshing, refresh };
+  return { usage, error, refreshing, refresh };
 }
 
 function UsageIndicator({

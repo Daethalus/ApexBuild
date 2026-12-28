@@ -52,10 +52,14 @@ const cache = () => (store.__apexModelUsage ??= { entries: new Map(), headerOnly
 const fingerprint = (...values: (string | undefined)[]) =>
   createHash("sha256").update(JSON.stringify(values)).digest("base64url");
 
-/** Usage of every provider in `USAGE_PROVIDERS`, or only of `provider`: what the user's runs would use. */
+/**
+ * Usage of every provider in `USAGE_PROVIDERS`: what the user's runs would use.
+ * With `waitMs`, those not read by then are left out; the read goes on and a
+ * later call gets it.
+ */
 export async function userModelUsage(
   userId: string,
-  { refresh = false, provider }: { refresh?: boolean; provider?: UsageProviderId } = {}
+  { refresh = false, waitMs }: { refresh?: boolean; waitMs?: number } = {}
 ): Promise<ModelUsageList> {
   const secrets = await db().transaction((tx) => loadUserModelSecrets(tx, userId));
   const { CLAUDE_CODE_OAUTH_TOKEN: oauthToken, ANTHROPIC_API_KEY: apiKey, OPENCODE_API_KEY: openCodeKey } = secrets;
@@ -101,12 +105,18 @@ export async function userModelUsage(
   };
   const readerOf = (id: UsageProviderId) => (isLocalMode() && !configured[id] ? computerReader(id) : readers[id]);
 
-  const providers = await Promise.all(
-    USAGE_PROVIDERS.filter((id) => !provider || id === provider).map((id) =>
-      cached(`${userId}:${id}`, readerOf(id), refresh)
-    )
-  );
-  return { providers };
+  const reads = USAGE_PROVIDERS.map((id) => cached(`${userId}:${id}`, readerOf(id), refresh));
+  if (waitMs === undefined) return { providers: await Promise.all(reads) };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), waitMs);
+  });
+  try {
+    const ready = await Promise.all(reads.map((read) => Promise.race([read, deadline])));
+    return { providers: ready.filter((usage) => usage !== null) };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const computerReader = (id: UsageProviderId): Reader => ({
