@@ -12,7 +12,7 @@ import {
   UnlinkIcon,
 } from "lucide-react";
 import Link from "@/lib/link";
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
 import { SettingsGroup, SettingsPageHeader } from "@/components/settings/settings-page";
 import { Button } from "@/components/ui/button";
@@ -37,7 +37,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { request } from "@/lib/api-client";
-import { isWorkspaceAdmin, type Workspace } from "@/lib/workspaces/types";
+import { isWorkspaceAdmin, type Workspace, type WorkspacePatch } from "@/lib/workspaces/types";
 import {
   MAX_BRANCH_NAME_CHARS,
   type GitCredential,
@@ -532,21 +532,81 @@ function AccessForm({
 }
 
 /**
- * Automatic merge (docs/auto-merge.md): merge a session's finished work into
- * the default branch without a pull request when GitHub allows it. The
- * workspace's setting, for admins to change; each session's merge is done
- * with its person's own git access.
+ * Automatic merge: merge a session's finished work into the default branch
+ * without a pull request when GitHub allows it, and whether GitHub Actions has
+ * to pass first. The workspace's settings, for admins to change; each session's
+ * merge is done with its person's own git access.
  */
 function AutoMergeSetting({ workspace, admin }: { workspace: Workspace; admin: boolean }) {
+  return (
+    <SettingsGroup title="Automatic merge">
+      <WorkspaceSwitch
+        admin={admin}
+        checked={workspace.autoMerge}
+        label="Merge finished work into the default branch"
+        patch={(autoMerge) => ({ autoMerge })}
+      >
+        <span className="block text-muted-foreground text-sm">
+          When a session&apos;s run finishes, ApexBuild merges its pushed branches into each
+          repository&apos;s default branch on github.com, without opening a pull request. Merge
+          conflicts start a subagent that resolves them, like a pull request&apos;s. A pull request
+          is opened only when GitHub won&apos;t update the branch directly (branch protection,
+          checks or reviews). Each session&apos;s work is merged with its person&apos;s own git access,
+          so their token or GitHub connection needs to be allowed to push there.
+        </span>
+        <span className="mt-1 block text-muted-foreground text-sm">
+          Subagents&apos; branches are always merged into their manager&apos;s session branch when
+          they finish, whether this is on or off. This setting only decides whether the
+          session&apos;s branch then goes on to the default branch by itself; when it&apos;s off,
+          that happens only when you merge it.
+        </span>
+      </WorkspaceSwitch>
+      <WorkspaceSwitch
+        admin={admin}
+        checked={workspace.waitForCi}
+        label="Wait for GitHub Actions before merging"
+        patch={(waitForCi) => ({ waitForCi })}
+      >
+        <span className="block text-muted-foreground text-sm">
+          ApexBuild watches the workflows that run on what a session pushed, and merges it
+          automatically only once they pass. When one fails, nothing is merged: the session&apos;s
+          manager gets a message with the error, fixes it and pushes again. If your workflows run on
+          pull requests, automatic merge opens one so that they start.
+        </span>
+        <span className="mt-1 block text-muted-foreground text-sm">
+          With automatic merge off, the manager still hears about failures, and the session shows
+          how the workflows went. The Merge button never waits. Each person&apos;s token or GitHub
+          connection needs to be allowed to read Actions.
+        </span>
+      </WorkspaceSwitch>
+    </SettingsGroup>
+  );
+}
+
+/** One on/off setting of the workspace, saved when it is clicked. */
+function WorkspaceSwitch({
+  label,
+  checked,
+  admin,
+  patch,
+  children,
+}: {
+  label: string;
+  checked: boolean;
+  admin: boolean;
+  /** The change that turns it on or off. */
+  patch: (checked: boolean) => WorkspacePatch;
+  children: ReactNode;
+}) {
   const { updateWorkspace } = useWorkspaces();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const toggle = async (checked: boolean) => {
+  const toggle = async (next: boolean) => {
     setSaving(true);
     setError(null);
     try {
-      await updateWorkspace({ autoMerge: checked });
+      await updateWorkspace(patch(next));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the setting.");
     } finally {
@@ -555,45 +615,30 @@ function AutoMergeSetting({ workspace, admin }: { workspace: Workspace; admin: b
   };
 
   return (
-    <SettingsGroup title="Automatic merge">
-      <label className={admin ? "flex cursor-pointer gap-3 py-4 hover:bg-muted/50" : "flex gap-3 py-4"}>
-        <input
-          checked={workspace.autoMerge}
-          className="mt-0.5 size-4 shrink-0 accent-primary"
-          disabled={saving || !admin}
-          onChange={(event) => void toggle(event.currentTarget.checked)}
-          type="checkbox"
-        />
-        <span className="min-w-0">
-          <span className="flex items-center gap-2 font-medium text-sm">
-            Merge finished work into the default branch
-            {saving && <Spinner />}
-          </span>
-          <span className="block text-muted-foreground text-sm">
-            When a session&apos;s run finishes, ApexBuild merges its pushed branches into each
-            repository&apos;s default branch on github.com, without opening a pull request. Merge
-            conflicts start a subagent that resolves them, like a pull request&apos;s. A pull request
-            is opened only when GitHub won&apos;t update the branch directly (branch protection,
-            checks or reviews). Each session&apos;s work is merged with its person&apos;s own git access,
-            so their token or GitHub connection needs to be allowed to push there.
-          </span>
-          <span className="mt-1 block text-muted-foreground text-sm">
-            Subagents&apos; branches are always merged into their manager&apos;s session branch when
-            they finish, whether this is on or off. This setting only decides whether the
-            session&apos;s branch then goes on to the default branch by itself; when it&apos;s off,
-            that happens only when you merge it.
-          </span>
-          {!admin && (
-            <span className="mt-1 block text-muted-foreground text-sm">Only workspace admins change this.</span>
-          )}
-          {error && (
-            <span className="mt-1 block text-destructive text-sm" role="alert">
-              {error}
-            </span>
-          )}
+    <label className={admin ? "flex cursor-pointer gap-3 py-4 hover:bg-muted/50" : "flex gap-3 py-4"}>
+      <input
+        checked={checked}
+        className="mt-0.5 size-4 shrink-0 accent-primary"
+        disabled={saving || !admin}
+        onChange={(event) => void toggle(event.currentTarget.checked)}
+        type="checkbox"
+      />
+      <span className="min-w-0">
+        <span className="flex items-center gap-2 font-medium text-sm">
+          {label}
+          {saving && <Spinner />}
         </span>
-      </label>
-    </SettingsGroup>
+        {children}
+        {!admin && (
+          <span className="mt-1 block text-muted-foreground text-sm">Only workspace admins change this.</span>
+        )}
+        {error && (
+          <span className="mt-1 block text-destructive text-sm" role="alert">
+            {error}
+          </span>
+        )}
+      </span>
+    </label>
   );
 }
 

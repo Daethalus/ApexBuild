@@ -9,6 +9,10 @@ workspace's **Automatic merge** setting is on. Your own branch reaches the
 default branch when a person merges its pull request, or by itself when that
 setting is on. A merge conflict is handed to a subagent — a *merger*.
 
+With **Wait for GitHub Actions before merging** on (Settings → Repositories),
+your branch's merge into the default branch waits until every workflow on the
+pushed commit has passed: see "Waiting for GitHub Actions" at the end.
+
 Every merge is in a queue you can read and drive. The point of the four tools
 below is that a branch is merged **once**: whoever merges into a branch holds it
 until it is finished, so two agents never push the same branch, and a merger
@@ -102,3 +106,30 @@ choose the right way round, above: `finish_merge merged` when you pushed the
 target branch, `ready` when you made the source clean for ApexBuild's own merge.
 Your report should say which branch you merged where, what conflicted and how you
 resolved it, and the merge commit.
+
+## Waiting for GitHub Actions
+
+A workspace admin turns it on in Settings → Repositories, next to Automatic
+merge. From then on, ApexBuild watches the workflows on what a session pushed
+once the manager's turn ends:
+
+- **All passed**, or the repository has none for that branch: the merge goes on.
+  GitHub gets a minute to start them. `list_merges` shows `"ci": "waiting"` until then.
+- **One failed**: the merge is `blocked` and the manager is started with a
+  message: the workflow, the failed jobs and steps, and the end of their logs.
+  The fix it pushes is watched and merged like the first commit.
+- **It failed for another reason** (a flaky test, an outage): running the failed
+  jobs again on GitHub is enough. For a day, ApexBuild notices when they pass
+  and merges.
+
+Workflows that run only on pull requests need one to start, so automatic merge
+opens it. A workflow that hasn't ended after six hours counts as failed. After ten
+turns without a person, the manager isn't started again until somebody replies.
+
+What doesn't wait: subagents' branches on their way to the manager's, and a
+person's click on **Merge**. With automatic merge off nothing is merged, but the
+manager still hears about failures.
+
+The session's person needs git access that may read Actions: `Actions: read` on
+a fine-grained token; a GitHub App created by ApexBuild has it. Without it the
+merge is `blocked` and says so.

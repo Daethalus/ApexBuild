@@ -87,11 +87,13 @@ export type ChatMessage = {
   streaming?: boolean;
   /**
    * Set on messages the platform writes into the conversation: a report of
-   * finished subagents, or the brief a manager gets when a task of the board
-   * is assigned to it.
+   * finished subagents, the brief a manager gets when a task of the board is
+   * assigned to it, or the GitHub Actions workflows that failed on what it pushed.
    */
-  kind?: "subagent-report" | "task-assignment";
+  kind?: "subagent-report" | "task-assignment" | "ci-failure";
   report?: SubagentReport;
+  /** For kind `ci-failure`: which workflows failed, and where. */
+  ci?: CiFailureReport;
   /**
    * Files on the message: what the user attached, what the agent sent with
    * `send_file`, or (on a report) what the subagents sent. In the order added.
@@ -165,6 +167,23 @@ export type SubagentReport = {
    * failed subagent was reported right away, before the rest of its batch.
    */
   stillRunning?: number;
+};
+
+/** The failed workflows a `ci-failure` message tells the manager about. */
+export type CiFailureReport = {
+  failures: {
+    repository: string;
+    branch: string;
+    sha: string;
+    /** The workflow, its run on github.com, and its failed jobs by name. */
+    workflow: string;
+    url: string;
+    jobs: string[];
+  }[];
+  /** False when the message was delivered without starting the manager (cap reached, no manager). */
+  continued: boolean;
+  /** Why it didn't continue, for the UI. */
+  note?: string;
 };
 
 export type CheckStatus = "passed" | "running" | "failed" | "pending";

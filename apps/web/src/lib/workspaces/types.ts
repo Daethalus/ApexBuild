@@ -33,6 +33,12 @@ export type Workspace = {
    * (Settings → Repositories). Off by default.
    */
   autoMerge: boolean;
+  /**
+   * Watch GitHub Actions on what sessions push: automatic merge waits until the
+   * workflows passed, and a session's manager hears of one that failed. Off by
+   * default.
+   */
+  waitForCi: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -51,7 +57,7 @@ export type WorkspaceInput = Pick<Workspace, "name" | "description"> & {
  * `organizationId` moves it to another organization the user administers.
  */
 export type WorkspacePatch = Partial<
-  Pick<Workspace, "name" | "description" | "autoMerge"> & { organizationId: string }
+  Pick<Workspace, "name" | "description" | "autoMerge" | "waitForCi"> & { organizationId: string }
 >;
 
 /** One person who can open a workspace: a member of its organization. */

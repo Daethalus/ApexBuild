@@ -8,7 +8,7 @@
 // file treats them as one more kind of credential.
 import { randomUUID } from "node:crypto";
 
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, type AnyColumn, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
 
@@ -39,6 +39,7 @@ import { parseRepositoryUrl, webLinks } from "@apex/git/url";
 
 import { db, isUniqueViolation, isUuid, type Tx } from "./db/index.ts";
 import {
+  ciWatches,
   gitCredentials,
   type GitCredentialRow,
   githubInstallations,
@@ -1309,10 +1310,22 @@ export async function sessionRepositoriesFor(
       mergeNote: sessionRepositories.mergeNote,
       claimSessionTitle: claimer.title,
       updatedAt: sessionRepositories.updatedAt,
+      ciState: ciWatches.state,
+      ciRuns: ciWatches.runs,
+      ciError: ciWatches.error,
     })
     .from(sessionRepositories)
     .innerJoin(repositories, eq(repositories.id, sessionRepositories.repositoryId))
     .leftJoin(claimer, eq(claimer.id, sessionRepositories.mergeClaimSessionId))
+    // Only a watch of the commit pushed last says anything.
+    .leftJoin(
+      ciWatches,
+      and(
+        eq(ciWatches.sessionId, sessionRepositories.sessionId),
+        eq(ciWatches.repositoryId, sessionRepositories.repositoryId),
+        eq(ciWatches.sha, sessionRepositories.pushedSha)
+      )
+    )
     .where(
       and(
         eq(sessionRepositories.sessionId, sessionId),
@@ -1365,6 +1378,15 @@ export async function sessionRepositoriesFor(
                 : null,
           }
         : null,
+      ci:
+        row.ciState && row.pushedSha
+          ? {
+              state: row.ciState,
+              sha: row.pushedSha,
+              runs: (row.ciRuns ?? []).map(({ name, status, url }) => ({ name, status, url })),
+              error: row.ciError,
+            }
+          : null,
     };
   });
 }
@@ -1405,6 +1427,7 @@ export async function loadGitAssignment(
       kind: sessions.kind,
       parentSessionId: sessions.parentSessionId,
       autoMerge: workspaces.autoMerge,
+      waitForCi: workspaces.waitForCi,
       authorName: users.gitAuthorName,
       authorEmail: users.gitAuthorEmail,
     })
@@ -1440,7 +1463,11 @@ export async function loadGitAssignment(
 
   let merges: BranchMergeContext | null = null;
   if (session.kind === "chat" || session.kind === "task") {
-    merges = { role: "manager", autoMergeDefault: session.autoMerge };
+    merges = {
+      role: "manager",
+      autoMergeDefault: session.autoMerge,
+      waitForCi: session.waitForCi,
+    };
   } else if (session.kind === "subagent" && session.parentSessionId) {
     // Only delegated work is merged; a conflict fixer's prompt says what to push.
     const [subagent] = await tx
@@ -1604,6 +1631,21 @@ export async function gitAccessInWorkspace(
   };
 }
 
+/**
+ * For a row whose branch got new commits: a merged pull request can't take
+ * them, so the row forgets it and the new work gets its own. An open one stays.
+ */
+export const withoutMergedPullRequest = {
+  pullRequestNumber: unlessMerged(sessionRepositories.pullRequestNumber),
+  pullRequestUrl: unlessMerged(sessionRepositories.pullRequestUrl),
+  pullRequestTitle: unlessMerged(sessionRepositories.pullRequestTitle),
+  pullRequestState: unlessMerged(sessionRepositories.pullRequestState),
+};
+
+function unlessMerged(column: AnyColumn) {
+  return sql`case when ${sessionRepositories.pullRequestState} = 'merged' then null else ${column} end`;
+}
+
 /** `POST /api/runner/runs/:id/git/state`: remember what the session works on. */
 export async function recordGitState(
   run: { sessionId: string },
@@ -1692,6 +1734,7 @@ export async function recordGitState(
     await db()
       .update(sessionRepositories)
       .set({
+        ...withoutMergedPullRequest,
         autoMergeState: null,
         autoMergeInto: null,
         autoMergeSha: null,

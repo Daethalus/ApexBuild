@@ -769,6 +769,16 @@ export async function finishSubagentRun(
   }
 }
 
+/** Whether subagents of the session are queued or running. */
+export async function hasActiveSubagents(tx: Tx, parentSessionId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: subagents.id })
+    .from(subagents)
+    .where(and(eq(subagents.parentSessionId, parentSessionId), activeStatuses))
+    .limit(1);
+  return !!row;
+}
+
 /**
  * Whether branches of the session's subagents are still on their way into
  * its branches: queued, merging, or a fixer resolving a conflict. Reports
@@ -1049,64 +1059,84 @@ export async function prepareReportDelivery(tx: Tx, session: SessionRow) {
   return { events: [event], ids: rows.map((r) => r.id) };
 }
 
+/** A session the platform may continue by itself now, or null. */
+export async function wakeableSession(
+  tx: Tx,
+  sessionId: string
+): Promise<(SessionRow & { workspaceId: string }) | null> {
+  // Another wake may be on its way.
+  const [session] = await tx.select().from(sessions).where(eq(sessions.id, sessionId));
+  if (!session || !isManagerSessionKind(session.kind) || session.activeRun) return null;
+  const { workspaceId } = session;
+  if (!workspaceId) return null;
+  // Archived sessions don't silently start runs; what they would hear waits
+  // until the session is restored.
+  if (session.archivedAt) return null;
+  // A message the person queued goes first; the turn it starts delivers the
+  // reports, or the wake follows it.
+  if (await hasQueuedMessages(tx, session.id)) return null;
+  return { ...session, workspaceId };
+}
+
+/**
+ * Give a session's manager a message from the platform and start its run. When
+ * it can't start (too many continuations without a person, no manager), the
+ * message is only added, with a note that says why. Returns the run, if any.
+ */
+export async function continueSession(
+  tx: Tx,
+  session: SessionRow & { workspaceId: string },
+  build: (outcome: {
+    continued: boolean;
+    note?: string;
+  }) => Promise<{ text: string; event: SessionEvent }> | { text: string; event: SessionEvent }
+): Promise<{ id: string } | null> {
+  let note: string | undefined;
+  const manager =
+    session.autoWakes >= MAX_AUTO_WAKES
+      ? undefined
+      : await managerForRun(tx, undefined, session.agentId, {
+          workspaceId: session.workspaceId,
+          userId: session.userId,
+        });
+  if (session.autoWakes >= MAX_AUTO_WAKES) {
+    note = `Paused after ${MAX_AUTO_WAKES} automatic continuations. Reply to continue.`;
+  } else if (!manager?.ok) {
+    note = manager?.error ?? "No manager agent can run.";
+  }
+
+  const { text, event } = await build({ continued: !!manager?.ok, ...(note && { note }) });
+  if (!manager?.ok) {
+    await appendEvents(tx, session.id, [event]);
+    return null;
+  }
+  const run = await queueRun(tx, {
+    session,
+    prompt: text,
+    events: [event],
+    agent: manager.agent,
+    role: "manager",
+    trigger: "wake",
+  });
+  await tx
+    .update(sessions)
+    .set({ autoWakes: sql`${sessions.autoWakes} + 1` })
+    .where(eq(sessions.id, session.id));
+  return run;
+}
+
 /** Wake a session whose finished batches are still pending. Safe to race. */
 export async function wakeSession(parentSessionId: string): Promise<void> {
   await db().transaction(async (tx) => {
-    // Another wake may be on its way.
-    const [session] = await tx
-      .select()
-      .from(sessions)
-      .where(eq(sessions.id, parentSessionId));
-    if (!session || !isManagerSessionKind(session.kind) || session.activeRun) return null;
-    const workspaceId = session.workspaceId;
-    if (!workspaceId) return null;
-    // Archived sessions don't silently start runs; the reports wait until the
-    // session is restored (its next user turn delivers them).
-    if (session.archivedAt) return null;
-    // A message the person queued goes first; the
-    // turn it starts delivers the reports, or the wake follows it.
-    if (await hasQueuedMessages(tx, session.id)) return null;
+    const session = await wakeableSession(tx, parentSessionId);
+    if (!session) return null;
 
     const { ready: rows, stillRunning } = await readyBatches(tx, session.id, true);
     if (!rows.length) return null;
 
-    let note: string | undefined;
-    const manager =
-      session.autoWakes >= MAX_AUTO_WAKES
-        ? undefined
-        : await managerForRun(tx, undefined, session.agentId, {
-            workspaceId,
-            userId: session.userId,
-          });
-    if (session.autoWakes >= MAX_AUTO_WAKES) {
-      note = `Paused after ${MAX_AUTO_WAKES} automatic continuations. Reply to continue.`;
-    } else if (!manager?.ok) {
-      note = manager?.error ?? "No manager agent can run.";
-    }
-
-    const { text, event } = await buildReport(tx, rows, {
-      continued: !!manager?.ok,
-      ...(note && { note }),
-      stillRunning,
-    });
-
-    let run: { id: string } | null = null;
-    if (manager?.ok) {
-      run = await queueRun(tx, {
-        session,
-        prompt: text,
-        events: [event],
-        agent: manager.agent,
-        role: "manager",
-        trigger: "wake",
-      });
-      await tx
-        .update(sessions)
-        .set({ autoWakes: sql`${sessions.autoWakes} + 1` })
-        .where(eq(sessions.id, session.id));
-    } else {
-      await appendEvents(tx, session.id, [event]);
-    }
+    const run = await continueSession(tx, session, (outcome) =>
+      buildReport(tx, rows, { ...outcome, stillRunning })
+    );
     await tx
       .update(subagents)
       .set({ delivery: "delivered", deliveredInRunId: run?.id ?? null })
@@ -1116,7 +1146,7 @@ export async function wakeSession(parentSessionId: string): Promise<void> {
       // goes on to the default branch now when the workspace has that on.
       // Not while subagents still run: their work isn't in it yet.
       const { queueAutoMergeForSession } = await import("./pull-requests.ts");
-      await queueAutoMergeForSession(tx, session.id, workspaceId);
+      await queueAutoMergeForSession(tx, session.id, session.workspaceId);
     }
     return run;
   });

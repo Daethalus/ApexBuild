@@ -185,6 +185,7 @@ export const toolSchemas = {
     name: z.string().min(1).max(WORKSPACE_NAME_LIMIT).optional(),
     description: z.string().max(WORKSPACE_DESCRIPTION_LIMIT).optional(),
     autoMerge: z.boolean().optional(),
+    waitForCi: z.boolean().optional(),
     organization: organizationRef.optional(),
   }),
   list_workspace_members: z.object({ workspace: workspaceRef }),

@@ -260,6 +260,12 @@ export function parseWorkspacePatch(body: unknown): WorkspacePatch {
     }
     patch.autoMerge = raw.autoMerge;
   }
+  if (raw.waitForCi !== undefined) {
+    if (typeof raw.waitForCi !== "boolean") {
+      throw new WorkspaceError("Waiting for GitHub Actions must be on or off", 400);
+    }
+    patch.waitForCi = raw.waitForCi;
+  }
   if (raw.organizationId !== undefined) {
     patch.organizationId = parseOrganizationId(raw.organizationId);
   }

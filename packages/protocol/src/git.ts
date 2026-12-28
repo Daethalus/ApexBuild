@@ -372,6 +372,29 @@ export type SessionAutoMerge = {
   claim: SessionMergeClaim | null;
 };
 
+/** One GitHub Actions workflow run on a commit a session pushed. */
+export type CiRun = {
+  /** The workflow's name. */
+  name: string;
+  status: "running" | "passed" | "failed";
+  /** The run on github.com. */
+  url: string;
+};
+
+/**
+ * What GitHub Actions says about the commit a session pushed, when the
+ * workspace waits for it (Settings → Repositories). `passed` with no runs: no
+ * workflow runs on that branch.
+ */
+export type SessionCi = {
+  state: "waiting" | "passed" | "failed";
+  /** The commit, always the session's last pushed one. */
+  sha: string;
+  runs: CiRun[];
+  /** Why the workflows can't be read, for a `failed` one that no run explains. */
+  error: string | null;
+};
+
 /** A repository a session works on, for the session header. */
 export type SessionRepository = {
   id: string;
@@ -394,6 +417,8 @@ export type SessionRepository = {
    * has it on, or into the manager's branch for a subagent's session.
    */
   autoMerge: SessionAutoMerge | null;
+  /** GitHub Actions on `pushedSha`, while the workspace waits for it before merging. */
+  ci: SessionCi | null;
 };
 
 /** Basic-auth credentials for one network operation. */

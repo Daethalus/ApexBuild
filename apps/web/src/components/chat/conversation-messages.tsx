@@ -98,6 +98,8 @@ export function ConversationMessages({
         <SubagentReportMessage key={message.id} message={message} now={now} />
       ) : message.kind === "task-assignment" ? (
         <TaskAssignmentMessage key={message.id} message={message} now={now} />
+      ) : message.kind === "ci-failure" ? (
+        <CiFailureMessage key={message.id} message={message} now={now} />
       ) : (
         <Message className="relative" from="user" key={message.id}>
           {message.attachments && message.attachments.length > 0 && (
@@ -152,15 +154,7 @@ function TaskAssignmentMessage({ message, now }: { message: ChatMessage; now: nu
           {note}
         </p>
       )}
-      <details className="group mt-2">
-        <summary className="flex cursor-pointer items-center gap-1 text-muted-foreground text-xs hover:text-foreground">
-          <ChevronDownIcon className="size-3.5 transition-transform group-open:rotate-180" />
-          What the manager received
-        </summary>
-        <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap rounded-md bg-background p-2 text-[11px] text-muted-foreground">
-          {text}
-        </pre>
-      </details>
+      <ReceivedText text={text} />
     </div>
   );
 }
@@ -386,16 +380,67 @@ export function SubagentReportMessage({
           {report.note}
         </p>
       )}
-      <details className="group mt-2">
-        <summary className="flex cursor-pointer items-center gap-1 text-muted-foreground text-xs hover:text-foreground">
-          <ChevronDownIcon className="size-3.5 transition-transform group-open:rotate-180" />
-          What the manager received
-        </summary>
-        <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap rounded-md bg-background p-2 text-[11px] text-muted-foreground">
-          {message.versions[0]}
-        </pre>
-      </details>
+      <ReceivedText text={message.versions[0] ?? ""} />
     </div>
+  );
+}
+
+/** GitHub Actions workflows that failed on what the session pushed, not a user message. */
+function CiFailureMessage({ message, now }: { message: ChatMessage; now: number | null }) {
+  const { ci } = message;
+  const n = ci?.failures.length ?? 0;
+  return (
+    <div className="group/message rounded-xl border bg-muted/30 p-3 text-sm">
+      <div className="flex items-center gap-2">
+        <CircleXIcon className="size-4 shrink-0 text-destructive" />
+        <span className="font-medium">
+          {n > 1 ? `${n} GitHub Actions workflows failed` : "A GitHub Actions workflow failed"}
+        </span>
+        {ci && !ci.continued && <Badge variant="outline">Needs a reply</Badge>}
+        <MessageTime className="ml-auto" message={message} now={now} />
+      </div>
+      {ci && (
+        <ul className="mt-2 space-y-1">
+          {ci.failures.map((failure) => (
+            <li className="flex min-w-0 items-center gap-2" key={failure.url}>
+              <a
+                className="shrink-0 underline-offset-4 hover:underline"
+                href={failure.url}
+                rel="noreferrer"
+                target="_blank"
+              >
+                {failure.workflow}
+              </a>
+              <span className="truncate text-destructive text-xs">{failure.jobs.join(", ")}</span>
+              <span className="ml-auto shrink-0 text-muted-foreground text-xs">
+                {failure.repository} <code className="font-mono">{failure.sha.slice(0, 7)}</code>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {ci?.note && (
+        <p className="mt-2 rounded-md bg-background px-2 py-1.5 text-muted-foreground text-xs">
+          {ci.note}
+        </p>
+      )}
+      <ReceivedText text={message.versions[0] ?? ""} />
+    </div>
+  );
+}
+
+/** The whole text of a platform message, folded. */
+function ReceivedText({ text }: { text: string }) {
+  return (
+    <details className="group mt-2">
+      <summary className="flex cursor-pointer items-center gap-1 text-muted-foreground text-xs hover:text-foreground">
+        <ChevronDownIcon className="size-3.5 transition-transform group-open:rotate-180" />
+        What the manager received
+      </summary>
+      <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap rounded-md bg-background p-2 text-[11px] text-muted-foreground">
+        {text}
+      </pre>
+    </details>
   );
 }
 

@@ -1072,6 +1072,7 @@ const upsertMessage = {
   streaming: sql`excluded.streaming`,
   kind: sql`excluded.kind`,
   report: sql`excluded.report`,
+  ci: sql`excluded.ci`,
   attachments: sql`excluded.attachments`,
 };
 
@@ -1088,6 +1089,7 @@ function toChatMessage(r: MessageRow): ChatMessage {
     ...(r.streaming && { streaming: true }),
     ...(r.kind && { kind: r.kind }),
     ...(r.report && { report: r.report }),
+    ...(r.ci && { ci: r.ci }),
     ...(r.attachments?.length && { attachments: r.attachments }),
   };
 }
@@ -1113,6 +1115,7 @@ function toMessageRow(
     streaming: m.streaming ?? false,
     kind: m.kind ?? null,
     report: m.report ?? null,
+    ci: m.ci ?? null,
     attachments: m.attachments?.length ? m.attachments : null,
   };
 }

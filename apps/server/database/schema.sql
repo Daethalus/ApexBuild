@@ -69,6 +69,24 @@ CREATE INDEX `auth_sessions_user_idx` ON `auth_sessions` (`user_id`);
 
 CREATE INDEX `auth_sessions_expires_idx` ON `auth_sessions` (`expires_at`);
 
+CREATE TABLE `ci_watches` (
+	`session_id` text NOT NULL,
+	`repository_id` text NOT NULL,
+	`sha` text NOT NULL,
+	`state` text DEFAULT 'waiting' NOT NULL,
+	`runs` text NOT NULL,
+	`error` text,
+	`failures` text,
+	`prepared` integer DEFAULT false NOT NULL,
+	`started_at` integer NOT NULL,
+	`check_at` integer,
+	PRIMARY KEY(`session_id`, `repository_id`),
+	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`repository_id`) REFERENCES `repositories`(`id`) ON UPDATE no action ON DELETE cascade
+);
+
+CREATE INDEX `ci_watches_check_idx` ON `ci_watches` (`check_at`);
+
 CREATE TABLE `connector_sessions` (
 	`connector_id` text NOT NULL,
 	`session_id` text NOT NULL,
@@ -377,6 +395,7 @@ CREATE TABLE `messages` (
 	`streaming` integer DEFAULT false NOT NULL,
 	`kind` text,
 	`report` text,
+	`ci` text,
 	`attachments` text,
 	PRIMARY KEY(`session_id`, `id`),
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade
@@ -1019,6 +1038,7 @@ CREATE TABLE `workspaces` (
 	`description` text DEFAULT '' NOT NULL,
 	`next_task_number` integer DEFAULT 1 NOT NULL,
 	`auto_merge` integer DEFAULT false NOT NULL,
+	`wait_for_ci` integer DEFAULT false NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`organization_id`) REFERENCES `organizations`(`id`) ON UPDATE no action ON DELETE no action

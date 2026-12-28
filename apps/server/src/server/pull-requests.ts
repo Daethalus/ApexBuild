@@ -9,6 +9,10 @@
 // start the same fixer, and a pull request is opened only when GitHub won't
 // merge the branch directly.
 //
+// With the workspace's "wait for GitHub Actions" setting on, a merge into the
+// default branch stays queued until the workflows on its commit have passed
+// (`ci-watch.ts`), and exactly that commit is merged.
+//
 // The same queue merges a delegated subagent's branches into its manager's
 // branch when it completes, whatever the setting. The
 // default branch only moves for a chat session's branch: by a person, or by
@@ -30,6 +34,7 @@ import {
   type PullRequestTargetInput,
 } from "@apex/protocol/sessions";
 
+import { heldByCi, startCiWatch } from "./ci-watch.ts";
 import { ago, db, isUuid, type Tx } from "./db/index.ts";
 import {
   repositories,
@@ -41,7 +46,13 @@ import {
   type SubagentRow,
   workspaces,
 } from "./db/schema.ts";
-import { repositoryApiToken, sessionRepositoryFor, touchRepositoryAccess, workBranchFor } from "./git-store.ts";
+import {
+  repositoryApiToken,
+  sessionRepositoryFor,
+  touchRepositoryAccess,
+  withoutMergedPullRequest,
+  workBranchFor,
+} from "./git-store.ts";
 import { GitStoreError } from "./git-store-error.ts";
 import { writableBy } from "./session-access.ts";
 import {
@@ -68,6 +79,7 @@ import {
   lockSession,
 } from "./sessions-store.ts";
 import {
+  hasActiveSubagents,
   mergesIntoSessionInFlight,
   spawnMergeConflictSubagent,
   subagentView,
@@ -186,7 +198,7 @@ async function loadTarget(
 }
 
 /** `owner` and `repo` of a github.com repository URL. */
-function parseGitHubUrl(url: string): GitHubRepositoryRef {
+export function parseGitHubUrl(url: string): GitHubRepositoryRef {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -246,7 +258,8 @@ function bodyOf(session: { title: string }, branch: string): string {
  */
 async function storePullRequest(
   target: { session: SessionRow & { workspaceId: string }; repository: RepositoryRow },
-  pr: GitHubPullRequest
+  pr: GitHubPullRequest,
+  options: { opened?: boolean } = {}
 ): Promise<SessionRepository> {
   return db().transaction(async (tx) => {
     const session = await lockSession(tx, target.session.id);
@@ -276,6 +289,10 @@ async function storePullRequest(
         )
       );
     await touchRepositoryAccess(tx, session.userId, target.repository.id);
+    // The workflows that run on pull requests start now, on the same commit.
+    if (options.opened) {
+      await startCiWatch(tx, target.session.id, target.repository.id, { again: true });
+    }
     const repository = await sessionRepositoryFor(
       tx,
       target.session.id,
@@ -363,7 +380,7 @@ export async function createSessionPullRequest(
     );
     throw new PullRequestError(err.message, err.status);
   }
-  return storePullRequest(target, pr);
+  return storePullRequest(target, pr, { opened: true });
 }
 
 /** The methods to try, in GitHub's default order: a repository may allow only one. */
@@ -371,7 +388,7 @@ const MERGE_METHODS: MergeMethod[] = ["merge", "squash", "rebase"];
 
 async function mergeWithFallback(
   auth: GitHubApiToken,
-  request: GitHubRepositoryRef & { number: number }
+  request: GitHubRepositoryRef & { number: number; sha?: string }
 ): Promise<MergePullRequestResult> {
   let last: MergePullRequestResult | null = null;
   for (const method of MERGE_METHODS) {
@@ -711,7 +728,9 @@ export const MERGE_CLAIM_STALE_MS = 30 * 60_000;
 
 /**
  * Called when a session's work is finished: mark the repositories it pushed
- * for the sweeper.
+ * for the sweeper, and start watching GitHub Actions on them when the
+ * workspace waits for it (with automatic merge off too: a failure is worth
+ * hearing about before a person merges).
  *
  * - A chat session (a manager's run finished): into the default branch, only
  *   when the workspace has automatic merge on.
@@ -736,24 +755,15 @@ export async function queueAutoMergeForSession(
   if (!session || !isManagerSessionKind(session.kind)) return;
 
   const [workspace] = await tx
-    .select({ autoMerge: workspaces.autoMerge })
+    .select({ autoMerge: workspaces.autoMerge, waitForCi: workspaces.waitForCi })
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId));
-  if (!workspace?.autoMerge) return;
+  if (!workspace?.autoMerge && !workspace?.waitForCi) return;
 
   // A run can end while its subagents still work on the same branch. Their
   // pushes show up when the manager's next run finishes (or a fixer adopts
   // one); merging now would land half the work.
-  const [active] = await tx
-    .select({ n: sql<number>`count(*)` })
-    .from(subagents)
-    .where(
-      and(
-        eq(subagents.parentSessionId, sessionId),
-        inArray(subagents.status, ["queued", "running"])
-      )
-    );
-  if ((active?.n ?? 0) > 0) return;
+  if (await hasActiveSubagents(tx, sessionId)) return;
   // Finished subagents whose branches are still being merged into this one:
   // the wake that follows those merges queues the default branch's.
   if (await mergesIntoSessionInFlight(tx, sessionId)) return;
@@ -763,6 +773,7 @@ export async function queueAutoMergeForSession(
       repositoryId: repositories.id,
       branch: sessionRepositories.branch,
       defaultBranch: repositories.defaultBranch,
+      readOnly: repositories.readOnly,
       pushedSha: sessionRepositories.pushedSha,
       state: sessionRepositories.autoMergeState,
       conflictSubagentId: sessionRepositories.conflictSubagentId,
@@ -790,12 +801,16 @@ export async function queueAutoMergeForSession(
   if (!ids.length) return;
 
   for (const row of rows.filter((r) => ids.includes(r.repositoryId))) {
+    if (workspace.waitForCi && !row.readOnly) {
+      await startCiWatch(tx, sessionId, row.repositoryId, { announce: !workspace.autoMerge });
+    }
+    if (!workspace.autoMerge) continue;
     await markPending(tx, sessionId, workspaceId, row.repositoryId, row.defaultBranch);
   }
 }
 
 /** Queue one repository of a session for the sweeper and tell the panel. */
-async function markPending(
+export async function markPending(
   tx: Tx,
   sessionId: string,
   workspaceId: string,
@@ -1021,7 +1036,9 @@ async function claimAutoMerge(): Promise<{ sessionId: string; repositoryId: stri
         // An agent is merging this one: never both.
         sql`${sessionRepositories.mergeClaimSessionId} is null`,
         not(targetHeld),
-        not(managerBusy)
+        not(managerBusy),
+        // Its workflows haven't passed: `ci-watch.ts` looks after it.
+        not(heldByCi)
       )
     )
     .orderBy(asc(sessionRepositories.autoMergeAt), asc(sessionRepositories.sessionId))
@@ -1055,6 +1072,7 @@ async function autoMergeRepository(sessionId: string, repositoryId: string): Pro
       session: sessions,
       repository: repositories,
       autoMerge: workspaces.autoMerge,
+      waitForCi: workspaces.waitForCi,
       branch: sessionRepositories.branch,
       baseBranch: sessionRepositories.baseBranch,
       pushedSha: sessionRepositories.pushedSha,
@@ -1132,7 +1150,8 @@ async function autoMergeRepository(sessionId: string, repositoryId: string): Pro
       owner,
       repo,
       base: repository.defaultBranch,
-      head: data.branch,
+      // The commit whose workflows passed, even if something pushed the branch since.
+      head: data.waitForCi ? pushedSha : data.branch,
       commitMessage: `Merge ${data.branch} into ${repository.defaultBranch}`,
     });
   } catch (err) {
@@ -1147,7 +1166,8 @@ async function autoMergeRepository(sessionId: string, repositoryId: string): Pro
     const stored = await finishAutoMerge(target, {
       state: "merged",
       sha: result.sha,
-      pr,
+      // GitHub marks it merged a moment after its commits are in the base branch.
+      pr: pr && { ...pr, state: "closed", merged: true },
       pushedSha: pushedSha,
     });
     // The branch is done once its commits are in the default branch.
@@ -1184,6 +1204,7 @@ async function autoMergeRepository(sessionId: string, repositoryId: string): Pro
     branch: data.branch,
     baseBranch: repository.defaultBranch,
     directMessage: result.message,
+    ...(data.waitForCi && { sha: pushedSha }),
   });
   if (fallback.state === "merged") {
     const stored = await finishAutoMerge(target, {
@@ -1400,12 +1421,62 @@ type AutoMergeTarget = {
   branch: string;
   baseBranch: string;
   directMessage: string;
+  /** Merge only this commit; without it, whatever the branch is. */
+  sha?: string;
 };
 
 type PullRequestFallback =
   | { state: "merged"; sha: string | null; pr: GitHubPullRequest }
   | { state: "conflict"; pr: GitHubPullRequest; message: string }
   | { state: "blocked"; pr: GitHubPullRequest | null; message: string };
+
+/** The open pull request of a session's branch, opened when there is none. */
+async function findOrOpenPullRequest(
+  auth: GitHubApiToken,
+  target: Pick<AutoMergeTarget, "session" | "repository" | "branch" | "baseBranch">
+): Promise<GitHubPullRequest> {
+  const { owner, repo } = parseGitHubUrl(target.repository.url);
+  const find = () =>
+    findPullRequest(auth, {
+      owner,
+      repo,
+      head: target.branch,
+      base: target.baseBranch,
+    }).catch(() => null);
+  const existing = await find();
+  if (existing) return existing;
+  try {
+    return await createPullRequest(auth, {
+      owner,
+      repo,
+      head: target.branch,
+      base: target.baseBranch,
+      title: titleOf(target.session, target.branch),
+      body: bodyOf(target.session, target.branch),
+    });
+  } catch (err) {
+    // "A pull request already exists for owner:branch": use that one.
+    const other = err instanceof GitHubAppError && err.status === 422 ? await find() : null;
+    if (other) return other;
+    throw err;
+  }
+}
+
+/**
+ * Open the pull request that a branch's workflows need to run at all, when
+ * they run on pull requests (`ci-watch.ts`). The merge itself still goes
+ * directly to the default branch, which closes it as merged.
+ */
+export async function openPullRequestForCi(
+  auth: GitHubApiToken,
+  target: { session: SessionRow & { workspaceId: string }; repository: RepositoryRow; branch: string }
+): Promise<void> {
+  const pr = await findOrOpenPullRequest(auth, {
+    ...target,
+    baseBranch: target.repository.defaultBranch,
+  });
+  await storePullRequest(target, pr);
+}
 
 /**
  * The pull request path, used only when GitHub won't merge the branch
@@ -1416,39 +1487,14 @@ async function mergeThroughPullRequest(
   target: AutoMergeTarget
 ): Promise<PullRequestFallback> {
   const { owner, repo } = parseGitHubUrl(target.repository.url);
-  const find = () =>
-    findPullRequest(auth, {
-      owner,
-      repo,
-      head: target.branch,
-      base: target.baseBranch,
-    });
-
-  let pr = await find().catch(() => null);
-  let createError: unknown = null;
-  if (!pr) {
-    try {
-      pr = await createPullRequest(auth, {
-        owner,
-        repo,
-        head: target.branch,
-        base: target.baseBranch,
-        title: titleOf(target.session, target.branch),
-        body: bodyOf(target.session, target.branch),
-      });
-    } catch (err) {
-      createError = err;
-      // "A pull request already exists for owner:branch": use that one.
-      if (err instanceof GitHubAppError && err.status === 422) {
-        pr = await find().catch(() => null);
-      }
-    }
-  }
-  if (!pr) {
+  let pr: GitHubPullRequest;
+  try {
+    pr = await findOrOpenPullRequest(auth, target);
+  } catch (err) {
     return {
       state: "blocked",
       pr: null,
-      message: `${target.directMessage} Opening a pull request didn't work either: ${messageOf(createError)}`,
+      message: `${target.directMessage} Opening a pull request didn't work either: ${messageOf(err)}`,
     };
   }
 
@@ -1456,7 +1502,7 @@ async function mergeThroughPullRequest(
   if (hasConflicts(pr)) {
     return { state: "conflict", pr, message: "The branch conflicts with the base branch." };
   }
-  const result = await mergeWithFallback(auth, { owner, repo, number: pr.number });
+  const result = await mergeWithFallback(auth, { owner, repo, number: pr.number, sha: target.sha });
   if (result.merged) return { state: "merged", sha: result.sha || null, pr };
   if (result.reason === "conflict") return { state: "conflict", pr, message: result.message };
   return { state: "blocked", pr, message: result.message };
@@ -1602,6 +1648,7 @@ async function recordManagerLanding(
       .set({
         branch: landing.branch,
         pushedSha: landing.sha,
+        ...withoutMergedPullRequest,
         pullRequestMergeable: null,
         autoMergeState: null,
         autoMergeInto: null,
