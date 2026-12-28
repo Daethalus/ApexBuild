@@ -62,7 +62,8 @@ export function patchOf(settings: WorkerSettings, draft: SettingsDraft): WorkerS
     Object.fromEntries(Object.entries(to).filter(([name, value]) => value !== from[name as keyof T])) as Partial<T>;
   const sessionData = changed<SessionDataSettings>(
     settings.sessionData,
-    Object.fromEntries(SESSION_DATA.map((name) => [name, numberOf(draft[name])]))
+    // Without containers nothing is kept, so these aren't shown either.
+    container ? Object.fromEntries(SESSION_DATA.map((name) => [name, numberOf(draft[name])])) : {}
   );
   const { sessionData: _, ...plain } = settings;
   return {

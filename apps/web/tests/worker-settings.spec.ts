@@ -116,7 +116,7 @@ test("a save sends only what changed, and the page follows the worker", async ({
   expect(state.sent).toEqual([
     { slots: 8, sandbox: true, memoryMib: 1536, sessionData: { compactAfterHours: null, maxGb: 50 } },
   ]);
-  await expect(page.getByText("The worker is getting the new settings. Runs that are going aren't cut off.")).toBeVisible();
+  await expect(page.getByText("The worker is getting the new settings. Runs in progress aren't cut off.")).toBeVisible();
   // However long it takes: also on a page opened meanwhile.
   await page.reload();
   await expect(page.getByText("The worker is getting the new settings.")).toBeVisible();
@@ -254,7 +254,7 @@ test("without containers there is no sandbox, and it is said", async ({ page }) 
   await page.goto("/settings/workers/local");
   await page.getByLabel("CPUs").fill("nonsense");
   await page.getByRole("radio", { name: /This machine/ }).check({ force: true });
-  await expect(page.getByText("The sandbox needs containers and is turned off with them.")).toBeVisible();
+  await expect(page.getByText("The sandbox works only with containers, so saving turns it off too.")).toBeVisible();
   await expect(page.getByLabel("CPUs")).toHaveCount(0);
   // Changing one's mind brings it all back.
   await page.getByRole("radio", { name: /Containers/ }).check({ force: true });
@@ -264,11 +264,56 @@ test("without containers there is no sandbox, and it is said", async ({ page }) 
   await expect.poll(() => state.sent).toEqual([{ runtime: "local", sandbox: false }]);
 });
 
+test("without containers no files are kept, and their settings are neither shown nor sent", async ({ page }) => {
+  const state = await serve(page);
+  await page.goto("/settings/workers/local");
+  await page.getByLabel("Keep for", { exact: true }).fill("nonsense");
+  await page.getByRole("radio", { name: /This machine/ }).check({ force: true });
+  await expect(page.getByText(/Without containers nothing is kept/)).toBeVisible();
+  await expect(page.getByLabel("Keep for", { exact: true })).toHaveCount(0);
+  await save(page).click();
+  await expect.poll(() => state.sent).toEqual([{ runtime: "local" }]);
+});
+
+test("a save without an answer says so, keeps the edits, and the keyboard stays where it was", async ({ page, allowed }) => {
+  allowed.push(/ERR_FAILED/);
+  const state = await serve(page);
+  await page.goto("/settings/workers/local");
+  const cpus = page.getByLabel("CPUs");
+  await page.route("**/api/workers/local/settings", (route) => route.abort());
+  await cpus.fill("2");
+  await cpus.press("Control+s");
+  await expect(page.locator("form")).toContainText("The server doesn't answer. Check your connection and try again.");
+  await expect(cpus).toHaveValue("2");
+  await expect(cpus).toBeFocused();
+  await page.unroute("**/api/workers/local/settings");
+  await serve(page);
+  await cpus.press("Control+s");
+  await expect(page.getByText("Changes saved").last()).toBeVisible();
+  await expect(cpus).toBeFocused();
+  expect(state.sent).toEqual([]);
+});
+
+test("the form doesn't move while a save is applied", async ({ page }) => {
+  const state = await serve(page);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/settings/workers/local");
+    const top = async () => (await page.getByLabel("Runs at once").boundingBox())!.y;
+    state.worker = { ...state.worker, status: { revision: state.worker.revision, state: "ready" } };
+    await expect(page.getByText("The worker takes runs with these settings.")).toBeVisible();
+    const before = await top();
+    state.worker = { ...state.worker, revision: state.worker.revision + 1 };
+    await expect(page.getByText("The worker is getting the new settings.")).toBeVisible();
+    expect(await top()).toBe(before);
+  }
+});
+
 test("the engine: what was found, and one that is missing can't be chosen", async ({ page }) => {
   const state = await serve(page);
   await page.goto("/settings/workers/local");
   await expect(page.getByText("Docker 29.1.3")).toBeVisible();
-  await expect(page.getByText("Podman: There is no Podman on this machine.")).toBeVisible();
+  await expect(page.getByText("There is no Podman on this machine.", { exact: true })).toBeVisible();
   await page.getByRole("combobox", { name: "Docker or Podman" }).click();
   await expect(page.getByRole("option", { name: "Podman" })).toHaveAttribute("aria-disabled", "true");
   await page.getByRole("option", { name: "Docker" }).click();
@@ -339,6 +384,7 @@ test.describe("the desktop app", () => {
     await expect(page.getByRole("button", { name: "Add worker" })).toHaveCount(0);
     await expect(page.getByRole("main")).not.toContainText(/organization|\bworkers?\b/i);
     await page.getByRole("radio", { name: /Containers/ }).check({ force: true });
+    await expect(page.getByText(/ApexBuild's image is downloaded: more than 600 MB/)).toBeVisible();
     await save(page).click();
     await expect.poll(() => state.sent).toEqual([{ runtime: "container" }]);
 
@@ -350,10 +396,10 @@ test.describe("the desktop app", () => {
     const without = { ...capabilities, docker: gone("Docker isn't installed."), podman: gone("Podman isn't installed.") };
     const state = await serve(page, { capabilities: { ...without, platform: "win32" } }, "local");
     await page.goto("/settings/workers");
-    await expect(page.getByText(/Install Docker Desktop and start it. It needs WSL/)).toBeVisible();
+    await expect(page.getByText(/Install Docker Desktop, or start it if you have it. It needs WSL/)).toBeVisible();
     await expect(page.getByRole("radio", { name: /Containers/ })).toBeDisabled();
     state.worker = { ...state.worker, capabilities: { ...without, platform: "darwin" } };
-    await expect(page.getByText("Install Docker Desktop or Podman Desktop and start it.")).toBeVisible();
+    await expect(page.getByText("Install Docker Desktop or Podman Desktop, or start it if you have it.")).toBeVisible();
     await expect(page.getByText(/WSL/)).toHaveCount(0);
     state.worker = { ...state.worker, capabilities };
     await expect(page.getByRole("radio", { name: /Containers/ })).toBeEnabled();

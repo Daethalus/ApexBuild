@@ -31,6 +31,7 @@ import { useWorkers } from "@/lib/workers/use-workers";
 import { formatBytes } from "@apex/protocol/files";
 import {
   applyWorkerSettings,
+  defaultWorkerSettings,
   type Availability,
   MAX_WORKER_SLOTS,
   SANDBOX_DEFAULT_CPUS,
@@ -130,6 +131,7 @@ function SettingsForm({
   const dirty = Object.keys(patch).length > 0;
   const saving = status === "saving";
   const container = draft.runtime === "container";
+  const defaults = defaultWorkerSettings(local ? "local" : "server");
   const capabilities = worker.capabilities ?? null;
   /** What the machine can't do now. An offline one may be set up for what it will have. */
   const missing = (found: Availability | undefined) => worker.online && found?.available === false;
@@ -174,7 +176,7 @@ function SettingsForm({
         <div className="py-4">
           <Toggle
             checked={draft.enabled}
-            description="Turned off, it takes no new ones. Those that are going go on."
+            description={`A run is an agent working on one message. Turned off, ${local ? "this computer" : "the worker"} takes no new ones; those in progress finish.`}
             disabled={saving}
             id="worker-enabled"
             label={local ? "Run agents on this computer" : "Take runs"}
@@ -182,7 +184,7 @@ function SettingsForm({
           />
         </div>
         <NumberRow
-          description={`How many agents may work at the same time, up to ${MAX_WORKER_SLOTS}.`}
+          description={`How many agents may work at the same time, up to ${MAX_WORKER_SLOTS}. The default is ${defaults.slots}.`}
           disabled={saving}
           id="worker-slots"
           label="Runs at once"
@@ -208,10 +210,15 @@ function SettingsForm({
           </div>
           {!container && (settings.sandbox || settings.gpu) && (
             <p className="text-amber-700 text-xs dark:text-amber-400">
-              {settings.sandbox ? "The sandbox needs" : "The GPU needs"} containers and is turned off with them.
+              {settings.sandbox ? "The sandbox" : "The GPU"} works only with containers, so saving turns it off too.
             </p>
           )}
-          {noEngine && <InstallHint capabilities={capabilities!} local={local} />}
+          {noEngine && <InstallHint capabilities={capabilities!} container={container} local={local} />}
+          {container && !noEngine && settings.runtime === "local" && (
+            <p className="text-muted-foreground text-xs">
+              The first time, ApexBuild&apos;s image is downloaded: more than 600 MB. Runs start when that is done.
+            </p>
+          )}
         </fieldset>
 
         {container && (
@@ -229,7 +236,7 @@ function SettingsForm({
                 capability={capabilities?.sandbox}
                 containersOn={settings.runtime === "container"}
                 checked={draft.sandbox}
-                description="Each run gets a small virtual machine of its own (BoxLite) instead of a container. That separates agents from this machine more strongly."
+                description="Each run gets a small virtual machine of its own (BoxLite) instead of a container. That separates agents from the machine more strongly, but the first start takes minutes, and agents reach only the public internet, not your own network."
                 disabled={saving}
                 id="worker-sandbox"
                 label="Sandbox"
@@ -241,7 +248,7 @@ function SettingsForm({
                 capability={capabilities?.gpu}
                 containersOn={settings.runtime === "container"}
                 checked={draft.gpu}
-                description="Runs can use the machine's NVIDIA GPUs."
+                description="Runs can use the machine's NVIDIA GPUs, and share them."
                 disabled={saving}
                 id="worker-gpu"
                 label="GPU"
@@ -305,52 +312,56 @@ function SettingsForm({
       <SettingsGroup title="Session files">
         <div className="space-y-2 py-4 text-muted-foreground text-sm">
           <p>
-            Between its runs, a session&apos;s working folder stays here, with its clones and installed
-            packages, so the next message starts quickly. Conversations and pushed branches are kept
-            elsewhere and never lost; a session whose files are gone clones again.
+            {container
+              ? "Between messages, a session's working folder stays here, with its repositories and installed packages, so the next message starts quickly. When it is deleted, the conversation and pushed branches stay, and the next message clones the repositories again. Changes that were never pushed are lost."
+              : `Without containers nothing is kept: each run starts in an empty folder and clones its repositories again.${worker.sessionData ? " What runs in containers left stays until containers are used again." : ""}`}
           </p>
           <p className="text-foreground">{sessionFilesNow(worker)}</p>
         </div>
-        <NumberRow
-          description="Compress the files of a session nobody wrote to for this long. Leave it empty for never."
-          disabled={saving}
-          id="worker-compact"
-          label="Pack after"
-          onChange={(compactAfterHours) => edit({ compactAfterHours })}
-          placeholder="Never"
-          unit="hours"
-          value={draft.compactAfterHours}
-        />
-        <NumberRow
-          description="Then they are deleted. Leave it empty for no limit."
-          disabled={saving}
-          id="worker-keep"
-          label="Keep for"
-          onChange={(keepDays) => edit({ keepDays })}
-          placeholder="No limit"
-          unit="days"
-          value={draft.keepDays}
-        />
-        <NumberRow
-          description="Subagents' sessions are rarely continued. Leave it empty for no limit."
-          disabled={saving}
-          id="worker-keep-subagents"
-          label="Keep subagents' for"
-          onChange={(subagentKeepDays) => edit({ subagentKeepDays })}
-          placeholder="No limit"
-          unit="days"
-          value={draft.subagentKeepDays}
-        />
-        <NumberRow
-          description="When they take more, those unused the longest are packed, then deleted. Leave it empty for no limit."
-          disabled={saving}
-          id="worker-max"
-          label="At most"
-          onChange={(maxGb) => edit({ maxGb })}
-          placeholder="No limit"
-          unit="GB"
-          value={draft.maxGb}
-        />
+        {container && (
+          <>
+            <NumberRow
+              description={`Compress the files of a session without new messages for this long. The default is ${defaults.sessionData.compactAfterHours}; empty means never.`}
+              disabled={saving}
+              id="worker-compact"
+              label="Pack after"
+              onChange={(compactAfterHours) => edit({ compactAfterHours })}
+              placeholder="Never"
+              unit="hours"
+              value={draft.compactAfterHours}
+            />
+            <NumberRow
+              description={`Delete the files of a session without new messages for this long. The default is ${defaults.sessionData.keepDays}; empty means no limit.`}
+              disabled={saving}
+              id="worker-keep"
+              label="Keep for"
+              onChange={(keepDays) => edit({ keepDays })}
+              placeholder="No limit"
+              unit="days"
+              value={draft.keepDays}
+            />
+            <NumberRow
+              description={`The same for sessions of subagents, which rarely get another message. The default is ${defaults.sessionData.subagentKeepDays}; empty means no limit.`}
+              disabled={saving}
+              id="worker-keep-subagents"
+              label="Keep subagents' for"
+              onChange={(subagentKeepDays) => edit({ subagentKeepDays })}
+              placeholder="No limit"
+              unit="days"
+              value={draft.subagentKeepDays}
+            />
+            <NumberRow
+              description="When all files together take more, those unused the longest are packed, then deleted. Empty, the default, means no limit."
+              disabled={saving}
+              id="worker-max"
+              label="At most"
+              onChange={(maxGb) => edit({ maxGb })}
+              placeholder="No limit"
+              unit="GB"
+              value={draft.maxGb}
+            />
+          </>
+        )}
       </SettingsGroup>
 
       <SaveBar
@@ -389,15 +400,15 @@ function Progress({ worker, now }: { worker: WorkerInfo; now: number }) {
       ? `${it} is offline. It gets the settings as soon as it is back.`
       : `${it} hasn't connected yet. You can set it up now: it gets the settings when it connects.`;
   } else if (sending) {
-    text = `${it} is getting the new settings. Runs that are going aren't cut off.`;
+    text = `${it} is getting the new settings. Runs in progress aren't cut off.`;
   } else if (state === "off") {
-    text = `${it} takes no new runs. Those that are going go on.`;
+    text = `${it} takes no new runs. Those in progress finish.`;
   } else if (state === "preparing") {
     text = (
       <>
         {message ?? "It is applying the settings."}{" "}
         <span className="text-muted-foreground">
-          It takes new runs when it is done. Runs that are going aren&apos;t cut off.
+          It takes new runs when it is done. Runs in progress aren&apos;t cut off.
         </span>
       </>
     );
@@ -409,7 +420,7 @@ function Progress({ worker, now }: { worker: WorkerInfo; now: number }) {
       </>
     );
   } else {
-    text = `${it} takes runs with these settings. When you change them, new runs get the new ones and those that are going aren't cut off.`;
+    text = `${it} takes runs with these settings. Changes count from the next run on.`;
   }
 
   return (
@@ -421,14 +432,15 @@ function Progress({ worker, now }: { worker: WorkerInfo; now: number }) {
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground text-xs tabular-nums">
         <StateBadge state={sending && state !== "off" ? "preparing" : state} />
-        {worker.online && <span>{worker.active ? `${runs(worker.active)} going` : "No runs now"}</span>}
+        {worker.online && <span>{worker.active ? `${runs(worker.active)} in progress` : "No runs now"}</span>}
         {!worker.online && worker.lastSeenAt && (
           <span title={new Date(worker.lastSeenAt).toLocaleString()}>
             seen {formatAgo(Date.parse(worker.lastSeenAt), now)}
           </span>
         )}
       </div>
-      <p aria-live="polite" className="break-words">
+      {/* Room for two lines on a narrow screen, so the form doesn't move while a save is applied. */}
+      <p aria-live="polite" className="min-h-10 break-words @2xl:min-h-0">
         {text}
       </p>
     </div>
@@ -487,30 +499,48 @@ function RuntimeCard({
 }
 
 /** What a person has to install before the machine can run containers, and what works without. */
-function InstallHint({ capabilities, local }: { capabilities: WorkerCapabilities; local: boolean }) {
+function InstallHint({
+  capabilities,
+  container,
+  local,
+}: {
+  capabilities: WorkerCapabilities;
+  /** They are chosen, so what was found of each engine is shown below. */
+  container: boolean;
+  local: boolean;
+}) {
   const { platform } = capabilities;
   return (
     <div className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
       <p className="font-medium">Containers need Docker or Podman</p>
       <p>
         {platform === "win32"
-          ? "Install Docker Desktop and start it. It needs WSL, the Linux inside Windows: when it asks to install or update WSL, agree."
+          ? "Install Docker Desktop, or start it if you have it. It needs WSL, the Linux inside Windows: when it asks to install or update WSL, agree."
           : platform === "darwin"
-            ? "Install Docker Desktop or Podman Desktop and start it."
-            : `Install Docker or Podman${local ? "" : " on the worker's machine"} and make sure ${local ? "your user" : "the worker"} may use it.`}{" "}
+            ? "Install Docker Desktop or Podman Desktop, or start it if you have it."
+            : `Install Docker or Podman${local ? "" : " on the worker's machine"}, or start it if it is installed. ${local ? "Your user has to be allowed to use it." : "A worker that itself runs in a container also needs Docker's socket: start it with -v /var/run/docker.sock:/var/run/docker.sock."}`}{" "}
         This page notices it by itself within a minute.
       </p>
       <p>
         Without it, agents can run {local ? "directly on this computer" : "on the machine itself"}, with limited access.
       </p>
-      {capabilities.docker.reason && (
-        <p className="break-words text-muted-foreground text-xs">{capabilities.docker.reason}</p>
-      )}
+      {!container &&
+        (["docker", "podman"] as const).map((engine) => (
+          <p className="break-words text-muted-foreground text-xs" key={engine}>
+            {whyMissing(engine, capabilities[engine])}
+          </p>
+        ))}
     </div>
   );
 }
 
 const ENGINES = ["auto", "docker", "podman"] as const;
+
+/** Its reason, which mostly names the engine itself. */
+function whyMissing(engine: "docker" | "podman", { reason = "not found" }: Availability) {
+  const label = ENGINE_LABEL[engine];
+  return reason.includes(label) ? reason : `${label}: ${reason}`;
+}
 
 /** Docker or Podman, with what was found of each. */
 function EngineRow({
@@ -565,15 +595,14 @@ function EngineRow({
             ))}
           </SelectContent>
         </Select>
-        <div className="space-y-0.5 text-muted-foreground text-xs" id="worker-engine-found">
+        <div className="space-y-0.5 text-muted-foreground text-xs tabular-nums" id="worker-engine-found">
           {capabilities ? (
             (["docker", "podman"] as const).map((engine) => {
-              const { available, detail, reason } = capabilities[engine];
+              const { available, detail } = capabilities[engine];
               const chosen = value === engine && !available;
               return (
                 <p className={cn("break-words", chosen && "text-destructive")} key={engine}>
-                  {ENGINE_LABEL[engine]}
-                  {available ? ` ${detail ?? "found"}` : `: ${reason ?? "not found"}`}
+                  {available ? `${ENGINE_LABEL[engine]} ${detail ?? "found"}` : whyMissing(engine, capabilities[engine])}
                 </p>
               );
             })

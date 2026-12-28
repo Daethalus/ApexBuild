@@ -111,7 +111,7 @@ const KINDS = {
   default: {
     icon: SparklesIcon,
     label: "Default",
-    summary: "The image chosen for the worker: with git, Node, Python and the usual tools, unless an admin changed it.",
+    summary: "The one set for the worker. Unless an admin changed it, it has git, Node, Python and the usual tools.",
   },
   registry: {
     icon: PackageIcon,
@@ -484,7 +484,7 @@ function Workers({
           {local ? `It is ${pulls ? "pulled" : "built"} here.` : `Each worker ${pulls ? "pulls" : "builds"} it itself.`}{" "}
           Until the new image is ready, runs use the previous one, or wait if there is none.
           {pulls
-            ? " Rebuild pulls it again, for a new version with the same name."
+            ? admin && " Rebuild pulls it again, for a new version with the same name."
             : " A new commit on the branch is picked up by itself within a few minutes."}
         </p>
         {admin && (
@@ -503,7 +503,7 @@ function Workers({
         <p className="py-5 text-muted-foreground text-sm">
           {local
             ? "Not started yet. It starts as soon as this computer can run containers."
-            : "No worker for this workspace is online. It starts as soon as one is."}
+            : "No worker for this workspace is online and runs agents in containers. It starts as soon as one does."}
         </p>
       ) : (
         <ul aria-label="The image on each worker" className="divide-y">
@@ -569,7 +569,12 @@ function WorkerRow({
           </span>
         </div>
         <p className="flex flex-wrap gap-x-3 text-muted-foreground text-xs tabular-nums">{details}</p>
-        {error && <p className="break-words text-destructive text-xs">{error}</p>}
+        {error && (
+          <p className="break-words text-destructive text-xs">
+            {state === "ready" && "The newest version couldn't be made, so runs go on with this one. "}
+            {error}
+          </p>
+        )}
       </div>
       <Button aria-label={`Show the log of ${name}`} onClick={onLog} size="sm" type="button" variant="ghost">
         Log

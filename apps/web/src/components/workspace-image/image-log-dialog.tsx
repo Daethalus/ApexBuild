@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -11,8 +11,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
-import { workspaceImageApi } from "@/lib/workspaces/image";
-import type { WorkerImage } from "@apex/protocol/workspace-image";
+import { usePoll } from "@/lib/use-poll";
+import { readableLog, workspaceImageApi } from "@/lib/workspaces/image";
+import { MAX_IMAGE_LOG_CHARS, type WorkerImage } from "@apex/protocol/workspace-image";
 
 import { ImageStateBadge, isGoing } from "./image-state";
 
@@ -40,34 +41,17 @@ export function ImageLogDialog({
   onClose: () => void;
 }) {
   const { workerId, state } = image;
-  const [log, setLog] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [follow, setFollow] = useState(true);
   const boxRef = useRef<HTMLDivElement>(null);
   const going = isGoing(state);
 
-  // Once more when it is done, for the lines since the last read.
-  useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = async () => {
-      try {
-        const next = await workspaceImageApi.log(workspace, workerId);
-        if (cancelled) return;
-        setLog(next.log);
-        setError(null);
-      } catch (err) {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Couldn't load the log.");
-      }
-      if (going) timer = setTimeout(() => void read(), POLL_MS);
-    };
-    void read();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [workspace, workerId, imageId, going]);
+  // `imageId` and `going` start over: once more when it is done, for the lines since the last read.
+  const load = useCallback(
+    async () => (await workspaceImageApi.log(workspace, workerId)).log,
+    [workspace, workerId, imageId, going]
+  );
+  const { data, error } = usePoll(load, (read) => (going || read === null ? POLL_MS : null));
+  const log = useMemo(() => data && readableLog(data), [data]);
 
   useEffect(() => {
     const box = boxRef.current;
@@ -88,7 +72,7 @@ export function ImageLogDialog({
             <ImageStateBadge pulls={pulls} state={state} />
           </DialogTitle>
           <DialogDescription>
-            What {workerName} wrote while it {pulls ? "pulled" : "built"} the image.
+            {workerName}: what was printed while the image was {pulls ? "pulled" : "built"}.
           </DialogDescription>
         </DialogHeader>
 
@@ -103,6 +87,8 @@ export function ImageLogDialog({
 
         <div
           aria-label="Log"
+          // Read on demand: announced, a build would talk without end. The badge says when it is done.
+          aria-live="off"
           className="max-h-[55vh] min-h-40 min-w-0 overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-relaxed focus-visible:outline-2 focus-visible:outline-ring"
           onScroll={onScroll}
           ref={boxRef}
@@ -125,11 +111,11 @@ export function ImageLogDialog({
 
         <DialogFooter>
           <span className="mr-auto self-center text-muted-foreground text-xs">
-            {!follow
-              ? "Scrolled back; new lines aren't followed."
-              : going
+            {going
+              ? follow
                 ? "New lines show up by themselves."
-                : "Showing the end of the log."}
+                : "Scrolled back; new lines aren't followed."
+              : data !== null && data.length >= MAX_IMAGE_LOG_CHARS && "Only the end of the log is kept."}
           </span>
           <DialogClose render={<Button variant="outline" />}>Close</DialogClose>
         </DialogFooter>
