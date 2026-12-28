@@ -75,7 +75,7 @@ export function engineProblem(name: "docker" | "podman", error: unknown, platfor
   if (/cannot connect|failed to connect|is the docker daemon running|connection refused|no such file|cannot find the file/i.test(text)) {
     if (name === "podman") return platform === "linux" ? "Podman's service isn't running." : "Podman's machine isn't running. Start it with podman machine start.";
     return platform === "linux"
-      ? "Docker is installed, but its service doesn't answer. Start it (sudo systemctl start docker), or mount its socket into the worker's container."
+      ? "Docker is installed, but its service doesn't answer. Start it (sudo systemctl start docker). If ApexBuild itself runs in a container, that one needs Docker's socket."
       : "Docker isn't running. Start Docker Desktop.";
   }
   return `${title} doesn't work: ${errorText(error)}`;

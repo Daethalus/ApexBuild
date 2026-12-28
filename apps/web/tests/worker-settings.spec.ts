@@ -165,7 +165,7 @@ test("what is wrong is said before it is sent, and by the server", async ({ page
     ["Runs at once", "99", "Runs at once must be a whole number from 1 to 32."],
     ["Runs at once", "", "Runs at once must be a whole number from 1 to 32."],
     ["CPUs", "two", "CPUs per run must be from 0.25 to 256."],
-    ["Memory", "0.1", "Memory per run must be at least 512 MiB."],
+    ["Memory", "0.1", "Memory per run must be at least 0.5 GB."],
     ["Default image", "-v /:/host", "The default image isn't a valid image name, like ubuntu:24.04."],
   ]) {
     await page.getByLabel(label).fill(value);

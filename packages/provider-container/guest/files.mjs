@@ -8,12 +8,13 @@
 //
 // `free` is what the volumes' disk has left.
 // Exit status 4: the archive is damaged.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { open, rename, rm, stat, statfs } from "node:fs/promises";
 import { Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { promisify } from "node:util";
 import { constants, createZstdCompress, createZstdDecompress } from "node:zlib";
 
 const root = process.env.APEX_TEST_ROOT ?? "";
@@ -100,9 +101,12 @@ async function unpack() {
     // tar that gave up first (a full disk) closes the pipe: its own error counts.
     if (/^(ZSTD|Z_|ERR_ZSTD)/.test(error.code ?? "")) process.exit(4);
     await exited;
-    throw error;
+    // It ended well: it had everything, and was only faster than this pipe's end.
+    if (!/^(EPIPE|ERR_STREAM_PREMATURE_CLOSE)$/.test(error.code ?? "")) throw error;
   }
   await exited;
+  // The archive is deleted next: a power failure must not find neither.
+  await promisify(execFile)("sync", ["--file-system", files]);
 }
 
 async function measure(count) {

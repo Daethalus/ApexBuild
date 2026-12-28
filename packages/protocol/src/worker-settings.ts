@@ -124,7 +124,7 @@ export function applyWorkerSettings(current: WorkerSettings, patch: unknown): Wo
   }
   if (next.cpus !== null && !inRange(next.cpus, 0.25, 256)) return "CPUs per run must be from 0.25 to 256.";
   if (next.memoryMib !== null && (!Number.isInteger(next.memoryMib) || !inRange(next.memoryMib, 512, 4_194_304))) {
-    return "Memory per run must be at least 512 MiB.";
+    return "Memory per run must be at least 0.5 GB.";
   }
   const { compactAfterHours, keepDays, subagentKeepDays, maxGb } = next.sessionData;
   if (compactAfterHours !== null && !inRange(compactAfterHours, 1, 24 * 365)) {
