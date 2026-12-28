@@ -469,6 +469,8 @@ Same origin as the API, so requests use relative URLs.
   changed from the application menu.
 - Pages run with context isolation, sandbox and no Node integration. A remote
   server's page gets no access to the machine through the preload script.
+- The window's title is the page's (§11.1). Away from the server, at a sign-in,
+  it is the host's name and the app's.
 - Links to other origins open in the system browser. A sign-in the server
   starts (a redirect to a provider whose `redirect_uri` is on the server,
   GitHub's App pages, or a redirect from an `/api/` route) stays in the window
@@ -774,13 +776,23 @@ workspace itself still names it, because that is what the page is about.
 - The slugs `sessions`, `tasks`, `inbox` and every other first segment the app
   or the server uses are reserved.
 - Account sidebar: Overview, Tasks, Knowledge. On every page the list of
-  sessions follows (New session, Pinned, Recent, View all), then the workspaces
-  with their unread counts, which open `/:workspace/tasks`. New session, a
+  sessions follows (New session, Pinned, Recent, View all). New session, a
   session's row and View all are marked while their page is shown.
 - Workspace sidebar: Account home, Inbox, Tasks, Workflows, Knowledge, Agents.
+  New session is only on the account's pages.
+- The top of both is one menu, named after the place the user is in:
+  "ApexBuild" on the account's pages, else the workspace. It is where the
+  workspaces are listed, by organization in `server` mode, each with its unread
+  count, and they open `/:workspace/tasks`. Account home is in it too. The
+  current place is marked, and picking the current workspace stays on the page.
+  On the account's pages the button has the unread count of all workspaces.
 - Both sidebars are the same shell with other content. Pages use one header and
   one way to open the sidebar on a phone.
 - Desktop notifications cover the inboxes of all workspaces, on every page.
+- The browser's tab says what the page shows: `<what> · ApexBuild`, and
+  `<what> · <workspace> · ApexBuild` on a workspace's own pages. `<what>` is the
+  name of the session, task (`#4 Title`), article, workflow or agent, else the
+  page's.
 
 ### 11.2 The workspace select
 
@@ -826,7 +838,11 @@ Where this is in `apps/web/src`:
   `AccountLayout` is the account's sidebar. A new account page is a route under
   it in `routes.tsx`; a first segment of its own goes in `ACCOUNT_SEGMENTS`.
 - `components/app-shell.tsx`: the one shell. `components/shell/` has its two
-  sidebars.
+  sidebars, `components/workspaces/workspace-switcher.tsx` the menu at the top.
+- `lib/page-title.tsx`: `useTitle`, the only thing that names the tab. Pages
+  use it through their `PageHeader` (`tabTitle` where the heading isn't just
+  text), those without one call it. It is an effect, so a page that is kept
+  alive but hidden doesn't name the tab, and does again when it is shown.
 - `components/workspaces/workspace-select.tsx` and
   `lib/workspaces/workspace-choice.ts`: the select and its remembered choice.
 - `components/tasks/tasks-view.tsx`: the one board and list. `tasks-screen.tsx`
@@ -850,8 +866,8 @@ name shows with the next read.
 
 `/tasks` differs from a workspace's board in this:
 
-- Cards and rows show the workspace's tile (on a card in place of the assignee,
-  who is always the user), and the filter has the workspaces in place of the
+- Cards and rows show the workspace's tile and name (on a card in place of the
+  assignee, who is always the user), and the filter has the workspaces in place of the
   assignees.
 - Its filter offers the labels in use, under their workspace's name.
 - The members and labels a task's menu offers are its workspace's, loaded once
