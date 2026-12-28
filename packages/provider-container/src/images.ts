@@ -51,6 +51,9 @@ export async function checkImage(context: HelperContext, options: CheckOptions):
     if (/\/bin\/sh.*(no such file|not found)|no such file.*\/bin\/sh/is.test(errorText(error))) {
       throw new Error(`${name} has no shell (/bin/sh). Agents need an image with the usual command line tools.`);
     }
+    if (/catatonit|container-init/i.test(errorText(error))) {
+      throw new Error("Podman can't start containers with an init process. Install its package catatonit on the machine.");
+    }
     throw new Error(`A container of ${name} didn't start: ${errorText(error)}`);
   }
   const [, result, ...rest] = said.split(" ");
@@ -151,9 +154,10 @@ export class ContainerImages implements ImageStore {
     // A name of its own until it is checked: an image that exists is ready.
     const making = this.#reference(`making-${randomBytes(4).toString("hex")}`);
     ContainerImages.#used.set(making, 1);
+    let forget: (() => Promise<void>) | null = null;
     try {
       const name = request.kind === "registry" ? request.image : "The image";
-      const forget = request.kind === "registry" ? await this.#pull(request.image, making, hooks, signal) : null;
+      forget = request.kind === "registry" ? await this.#pull(request.image, making, hooks, signal) : null;
       if (request.kind === "dockerfile") await this.#build(request, making, hooks, signal);
       const image = await inspectImage(engine, making);
       if (!image) throw new Error("The engine doesn't have the image it just made.");
@@ -161,12 +165,12 @@ export class ContainerImages implements ImageStore {
       await checkImage(this.#context, { ...this.#context, image, name, signal });
       if (signal.aborted) throw new Error("Stopped.");
       await engine.run(["tag", making, reference]);
-      await forget?.();
       hooks.log("The image is ready.\n");
       return image.sizeBytes === undefined ? {} : { sizeBytes: image.sizeBytes };
     } finally {
       // Only the name, when the image got its real one.
       await engine.run(["image", "rm", making], { timeoutMs: 5 * 60_000 }).catch(() => {});
+      await forget?.();
       ContainerImages.#used.delete(making);
     }
   }

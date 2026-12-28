@@ -111,6 +111,12 @@ test("ApexBuild's image: the override, this container's, the release's, the chec
   assert.equal((await look(inside, absent("podman"), {}, { self: host })).apexImage, "apexbuild:dev");
 });
 
+test("the line of an error that says why", () => {
+  assert.equal(failureText('time="2026-12-28T03:30:59Z" level=warning msg="Using rootless"\ntime="2026-12-28T03:30:59Z" level=error msg="no \\"x\\" here"\n'), 'no "x" here');
+  assert.equal(failureText("docker: Error response from daemon: it broke.\n\nRun 'docker run --help' for more information\n"), "it broke.");
+  assert.equal(failureText("#5 0.1 step\nERROR: failed to solve: exit code: 1\n"), "failed to solve: exit code: 1");
+});
+
 test("detect never rejects", async () => {
   const { engine, capabilities } = await look({ version: "not json", info: "" }, { "info --format json": "[]" });
   assert.equal(engine, null);

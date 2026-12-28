@@ -49,7 +49,9 @@ export function failureText(stderr: string): string {
   const lines = stderr
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => line && !/^(See '|Run '|time=\S+ level=(warning|info)|For more help)/.test(line));
+    // How Podman logs an error.
+    .map((line) => /^time=.* level=(?:error|fatal) msg="(.*)"$/.exec(line)?.[1]?.replace(/\\"/g, '"') ?? line)
+    .filter((line) => line && !/^(See '|Run '|time=\S+ level=|For more help)/.test(line));
   const line = lines.findLast((each) => /error|denied|failed|cannot|no such/i.test(each)) ?? lines.at(-1) ?? "";
   const text = line
     .replace(/^(docker|podman): /i, "")

@@ -100,6 +100,7 @@ test("what is wrong with an image, and the good one stays", async (t) => {
   ] as const) {
     engine.onStart = says(line);
     await assert.rejects(provider.images!.prepare(request, hooks(), never), message);
+    assert.equal(engine.findImage("docker.io/acme/x"), undefined);
   }
   engine.onStart = (container) => (container.entrypoint === "/bin/sh" ? { code: 127, stderr: 'exec: "/bin/sh": stat /bin/sh: no such file or directory\n' } : undefined);
   await assert.rejects(provider.images!.prepare(request, hooks(), never), /no shell/);
