@@ -3,6 +3,7 @@ import { chmod, mkdir, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 import { PassThrough } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import {
   type Health,
@@ -20,6 +21,9 @@ import type { SessionFiles } from "./session-files.ts";
 /** What answers the requests. Without KVM there is none of it, only the reason. */
 export type Services = { boxes: Boxes; images: ImageCache; sessions: SessionFiles };
 
+/** Ending the boxes in good order may take this long. Then they end with the helper. */
+const END_MS = 20_000;
+
 export type DaemonOptions = {
   socketPath: string;
   services: Services | { problem: string };
@@ -28,6 +32,8 @@ export type DaemonOptions = {
   /** No worker for this long: end the boxes, then `onAbandoned`. */
   graceMs?: number;
   onAbandoned(): void;
+  /** Tests make it short. */
+  endMs?: number;
   log(...args: unknown[]): void;
 };
 
@@ -43,7 +49,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Server> {
     clearTimeout(abandoned);
     abandoned = setTimeout(async () => {
       log("The worker is gone. Ending the sandboxes.");
-      if ("boxes" in services) await services.boxes.destroyAll();
+      if ("boxes" in services) await Promise.race([services.boxes.destroyAll(), sleep(options.endMs ?? END_MS)]);
       options.onAbandoned();
     }, options.graceMs ?? WORKER_GRACE_MS);
   };

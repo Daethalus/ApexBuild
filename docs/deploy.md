@@ -138,7 +138,9 @@ ls -l /dev/kvm
 
 If it isn't there, turn on virtualization in the firmware, or nested virtualization
 at your provider when the server is a virtual machine itself. Then turn on "Sandbox"
-in the app. The page says when the machine can't do it. The first start takes some
+in the app. The page says when the machine can't do it. An engine without root needs
+`sudo setfacl -m u:$USER:rw /dev/kvm` first, after each restart of the machine: the group
+`kvm` isn't enough. The first start takes some
 minutes. One helper container with more rights (`--privileged`) runs the virtual machines;
 agents are never in it directly. Sandboxes have no GPU, and session files don't move between
 containers and sandboxes: after switching, a session goes on from its pushed branches.

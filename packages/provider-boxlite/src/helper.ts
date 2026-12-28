@@ -128,7 +128,8 @@ export class Helper {
         "--cgroupns", "private",
         // Each box takes many files and threads.
         "--pids-limit", "-1",
-        "--ulimit", "nofile=1048576:1048576",
+        // A rootless engine can't raise it, and gives what its user may have.
+        ...(engine.rootless ? [] : ["--ulimit", "nofile=1048576:1048576"]),
         "--volume", `${volumes.home}:${HELPER_VOLUME}`,
         "--volume", `${volumes.files}:${SANDBOX_FILES_MOUNT}`,
         "--env", `${HELPER_CONFIG_ENV}=${JSON.stringify(config)}`,

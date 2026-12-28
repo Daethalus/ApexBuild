@@ -39,7 +39,7 @@ export type Io = { input: NodeJS.ReadableStream; out(text: string): void; err(te
 
 const VALUED = new Set(
   ("--name --pull --user --workdir --network --hostname --shm-size --log-driver --log-opt --cpus --memory --memory-swap --gpus --device " +
-    "--security-opt --volume --mount --label --entrypoint --cgroupns --pids-limit --ulimit --env").split(" ")
+    "--security-opt --cap-drop --volume --mount --label --entrypoint --cgroupns --pids-limit --ulimit --env").split(" ")
 );
 const PLAIN = new Set(["--interactive", "--init", "--no-healthcheck", "--rm", "--privileged"]);
 export const hex = (text: string): string => createHash("sha256").update(text).digest("hex");
@@ -48,7 +48,7 @@ const FIXTURE_APP = path.join(import.meta.dirname, "fixtures/app");
 export class FakeEngine implements ContainerEngine {
   readonly name: "docker" | "podman";
   readonly version = "0-fake";
-  readonly rootless = false;
+  rootless = false;
   server: "docker" | "podman";
   desktop = false;
   readonly dir = mkdtempSync(path.join(tmpdir(), "afe-"));

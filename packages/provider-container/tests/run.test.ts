@@ -37,6 +37,9 @@ test("a run: token and credentials on stdin only, own HOME, files in the session
   assert.ok(!logs.join("\n").includes(TOKEN));
   assert.equal(raw[raw.indexOf("--user") + 1], "0:0");
   assert.ok(raw.includes("--init") && !raw.includes("--privileged"));
+  assert.equal(raw[raw.indexOf("--cap-drop") + 1], "NET_RAW");
+  // The run's image must never fill the volume that all runs start from.
+  assert.ok(raw.some((arg) => arg.endsWith(":/opt/apex:ro,nocopy")));
   // An agent is root in there: with a writable relay directory it could take the place of the relay of all.
   assert.match(raw[raw.indexOf("--mount") + 1]!, /target=\/run\/apex,readonly$/);
 
@@ -224,7 +227,7 @@ test("a run reaches the server's runner API, and nothing else of it", async (t) 
     const sandbox = await provider.create(spec("relay"), never);
     if (name === "helper") {
       const { raw } = [...engine.calls].map((args) => ({ raw: args })).find(({ raw }) => raw[0] === "create" && raw.includes("build.apex.role=run"))!;
-      assert.ok(raw.some((arg) => arg.endsWith(":/run/apex:ro")));
+      assert.ok(raw.some((arg) => arg.endsWith(":/run/apex:ro,nocopy")));
     }
     assert.equal((await sandbox.exited).ok, true);
     assert.match(sandbox.output!(), new RegExp(`/api/runner/hello 200 /api/runner/hello Bearer ${TOKEN}`));

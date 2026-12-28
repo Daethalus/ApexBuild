@@ -81,6 +81,12 @@ export function engineProblem(name: "docker" | "podman", error: unknown, platfor
   return `${title} doesn't work: ${errorText(error)}`;
 }
 
+/** Older ones lack options that builds need. */
+function podmanTooOld(version: string): Availability | null {
+  const [major = 0, minor = 0] = version.split(".").map((part) => Number.parseInt(part, 10));
+  return major < 4 || (major === 4 && minor < 9) ? no(`Podman ${version} is too old. ApexBuild needs 4.9 or newer.`) : null;
+}
+
 async function findDocker(make: MakeEngine, env: Env, platform: string): Promise<Found> {
   const probe = make({ name: "docker", env });
   let version: DockerVersion;
@@ -98,6 +104,8 @@ async function findDocker(make: MakeEngine, env: Env, platform: string): Promise
   }
   const podman = version.Server.Components?.find((component) => /podman/i.test(component.Name ?? ""));
   const number = podman?.Version ?? version.Server.Version ?? "";
+  const tooOld = podman && podmanTooOld(number);
+  if (tooOld) return { engine: null, availability: tooOld };
   return {
     engine: make({
       name: "docker",
@@ -118,7 +126,8 @@ async function findPodman(make: MakeEngine, env: Env, platform: string): Promise
     const info = JSON.parse(stdout) as PodmanInfo;
     const version = info.version?.Version ?? "";
     if (!version) throw new Error("it didn't say its version.");
-    if (Number.parseInt(version, 10) < 4) return { engine: null, availability: no(`Podman ${version} is too old. ApexBuild needs 4.9 or newer.`) };
+    const tooOld = podmanTooOld(version);
+    if (tooOld) return { engine: null, availability: tooOld };
     return {
       engine: make({
         name: "podman",
@@ -157,7 +166,12 @@ async function findSandbox(engine: ContainerEngine, image: string | null): Promi
   } catch (error) {
     const text = `${errorText(error)}\n${(error as { stderr?: string }).stderr ?? ""}`;
     if (/permission denied|operation not permitted/i.test(text)) {
-      return no("Containers may not open /dev/kvm. With a rootless engine, add its user to the kvm group and sign in again.");
+      // A user's groups don't count in a rootless engine's containers.
+      return no(
+        engine.rootless
+          ? "Containers may not open /dev/kvm. The engine runs without root, so its user needs access of its own: sudo setfacl -m u:<user>:rw /dev/kvm, again after each restart of the machine."
+          : "Containers may not open /dev/kvm. A security module on the machine may be in the way."
+      );
     }
     if (/\/dev\/kvm/.test(text)) {
       return no(

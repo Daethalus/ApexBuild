@@ -116,6 +116,8 @@ export class Boxes {
     const abort = new AbortController();
     const held: (() => unknown)[] = [];
     const done = (async () => {
+      // First it is in the list below: `work` may be over before it waits for anything.
+      await Promise.resolve();
       try {
         const ended = AbortSignal.any([signal, abort.signal]);
         ended.throwIfAborted();
