@@ -14,6 +14,7 @@
 // them out after the runs, and heartbeats and exits for `discovery-` ids are
 // handled there.
 import { createHash, randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 
@@ -34,15 +35,19 @@ import {
 import { MAX_RUN_ISSUE_OUTPUT_CHARS } from "@apex/protocol/run-issues";
 
 import { ago, db, type Tx } from "./db/index.ts";
-import { ACTIVE_RUN_STATUSES, externalWorkers, runIssues, type RunRow, runs, sessions, workerInstances, workers } from "./db/schema.ts";
+import { ACTIVE_RUN_STATUSES, runIssues, type RunRow, runs, sessions, workerInstances, workers } from "./db/schema.ts";
 import { claimDiscoveries, discoverySandboxExited, isDiscoveryId, reconcileDiscoveries } from "./discoveries.ts";
 import { isDraining, onDrain, serverStoppedReason } from "./lifecycle.ts";
 import { clearQueueNotice, finishRun, isActive, leaseFor, lockRun, requeueRunInTx } from "./runs.ts";
 import { parseRunIssueReport, recordReportedIssue, recordRunIssue, tail } from "./run-issues.ts";
-import { watch } from "./signals.ts";
+import { answerSessionData } from "./session-files-store.ts";
+import { signal, watch } from "./signals.ts";
 import { SERVER_STOPPED_ISSUE } from "./watchdog-kinds.ts";
+import { hasImageForRun, hasOwnImage, organizationOfWorker, readyImageFor, syncWorkerImages } from "./worker-images.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
 import { servesRun } from "./worker-organizations.ts";
+import { parseCapabilities, parseImages, parseSessionData, parseStatus } from "./worker-report.ts";
+import { installId, loadWorkerSettings, readinessOf } from "./worker-settings-store.ts";
 import {
   assertCurrentWorker,
   assertNotRevoked,
@@ -73,6 +78,12 @@ export const QUEUE_TIMEOUT_MS = envMs("APEX_QUEUE_TIMEOUT_MS", 120_000);
 export const QUEUE_CHECK_MS = envMs("APEX_QUEUE_CHECK_MS", 5_000);
 /** From the claim to the runner fetching its assignment. */
 export const PROVISION_LEASE_MS = envMs("APEX_PROVISION_LEASE_MS", 120_000);
+/**
+ * The longest a sandbox may take to be created, from the claim. While its
+ * worker says it is at it, the provisioning lease is extended up to here:
+ * unpacking a session's files or a large image takes minutes.
+ */
+export const MAX_PROVISION_MS = envMs("APEX_MAX_PROVISION_MS", 15 * 60_000);
 /** Claims per run. */
 export const MAX_DISPATCH_ATTEMPTS = envMs("APEX_MAX_DISPATCH_ATTEMPTS", 2);
 /** Long-poll duration. */
@@ -134,12 +145,21 @@ export function parseHeartbeat(raw: unknown): Heartbeat | null {
       state: item.state,
     });
   }
+  // The rest is dropped when it is malformed: it must not cost the worker its lease.
+  const capabilities = parseCapabilities(raw.capabilities);
+  const status = parseStatus(raw.status);
+  const images = parseImages(raw.images);
+  const sessionData = parseSessionData(raw.sessionData);
   return {
     ...identity,
     provider: raw.provider,
     isolation: raw.isolation,
     slots: raw.slots as number,
     sandboxes,
+    ...(capabilities && { capabilities }),
+    ...(status && { status }),
+    ...(images && { images }),
+    ...(sessionData && { sessionData }),
   };
 }
 
@@ -217,7 +237,12 @@ function cleanReason(reason: string | undefined): string | undefined {
  */
 async function registerWorker(
   identity: WorkerCaller,
-  info: Partial<Pick<typeof workers.$inferInsert, "provider" | "isolation" | "slots" | "active">>
+  info: Partial<
+    Pick<
+      typeof workers.$inferInsert,
+      "provider" | "isolation" | "slots" | "active" | "capabilities" | "status" | "sessionData"
+    >
+  >
 ): Promise<void> {
   await db().transaction(async (tx) => {
     await assertNotRevoked(tx, identity);
@@ -241,10 +266,28 @@ async function registerWorker(
       return;
     }
     const now = new Date();
+    // What another process said about itself isn't true of this one.
+    const started = newInstance && {
+      instanceId: identity.instanceId,
+      startedAt: now,
+      capabilities: null,
+      status: null,
+      sessionData: null,
+    };
+    // Reports mostly repeat the last one: only what is new is written again.
+    const changed = Object.fromEntries(
+      Object.entries(info).filter(([name, value]) => !isDeepStrictEqual(worker[name as keyof typeof info], value))
+    );
     await tx
       .update(workers)
-      .set({ ...info, ...(newInstance && { instanceId: identity.instanceId, startedAt: now }), lastSeenAt: now })
+      .set({ ...started, ...(newInstance ? info : changed), lastSeenAt: now })
       .where(eq(workers.id, identity.workerId));
+    // It may take runs now, also because it caught up with its settings, and may
+    // have a claim waiting.
+    const { status } = info;
+    if (status?.state === "ready" && !isDeepStrictEqual(worker.status, status)) {
+      await signal(tx, { topic: "dispatch", type: "workers" });
+    }
   });
 }
 
@@ -311,15 +354,25 @@ async function claimBatch(caller: WorkerCaller, slots: number, isolation: Sandbo
   return db().transaction(async (tx) => {
     // The claim may have waited: the worker can be removed or taken over since.
     await assertCurrentWorker(tx, caller);
-    // Whose work it takes (§5.7). Read for every batch, so a waiting claim
-    // follows a change. The built-in worker has no row: public.
-    const [external] = await tx
-      .select({ organizationId: externalWorkers.organizationId })
-      .from(externalWorkers)
-      .where(eq(externalWorkers.id, workerId));
-    const organizationId = external?.organizationId ?? null;
+    // Turned off, or not able to run agents the way its settings say. Read for
+    // every batch, so a waiting claim follows a change.
+    const settings = await loadWorkerSettings(tx, workerId);
+    const [worker] = await tx.select({ status: workers.status }).from(workers).where(eq(workers.id, workerId));
+    const status = worker?.status ?? null;
+    if (readinessOf(settings, status).state !== "ready") return [];
+    // Only a worker that says where it is has images, and only for containers.
+    const reportsImages = status !== null && settings.value.runtime === "container";
+    // Whose work it takes (§5.7).
+    const organizationId = await organizationOfWorker(tx, workerId);
     const candidates = await tx
-      .select({ run: runs })
+      .select({
+        run: runs,
+        kind: sessions.kind,
+        // Null: the default image.
+        imageId: reportsImages
+          ? sql<string | null>`case when ${hasOwnImage} then ${readyImageFor(workerId)} end`
+          : sql<null>`null`,
+      })
       .from(runs)
       .innerJoin(sessions, eq(sessions.id, runs.sessionId))
       .where(
@@ -328,14 +381,15 @@ async function claimBatch(caller: WorkerCaller, slots: number, isolation: Sandbo
           isNull(runs.workerId),
           eq(runs.cancelRequested, false),
           lt(runs.dispatchAttempts, MAX_DISPATCH_ATTEMPTS),
-          servesRun(organizationId)
+          servesRun(organizationId),
+          hasImageForRun(workerId, reportsImages)
         )
       )
       .orderBy(asc(runs.createdAt))
       .limit(slots);
 
     const claimed: ClaimedRun[] = [];
-    for (const { run } of candidates) {
+    for (const { run, kind, imageId } of candidates) {
       const token = randomBytes(32).toString("base64url");
       const attempt = run.dispatchAttempts + 1;
       await tx
@@ -351,7 +405,14 @@ async function claimBatch(caller: WorkerCaller, slots: number, isolation: Sandbo
         .where(eq(runs.id, run.id));
       // The session stops saying why it waited ("All 4 worker slots are in use").
       await clearQueueNotice(tx, run);
-      claimed.push({ runId: run.id, attempt, token, timeoutMs: SANDBOX_TIMEOUT_MS });
+      claimed.push({
+        runId: run.id,
+        attempt,
+        token,
+        timeoutMs: SANDBOX_TIMEOUT_MS,
+        session: { id: run.sessionId, kind },
+        ...(imageId && { imageId }),
+      });
     }
     // Model checks take the slots runs left: a reply someone waits for comes first.
     claimed.push(...(await claimDiscoveries(tx, workerId, slots - claimed.length, organizationId)));
@@ -359,9 +420,30 @@ async function claimBatch(caller: WorkerCaller, slots: number, isolation: Sandbo
   });
 }
 
+type Provisioning = Pick<RunRow, "claimedAt" | "leaseExpiresAt" | "attached" | "cancelRequested">;
+
+/** The lease of a claim whose sandbox is still being created: never past `MAX_PROVISION_MS`. */
+export const provisionLeaseFor = (run: Pick<Provisioning, "claimedAt">): Date =>
+  new Date(Math.min(Date.now() + PROVISION_LEASE_MS, (run.claimedAt?.getTime() ?? 0) + MAX_PROVISION_MS));
+
+/**
+ * Whether to extend that lease now. Not with every heartbeat, which would be a
+ * write each: once half of it is over.
+ */
+export const stillCreating = (
+  run: Omit<Provisioning, "cancelRequested"> & { cancelRequested?: boolean },
+  sandbox: SandboxReport
+): boolean =>
+  sandbox.state === "creating" &&
+  !run.attached &&
+  !run.cancelRequested &&
+  provisionLeaseFor(run).getTime() - run.leaseExpiresAt.getTime() > PROVISION_LEASE_MS / 2;
+
 /**
  * `POST /api/worker/heartbeat`: record what the worker holds, destroy what it
- * no longer should, and requeue claims whose response never reached it.
+ * no longer should, and requeue claims whose response never reached it. The
+ * answer also has the worker's settings, the images it should have and what to
+ * do with the session files it reported (docs/runtimes.md).
  */
 export async function heartbeat(
   caller: WorkerCaller,
@@ -373,7 +455,16 @@ export async function heartbeat(
     provider: report.provider,
     isolation: report.isolation,
     active: report.sandboxes.length,
+    ...(report.capabilities && { capabilities: report.capabilities }),
+    ...(report.status && { status: report.status }),
+    ...(report.sessionData && {
+      sessionData: {
+        sessions: report.sessionData.items.length,
+        bytes: report.sessionData.items.reduce((sum, item) => sum + (item.bytes ?? 0), 0),
+      },
+    }),
   });
+  const settings = await loadWorkerSettings(db(), workerId);
 
   const checks = report.sandboxes.filter((sandbox) => isDiscoveryId(sandbox.runId));
   const sandboxes = report.sandboxes.filter((sandbox) => !isDiscoveryId(sandbox.runId));
@@ -402,6 +493,13 @@ export async function heartbeat(
         .update(runs)
         .set({ sandboxId: sandbox.sandboxId })
         .where(and(eq(runs.id, run.id), isNull(runs.sandboxId)));
+    }
+    if (stillCreating(run, sandbox)) {
+      await db()
+        .update(runs)
+        .set({ leaseExpiresAt: provisionLeaseFor(run) })
+        // Its runner may have started since, with a lease of its own.
+        .where(and(eq(runs.id, run.id), eq(runs.attached, false), eq(runs.cancelRequested, false)));
     }
     seen.push(run.id);
   }
@@ -448,7 +546,19 @@ export async function heartbeat(
     });
   }
 
-  return { destroy };
+  // Without images there is nothing to report. A container worker that doesn't
+  // either is still starting: what is known of it stays.
+  const noImages = settings.value.runtime === "local" && report.status?.state === "ready" ? [] : null;
+  return {
+    destroy,
+    installId: await installId(),
+    workerId,
+    settings: { revision: settings.revision, value: settings.value },
+    images: await syncWorkerImages(caller, report.images ?? noImages),
+    ...(report.sessionData && {
+      sessionData: await answerSessionData(report.sessionData, settings.value.sessionData),
+    }),
+  };
 }
 
 /**

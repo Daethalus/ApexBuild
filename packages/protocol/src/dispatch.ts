@@ -5,7 +5,8 @@
 //   POST /api/worker/heartbeat                        Heartbeat → HeartbeatResponse
 //   POST /api/worker/sandboxes/:runId/exited          SandboxExit → 204
 //   POST /api/worker/sandboxes/:runId/issues          SandboxIssueReport → 204
-//   POST /api/worker/images/:id/git                   WorkerIdentity → GitAccessResponse: to read its repository
+//   POST /api/worker/images/:id/git                   WorkerIdentity → GitAccessResponse: to read its repository;
+//                                                     `ok: false` has the build's error, for its admins
 //   POST /api/worker/images/:id/log                   ImageLogChunk → 204
 //
 // Every request carries `Authorization: Bearer <worker token>`. The token names
@@ -125,6 +126,11 @@ export type WantedImage = {
 
 export type ImageReport = {
   id: string;
+  /**
+   * `ready` as long as runs can start from it, also while it is built again for
+   * a new commit and when that failed. Send `status` too: without one, no run
+   * that needs an image is claimed.
+   */
   state: ImageState;
   error?: string;
   commit?: string;

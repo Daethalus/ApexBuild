@@ -20,7 +20,7 @@ export type Signal =
   | { topic: `access:${string}`; type: "access" }
   /** A run was queued or requeued; workers' claim long-polls should try again. */
   | { topic: "dispatch"; type: "queued" }
-  /** Whose work a worker takes changed, or who owns a workspace: waiting claims should look again. */
+  /** What a worker can take changed (its settings, its status, its images, whose work), or who owns a workspace: waiting claims should look again. */
   | { topic: "dispatch"; type: "workers" };
 
 export type Watcher = {

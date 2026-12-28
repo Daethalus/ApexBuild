@@ -33,18 +33,18 @@ export type WorkerInfo = {
   active: number;
   /** ISO 8601. Null for one that never connected. */
   lastSeenAt: string | null;
-  settings?: WorkerSettings;
+  settings: WorkerSettings;
   /** As it last reported. Null for one that never connected. */
-  capabilities?: WorkerCapabilities | null;
-  status?: WorkerStatus | null;
+  capabilities: WorkerCapabilities | null;
+  status: WorkerStatus | null;
   /** The session files it keeps. Null when it keeps none or never said. */
-  sessionData?: { sessions: number; bytes: number } | null;
+  sessionData: { sessions: number; bytes: number } | null;
 };
 
 export type WorkersResponse = {
   /** The built-in worker first, then by name. */
   workers: WorkerInfo[];
-  /** Every organization of the server, by name: what a worker can be given to. */
+  /** Every organization of the server, by name: what a worker can be given to. Empty in `local` mode. */
   organizations: WorkerOrganization[];
   /** Where workers reach this server, when `APEX_PUBLIC_URL` says so. */
   serverUrl: string | null;

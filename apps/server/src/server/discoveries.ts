@@ -26,13 +26,16 @@ import {
   CLAIM_ACK_MS,
   MAX_DISPATCH_ATTEMPTS,
   PROVISION_LEASE_MS,
+  provisionLeaseFor,
   QUEUE_TIMEOUT_MS,
+  stillCreating,
   WORKER_LEASE_MS,
 } from "./dispatch.ts";
 import { loadUserModelSecrets } from "./model-secrets-store.ts";
 import { isActive, leaseFor, type RunnerAccess } from "./runs.ts";
 import { catalogNeedsDiscovery, saveRuntimeModels } from "./runtimes.ts";
 import { signal } from "./signals.ts";
+import { workerIsReady } from "./worker-settings-store.ts";
 import { servesCheck, servesOwner } from "./worker-organizations.ts";
 
 // No imports are used at module level: `dispatch.ts` imports this module.
@@ -161,10 +164,11 @@ export async function requestDiscovery(
   });
 }
 
-/** Online, and there for the owner's checks (worker-organizations.ts). */
+/** Online, taking runs, and there for the owner's checks (worker-organizations.ts). */
 const onlineFor = (owner: DiscoveryOwner) =>
   and(
     sql`${workers.lastSeenAt} > ${ago(WORKER_LEASE_MS)}`,
+    workerIsReady,
     servesOwner(externalWorkers.organizationId, owner)
   );
 
@@ -262,6 +266,11 @@ export async function reconcileDiscoveries(
       check.dispatchAttempts !== sandbox.attempt
     ) {
       destroy.push({ runId: sandbox.runId, attempt: sandbox.attempt });
+    } else if (stillCreating(check, sandbox)) {
+      await db()
+        .update(modelDiscoveries)
+        .set({ leaseExpiresAt: provisionLeaseFor(check) })
+        .where(and(eq(modelDiscoveries.id, check.id), eq(modelDiscoveries.attached, false)));
     }
   }
 
