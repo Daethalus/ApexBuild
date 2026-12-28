@@ -1010,6 +1010,7 @@ export async function appendEvents(
 const upsertMessage = {
   position: sql`excluded.position`,
   role: sql`excluded.role`,
+  sentAt: sql`excluded.sent_at`,
   runId: sql`excluded.run_id`,
   versions: sql`excluded.versions`,
   blocks: sql`excluded.blocks`,
@@ -1026,6 +1027,7 @@ function toChatMessage(r: MessageRow): ChatMessage {
   return {
     id: r.id,
     role: r.role,
+    sentAt: r.sentAt.toISOString(),
     versions: r.versions,
     ...(r.blocks && { blocks: r.blocks }),
     ...(r.reasoning && { reasoning: r.reasoning }),
@@ -1048,6 +1050,8 @@ function toMessageRow(
     id: m.id,
     position,
     role: m.role,
+    // The reducer gives every message one.
+    sentAt: new Date(m.sentAt!),
     runId,
     versions: m.versions,
     blocks: m.blocks ?? null,
