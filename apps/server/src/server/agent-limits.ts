@@ -4,20 +4,21 @@
 // still has room instead of learning about an exhausted plan from a failed
 // subagent.
 //
+// With several model secrets for a provider, an agent is limited only when
+// all of those its runtime can use are, and the limits are those of the one with
+// the most room.
+//
 // The usage itself comes from `model-usage-store.ts`, which reads it with
-// the credential the user's runs use and keeps the answer for a few minutes (the
+// the credentials the user's runs use and keeps the answer for a few minutes (the
 // sidebar polls the same store). Asking a provider can be slow, so the tool
 // waits for it only briefly and then reports the agents without limits: the
 // read lands in the store's cache for the next call.
 import type { AgentDefinition, RuntimeInfo } from "@apex/protocol/agents";
+import { runtimeTakesSecret } from "@apex/protocol/model-secrets";
 import type { AssignedRuntime } from "@apex/protocol/runner";
-import type {
-  ModelUsageList,
-  ProviderUsage,
-  UsageProviderId,
-  UsageWindow,
-} from "@apex/protocol/model-usage";
+import type { ModelUsageList, ProviderUsage, UsageWindow } from "@apex/protocol/model-usage";
 
+import { limitAppliesTo, rankSecrets } from "./model-secret-choice.ts";
 import { userModelUsage } from "./model-usage-store.ts";
 import { getRuntimes, resolveChain } from "./runtimes.ts";
 
@@ -58,26 +59,6 @@ export type AgentLimits = {
 /** The longest `list_agents` waits for the usage before reporting agents without limits. */
 export const USAGE_WAIT_MS = 6_000;
 
-/** Claude's per-model windows carry the model in their id: `model_scoped:Opus`, `seven_day_opus`. */
-const SCOPED_ID = [/^model_scoped:(.+)$/, /^seven_day_(.+)$/];
-
-/** The model a window is scoped to, lowercased, or `null` for a plan-wide window. */
-function scopedModel(window: UsageWindow): string | null {
-  const scope = SCOPED_ID.map((pattern) => pattern.exec(window.id)?.[1]).find(Boolean) ?? "";
-  return scope.trim().split(/\s+/)[0]?.toLowerCase() || null;
-}
-
-/**
- * Whether `window` limits runs of `model`: the plan-wide windows do, and a
- * per-model window only for the model it names ("Weekly · Opus" for an Opus
- * model, not for a Sonnet one).
- */
-export function limitAppliesTo(model: { id: string; name: string }, window: UsageWindow): boolean {
-  const scope = scopedModel(window);
-  if (!scope) return true;
-  return model.id.toLowerCase().includes(scope) || model.name.toLowerCase().includes(scope);
-}
-
 /** Why a window's use stops runs, for the manager. */
 function usedNote(name: string, window: UsageWindow): string {
   const until = window.resetsAt ? ` until ${window.resetsAt}` : "";
@@ -113,6 +94,25 @@ export function limitsForModel(model: { id: string; name: string }, usage: Provi
 const hasRoom = (plan: AgentLimits) => !plan.limited && (plan.state === "ok" || plan.state === "no-limits");
 
 /**
+ * The limits `runtime` has for `model`: of the user's secrets it can use for
+ * the model's provider, those of the one with the most room.
+ */
+function bestLimits(runtime: string, model: { id: string; name: string; provider?: string }, usage: ModelUsageList | null) {
+  const usages = (usage?.providers ?? []).filter(
+    ({ provider, secret }) => provider === model.provider && (!secret || runtimeTakesSecret(runtime, secret.name))
+  );
+  const ranked = rankSecrets(usages.map((one) => ({ usage: one })), model, "round-robin");
+  const best = limitsForModel(model, ranked[0]?.usage ?? null);
+  if (!best || usages.length < 2) return best;
+  const which = `"${ranked[0].usage.secret?.label}"`;
+  const all = `the user's ${usages.length} ${best.name} model secrets`;
+  const several = best.limited
+    ? `All of ${all} are used up, and ${which} resets first.`
+    : `These are the limits of ${which}, the one with the most room of ${all}.`;
+  return { ...best, note: [several, best.note].filter(Boolean).join(" ") };
+}
+
+/**
  * The plan limits of each agent's runs, by agent id: the provider of its first
  * usable runtime, or of the first one after it whose plan still has room.
  * Agents whose model has no provider, or whose runtime chain has no usable
@@ -123,13 +123,12 @@ export function agentLimitsFrom(
   catalog: RuntimeInfo[],
   usage: ModelUsageList | null
 ): Map<string, AgentLimits> {
-  const providers = new Map((usage?.providers ?? []).map((provider) => [provider.provider, provider]));
   const limits = new Map<string, AgentLimits>();
   for (const agent of agents) {
     const plans = resolveChain(agent.runtimes, catalog).runtimes.flatMap((runtime) => {
       const model = catalog.find((entry) => entry.id === runtime.id)?.models.find((m) => m.id === runtime.model.id);
       if (!model?.provider) return [];
-      const plan = limitsForModel(model, providers.get(model.provider as UsageProviderId) ?? null);
+      const plan = bestLimits(runtime.id, model, usage);
       return plan ? [{ runtime, plan }] : [];
     });
     const [first] = plans;

@@ -4,7 +4,7 @@
 // reports it as a `session-title` event before the run finishes. A title is
 // a nicety: when every runtime fails or takes too long, the session keeps
 // the placeholder cut from the message.
-import type { Agent } from "@apex/agent";
+import type { Agent, AgentContext } from "@apex/agent";
 import { type AssignedRuntime, MAX_SESSION_TITLE_CHARS } from "@apex/protocol/runner";
 
 import { errorMessage } from "./backend.ts";
@@ -28,7 +28,9 @@ export type TitleOptions = {
   signal: AbortSignal;
   log(...args: unknown[]): void;
   /** Gives a runtime the run's way to write back a refreshed model secret. */
-  saveSecret?: (name: string, value: string) => Promise<void>;
+  saveSecret?: AgentContext["saveSecret"];
+  /** `CompletionRequest.credential` for the runtime at `index`. */
+  credential?(index: number): string | undefined;
 };
 
 /**
@@ -38,10 +40,11 @@ export type TitleOptions = {
 export async function generateTitle(
   runtimes: AssignedRuntime[],
   prompt: string,
-  { load, signal, log, saveSecret }: TitleOptions
+  { load, signal, log, saveSecret, credential }: TitleOptions
 ): Promise<string | undefined> {
-  for (const runtime of runtimes) {
+  for (const [index, runtime] of runtimes.entries()) {
     if (signal.aborted) return undefined;
+    const signIn = credential?.(index);
     const loaded = await load(runtime.id);
     const agent: Agent | undefined = loaded.status === "ok" ? loaded.agent : undefined;
     // No tools run, so any runtime will do, whatever the run's confinement.
@@ -53,6 +56,7 @@ export async function generateTitle(
           prompt: titlePrompt(prompt),
           model: runtime.model,
           maxTokens: MAX_TITLE_TOKENS,
+          ...(signIn && { credential: signIn }),
         },
         { signal, log, ...(saveSecret && { saveSecret }) }
       );

@@ -1,7 +1,8 @@
 // How much of their plan's limits a user's model providers have used, as
-// the sidebar shows it: those of the credential a run would use. That is the
-// user's model secret (Settings → Model secrets) or, in `local` mode without
-// one, the computer's own sign-in. Nothing here carries a secret.
+// the sidebar shows it: those of the credentials a run could use. They are the
+// user's model secrets (Settings → Model secrets) or, in `local` mode without
+// one, the computer's own sign-in. Nothing here carries a secret's value.
+import type { ModelSecretName } from "./model-secrets.ts";
 
 /** The providers usage is read for, by `ModelProviderDefinition.id`, in sidebar order. */
 export const USAGE_PROVIDERS = ["anthropic", "opencode-go", "openai"] as const;
@@ -33,6 +34,7 @@ export type UsageWindow = {
  */
 export type ProviderUsageState = "ok" | "no-limits" | "not-configured" | "error";
 
+/** The usage of one credential of a provider. */
 export type ProviderUsage = {
   provider: UsageProviderId;
   /** "Claude", "OpenCode Go", "Codex". */
@@ -40,6 +42,8 @@ export type ProviderUsage = {
   state: ProviderUsageState;
   /** Whose limits these are; for `not-configured`, where the credential would be. */
   source: UsageSource;
+  /** The model secret it was read with. Absent for the computer's own sign-in, and when there is none. */
+  secret?: { id: string; name: ModelSecretName; label: string };
   /** What the credential bills: "Claude subscription", "API key", "Go subscription". */
   plan: string | null;
   /** In the provider's order. Empty unless `state` is `ok`. */
@@ -50,5 +54,10 @@ export type ProviderUsage = {
   checkedAt: string;
 };
 
-/** Response of `GET /api/account/model-usage`, one entry per `USAGE_PROVIDERS`, or fewer with `?partial=1` while some are still being read. */
+/**
+ * Response of `GET /api/account/model-usage`, in the order of
+ * `USAGE_PROVIDERS`: one entry per model secret of a provider, or one saying
+ * so when it has none. With `?partial=1` a provider is left out while any of
+ * its secrets is still being read.
+ */
 export type ModelUsageList = { providers: ProviderUsage[] };

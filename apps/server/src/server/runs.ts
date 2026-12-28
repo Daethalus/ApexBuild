@@ -92,7 +92,7 @@ import {
 import { loadGitAssignment } from "./git-store.ts";
 import { builtinArticles } from "./knowledge/builtin.ts";
 import { workspaceArticleTitles } from "./knowledge/store.ts";
-import { loadUserModelSecrets } from "./model-secrets-store.ts";
+import { chooseRunSecrets, usageForRun } from "./model-secret-choice.ts";
 import { loadRunEnvValues, loadWorkspaceEnvValues, openRunEnvValues, sealRunEnvValues } from "./env-vars-store.ts";
 import { redactSecrets, redactSecretsIn } from "./secrets.ts";
 import {
@@ -860,6 +860,8 @@ export async function getAssignment(
   runId: string,
   token: string | null
 ): Promise<RunnerAccess<RunAssignment>> {
+  const queued = await authorize(null, runId, token);
+  const usage = queued && isActive(queued.status) ? await usageForRun(queued) : new Map();
   return db().transaction(async (tx) => {
     const run = await authorize(tx, runId, token);
     if (!run) return { status: "not-found" };
@@ -893,14 +895,20 @@ export async function getAssignment(
     // Model secrets belong to users: a run gets the
     // secrets of the user whose session it is — the chat's member, the
     // assignee who started a task's manager, the manager's user for its
-    // subagents, a workflow's executor, a director's account. All of them,
-    // not only the ones its chain uses: the runner's model discovery reports
-    // what each runtime can reach with them.
+    // subagents, a workflow's executor, a director's account. Of every
+    // provider, not only the ones its chain uses: the runner's model discovery
+    // reports what each runtime can reach with them.
     const [session] = await tx
       .select({ workspaceId: sessions.workspaceId, userId: sessions.userId })
       .from(sessions)
       .where(eq(sessions.id, run.sessionId));
-    const modelSecrets = session ? await loadUserModelSecrets(tx, session.userId) : {};
+    const { modelSecrets, secretChoices, resumeSecretId } = await chooseRunSecrets(
+      tx,
+      run,
+      session?.userId ?? null,
+      usage
+    );
+    const { resume } = run.assignment;
     // The workspace's environment variables, from the run's queued snapshot.
     // A run from an older backend (no snapshot) gets one sealed on this first
     // fetch, so later edits don't change a run that has started either.
@@ -949,6 +957,8 @@ export async function getAssignment(
         fullAccessOffered,
         git,
         modelSecrets,
+        secretChoices,
+        ...(resume && { resume: { ...resume, ...(resumeSecretId && { secretId: resumeSecretId }) } }),
         environmentVariables,
         environment: withEnvironment(
           run.assignment,

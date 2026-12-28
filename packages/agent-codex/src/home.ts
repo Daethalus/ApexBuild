@@ -42,6 +42,8 @@ export type CodexHomeOptions = {
   guardedWorkdir?: string;
   /** A one-shot answer (a session title): no tools, no web search, read-only. */
   once?: boolean;
+  /** `AgentRequest.credential`. */
+  credential?: string;
 };
 
 export type CodexHome = {
@@ -68,8 +70,9 @@ export async function createCodexHome(options: CodexHomeOptions): Promise<CodexH
   try {
     await writeFile(instructionsFile, `${options.instructions.trim()}\n`, "utf8");
     // Only when it is what this run signs in with: not for OpenCode Go, nor
-    // next to an API key, which Codex prefers.
-    const signIn = options.provider === "openai" && !openAiKey() ? await chatGptSignIn() : undefined;
+    // next to an API key, which Codex prefers unless the run was told otherwise.
+    const wanted = options.credential === "CODEX_AUTH_JSON" || !openAiKey();
+    const signIn = options.provider === "openai" && wanted ? await chatGptSignIn() : undefined;
     if (signIn) {
       // Codex refreshes the tokens in place; a malformed file fails every
       // request, so refuse it up front with something a person can act on.
@@ -299,7 +302,7 @@ export async function keepRefreshedSignIn(
   const refreshed = await refreshedAuthJson(home, signIn?.json);
   if (!signIn || !refreshed) return;
   try {
-    if (!signIn.file) await saveSecret?.("CODEX_AUTH_JSON", refreshed);
+    if (!signIn.file) await saveSecret?.("CODEX_AUTH_JSON", refreshed, signIn.json);
     else if (await replaceSignIn(signIn.file, signIn.json, refreshed)) {
       log("[codex]", "Kept the refreshed ChatGPT sign-in in this computer's auth.json.");
     } else {

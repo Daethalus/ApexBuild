@@ -270,10 +270,10 @@ export async function startFakeApex(): Promise<FakeApex> {
             limited: true,
           },
         ],
-        message: "Your runs use your API key while one is set, so they don't count against these limits.",
+        message: null,
         checkedAt: "2026-12-19T20:00:00.000Z",
         // Unknown fields must never reach the tool result.
-        secret: "sk-ant-should-not-leak",
+        token: "sk-ant-should-not-leak",
       },
       {
         provider: "opencode-go",

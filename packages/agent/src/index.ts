@@ -73,6 +73,8 @@ export type CompletionRequest = {
   model: { id: string; name: string };
   /** Upper bound on the answer's length, for runtimes that can set one. */
   maxTokens: number;
+  /** As in `AgentRequest`. */
+  credential?: string;
 };
 
 export type CompletionContext = Pick<AgentContext, "signal" | "log" | "saveSecret">;
@@ -92,6 +94,12 @@ export type AgentRequest = Pick<RunAssignment, "prompt" | "history"> & {
    * saved, so clamp or ignore a level the model no longer accepts.
    */
   thinking?: string;
+  /**
+   * The environment variable with the credential to sign in with, when the
+   * environment may hold more than one the model's provider takes. Absent: the
+   * runtime's own order.
+   */
+  credential?: string;
   /** Platform tools to offer next to the runtime's own tools. */
   tools: AgentTool[];
   /**
@@ -168,9 +176,11 @@ export type AgentContext = {
    * director run) with a value the runtime refreshed during the run (Codex's
    * ChatGPT sign-in rotates its tokens). The worker only accepts names the
    * run was given; a secret from the worker's own environment is ignored.
+   * `previous` is the value it replaces, which tells which secret it is when
+   * the user has several of that name.
    * Best effort: a failure must not fail the run. Absent: nothing is kept.
    */
-  saveSecret?(name: string, value: string): Promise<void>;
+  saveSecret?(name: string, value: string, previous: string): Promise<void>;
   /**
    * Mask a credential in what the run sends out, in addition to those the
    * runner knows: one the runtime found or refreshed itself.

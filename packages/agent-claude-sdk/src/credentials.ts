@@ -22,8 +22,12 @@ import { withoutModelCredentials } from "@apex/agent/credentials";
 /** The credentials Claude Code can use. */
 const CLAUDE_CREDENTIALS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
 
-/** The runner's environment with no model credentials but Claude Code's. */
-export const claudeEnv = (): Record<string, string> => withoutModelCredentials(process.env, CLAUDE_CREDENTIALS);
+/**
+ * The runner's environment with no model credentials but Claude Code's: only
+ * `credential` when the run was told which to use (`AgentRequest.credential`).
+ */
+export const claudeEnv = (credential?: string): Record<string, string> =>
+  withoutModelCredentials(process.env, credential ? [credential] : CLAUDE_CREDENTIALS);
 
 /** The variable that names the descriptor to read a credential from. */
 const PIPED = {

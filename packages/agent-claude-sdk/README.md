@@ -11,7 +11,7 @@ const outcome = await createAgent().run(request, context);
 
 `listModels()` asks the SDK which models the installed Claude Code and account offer, with the effort levels each model supports. The worker reports that list to the backend at startup and every minute, which is what the agent model pickers use.
 
-Credentials come from the runner's environment: `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. A workspace sets its own in Settings → Model secrets, and the runner puts them in its environment in place of its own (the server's environment). Without any, the SDK falls back to the local Claude Code login, which is fine for local testing only.
+Credentials come from the runner's environment: `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. With both, the run uses the one `AgentRequest.credential` names, or else the API key. A workspace sets its own in Settings → Model secrets, and the runner puts them in its environment in place of its own (the server's environment). Without any, the SDK falls back to the local Claude Code login, which is fine for local testing only.
 
 ## The binary
 

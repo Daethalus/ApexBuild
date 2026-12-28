@@ -23,8 +23,9 @@ function windowLine(window: UsageWindow): string {
 }
 
 function providerLines(usage: ProviderUsage): string[] {
+  const secret = usage.secret ? ` · model secret "${usage.secret.label}"` : "";
   const lines = [
-    `${usage.name} (${usage.provider}) — state: ${STATE_LABEL[usage.state] ?? usage.state} · ${
+    `${usage.name} (${usage.provider})${secret} — state: ${STATE_LABEL[usage.state] ?? usage.state} · ${
       usage.plan ? `plan: ${usage.plan}` : "plan: —"
     } · checked ${when(usage.checkedAt)}`,
   ];
@@ -55,7 +56,7 @@ export function registerUsageTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Get model usage limits",
       description:
-        "How much of your own plan limits are left: per provider (Claude, OpenCode Go, Codex and any others the sidebar lists), the plan and state, each usage window's percent used of its 100% limit and reset time, and any error or not-configured message. Reads the credentials your own runs use (your account's model secrets; in the desktop app also this computer's sign-ins) through the same cached endpoint as the sidebar's usage icons; never another member's accounts and never secrets or credentials. Usage limits belong to your account, so no workspace is needed.",
+        "How much of your own plan limits are left: per provider (Claude, OpenCode Go, Codex and any others the sidebar lists), once for each of your model secrets when you have several for it, the plan and state, each usage window's percent used of its 100% limit and reset time, and any error or not-configured message. Reads the credentials your own runs use (your account's model secrets; in the desktop app also this computer's sign-ins) through the same cached endpoint as the sidebar's usage icons; never another member's accounts and never secrets or credentials. Usage limits belong to your account, so no workspace is needed.",
       inputSchema: {
         refresh: z
           .boolean()

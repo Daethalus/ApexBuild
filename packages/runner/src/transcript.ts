@@ -17,6 +17,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
 
+import { type ModelSecretChoice, providerOfSecret } from "@apex/protocol/model-secrets";
 import type { AssignedResume } from "@apex/protocol/runner";
 import { MAX_TRANSCRIPT_BYTES } from "@apex/protocol/runner";
 
@@ -64,6 +65,14 @@ export async function restoreTranscript(opts: {
   }
 }
 
+/**
+ * Whether an attempt with `secret` can continue `resume`. OpenAI's transcripts
+ * hold reasoning only the account that wrote it can read, and every request
+ * with another account's is refused.
+ */
+export const canContinueWith = (resume: AssignedResume, secret: ModelSecretChoice | undefined): boolean =>
+  !secret || providerOfSecret(secret.name) !== "openai" || resume.secretId === secret.id;
+
 /** Redact each transcript line (JSONL) before it is compressed, keeping line boundaries. */
 function redactingLines(redact: (text: string) => string): Transform {
   const decoder = new StringDecoder("utf8");
@@ -103,6 +112,7 @@ export class TranscriptSync {
   /** Whether there is anything worth saving yet (the reply started). */
   readonly #worthSaving: () => boolean;
   #runtime: string | undefined;
+  #secretId: string | undefined;
   /** The file as of the last save, to skip unchanged ones. */
   #saved: { size: number; mtimeMs: number } | undefined;
   #saving: Promise<void> | undefined;
@@ -134,9 +144,10 @@ export class TranscriptSync {
    * A runtime attempt starts: its transcript replaces the last attempt's.
    * Resolves once the old file is gone, so the runtime starts a new one.
    */
-  async begin(runtime: string) {
+  async begin(runtime: string, secretId?: string) {
     await this.#saving;
     this.#runtime = runtime;
+    this.#secretId = secretId;
     this.#saved = undefined;
     await rm(this.file, { force: true });
   }
@@ -188,7 +199,7 @@ export class TranscriptSync {
         return;
       }
       const result = await this.#backend.uploadTranscript(
-        { path: compressed, size, runtime: this.#runtime },
+        { path: compressed, size, runtime: this.#runtime, ...(this.#secretId && { secretId: this.#secretId }) },
         this.#abort.signal
       );
       if (result.ok) this.#saved = info;

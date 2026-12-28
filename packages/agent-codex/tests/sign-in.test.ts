@@ -60,13 +60,13 @@ afterEach(async () => {
 async function afterRun(left: string, meanwhile?: () => Promise<unknown>) {
   const home = await createCodexHome({ provider: "openai", model: "m", instructions: "hi", builtinSubagents: false });
   const logs: string[] = [];
-  const saved: string[] = [];
+  const saved: string[][] = [];
   try {
     await writeFile(home.authFile, left);
     await meanwhile?.();
     await keepRefreshedSignIn(home, {
       log: (...parts) => void logs.push(parts.join(" ")),
-      saveSecret: async (name) => void saved.push(name),
+      saveSecret: async (...secret) => void saved.push(secret),
     });
   } finally {
     await removeCodexHome(home);
@@ -147,7 +147,7 @@ test("half a file or another account's sign-in never replaces it", async () => {
 test("the workspace's sign-in still goes back to the workspace", async () => {
   process.env.CODEX_AUTH_JSON = OLD;
   const { saved } = await afterRun(NEW);
-  assert.deepEqual(saved, ["CODEX_AUTH_JSON"]);
+  assert.deepEqual(saved, [["CODEX_AUTH_JSON", NEW, OLD]]);
   assert.equal(await content(), OLD, "the computer's own isn't touched");
   assert.equal((await chatGptSignIn())?.file, undefined);
 });
@@ -156,6 +156,22 @@ test("a run with an API key has no sign-in to keep", async () => {
   process.env.OPENAI_API_KEY = "made-up-key";
   await afterRun(NEW);
   assert.equal(await content(), OLD);
+});
+
+test("with both, a run signs in with the one it was told to", async () => {
+  process.env.OPENAI_API_KEY = "made-up-key";
+  process.env.CODEX_AUTH_JSON = OLD;
+  for (const [credential, signIn] of [[undefined, undefined], ["OPENAI_API_KEY", undefined], ["CODEX_AUTH_JSON", OLD]]) {
+    const home = await createCodexHome({
+      provider: "openai",
+      model: "m",
+      instructions: "hi",
+      builtinSubagents: false,
+      ...(credential && { credential }),
+    });
+    await removeCodexHome(home);
+    assert.equal(home.signIn?.json, signIn);
+  }
 });
 
 for (const kind of ["run", "one-shot answer"] as const) {
