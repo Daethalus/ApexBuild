@@ -46,5 +46,8 @@ npm test              # one package: npm test -w @apex/worker
 npm run image         # ApexBuild's image, for agents in containers
 ```
 
+To let agents work on ApexBuild itself, choose `deploy/agents.Dockerfile` under Settings →
+Image: it has what the commands above, the browser tests and the desktop app need.
+
 [How it is built, and the contracts between its parts](docs/architecture.md).
 [Where agents run](docs/runtimes.md).
