@@ -266,6 +266,9 @@ describe("packaged app", { timeout: 600_000 }, () => {
     await stopButton(page).waitFor();
     await log(page).getByRole("paragraph").filter({ hasText: "and the second half." }).waitFor();
     await stopButton(page).waitFor({ state: "detached" });
+    // The window is named after the session it shows.
+    const title = () => session.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle());
+    await until(async () => (await title()) === "Streaming · ApexBuild", "the window's title");
     await shot(page, "streamed-reply");
     await quit(session);
   });

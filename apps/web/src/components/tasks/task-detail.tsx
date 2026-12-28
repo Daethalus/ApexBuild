@@ -311,7 +311,7 @@ export function TaskDetail({ initial }: { initial: TaskDetailResponse }) {
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <PageHeader title={title}>
+      <PageHeader tabTitle={`${taskKey(task)} ${task.title}`} title={title}>
         <Button
           aria-label="Copy link"
           onClick={copyLink}

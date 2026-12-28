@@ -82,23 +82,23 @@ export function TaskCard({
         state={openedFromList(task)}
       />
       <div className="flex h-5 items-center gap-2">
-        <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
           {taskKey(task)}
         </span>
         {task.archivedAt && (
           <span
-            className="inline-flex h-4 items-center gap-0.5 rounded border border-dashed px-1 text-[10px] text-muted-foreground"
+            className="inline-flex h-4 shrink-0 items-center gap-0.5 rounded border border-dashed px-1 text-[10px] text-muted-foreground"
             title={`Archived ${fullDate(task.archivedAt)}`}
           >
             <ArchiveIcon className="size-2.5" />
             Archived
           </span>
         )}
-        <span className="ml-auto flex items-center gap-1.5">
+        <span className="ml-auto flex min-w-0 items-center gap-1.5">
           <TaskSessionHint taskId={task.id} />
           {task.workspace ? (
             // A list of several workspaces is of the user's own tasks: whose they are says nothing.
-            <TaskWorkspace workspace={task.workspace} />
+            <TaskWorkspace task={task} />
           ) : task.assigneeId && (
             <span title={`Assigned to ${assignee?.name ?? "a former member"}`}>
               <MemberAvatar

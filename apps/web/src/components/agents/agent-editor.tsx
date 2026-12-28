@@ -249,6 +249,7 @@ export function AgentEditor({ agentId }: { agentId: string | null }) {
     }
   };
 
+  const heading = agentId ? (agent?.name ?? "Agent") : "New agent";
   const title = (
     <>
       <Link
@@ -258,14 +259,14 @@ export function AgentEditor({ agentId }: { agentId: string | null }) {
         Agents
       </Link>
       <span className="mx-1.5 text-muted-foreground">/</span>
-      {agentId ? (agent?.name ?? "Agent") : "New agent"}
+      {heading}
     </>
   );
 
   if (loadState === "not-found" || loadState === "error") {
     return (
       <main className="flex min-w-0 flex-1 flex-col">
-        <PageHeader title={title} />
+        <PageHeader tabTitle={heading} title={title} />
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
           <p className="font-medium">
             {loadState === "not-found" ? "Agent not found" : "Couldn't load this agent"}
@@ -290,7 +291,7 @@ export function AgentEditor({ agentId }: { agentId: string | null }) {
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <PageHeader title={title}>
+      <PageHeader tabTitle={heading} title={title}>
         {agent && (
           <Dialog onOpenChange={setConfirmDelete} open={confirmDelete}>
             <DialogTrigger render={<Button size="sm" variant="ghost" />}>

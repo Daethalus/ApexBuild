@@ -1,26 +1,32 @@
 import { WorkspaceTile } from "@/components/workspaces/workspace-tile";
+import Link from "@/lib/link";
 import type { OpenedFrom } from "@/lib/tasks/opened-from";
 import { cn } from "@/lib/utils";
-import type { WorkspaceRef } from "@apex/protocol/sessions";
+import { taskHref } from "@/lib/workspaces/links";
 
 import type { ListedTask } from "./task-meta";
 
-/** Which workspace a task in a list of several is in, as a session's row says it. */
-export function TaskWorkspace({
-  workspace,
-  className,
-}: {
-  workspace: WorkspaceRef;
-  className?: string;
-}) {
+/** Which workspace a task in a list of several is in: its tile and name. */
+export function TaskWorkspace({ task, className }: { task: ListedTask; className?: string }) {
+  if (!task.workspace) return null;
+  const { name } = task.workspace;
   return (
-    // Above the link that covers the card or row, or its title would never show.
-    <span
-      className={cn("relative z-10 flex shrink-0 items-center", className)}
-      title={workspace.name}
-    >
-      <WorkspaceTile name={workspace.name} />
-      <span className="sr-only">{workspace.name}</span>
+    <span className={cn("relative z-10 min-w-0", className)}>
+      <span className="sr-only">{name}</span>
+      {/* Above the link that covers the card or row, or its tooltip would never
+          show. So it opens the task too. */}
+      <Link
+        aria-hidden
+        className="flex min-w-0 items-center gap-1.5"
+        draggable={false}
+        href={taskHref(task.id)}
+        state={openedFromList(task)}
+        tabIndex={-1}
+        title={name}
+      >
+        <WorkspaceTile name={name} />
+        <span className="truncate text-muted-foreground text-xs">{name}</span>
+      </Link>
     </span>
   );
 }

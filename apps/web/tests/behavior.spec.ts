@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { expect, ids, pathOf, setCookies, test } from "./app.ts";
+import { expect, ids, openWorkspace, pathOf, setCookies, test } from "./app.ts";
 import { fixtures } from "./mock/api.ts";
 
 test("moving between pages keeps the layout and what was typed", async ({ page }) => {
@@ -19,7 +19,7 @@ test("moving between pages keeps the layout and what was typed", async ({ page }
   await page.getByRole("link", { name: "Knowledge", exact: true }).click();
   await expect(page.getByText("Manager / worker knowledge")).toBeVisible();
   // Into a workspace, around in it, and back.
-  await page.getByRole("link", { name: /^Acme/ }).click();
+  await openWorkspace(page, "Acme");
   await expect(page.getByText("Add dark mode to invoices")).toBeVisible();
   await page.getByRole("link", { name: "Agents", exact: true }).click();
   await expect(page.getByText("Reviewer").filter({ visible: true }).first()).toBeVisible();

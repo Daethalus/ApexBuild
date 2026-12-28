@@ -1,61 +1,61 @@
 import { expect, ids, pathOf, setCookies, test } from "./app.ts";
 
-/** Every page, with something only its loaded state shows. */
-const pages: [path: string, text: string | RegExp][] = [
-  ["/", "Overview"],
-  ["/knowledge", "Manager / worker knowledge"],
-  ["/knowledge/apex-merges", "Merging branches (the merge queue and the merge tools)"],
-  ["/sessions", "How can I help you today?"],
-  ["/sessions/all", "Compare queue libraries"],
-  [`/sessions/${ids.chat}`, /The retry logic is in place/],
-  [`/sessions/${ids.subagents}`, /Check the CSV export/],
-  [`/sessions/${ids.failed}`, /What does moving to the new payment SDK/],
-  [`/sessions/${ids.archived}`, "Restore"],
-  [`/sessions/${ids.lab}`, /work stealing beats a global queue/],
-  [`/sessions/${ids.director}`, /Webhook retries come first/],
-  ["/tasks", "Fix the benchmark's timer"],
-  ["/tasks/new", /new task/i],
-  [`/tasks/${ids.task}`, /only the scheduler is missing/],
-  ["/onboarding", "Welcome to ApexBuild"],
-  ["/acme/inbox", "Triage finished"],
-  ["/acme/tasks", "Add dark mode to invoices"],
-  ["/acme/workflows", "Nightly triage"],
-  [`/acme/workflows/${ids.workflow}`, "Tidy up"],
-  [`/acme/workflows/${ids.workflow}/runs`, "Nightly triage"],
-  [`/acme/workflows/${ids.workflow}/runs/${ids.run}`, "Triage"],
-  ["/acme/knowledge", "How we release"],
-  ["/acme/knowledge/new", /new article/i],
-  ["/acme/knowledge/how-we-release", /Bump the version/],
-  ["/acme/agents", "Reviewer"],
-  ["/acme/agents/new", "Add fallback"],
-  [`/acme/agents/${ids.agent}`, "Add fallback"],
-  ["/acme/settings/general", "Payments platform team"],
-  ["/acme/settings/repositories", /hello-world/i],
-  ["/acme/settings/connectors", "Docs search"],
-  ["/acme/settings/environment-variables", "ELEVENLABS_API_KEY"],
-  ["/acme/settings/members", "Grace Hopper"],
-  ["/settings/account", "ada@example.com"],
-  ["/settings/organizations", "Acme Inc"],
-  [`/settings/organizations/${ids.organization}`, "Grace Hopper"],
-  ["/settings/model-secrets", /API key ••••/],
-  ["/settings/git-access", "Git access"],
-  ["/settings/director", "Add a fallback"],
-  ["/settings/notifications", "Notifications"],
-  ["/settings/api-keys", "CI script"],
-  ["/settings/archived-sessions", "Old spike"],
-  ["/settings/registration", "Registered users (3)"],
-  ["/settings/github-app", "GitHub App"],
-  ["/settings/workers", "build-box"],
+/** Every page, with something only its loaded state shows and what the browser's tab says. */
+const pages: [path: string, text: string | RegExp, tab: string][] = [
+  ["/", "Overview", "Overview"],
+  ["/knowledge", "Manager / worker knowledge", "Knowledge"],
+  ["/knowledge/apex-merges", "Merging branches (the merge queue and the merge tools)", "Merging branches (the merge queue and the merge tools)"],
+  ["/sessions", "How can I help you today?", "New session"],
+  ["/sessions/all", "Compare queue libraries", "All sessions"],
+  [`/sessions/${ids.chat}`, /The retry logic is in place/, "Retry failed webhook deliveries"],
+  [`/sessions/${ids.subagents}`, /Check the CSV export/, "Audit the invoice exports"],
+  [`/sessions/${ids.failed}`, /What does moving to the new payment SDK/, "Plan the SDK upgrade"],
+  [`/sessions/${ids.archived}`, "Restore", "Old spike"],
+  [`/sessions/${ids.lab}`, /work stealing beats a global queue/, "Summarize the scheduling papers"],
+  [`/sessions/${ids.director}`, /Webhook retries come first/, "What is Acme working on?"],
+  ["/tasks", "Fix the benchmark's timer", "Tasks"],
+  ["/tasks/new", /new task/i, "New task"],
+  [`/tasks/${ids.task}`, /only the scheduler is missing/, "#1 Retry failed webhook deliveries"],
+  ["/onboarding", "Welcome to ApexBuild", "Welcome"],
+  ["/acme/inbox", "Triage finished", "Inbox · Acme"],
+  ["/acme/tasks", "Add dark mode to invoices", "Tasks · Acme"],
+  ["/acme/workflows", "Nightly triage", "Workflows · Acme"],
+  [`/acme/workflows/${ids.workflow}`, "Tidy up", "Nightly triage · Acme"],
+  [`/acme/workflows/${ids.workflow}/runs`, "Nightly triage", "Runs of Nightly triage · Acme"],
+  [`/acme/workflows/${ids.workflow}/runs/${ids.run}`, "Triage", "Workflow run · Acme"],
+  ["/acme/knowledge", "How we release", "Knowledge · Acme"],
+  ["/acme/knowledge/new", /new article/i, "New article · Acme"],
+  ["/acme/knowledge/how-we-release", /Bump the version/, "How we release · Acme"],
+  ["/acme/agents", "Reviewer", "Agents · Acme"],
+  ["/acme/agents/new", "Add fallback", "New agent · Acme"],
+  [`/acme/agents/${ids.agent}`, "Add fallback", "Lead · Acme"],
+  ["/acme/settings/general", "Payments platform team", "Settings · Acme"],
+  ["/acme/settings/repositories", /hello-world/i, "Settings · Acme"],
+  ["/acme/settings/connectors", "Docs search", "Settings · Acme"],
+  ["/acme/settings/environment-variables", "ELEVENLABS_API_KEY", "Settings · Acme"],
+  ["/acme/settings/members", "Grace Hopper", "Settings · Acme"],
+  ["/settings/account", "ada@example.com", "Settings"],
+  ["/settings/organizations", "Acme Inc", "Settings"],
+  [`/settings/organizations/${ids.organization}`, "Grace Hopper", "Settings"],
+  ["/settings/model-secrets", /API key ••••/, "Settings"],
+  ["/settings/git-access", "Git access", "Settings"],
+  ["/settings/director", "Add a fallback", "Settings"],
+  ["/settings/notifications", "Notifications", "Settings"],
+  ["/settings/api-keys", "CI script", "Settings"],
+  ["/settings/archived-sessions", "Old spike", "Settings"],
+  ["/settings/registration", "Registered users (3)", "Server settings"],
+  ["/settings/github-app", "GitHub App", "Server settings"],
+  ["/settings/workers", "build-box", "Server settings"],
 ];
 
-for (const [path, text] of pages) {
+for (const [path, text, tab] of pages) {
   test(`opens ${path}`, async ({ page }) => {
     await page.goto(path);
     const shown = page.getByText(text).or(page.locator("input, textarea").filter({ hasText: text }));
     await expect(shown.filter({ visible: true }).first()).toBeVisible();
     await page.waitForLoadState("networkidle");
     expect(pathOf(page)).toBe(path);
-    await expect(page).toHaveTitle("ApexBuild");
+    await expect(page).toHaveTitle(`${tab} · ApexBuild`);
     // Nothing of a removed feature, and never the old name.
     await expect(page.locator("body")).not.toContainText(
       /ApexAgent|Deployments|Artifacts|Executor\b|Sandbox images?|Shared worker/
@@ -113,7 +113,7 @@ test.describe("not found", () => {
     test(path, async ({ page }) => {
       await page.goto(path);
       await expect(page.getByText("This page could not be found.")).toBeVisible();
-      await expect(page).toHaveTitle("404: This page could not be found.");
+      await expect(page).toHaveTitle("Page not found · ApexBuild");
     });
   }
 

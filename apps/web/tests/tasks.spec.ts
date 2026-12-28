@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 
-import { expect, ids, pathOf, test } from "./app.ts";
+import { expect, ids, openWorkspace, pathOf, test } from "./app.ts";
 import { fixtures, newTasks } from "./mock/api.ts";
 
 const card = (page: Page, title: string) =>
@@ -84,6 +84,41 @@ test.describe("the user's tasks", () => {
     await cardBox(page, papers).getByTitle("Research lab").hover({ timeout: 2_000 });
     await page.getByRole("button", { name: "List view" }).click();
     await expect(row(page, papers).getByTitle("Research lab")).toBeVisible();
+  });
+
+  test("have their workspace's whole name, cut short where it is too long", async ({ page }) => {
+    const long = "The workspace with the very long name of the whole platform team";
+    await page.route("**/api/tasks", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const { workspace } of body.tasks) if (workspace.slug === "acme") workspace.name = long;
+      await route.fulfill({ response, json: body });
+    });
+    for (const width of [1440, 800, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const view of ["Board view", "List view"]) {
+        await page.goto("/tasks");
+        await page.getByRole("button", { name: view }).click();
+        const box = (title: string) => (view === "Board view" ? cardBox(page, title) : row(page, title));
+        const name = box(webhooks).getByTitle(long);
+        await name.scrollIntoViewIfNeeded();
+        await expect(name).toBeInViewport({ ratio: 1 });
+        // Enough of it to tell it from the others, and of the title.
+        expect((await name.boundingBox())!.width).toBeGreaterThan(120);
+        expect((await box(webhooks).getByText(webhooks).boundingBox())!.width).toBeGreaterThan(150);
+        await expect(box(papers).getByTitle("Research lab")).toContainText("Research lab");
+        expect(await box(webhooks).evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+      }
+    }
+    // It opens the task, like the rest of the row.
+    await row(page, webhooks).getByTitle(long).click();
+    await expect.poll(() => pathOf(page)).toBe(`/tasks/${ids.task}`);
+  });
+
+  test("a workspace's own board doesn't name it", async ({ page }) => {
+    await page.goto("/acme/tasks");
+    await expect(cardBox(page, webhooks)).toBeVisible();
+    await expect(cardBox(page, webhooks).getByTitle("Acme")).toHaveCount(0);
   });
 
   test("are filtered by workspace, and by a label of one of them", async ({ page }) => {
@@ -461,7 +496,7 @@ test.describe("a new task", () => {
 test("the keys of a page act on the shown one only", async ({ page }) => {
   await page.goto("/tasks");
   await expect(card(page, papers)).toBeVisible();
-  await page.getByRole("link", { name: "Research lab", exact: true }).click();
+  await openWorkspace(page, "Research lab");
   await expect(card(page, "Order more disks")).toBeVisible();
   // Both pages are alive now.
   await page.keyboard.press("/");

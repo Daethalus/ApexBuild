@@ -39,6 +39,16 @@ export const setCookies = (context: BrowserContext, cookies: Record<string, stri
     Object.entries(cookies).map(([name, value]) => ({ name, value, url: "http://localhost:4173" }))
   );
 
+/** The menu at the top of the sidebar: Account home and the workspaces. */
+export const placeButton = (page: Page) =>
+  page.getByRole("button", { name: /switch workspace$/ }).filter({ visible: true });
+
+/** Open a workspace from it. */
+export async function openWorkspace(page: Page, name: string) {
+  await placeButton(page).click();
+  await page.getByRole("menuitem", { name: new RegExp(`^${name}`) }).click();
+}
+
 export const pathOf = (page: Page) => new URL(page.url()).pathname;
 
 /** The id at the end of the fixture whose answer matches. */

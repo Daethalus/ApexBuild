@@ -105,7 +105,7 @@ export function ChatHeader({
   const { meta, pinned, pinning } = chat;
   const director = kind === "director";
   return (
-    <PageHeader title={<HeaderTitle meta={meta} title={title} />}>
+    <PageHeader tabTitle={title || "Session"} title={<HeaderTitle meta={meta} title={title} />}>
       {kind === "task" && (
         <span
           className={CHIP}

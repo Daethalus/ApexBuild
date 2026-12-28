@@ -151,6 +151,7 @@ function NewTaskForm({
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       <PageHeader
+        tabTitle="New task"
         title={
           <>
             <Link
