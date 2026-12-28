@@ -51,6 +51,7 @@ import {
   subagents,
   users,
   workspaceMembers,
+  workspaceImages,
   workspaces,
 } from "./db/schema.ts";
 import type { BranchMergeContext } from "./agent-environment.ts";
@@ -659,6 +660,25 @@ async function readAuthFor(userId: string | null, row: RepositoryRow): Promise<G
   throw new GitStoreError(noAccessMessage(row.name), 403);
 }
 
+/** Whether a person may read a repository: with access of their own, or because it is public. */
+export async function canReadRepository(userId: string, row: RepositoryRow): Promise<boolean> {
+  return row.public || !!(await accessCredential(db(), userId, row.id));
+}
+
+/**
+ * The workspace's repository `name`, which the person must be able to read
+ * right now: their credential is opened too. Throws a `GitStoreError` for them.
+ */
+export async function readableRepository(workspaceId: string, userId: string, name: string): Promise<RepositoryRow> {
+  const [row] = await db()
+    .select()
+    .from(repositories)
+    .where(and(eq(repositories.workspaceId, workspaceId), eq(repositories.name, name)));
+  if (!row) throw new GitStoreError(`There's no repository named "${name}" in this workspace.`, 400);
+  await readAuthFor(userId, row);
+  return row;
+}
+
 /**
  * A token for the GitHub API on one repository, from the person's own access:
  * a stored token as it is, or one the GitHub App mints with exactly
@@ -1130,12 +1150,24 @@ export async function updateRepository(
   }
 }
 
+/** Refuses the repository whose Dockerfile makes the workspace's image. */
 export async function deleteRepository(
   workspaceId: string,
   repositoryId: string
 ): Promise<boolean> {
   if (!isUuid(repositoryId)) return false;
   return db().transaction(async (tx) => {
+    const [image] = await tx
+      .select({ workspaceId: workspaceImages.workspaceId })
+      .from(workspaceImages)
+      .where(and(eq(workspaceImages.repositoryId, repositoryId), eq(workspaceImages.workspaceId, workspaceId)));
+    // Not turned into the default image by itself: agents may need what theirs has.
+    if (image) {
+      throw new GitStoreError(
+        "The workspace's image is built from this repository. Choose another image in Workspace settings → Image first.",
+        409
+      );
+    }
     const rows = await tx
       .delete(repositories)
       .where(

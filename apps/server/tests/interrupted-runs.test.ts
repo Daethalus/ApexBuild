@@ -2,7 +2,7 @@
 // chat, the panel beside it and the inbox say the same, and tell a stop from a
 // crash (docs/architecture.md §5.2).
 import { dataDir } from "./helpers/env.ts";
-import { type Api, apiWith, cookieOf, LOCAL, localOwner, startOn } from "./helpers/process.ts";
+import { type Api, apiWith, cookieOf, LOCAL, localOwner, startOn, useLocalRuntime } from "./helpers/process.ts";
 
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -80,6 +80,7 @@ test("online server: restarted during a run", async () => {
     body: JSON.stringify({ email: "ann@example.com", password: "test-password-123", name: "Ann" }),
   });
   const cookie = cookieOf(response);
+  await useLocalRuntime(apiWith(server.url, cookie));
   const route = await startRun(apiWith(server.url, cookie));
   assert.equal(await server.stop(), 0);
 

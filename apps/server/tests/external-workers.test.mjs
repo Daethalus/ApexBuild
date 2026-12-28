@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
 
+import { defaultWorkerSettings } from "@apex/protocol/worker-settings";
+
 process.env.APEX_QUEUE_CHECK_MS = "300";
 process.env.APEX_CLAIM_WAIT_MS = "2000";
 const { baseUrl, workerToken: builtInToken } = await startTestServer();
@@ -93,9 +95,20 @@ test("only a server admin's browser adds a worker, and its token is stored as a 
   const [stored] = await sql`select * from external_workers where id = 'Build-Box'`;
   assert.equal(stored.token_hash, createHash("sha256").update(token).digest("hex"));
   const { data: listed } = await call("/workers", { headers: admin });
-  assert.deepEqual(listed.workers, [
-    { id: "Build-Box", organization: null, builtIn: false, online: false, slots: null, active: 0, lastSeenAt: null },
-  ]);
+  assert.deepEqual(listed.workers.map((worker) => worker.id), ["local", "Build-Box"]);
+  assert.deepEqual(listed.workers[1], {
+    id: "Build-Box",
+    organization: null,
+    builtIn: false,
+    online: false,
+    slots: null,
+    active: 0,
+    lastSeenAt: null,
+    settings: defaultWorkerSettings("server"),
+    capabilities: null,
+    status: null,
+    sessionData: null,
+  });
   assert.ok(!JSON.stringify(listed).includes(token));
 
   for (const name of ["build-box", "local", "LOCAL"]) {

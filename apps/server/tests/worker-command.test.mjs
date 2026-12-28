@@ -95,7 +95,12 @@ async function api(path, { method = "GET", body, status = 200 } = {}) {
   return text ? JSON.parse(text) : undefined;
 }
 
-const addWorker = async (name) => (await api("/workers", { method: "POST", body: { name }, status: 201 })).token;
+/** Runs agents as processes: test machines have no Docker, which is what a new worker starts with. */
+async function addWorker(name) {
+  const { token } = await api("/workers", { method: "POST", body: { name }, status: 201 });
+  await api(`/workers/${name}/settings`, { method: "PATCH", body: { runtime: "local" } });
+  return token;
+}
 const removeWorker = (name) => api(`/workers/${name}`, { method: "DELETE" });
 const workerInfo = async (name) => (await api("/workers")).workers.find((worker) => worker.id === name);
 
@@ -322,11 +327,11 @@ test("the environment can't take the guard off agents: APEX_LOCAL_SANDBOXED is g
   assert.equal(await worker.exited, 0);
 });
 
-test("local mode has no workers page API and refuses an external worker's token", async () => {
+test("local mode shows its built-in worker, and none can be added or removed", async () => {
   await startServer({ APEX_MODE: "local", APEX_LAUNCH_TOKEN: "launch" });
   const signedIn = await fetch(`${url}/api/auth/local?token=launch`, { redirect: "manual" });
   cookie = signedIn.headers.getSetCookie()[0].split(";")[0];
-  await api("/workers", { status: 404 });
+  assert.ok(await workerInfo("local"));
   await api("/workers", { method: "POST", body: { name: "x" }, status: 404 });
   await api("/workers/other", { method: "DELETE", status: 404 });
   server.child.kill("SIGTERM");

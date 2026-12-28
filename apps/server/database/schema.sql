@@ -1,4 +1,4 @@
--- Generated from src/server/db/schema.ts and database/search.sql by
+-- Generated from src/server/db/schema.ts, database/search.sql and database/installation.sql by
 -- `npm run db:generate -w apps/server`. Don't edit it.
 
 CREATE TABLE `account_model_secrets` (
@@ -291,6 +291,12 @@ CREATE INDEX `inbox_items_archived_idx` ON `inbox_items` (`workspace_id`,`user_i
 
 CREATE INDEX `inbox_items_user_archived_idx` ON `inbox_items` (`user_id`,`archived_at`) WHERE "inbox_items"."archived_at" is not null;
 
+CREATE TABLE `installation` (
+	`id` integer PRIMARY KEY DEFAULT 1 NOT NULL,
+	`install_id` text NOT NULL,
+	CONSTRAINT "installation_single_row" CHECK("installation"."id" = 1)
+);
+
 CREATE TABLE `knowledge_articles` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
@@ -573,10 +579,11 @@ CREATE TABLE `runs` (
 	`last_contact_at` integer,
 	`sandbox_seen_at` integer,
 	`runner_health` text,
+	`workspace_state` text,
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade
 );
 
-CREATE INDEX `runs_session_idx` ON `runs` (`session_id`);
+CREATE INDEX `runs_session_idx` ON `runs` (`session_id`,`created_at`,`finished_at`,("workspace_state" ->> 'clean'));
 
 CREATE UNIQUE INDEX `runs_one_active_per_session_idx` ON `runs` (`session_id`) WHERE "runs"."status" in ('queued', 'running');
 
@@ -805,11 +812,47 @@ CREATE TABLE `users` (
 
 CREATE UNIQUE INDEX `users_email_idx` ON `users` (`email`);
 
+CREATE TABLE `worker_image_logs` (
+	`image_id` text NOT NULL,
+	`worker_id` text NOT NULL,
+	`seq` integer NOT NULL,
+	`text` text NOT NULL,
+	PRIMARY KEY(`image_id`, `worker_id`),
+	FOREIGN KEY (`image_id`,`worker_id`) REFERENCES `worker_images`(`image_id`,`worker_id`) ON UPDATE no action ON DELETE cascade
+);
+
+CREATE TABLE `worker_images` (
+	`image_id` text NOT NULL,
+	`worker_id` text NOT NULL,
+	`workspace_id` text NOT NULL,
+	`source` text NOT NULL,
+	`chosen_at` integer NOT NULL,
+	`state` text NOT NULL,
+	`error` text,
+	`commit` text,
+	`size_bytes` integer,
+	`updated_at` integer NOT NULL,
+	PRIMARY KEY(`image_id`, `worker_id`),
+	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade
+);
+
+CREATE INDEX `worker_images_worker_idx` ON `worker_images` (`worker_id`,`workspace_id`);
+
+CREATE INDEX `worker_images_workspace_idx` ON `worker_images` (`workspace_id`);
+
 CREATE TABLE `worker_instances` (
 	`worker_id` text NOT NULL,
 	`instance_id` text NOT NULL,
 	`first_seen_at` integer NOT NULL,
 	PRIMARY KEY(`worker_id`, `instance_id`)
+);
+
+CREATE TABLE `worker_settings` (
+	`worker_id` text PRIMARY KEY NOT NULL,
+	`revision` integer NOT NULL,
+	`runtime_revision` integer NOT NULL,
+	`value` text NOT NULL,
+	`updated_at` integer NOT NULL
 );
 
 CREATE TABLE `workers` (
@@ -820,7 +863,10 @@ CREATE TABLE `workers` (
 	`slots` integer NOT NULL,
 	`active` integer DEFAULT 0 NOT NULL,
 	`started_at` integer NOT NULL,
-	`last_seen_at` integer NOT NULL
+	`last_seen_at` integer NOT NULL,
+	`capabilities` text,
+	`status` text,
+	`session_data` text
 );
 
 CREATE TABLE `workflow_run_logs` (
@@ -916,6 +962,28 @@ CREATE TABLE `workspace_environment_variables` (
 	FOREIGN KEY (`updated_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
 );
 
+CREATE TABLE `workspace_images` (
+	`workspace_id` text PRIMARY KEY NOT NULL,
+	`kind` text NOT NULL,
+	`image` text,
+	`repository_id` text,
+	`dockerfile` text,
+	`context` text,
+	`branch` text,
+	`image_id` text,
+	`saved_by` text,
+	`updated_at` integer NOT NULL,
+	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`repository_id`) REFERENCES `repositories`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`saved_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
+);
+
+CREATE UNIQUE INDEX `workspace_images_image_id_unique` ON `workspace_images` (`image_id`);
+
+CREATE INDEX `workspace_images_repository_idx` ON `workspace_images` (`repository_id`);
+
+CREATE INDEX `workspace_images_saved_by_idx` ON `workspace_images` (`saved_by`);
+
 CREATE TABLE `workspace_members` (
 	`workspace_id` text NOT NULL,
 	`user_id` text NOT NULL,
@@ -965,3 +1033,7 @@ END;
 CREATE TRIGGER `knowledge_search_delete` AFTER DELETE ON `knowledge_articles` BEGIN
 	DELETE FROM `knowledge_search` WHERE `article_id` = old.`id`;
 END;
+
+-- This installation's id (docs/runtimes.md §3), made with the database: what
+-- workers create carries it.
+INSERT INTO `installation` (`id`, `install_id`) VALUES (1, lower(hex(randomblob(16))));

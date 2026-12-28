@@ -70,8 +70,10 @@ page shows this computer alone). The worker gets them with every heartbeat.
 - The worker reports `capabilities` (what its machine can do, each with a reason
   when it can't) and `status` (whether the settings are applied). The page offers
   a switch only where the capability is there, and shows the reason otherwise.
-- Only a `ready` worker claims. While none is ready, a waiting run says why in its
-  session, with the worker's own message.
+- Only a `ready` worker claims, and only when its status is about settings at least
+  as new as the last change to how runs are made: until then it would still make
+  them the old way. While none is ready, a waiting run says why in its session,
+  with the worker's own message.
 - Sandbox and GPU exclude each other: BoxLite has no GPU passthrough.
 - Settings change only from a signed-in browser session, not with an API key: an
   agent that has one could otherwise turn its own sandbox off.
@@ -163,9 +165,15 @@ Each worker makes the image itself; ApexBuild has no registry.
 4. Every 10 minutes the worker asks for the branch's newest commit and builds again
    when it changed. The engine's cache makes that quick when the Dockerfile's
    files didn't. Runs use the old image meanwhile, also when the new build fails:
-   the worker goes on reporting it as `ready`, with its old commit, and says in
-   `error` what went wrong with the new one.
+   the worker goes on reporting it as `ready`, with its old commit, or its runs
+   would wait, and says in `error` what went wrong with the new one.
 5. What the server no longer lists is deleted, but not while a run uses it.
+
+A worker that reports images reports its status too: what an earlier process of it
+had ready doesn't count. A director's run uses the default image, because it works
+for no single workspace. A repository can't be removed while the image is built
+from it. When the person who saved a Dockerfile loses access to its repository,
+builds fail and say that another admin has to save it again.
 
 A build runs in the engine's own build containers, not in a sandbox, also when the
 sandbox is on. Who may push to the repository decides what is built there.
@@ -195,6 +203,12 @@ files are gone clones again.
 | is archived, or idle for `compactAfterHours` | are compacted |
 | is idle for `keepDays` (`subagentKeepDays`) | are deleted |
 | any, while the worker is over `maxGb` | longest idle first: compacted, then deleted |
+
+Never one with a queued or running run, a waiting message, or that the worker is
+busy with. Idle counts from the end of the last run. Over `maxGb`, packing is
+assumed to free half; what is still missing is freed after the next report. When
+the disk has no room for a session's archive, it is deleted instead: packing would
+fail each time.
 
 **Compacting** packs the files into one zstd archive and deletes the volume. The
 session's next run unpacks it first, which must not count against the time a run has

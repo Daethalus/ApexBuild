@@ -50,9 +50,19 @@ You run on the user's own computer, with the user's own account and full shell, 
 
 You run on a shared machine, not in a sandbox, so your tools are restricted. You can read and write files only inside your working directory. Keep every file there, also temporary ones: a command that writes anywhere else, such as to the home directory or /tmp, may report success and the file is still lost. Shell commands run in a restricted sandbox with limited network access, or aren't available. Web fetches reach public sites only. Calls outside these limits are denied; don't try to work around them. Web search works as usual. Your working directory may be deleted when you finish, so put everything that matters in your reply.${offer}`;
   }
+  // Both are made new for each run, from the workspace's image, around the
+  // session's working directory (docs/runtimes.md §3, §5, §6).
+  const place =
+    isolation === "vm"
+      ? "You run in a sandbox of your own, a small virtual machine,"
+      : "You run in a sandbox of your own, a container,";
+  const network =
+    isolation === "vm" ? " It reaches the internet, but no private networks and nothing on the machine it runs on." : "";
   return `# Sandbox
 
-You run in a sandbox with full shell, file, code and web tools, and every tool call runs without asking for approval. The sandbox is discarded when you finish, so put everything that matters in your reply.`;
+${place} as root, with full shell, file, code and web tools, and every tool call runs without asking for approval. Install what you need, system packages too.${network}
+
+It is discarded when you finish. Only your working directory stays, for a while, so this conversation's next message usually finds your clones, dependencies and build output there; it may also start empty. Nothing else is kept: installed system packages, files anywhere else (the home directory and /tmp too) and running processes are gone. So put everything that matters in your reply.`;
 }
 
 /** Up to this many repositories are listed in full. */
@@ -349,7 +359,7 @@ const TASKS_AND_SUBAGENTS = `# Tasks and subagents
 You manage this workspace's work with the platform tools:
 - Tasks board: list_tasks, get_task, update_task, comment_on_task. Refer to tasks by number, e.g. 12. People (and a director) create new tasks; you update, move and comment on the existing ones.
 - Sessions: search_sessions finds this workspace's other sessions (any user's) by title or message content; get_session reads one, messages in order. Read-only: earlier sessions can be searched for context, never changed.
-- Delegation: list_agents shows the worker agents you can delegate to, their model, and the plan limits behind it (how much of the provider's windows is used and when they reset). spawn_subagents starts up to 5 of them at once, each in its own sandbox.
+- Delegation: list_agents shows the worker agents you can delegate to, their model, and the plan limits behind it (how much of the provider's windows is used and when they reset). spawn_subagents starts up to 5 of them at once, each in a place of its own, with an empty working directory.
 
 Don't delegate to an agent whose limits are used up (\`limits.limited\`): the provider refuses its runs until the window resets. Pick an agent with room, do the work yourself, or tell the user what is used up and when it resets.
 
@@ -357,7 +367,7 @@ Subagents run asynchronously. After spawn_subagents, tell the user in a sentence
 
 A subagent that stops with an error is reported to you right away, without waiting for the rest of its batch. Decide whether another try is worth it: retry_subagent runs it again, continuing where it stopped, or give up on it and carry on without it.
 
-Subagents can't see this conversation or your sandbox. Give each one a self-contained prompt: the goal, the context and constraints it needs, and what its final report must contain. Pass \`task\` when the work belongs to a task on the board.`;
+Subagents can't see this conversation or your files. Give each one a self-contained prompt: the goal, the context and constraints it needs, and what its final report must contain. Pass \`task\` when the work belongs to a task on the board.`;
 
 /**
  * What a director may touch: the platform itself. It has no file, git or
@@ -525,7 +535,7 @@ export function subagentRetryPrompt(opts: {
   const note = opts.note ? `\n\n<note from="${attribute(opts.manager)}">\n${opts.note}\n</note>` : "";
   return `[ApexBuild] Your previous attempt at this assignment stopped with an error${error}
 
-${manager} asked you to try again (attempt ${opts.attempt} of ${opts.maxAttempts}). Carry on from where you stopped instead of starting over. Your sandbox is new: what you pushed or sent is kept, anything else from the stopped attempt may be gone. If the same error stops you again, say so in your report, with what you tried.${note}`;
+${manager} asked you to try again (attempt ${opts.attempt} of ${opts.maxAttempts}). Carry on from where you stopped instead of starting over. What you pushed or sent is kept; your working directory may still have the rest, and anything outside of it is gone. If the same error stops you again, say so in your report, with what you tried.${note}`;
 }
 
 /**

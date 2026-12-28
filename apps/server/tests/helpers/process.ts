@@ -88,3 +88,11 @@ export async function localOwner(url: string): Promise<Api> {
   const response = await fetch(`${url}/api/auth/local?token=${LOCAL.APEX_LAUNCH_TOKEN}`, { redirect: "manual" });
   return apiWith(url, cookieOf(response));
 }
+
+/**
+ * Lets the server's own worker run agents as processes, as `local` mode does by
+ * itself: test machines have no Docker, which is what `server` mode starts
+ * with. `api` is a server admin's, e.g. of the first account.
+ */
+export const useLocalRuntime = (api: Api) =>
+  api("/workers/local/settings", { method: "PATCH", body: { runtime: "local" } });

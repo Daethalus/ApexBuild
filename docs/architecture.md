@@ -254,10 +254,17 @@ these instead (new routes marked *new*):
 | `GET /api/workspaces/:workspace/access` *new* | `{ workspaceId, role }`; 404 when unknown or not a member |
 | `PATCH /api/registration` *new* | `{ registrationOpen }` in and out: opens or closes registration. Server admins only. |
 
-| `GET /api/workers` *new* | `{ workers, organizations, serverUrl }`. Server admins only, like the rest of `/api/workers`; a 404 in `local` mode. |
+| `GET /api/workers` *new* | `{ workers, organizations, serverUrl }`. Server admins only, like the rest of `/api/workers`. In `local` mode the built-in worker alone, and no organizations. |
+| `PATCH /api/workers/:id/settings` *new* | `WorkerSettingsPatch` → the worker. Signed in only, no API key. Works in `local` mode; the routes below are a 404 there. |
 | `POST /api/workers` *new* | `{ name, organizationId? }` → 201 `{ worker, token }`. Signed in only, no API key. |
 | `POST /api/workers/:id/organization` | `{ organizationId }`, null for a public worker → the worker |
 | `DELETE /api/workers/:id` *new* | `{ failed, requeued }` |
+| `GET /api/workspaces/:workspace/image` *new* | `WorkspaceImage`: what the workspace's runs start from, and where each worker is with it (runtimes.md §4). Members. |
+| `PUT /api/workspaces/:workspace/image` *new* | `ImageSource` → `WorkspaceImage`. Workspace admins, like the next. |
+| `POST /api/workspaces/:workspace/image/rebuild` *new* | → `WorkspaceImage`; 409 for the default image |
+| `GET /api/workspaces/:workspace/image/log?worker=<id>` *new* | `{ log }`: the end of its latest pull or build on that worker. Members. |
+
+`DELETE` of a repository answers 409 while the workspace's image is built from it.
 
 Gone with their features: the routes of builds, deploys, sandbox images and
 executor, and ApexAgent's worker routes that aren't in the table. ApexAgent's
@@ -308,8 +315,9 @@ timeout set.
 - **Until the first release there are no migrations**, because nobody has data
   in ApexBuild yet: one script, `apps/server/database/schema.sql`, creates the
   whole database. `npm run db:generate -w apps/server` writes it from
-  `schema.ts` and `database/search.sql`, the full-text index and its triggers,
-  which drizzle-kit can't describe. A test fails when it is out of date.
+  `schema.ts`, `database/search.sql`, the full-text index and its triggers,
+  which drizzle-kit can't describe, and `database/installation.sql`, the random
+  id of this installation. A test fails when it is out of date.
 - A new database is created at startup in one transaction, all of it or
   nothing. Its `user_version` stands for the script, so every change to the
   script, a comment in `search.sql` too, makes another version of it. A database
@@ -381,13 +389,38 @@ docker run -d --name apexbuild-worker --restart unless-stopped --stop-timeout 60
   in its settings and add an external one.
 
 Server settings → Workers lists the workers (name, organization, online or not,
-slots in use, last seen), adds one, for an organization or public (§5.7),
-showing the command above with its token once, and removes one. Neither the page nor its API exists in `local` mode, and an external
-worker's token is refused there.
+slots in use, last seen), changes their settings (runtimes.md §2), adds one, for
+an organization or public (§5.7), showing the command above with its token once,
+and removes one. In `local` mode there is the built-in worker with its settings
+alone, and an external worker's token is refused.
+
+**Heartbeats.** A worker reports every 5 seconds: the sandboxes it holds, and as
+far as it has them its capabilities, its status, its images and, at most once a
+minute, the session files it keeps. A malformed optional part is dropped, never
+the heartbeat, which keeps the lease. The answer names the sandboxes to destroy,
+this installation and the worker, the worker's settings, the images it should
+have and, after a report of session files, what to pack or delete. What didn't
+change isn't written again.
+
+**Who gets a run.** A claim takes the oldest runs that this worker may have:
+
+- it is turned on, and its last status is `ready` for its settings. A status from
+  before the last change to how runs are made doesn't count. A worker that never
+  sent a status counts as ready;
+- it takes that organization's work (§5.7);
+- the run's workspace uses the default image, or this process of the worker has
+  reported an image of the workspace ready; the run gets the newest such one. A
+  director's run always has the default image.
+
+A claimed run has 2 minutes until its runner starts. While heartbeats list it as
+`creating` that is extended, up to 15 minutes after the claim: unpacking session
+files or a large image takes that long. While nobody may claim a run, its session
+says why, with the worker's or the build's own message (`queue-notice.ts`).
 
 | API, server admins only | |
 | --- | --- |
 | `GET /api/workers` | `{ workers }`, the built-in one (`local`) included |
+| `PATCH /api/workers/:id/settings` | `WorkerSettingsPatch` → the worker, which gets them with its next heartbeat. Needs a browser session: an agent with an API key could turn its own sandbox off |
 | `POST /api/workers` | `{ name, organizationId? }` → `{ worker, token }`. The only time the token is shown. Needs a browser session: an API key can't create one |
 | `POST /api/workers/:id/organization` | `{ organizationId }`, null for public → the worker |
 | `DELETE /api/workers/:id` | Revokes the token at once. The worker's runs are handled as if it had gone silent |

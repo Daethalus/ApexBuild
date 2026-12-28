@@ -46,7 +46,7 @@ const worksElsewhere = (userId: AnyColumn | SQL, organization: SQL) =>
   )`;
 
 /** The worker takes work of the workspace `workspaceId`. */
-export const servesWorkspace = (organization: WorkerOrganization, workspaceId: string) =>
+export const servesWorkspace = (organization: WorkerOrganization, workspaceId: string | AnyColumn) =>
   serves(organization, (org) => workspaceIn(sql`${workspaceId}`, org));
 
 /** The worker takes work of an account that belongs to no workspace: it is in an organization of theirs. */

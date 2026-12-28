@@ -1,6 +1,6 @@
 // The workers of this server, for Server settings → Workers: list them, add an
-// external one, give it to an organization and remove it (docs/architecture.md
-// §5.6, §5.7).
+// external one, change its settings, give it to an organization and remove it
+// (docs/architecture.md §5.6, §5.7).
 import { eq, sql } from "drizzle-orm";
 
 import {
@@ -12,16 +12,23 @@ import {
   type WorkersResponse,
 } from "@apex/protocol/workers";
 
-import { publicUrl, workerSlots } from "./config.ts";
+import { isLocalMode, publicUrl } from "./config.ts";
 import { db, isUniqueViolation, type Tx } from "./db/index.ts";
-import { externalWorkers, organizations, type WorkerRow, workers } from "./db/schema.ts";
+import { externalWorkers, organizations, type WorkerRow, workers, workerSettings } from "./db/schema.ts";
 import { listServerOrganizations } from "./organizations-store.ts";
 import { settleWorkerInTx } from "./runs.ts";
 import { signal } from "./signals.ts";
+import { forgetWorkerImages } from "./worker-images.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
+import { loadWorkerSettings, patchWorkerSettings, type StoredSettings, toSettings } from "./worker-settings-store.ts";
 import { BUILT_IN_WORKER, hashWorkerToken, newWorkerToken, WorkerError } from "./worker-token.ts";
 
-const toInfo = (id: string, organization: WorkerOrganization | null, row: WorkerRow | null): WorkerInfo => {
+const toInfo = (
+  id: string,
+  organization: WorkerOrganization | null,
+  row: WorkerRow | null,
+  settings: StoredSettings
+): WorkerInfo => {
   const online = !!row && Date.now() - row.lastSeenAt.getTime() < WORKER_LEASE_MS;
   return {
     id,
@@ -31,6 +38,10 @@ const toInfo = (id: string, organization: WorkerOrganization | null, row: Worker
     slots: row?.slots ?? null,
     active: online ? row.active : 0,
     lastSeenAt: row?.lastSeenAt.toISOString() ?? null,
+    settings: settings.value,
+    capabilities: row?.capabilities ?? null,
+    status: row?.status ?? null,
+    sessionData: row?.sessionData?.sessions ? row.sessionData : null,
   };
 };
 
@@ -44,23 +55,37 @@ async function findOrganization(tx: Tx, id: string | null): Promise<WorkerOrgani
   return organization;
 }
 
+/** One worker as the page shows it, by its id. */
+async function workerInfo(id: string): Promise<WorkerInfo> {
+  const found = (await listWorkers()).workers.find((worker) => worker.id === id);
+  if (!found) throw new WorkerError("Worker not found", 404);
+  return found;
+}
+
+/** `PATCH /api/workers/:id/settings`. */
+export async function changeWorkerSettings(id: string, patch: unknown): Promise<WorkerInfo> {
+  await patchWorkerSettings(id, patch);
+  return workerInfo(id);
+}
+
 export async function listWorkers(): Promise<WorkersResponse> {
-  const [[builtIn], external, owners] = await Promise.all([
+  const [[builtIn], builtInSettings, external, owners] = await Promise.all([
     db().select().from(workers).where(eq(workers.id, BUILT_IN_WORKER)),
+    loadWorkerSettings(db(), BUILT_IN_WORKER),
     db()
-      .select({ id: externalWorkers.id, organization: organizationColumns, row: workers })
+      .select({ id: externalWorkers.id, organization: organizationColumns, row: workers, settings: workerSettings })
       .from(externalWorkers)
       .leftJoin(organizations, eq(organizations.id, externalWorkers.organizationId))
       .leftJoin(workers, eq(workers.id, externalWorkers.id))
+      .leftJoin(workerSettings, eq(workerSettings.workerId, externalWorkers.id))
       .orderBy(sql`lower(${externalWorkers.id})`),
-    listServerOrganizations(),
+    // `local` mode shows no sign of its one organization (§5.7).
+    isLocalMode() ? [] : listServerOrganizations(),
   ]);
-  const slots = workerSlots();
   return {
     workers: [
-      // `APEX_WORKER_SLOTS=0`: this server has no worker of its own.
-      ...(slots > 0 ? [{ ...toInfo(BUILT_IN_WORKER, null, builtIn ?? null), slots }] : []),
-      ...external.map(({ id, organization, row }) => toInfo(id, organization, row)),
+      toInfo(BUILT_IN_WORKER, null, builtIn ?? null, builtInSettings),
+      ...external.map(({ id, organization, row, settings }) => toInfo(id, organization, row, toSettings(settings))),
     ],
     organizations: owners,
     serverUrl: publicUrl(),
@@ -98,7 +123,7 @@ export async function createWorker(name: unknown, organizationId: string | null 
     if (isUniqueViolation(err)) throw taken();
     throw err;
   }
-  return { worker: toInfo(id, organization, null), token };
+  return { worker: toInfo(id, organization, null, toSettings(null)), token };
 }
 
 /**
@@ -108,7 +133,7 @@ export async function createWorker(name: unknown, organizationId: string | null 
 export async function setWorkerOrganization(id: string, organizationId: string | null): Promise<WorkerInfo> {
   if (id === BUILT_IN_WORKER) {
     throw new WorkerError(
-      "The built-in worker takes every organization's work. APEX_WORKER_SLOTS=0 turns it off.",
+      "The built-in worker takes every organization's work. Turn it off in its settings if it shouldn't.",
       400
     );
   }
@@ -118,7 +143,7 @@ export async function setWorkerOrganization(id: string, organizationId: string |
     if (!changed.length) throw new WorkerError("Worker not found", 404);
     const [row] = await tx.select().from(workers).where(eq(workers.id, id));
     await signal(tx, { topic: "dispatch", type: "workers" });
-    return toInfo(id, organization, row ?? null);
+    return toInfo(id, organization, row ?? null, await loadWorkerSettings(tx, id));
   });
 }
 
@@ -138,6 +163,8 @@ export async function removeWorker(id: string): Promise<RemoveWorkerResponse> {
       check: "The worker was removed during the check.",
       kind: "worker_removed",
     });
+    await tx.delete(workerSettings).where(eq(workerSettings.workerId, id));
+    await forgetWorkerImages(tx, id);
     // Ends the claim it may be waiting in.
     await signal(tx, { topic: "dispatch", type: "queued" });
     return settled;

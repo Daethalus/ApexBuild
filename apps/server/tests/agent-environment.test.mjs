@@ -152,6 +152,18 @@ test("a workflow node is told what it lacks, not that it has no tools", () => {
 test("the isolation text differs between sandboxes and a shared machine", () => {
   assert.match(isolationEnvironment({ isolation: "container" }), /You run in a sandbox/);
   assert.match(isolationEnvironment({ isolation: "vm" }), /You run in a sandbox/);
+  for (const isolation of ["container", "vm"]) {
+    const text = isolationEnvironment({ isolation });
+    assert.match(text, /as root/);
+    assert.match(text, /system packages too/);
+    // What the session's next message finds, and what it doesn't.
+    assert.match(text, /Only your working directory stays, for a while/);
+    assert.match(text, /installed system packages, files anywhere else .* are gone/);
+  }
+  assert.match(isolationEnvironment({ isolation: "container" }), /a container,/);
+  assert.match(isolationEnvironment({ isolation: "vm" }), /virtual machine/);
+  assert.match(isolationEnvironment({ isolation: "vm" }), /no private networks/);
+  assert.doesNotMatch(isolationEnvironment({ isolation: "container" }), /private networks/);
   assert.match(isolationEnvironment({ isolation: "none" }), /not in a sandbox/);
   assert.match(isolationEnvironment({ isolation: "none" }), /only inside your working directory/);
   // In the sandbox such a write goes to an empty folder of its own and reports success.

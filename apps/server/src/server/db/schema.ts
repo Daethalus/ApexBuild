@@ -33,6 +33,9 @@
 // - Director sessions are `sessions.kind = 'director'`; their `workspace_id` is
 //   only an optional anchor, and every director query filters by `user_id` and
 //   `kind`.
+// - `workers` are the workers that connected, `worker_settings` what an admin set
+//   for them. `workspace_images` is each workspace's choice of an image and
+//   `worker_images` how far each worker is with it (docs/runtimes.md §4).
 // - `escalations` is the watchdog's queue: workspace problems a director (or the
 //   user) must look at, deduplicated by source key.
 import { randomUUID } from "node:crypto";
@@ -41,6 +44,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
   check,
+  foreignKey,
   index,
   integer,
   primaryKey,
@@ -65,8 +69,10 @@ import type { FileAttachment } from "@apex/protocol/files";
 import type { SessionAutoMerge, SessionPullRequest } from "@apex/protocol/git";
 import type { RuntimeChoice, RuntimeModel } from "@apex/protocol/agents";
 import type { TaskActor, TaskActivityKind, TaskLabelColor } from "@apex/protocol/tasks";
-import type { PlatformToolResult, RunAssignment } from "@apex/protocol/runner";
+import type { PlatformToolResult, RunAssignment, RunWorkspaceState } from "@apex/protocol/runner";
 import type { RunIssueSource, RunnerHealth } from "@apex/protocol/run-issues";
+import type { WantedImage } from "@apex/protocol/dispatch";
+import type { WorkerCapabilities, WorkerSettings, WorkerStatus } from "@apex/protocol/worker-settings";
 import type {
   WorkflowGraph,
   WorkflowNodeKind,
@@ -1213,11 +1219,21 @@ export const runs = sqliteTable(
     sandboxSeenAt: timestamptz("sandbox_seen_at"),
     /** The latest health the runner sent with its events (`RunnerHealth`). */
     runnerHealth: jsonb("runner_health").$type<RunnerHealth>(),
+    /** What the run left in its working directory. Null when its runner didn't say. */
+    workspaceState: jsonb("workspace_state").$type<RunWorkspaceState>(),
   },
   (t) => {
     const active = sql`${t.status} in ('queued', 'running')`;
     return [
-      index("runs_session_idx").on(t.sessionId),
+      // A session's runs, newest last. It holds everything the session files'
+      // rules ask of the last one (`session-files-store.ts`): the row itself is
+      // slow to read, its long `assignment` comes before those columns.
+      index("runs_session_idx").on(
+        t.sessionId,
+        t.createdAt,
+        t.finishedAt,
+        sql`(${t.workspaceState} ->> 'clean')`
+      ),
       // At most one reply in progress per session.
       uniqueIndex("runs_one_active_per_session_idx").on(t.sessionId).where(active),
       // For the sweeper that closes runs whose lease expired.
@@ -1334,7 +1350,131 @@ export const workers = sqliteTable("workers", {
   active: integer("active").notNull().default(0),
   startedAt: timestamptz("started_at").notNull().$defaultFn(now),
   lastSeenAt: timestamptz("last_seen_at").notNull().$defaultFn(now),
+  /** What this process found on its machine. Null until it said. */
+  capabilities: jsonb("capabilities").$type<WorkerCapabilities>(),
+  /** How far this process is with its settings. Null until it said, and for a worker that never does. */
+  status: jsonb("status").$type<WorkerStatus>(),
+  /** The session files it keeps, in sum. Null until it said. */
+  sessionData: jsonb("session_data").$type<{ sessions: number; bytes: number }>(),
 });
+
+/**
+ * The settings of a worker, once an admin changed them (docs/runtimes.md §2).
+ * No row: `defaultWorkerSettings`. The built-in worker has one like the others,
+ * so there is no FK to `external_workers`; removing a worker deletes its row.
+ */
+export const workerSettings = sqliteTable("worker_settings", {
+  workerId: text("worker_id").primaryKey(),
+  /** Grows with every change. */
+  revision: integer("revision").notNull(),
+  /**
+   * The revision that last changed how runs are made, as opposed to how many or
+   * for how long. A worker that hasn't got that far gets no runs: it would
+   * still make them the old way.
+   */
+  runtimeRevision: integer("runtime_revision").notNull(),
+  value: jsonb("value").$type<WorkerSettings>().notNull(),
+  updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
+});
+
+/**
+ * Names this installation, one row that is made with the database
+ * (`database/installation.sql`). Workers label what they create with it, so two
+ * servers can share a machine.
+ */
+export const installation = sqliteTable(
+  "installation",
+  {
+    id: integer("id").primaryKey().default(1),
+    installId: text("install_id").notNull(),
+  },
+  (t) => [check("installation_single_row", sql`${t.id} = 1`)]
+);
+
+/**
+ * The image a workspace's runs start from (docs/runtimes.md §4). No row: nobody
+ * chose one, the worker's default image.
+ */
+export const workspaceImages = sqliteTable(
+  "workspace_images",
+  {
+    workspaceId: uuid("workspace_id")
+      .primaryKey()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["default", "registry", "dockerfile"] }).notNull(),
+    /** `registry`: what to pull. */
+    image: text("image"),
+    /**
+     * `dockerfile`: whose repository. No `on delete`: `deleteRepository` refuses
+     * one that is in use here, or the workspace's runs would wait forever.
+     */
+    repositoryId: uuid("repository_id").references(() => repositories.id),
+    dockerfile: text("dockerfile"),
+    context: text("context"),
+    /** Null: the default branch. */
+    branch: text("branch"),
+    /** `img_` and 20 characters, new with every save and rebuild. Null for the default. */
+    imageId: text("image_id").unique(),
+    /** Whose git access the workers read the repository with. */
+    savedBy: uuid("saved_by").references(() => users.id, { onDelete: "set null" }),
+    /** When `image_id` was made. */
+    updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
+  },
+  (t) => [
+    index("workspace_images_repository_idx").on(t.repositoryId),
+    index("workspace_images_saved_by_idx").on(t.savedBy),
+  ]
+);
+
+/**
+ * Where a worker is with a workspace's image: the current one, and until that is
+ * ready there, the last one that was. Written from its heartbeats
+ * (`worker-images.ts`), which also delete what is no longer either.
+ */
+export const workerImages = sqliteTable(
+  "worker_images",
+  {
+    imageId: text("image_id").notNull(),
+    workerId: text("worker_id").notNull(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    /** What it is made from: the workspace may have chosen another since. */
+    source: jsonb("source").$type<WantedImage["source"]>().notNull(),
+    /** `workspace_images.updated_at` when the image was the current one: which of two is newer. */
+    chosenAt: timestamptz("chosen_at").notNull(),
+    state: text("state", { enum: ["queued", "preparing", "ready", "failed"] }).notNull(),
+    error: text("error"),
+    commit: text("commit"),
+    sizeBytes: integer("size_bytes"),
+    updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
+  },
+  (t) => [
+    primaryKey({ columns: [t.imageId, t.workerId] }),
+    index("worker_images_worker_idx").on(t.workerId, t.workspaceId),
+    index("worker_images_workspace_idx").on(t.workspaceId),
+  ]
+);
+
+/** The end of the log of a `worker_images` row's latest build. Apart, so that row stays small. */
+export const workerImageLogs = sqliteTable(
+  "worker_image_logs",
+  {
+    imageId: text("image_id").notNull(),
+    workerId: text("worker_id").notNull(),
+    /** The last chunk in `text` (`ImageLogChunk.seq`). */
+    seq: integer("seq").notNull(),
+    /** At most `MAX_IMAGE_LOG_CHARS`. */
+    text: text("text").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.imageId, t.workerId] }),
+    foreignKey({
+      columns: [t.imageId, t.workerId],
+      foreignColumns: [workerImages.imageId, workerImages.workerId],
+    }).onDelete("cascade"),
+  ]
+);
 
 /**
  * The backend's own bookkeeping, one row (`id = 1`). The run sweeper records
@@ -1746,6 +1886,8 @@ export type RunRow = typeof runs.$inferSelect;
 export type RunIssueRow = typeof runIssues.$inferSelect;
 export type FileRow = typeof files.$inferSelect;
 export type WorkerRow = typeof workers.$inferSelect;
+export type WorkspaceImageRow = typeof workspaceImages.$inferSelect;
+export type WorkerImageRow = typeof workerImages.$inferSelect;
 export type RunToolCallRow = typeof runToolCalls.$inferSelect;
 export type SubagentRow = typeof subagents.$inferSelect;
 export type RuntimeModelsRow = typeof runtimeModels.$inferSelect;
