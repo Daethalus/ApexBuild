@@ -886,9 +886,8 @@ export const inboxItems = sqliteTable(
   },
   (t) => [
     index("inbox_items_user_idx").on(t.workspaceId, t.userId, t.updatedAt),
-    // The inbox's "Archived" view reads one user's archived items in one
-    // workspace; the landing page's all-inbox view reads them across every
-    // workspace. Both are partial, so active items never pay for the index.
+    // The inbox's "Archived" view reads one user's archived items, of one
+    // workspace or of all. Both are partial, so active items never pay for the index.
     index("inbox_items_archived_idx")
       .on(t.workspaceId, t.userId, t.archivedAt)
       .where(sql`${t.archivedAt} is not null`),

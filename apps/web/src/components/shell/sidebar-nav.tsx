@@ -8,12 +8,12 @@ export type SidebarNavItem = {
   href: string;
   label: string;
   icon: LucideIcon;
-  /** Shown at the end of the row when it isn't 0. */
+  /** Unread items, shown at the end of the row when there are any. */
   count?: number;
 };
 
-/** How many unread items something in a sidebar has; nothing at 0. */
-export function UnreadCount({ count }: { count: number }) {
+/** How many unread items a link leads to; nothing at 0. */
+function UnreadCount({ count }: { count: number }) {
   if (count === 0) return null;
   return (
     <span className="ml-auto shrink-0 rounded-full bg-primary px-1.5 py-0.5 font-medium text-[10px] text-primary-foreground tabular-nums leading-none">

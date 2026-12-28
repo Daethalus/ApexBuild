@@ -1015,18 +1015,28 @@ test("server settings: registration invites, accounts and the GitHub App", async
 test("the inbox marks items read and archives one or all of them", async () => {
   const { client, server } = await connect();
 
-  const listed = (await client.callTool({
-    name: "list_inbox",
-    arguments: {},
-  })) as CallToolResult;
-  assert.match(text(listed), /Inbox in acme: empty/);
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = (await client.callTool({ name, arguments: args })) as CallToolResult;
+    assert.equal(result.isError, undefined, text(result));
+    return text(result);
+  };
+  const lastPatch = () =>
+    fake.requests.filter(({ method, path }) => method === "PATCH" && path.startsWith("/api/inbox")).at(-1);
 
-  const marked = (await client.callTool({
-    name: "mark_inbox_read",
-    arguments: {},
-  })) as CallToolResult;
-  assert.equal(marked.isError, undefined, text(marked));
-  assert.match(text(marked), /Marked 1 item read/);
+  // One inbox for every workspace, which `workspace` narrows.
+  const listed = await call("list_inbox");
+  assert.match(listed, /^Inbox: 2 items, 2 unread/);
+  assert.match(listed, /Run failed — failure from Manager agent in acme · .* · id item-1/);
+  assert.match(listed, /Triage finished — workflow from Nightly triage in lab · /);
+  assert.match(await call("list_inbox", { workspace: "lab" }), /^Inbox, only lab: 1 item, 1 unread\n- .*Triage finished/);
+  assert.match(await call("list_inbox", { workspace: "empty" }), /^Inbox, only empty: empty/);
+
+  assert.match(await call("mark_inbox_read"), /Marked 1 item read/);
+  assert.deepEqual(lastPatch()?.body, { action: "read-all" });
+  await call("mark_inbox_read", { workspace: "lab" });
+  assert.deepEqual(lastPatch()?.body, { action: "read-all", workspace: "lab" });
+  assert.match(await call("mark_inbox_read", { item_id: "item-1" }), /Marked the item read/);
+  assert.equal(lastPatch()?.path, "/api/inbox/item-1");
 
   // Passing an id archives that one item.
   const one = (await client.callTool({
@@ -1037,7 +1047,7 @@ test("the inbox marks items read and archives one or all of them", async () => {
   assert.match(text(one), /Archived the inbox item/);
   assert.ok(
     fake.requests.some(
-      (request) => request.method === "DELETE" && request.path === "/api/workspaces/acme/inbox/item-1"
+      (request) => request.method === "DELETE" && request.path === "/api/inbox/item-1"
     )
   );
 
@@ -1051,7 +1061,7 @@ test("the inbox marks items read and archives one or all of them", async () => {
   const patched = fake.requests.find(
     (request) =>
       request.method === "PATCH" &&
-      request.path === "/api/workspaces/acme/inbox" &&
+      request.path === "/api/inbox" &&
       (request.body as { action?: string } | undefined)?.action === "archive-all"
   );
   assert.ok(patched, "archive-all reached the app");

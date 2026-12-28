@@ -301,65 +301,6 @@
    }
   ]
  },
- "/api/workspaces/acme/inbox": {
-  "items": [
-   {
-    "id": "f1b2b33f-0f7b-4dff-9a34-009aaea52d73",
-    "kind": "failure",
-    "title": "Something needs attention in Acme",
-    "from": "Watchdog",
-    "preview": "Claude Code returned an error result: Invalid API key · Fix external API key",
-    "body": "The watchdog escalated a warning in the workspace \"Acme\".\n\nClaude Code returned an error result: Invalid API key · Fix external API key\n\nIssue: runner_reported_failure\nWorker: dev-worker\n1 issue in the last 24 hours\nFirst seen: 2026-12-27T15:25:28.823199+00:00\nLast seen: 2026-12-27T15:25:28.823199+00:00\nRun: run-fd0017ba-a4a9-4616-9381-43cd18baa83d\nSession: [{\"title\":\"What is Acme working on?\"},{\"tool\":\"list_workspaces\",\"input\":{}},{\"r… (6d88e8a0-c423-41b5-b4d2-027b2340ed6a)\nOpen it: /sessions/6d88e8a0-c423-41b5-b4d2-027b2340ed6a",
-    "when": "2026-12-27T15:26:25.772Z",
-    "unread": true,
-    "sessionId": "6d88e8a0-c423-41b5-b4d2-027b2340ed6a"
-   },
-   {
-    "id": "906775f7-3790-45a2-aae4-ae0e31a1d1ae",
-    "kind": "failure",
-    "title": "Something needs attention in Acme",
-    "from": "Watchdog",
-    "preview": "Could not open the PDF.",
-    "body": "The watchdog escalated a warning in the workspace \"Acme\".\n\nCould not open the PDF.\n\nIssue: runner_reported_failure\nWorker: dev-worker\n1 issue in the last 24 hours\nFirst seen: 2026-12-27T15:24:57.147006+00:00\nLast seen: 2026-12-27T15:24:57.147006+00:00\nRun: run-68bdd1b4-1454-4872-9006-9851a25f5234\nSession: Reviewer: Check the PDF export (6e178854-2e17-4b49-9ba1-fd57bd2b8d9f)\nOpen it: /sessions/6e178854-2e17-4b49-9ba1-fd57bd2b8d9f",
-    "when": "2026-12-27T15:25:25.778Z",
-    "unread": true,
-    "sessionId": "6e178854-2e17-4b49-9ba1-fd57bd2b8d9f"
-   },
-   {
-    "id": "f55659c5-5125-4828-8e1f-770da515d672",
-    "kind": "failure",
-    "title": "Something needs attention in Acme",
-    "from": "Watchdog",
-    "preview": "The model provider answered 529: overloaded.",
-    "body": "The watchdog escalated a warning in the workspace \"Acme\".\n\nThe model provider answered 529: overloaded.\n\nIssue: runner_reported_failure\nWorker: dev-worker\n1 issue in the last 24 hours\nFirst seen: 2026-12-27T15:24:51.726024+00:00\nLast seen: 2026-12-27T15:24:51.726024+00:00\nRun: run-65791703-f313-4237-875f-3212a66371a4\nSession: Plan the SDK upgrade (1a4e5832-95c6-4cd8-9d03-104a79c439a7)\nOpen it: /sessions/1a4e5832-95c6-4cd8-9d03-104a79c439a7",
-    "when": "2026-12-27T15:25:25.772Z",
-    "unread": true,
-    "sessionId": "1a4e5832-95c6-4cd8-9d03-104a79c439a7"
-   },
-   {
-    "id": "c96efa4f-1320-5fe7-8560-ccf65547ef93",
-    "kind": "workflow",
-    "title": "Triage finished",
-    "from": "Nightly triage",
-    "preview": "3 new bugs, 1 urgent.",
-    "body": "3 new bugs, 1 urgent.",
-    "when": "2026-12-27T15:24:53.279Z",
-    "unread": true
-   },
-   {
-    "id": "1c7e7540-a1ee-4f09-89d3-f865e9147d5d",
-    "kind": "failure",
-    "title": "Run failed: Plan the SDK upgrade",
-    "from": "Manager agent",
-    "preview": "The model provider answered 529: overloaded.",
-    "body": "The manager agent's run in \"Plan the SDK upgrade\" failed.\n\nThe model provider answered 529: overloaded.",
-    "when": "2026-12-27T15:24:51.726Z",
-    "unread": true,
-    "sessionId": "1a4e5832-95c6-4cd8-9d03-104a79c439a7"
-   }
-  ],
-  "unread": 5
- },
  "/api/inbox": {
   "items": [
    {
@@ -838,10 +779,6 @@
     "joinedAt": "2026-12-27T15:24:49.506Z"
    }
   ]
- },
- "/api/workspaces/research-lab/inbox": {
-  "items": [],
-  "unread": 0
  },
  "/api/sessions/db57c40b-0b6c-4653-b99a-51487ffc3c32": {
   "session": {

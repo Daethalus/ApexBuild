@@ -26,7 +26,7 @@ export type ServerOptions = {
 const INSTRUCTIONS = `ApexBuild is a self-hosted workspace for AI agents: chat sessions with manager agents that do real work (clone repositories, run commands, edit code), a shared task board, workflows, and an inbox.
 
 How to use these tools:
-- Start with list_workspaces unless you know the workspace. Every workspace tool takes a \`workspace\` slug or id; when omitted, APEX_WORKSPACE or the account's only workspace is used. A session is named by its id alone, whatever its workspace.
+- Start with list_workspaces unless you know the workspace. Every workspace tool takes a \`workspace\` slug or id; when omitted, APEX_WORKSPACE or the account's only workspace is used. A session is named by its id alone, whatever its workspace. The inbox is one for all workspaces: there \`workspace\` only narrows it, and omitting it means every workspace.
 - To do work with an agent, use chat: it creates a session when needed, sends the message, and waits for the reply. Agent runs can take minutes; if chat returns while the run is still going, call wait_for_run with the run id. To watch a running session cheaply, use list_sessions (it shows real last activity and what the run is doing) or get_session_progress (last tool calls, counts and new activity since a cursor) instead of reading the whole transcript.
 - Use attach_file to upload a file from this machine, then pass the returned id in \`attachments\`.
 - Your agents are yours: list_agents, get_agent, create_agent, update_agent and delete_agent manage manager and worker agents in a workspace; a new agent runs with your account model secrets (Settings → Model secrets). get_director and update_director read and change the account-level Director (Settings → Director).

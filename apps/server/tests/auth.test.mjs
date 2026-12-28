@@ -126,102 +126,37 @@ test("accounts, workspace access and per-user sessions", { timeout: 120_000 }, a
 
       await sql`insert into inbox_items (workspace_id, user_id, kind, title, sender)
         values (${workspaceId}, ${alice.userId}, 'done', 'Only for Alice', 'Agent')`;
-      const aliceInbox = await api("/inbox", { cookie: alice.cookie, workspace: workspaceSlug });
-      assert.equal(aliceInbox.data.items.length, 1);
-      const aliceItemId = aliceInbox.data.items[0].id;
-      assert.deepEqual((await api("/inbox", { cookie: bob.cookie, workspace: workspaceSlug })).data.items, []);
-      assert.deepEqual(
-        (await api("/inbox?archived=true", { cookie: alice.cookie, workspace: workspaceSlug })).data.items,
-        []
-      );
+      const items = async ({ cookie }, query = "") => (await api(`/inbox${query}`, { cookie })).data.items;
+      const aliceInbox = await items(alice);
+      assert.equal(aliceInbox.length, 1);
+      assert.equal(aliceInbox[0].workspace.slug, workspaceSlug);
+      const aliceItemId = aliceInbox[0].id;
+      assert.deepEqual(await items(bob), []);
+      assert.deepEqual(await items(alice, "?archived=true"), []);
 
       // Archiving the whole inbox is per-user too: it takes Alice's one item
       // and reports the count, while Bob, who has none, archives nothing.
-      const archived = await api("/inbox", {
-        cookie: alice.cookie,
-        workspace: workspaceSlug,
-        method: "PATCH",
-        body: { action: "archive-all" },
-      });
-      assert.equal(archived.data.archived, 1);
-      assert.deepEqual((await api("/inbox", { cookie: alice.cookie, workspace: workspaceSlug })).data.items, []);
-      assert.equal(
-        (
-          await api("/inbox", {
-            cookie: bob.cookie,
-            workspace: workspaceSlug,
-            method: "PATCH",
-            body: { action: "archive-all" },
-          })
-        ).data.archived,
-        0
-      );
+      const archiveAll = async ({ cookie }) =>
+        (await api("/inbox", { cookie, method: "PATCH", body: { action: "archive-all" } })).data.archived;
+      assert.equal(await archiveAll(alice), 1);
+      assert.deepEqual(await items(alice), []);
+      assert.equal(await archiveAll(bob), 0);
 
       // The archived view keeps the item, for Alice only, with the time it was
       // archived; Bob cannot restore someone else's item by its id.
-      const aliceArchived = await api("/inbox?archived=true", {
-        cookie: alice.cookie,
-        workspace: workspaceSlug,
-      });
-      assert.equal(aliceArchived.data.items.length, 1);
-      assert.equal(aliceArchived.data.items[0].id, aliceItemId);
-      assert.equal(aliceArchived.data.items[0].unread, false);
-      assert.ok(aliceArchived.data.items[0].archivedAt);
-      assert.deepEqual(
-        (await api("/inbox?archived=true", { cookie: bob.cookie, workspace: workspaceSlug })).data.items,
-        []
-      );
-      await api(`/inbox/${aliceItemId}/restore`, {
-        cookie: bob.cookie,
-        workspace: workspaceSlug,
-        method: "POST",
-        status: 404,
-      });
-      await api(`/inbox/${aliceItemId}/restore`, {
-        cookie: alice.cookie,
-        workspace: workspaceSlug,
-        method: "POST",
-        status: 204,
-      });
-      assert.equal((await api("/inbox", { cookie: alice.cookie, workspace: workspaceSlug })).data.items.length, 1);
-      assert.deepEqual(
-        (await api("/inbox?archived=true", { cookie: alice.cookie, workspace: workspaceSlug })).data.items,
-        []
-      );
-
-      // The account-wide inbox reads and restores the same archived items.
-      await api("/inbox", {
-        cookie: alice.cookie,
-        workspace: workspaceSlug,
-        method: "PATCH",
-        body: { action: "archive-all" },
-      });
-      const accountArchived = await api("/inbox?archived=true", { cookie: alice.cookie });
-      const accountItem = accountArchived.data.items.find((item) => item.id === aliceItemId);
-      assert.ok(accountItem, "the archived item is in the all-inbox list");
-      assert.equal(accountItem.workspace.slug, workspaceSlug);
-      assert.deepEqual((await api("/inbox?archived=true", { cookie: bob.cookie })).data.items, []);
-      await api(`/inbox/${aliceItemId}/restore`, {
-        cookie: bob.cookie,
-        method: "POST",
-        status: 404,
-      });
-      await api(`/inbox/${aliceItemId}/restore`, {
-        cookie: alice.cookie,
-        method: "POST",
-        status: 204,
-      });
-      assert.equal((await api("/inbox", { cookie: alice.cookie, workspace: workspaceSlug })).data.items.length, 1);
-      assert.deepEqual((await api("/inbox?archived=true", { cookie: alice.cookie })).data.items, []);
+      const aliceArchived = await items(alice, "?archived=true");
+      assert.equal(aliceArchived.length, 1);
+      assert.equal(aliceArchived[0].id, aliceItemId);
+      assert.equal(aliceArchived[0].unread, false);
+      assert.ok(aliceArchived[0].archivedAt);
+      assert.deepEqual(await items(bob, "?archived=true"), []);
+      await api(`/inbox/${aliceItemId}/restore`, { cookie: bob.cookie, method: "POST", status: 404 });
+      await api(`/inbox/${aliceItemId}/restore`, { cookie: alice.cookie, method: "POST", status: 204 });
+      assert.equal((await items(alice)).length, 1);
+      assert.deepEqual(await items(alice, "?archived=true"), []);
 
       // An action the route doesn't know is refused instead of ignored.
-      await api("/inbox", {
-        cookie: alice.cookie,
-        workspace: workspaceSlug,
-        method: "PATCH",
-        body: { action: "delete-all" },
-        status: 400,
-      });
+      await api("/inbox", { cookie: alice.cookie, method: "PATCH", body: { action: "delete-all" }, status: 400 });
       await api(`/sessions/${sessionId}`, { cookie: bob.cookie, status: 404 });
       await api("", {
         cookie: bob.cookie,

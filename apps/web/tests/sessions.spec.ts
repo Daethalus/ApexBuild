@@ -432,7 +432,7 @@ test("links to a session in an agent's message open in the app", async ({ page }
   await expect.poll(() => pathOf(page)).toBe(`/tasks/${ids.task}`);
 });
 
-test("each item of every inbox is notified once, wherever the user is", async ({ page }) => {
+test("each item of the inbox is notified once, wherever the user is", async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("apex.inbox.notifications", "on");
     const shown: { title: string; onclick?: () => void }[] = [];
@@ -482,16 +482,15 @@ test("each item of every inbox is notified once, wherever the user is", async ({
   await read();
   await expect.poll(titles).toEqual(["News from the lab"]);
   await page.getByRole("link", { name: "Back to app" }).click();
-  // The count of each workspace is in the menu.
-  await placeButton(page).click();
-  await expect(page.getByRole("menuitem", { name: /^Research lab/ })).toHaveAccessibleName("Research lab 1 unread");
-  await page.getByRole("menuitem", { name: /^Acme/ }).click();
+  await expect(page.getByRole("link", { name: "Inbox 6 unread" })).toBeVisible();
+  await openWorkspace(page, "Acme");
   await expect(page.getByText("Add dark mode to invoices")).toBeVisible();
   await read();
   expect(await titles()).toEqual(["News from the lab"]);
 
   await page.evaluate(() => (window as unknown as { shown: { onclick?: () => void }[] }).shown[0].onclick?.());
-  await expect.poll(() => new URL(page.url()).pathname + new URL(page.url()).search).toBe("/research-lab/inbox?item=lab-1");
+  await expect.poll(() => new URL(page.url()).pathname + new URL(page.url()).search).toBe("/inbox?item=lab-1");
+  await expect(page.getByRole("article").getByRole("heading", { name: "News from the lab" })).toBeVisible();
 });
 
 test.describe("on a phone", () => {

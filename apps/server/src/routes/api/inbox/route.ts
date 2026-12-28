@@ -1,62 +1,44 @@
-import {
-  archiveAllInboxAcrossWorkspaces,
-  listAllInbox,
-  markAllInboxReadAcrossWorkspaces,
-  unreadInboxCountsByWorkspace,
-} from "../../../server/inbox-store.ts";
-import { requireUser, withApi } from "../../../server/auth-guard.ts";
-import type {
-  AllArchivedInboxResponse,
-  AllInboxActionRequest,
-  AllInboxResponse,
-} from "../../../lib/inbox/all-inbox.ts";
+import type { ArchivedInboxResponse, InboxActionRequest, InboxResponse } from "../../../lib/inbox/types.ts";
+import { ApiError, jsonBody, requireUser, requireWorkspace, withApi } from "../../../server/auth-guard.ts";
+import { archiveInbox, listInbox, markInboxRead, unreadInboxCounts } from "../../../server/inbox-store.ts";
+
+/** The id of the workspace a request narrows the inbox to; `undefined` for all of them. */
+const only = async (workspace: string | null | undefined) =>
+  workspace == null ? undefined : (await requireWorkspace(workspace)).workspaceId;
 
 /**
- * The signed-in user's inbox across every workspace they belong to, each item
- * tagged with its workspace, plus unread counts by workspace. With
- * `?archived=true`, the archived items instead.
+ * The signed-in user's inbox: the items of every workspace they can open, each
+ * with its workspace, and the unread counts by workspace. `?workspace=` (a slug
+ * or an id) shows one workspace's items only; `?archived=true` the archived
+ * items instead.
  */
 export const GET = withApi(async (request: Request) => {
   const user = await requireUser();
-  if (new URL(request.url).searchParams.get("archived") === "true") {
-    const items = await listAllInbox(user.id, { archived: true });
-    return Response.json({ items } satisfies AllArchivedInboxResponse);
+  const params = new URL(request.url).searchParams;
+  const workspaceId = await only(params.get("workspace"));
+  if (params.get("archived") === "true") {
+    const items = await listInbox(user.id, { workspaceId, archived: true });
+    return Response.json({ items } satisfies ArchivedInboxResponse);
   }
-  const [items, counts] = await Promise.all([
-    listAllInbox(user.id),
-    unreadInboxCountsByWorkspace(user.id),
-  ]);
-  const unread = Object.values(counts).reduce((sum, count) => sum + count, 0);
-  return Response.json({ items, unread, counts } satisfies AllInboxResponse);
+  const [items, counts] = await Promise.all([listInbox(user.id, { workspaceId }), unreadInboxCounts(user.id)]);
+  const unread = items.filter((item) => item.unread).length;
+  return Response.json({ items, unread, counts } satisfies InboxResponse);
 });
 
-/**
- * Mark all of the caller's inbox read, or archive all of it. With
- * `workspaceId`, only that workspace's items are touched.
- * Body: `{ action: "read-all" | "archive-all", workspaceId?: string }`.
- */
+/** Mark the whole inbox read, or archive all of it. Body: `InboxActionRequest`. */
 export const PATCH = withApi(async (request: Request) => {
   const user = await requireUser();
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return Response.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
-  const { action, workspaceId } = (body ?? {}) as Partial<AllInboxActionRequest>;
+  const { action, workspace } = ((await jsonBody(request)) ?? {}) as Partial<InboxActionRequest>;
   if (action !== "read-all" && action !== "archive-all") {
-    return Response.json(
-      { error: "`action` must be read-all or archive-all" },
-      { status: 400 }
-    );
+    throw new ApiError("`action` must be read-all or archive-all", 400);
   }
-  if (workspaceId !== undefined && typeof workspaceId !== "string") {
-    return Response.json({ error: "`workspaceId` must be a string" }, { status: 400 });
+  if (workspace !== undefined && typeof workspace !== "string") {
+    throw new ApiError("`workspace` must be a workspace's slug or id", 400);
   }
-  if (action === "archive-all") {
-    const archived = await archiveAllInboxAcrossWorkspaces(user.id, workspaceId);
-    return Response.json({ archived });
-  }
-  const marked = await markAllInboxReadAcrossWorkspaces(user.id, workspaceId);
-  return Response.json({ marked });
+  const workspaceId = await only(workspace);
+  return Response.json(
+    action === "archive-all"
+      ? { archived: await archiveInbox(user.id, workspaceId) }
+      : { marked: await markInboxRead(user.id, workspaceId) }
+  );
 });

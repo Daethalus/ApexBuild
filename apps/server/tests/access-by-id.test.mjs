@@ -303,7 +303,7 @@ test("every route by id has a rule", async () => {
   // Nothing answers them under a workspace or the director, past the table.
   const elsewhere = routes
     .map(([path]) => path)
-    .filter((path) => /^\/api\/(director\/|workspaces\/:\w+\/(sessions|runs|files|tasks\/:))/.test(path));
+    .filter((path) => /^\/api\/(director\/|workspaces\/:\w+\/(sessions|runs|files|inbox|tasks\/:))/.test(path));
   assert.deepEqual(elsewhere, []);
 });
 

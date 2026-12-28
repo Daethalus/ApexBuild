@@ -52,11 +52,12 @@ test("build a graph, run it, read the run and the notification", async ({ ada, t
   await canvasNode(page, "Collect").click();
   await expect(page.getByLabel("Node details").getByText("Three things happened.", { exact: true })).toBeVisible();
 
-  await page.getByRole("link", { name: /^Inbox/ }).first().click();
-  await expect(page.getByLabel("Unread")).toHaveCount(1);
+  await page.getByRole("link", { name: "Account home" }).click();
+  await page.getByRole("link", { name: /^Inbox/ }).click();
+  await expect(page.getByLabel("Unread", { exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: /The digest is ready/ }).click();
   await expect(page.getByRole("article").getByText("It says: Three things happened.")).toBeVisible();
-  await expect(page.getByLabel("Unread")).toHaveCount(0);
+  await expect(page.getByLabel("Unread", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Archive", exact: true }).click();
   await expect(page.getByText("Nothing here — you're all caught up.")).toBeVisible();
   await page.getByRole("button", { name: "Archived", exact: true }).click();
