@@ -411,8 +411,8 @@ alone, and an external worker's token is refused.
 
 The overview shows the workers to everybody: a server admin sees all of them,
 others the public ones and their organizations'. Each has its state, its slots, how busy its
-machine is and the sessions it runs. Of a session the caller may not open it says
-only that there is one, also to an admin. The settings page keeps the rest: limits, images
+machine is and, in a dialog that a click on it opens, the sessions it runs. Of a session the
+caller may not open it says only that there is one, also to an admin. The settings page keeps the rest: limits, images
 and what is installed on the machine.
 
 **Heartbeats.** A worker reports every 5 seconds: the sandboxes it holds, and as
