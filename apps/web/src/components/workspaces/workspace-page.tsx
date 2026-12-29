@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/page-header";
 import { sectionDescription, settingsSection, type WorkspaceSlug } from "@/components/settings/settings-sections";
 import { useAppMode } from "@/lib/app-mode";
 
-/** One of the workspace's own sections, which its sidebar lists under "Workspace". */
+/** One of the workspace's own sections, which its sidebar lists. */
 export function WorkspacePage({
   slug,
   actions,

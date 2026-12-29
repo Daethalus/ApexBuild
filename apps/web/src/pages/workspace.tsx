@@ -1,4 +1,4 @@
-// The workspace's own sections, which its sidebar lists under "Workspace".
+// The workspace's own sections, which its sidebar lists.
 export { ConnectorsSettings } from "@/components/connectors/connectors-settings";
 export { EnvironmentVariablesSettings } from "@/components/environment-variables/environment-variables-settings";
 export { RepositoriesSettings } from "@/components/repositories/repositories-settings";

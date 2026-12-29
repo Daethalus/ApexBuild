@@ -1089,9 +1089,10 @@ workspace itself still names it, because that is what the page is about.
 - Account sidebar: Overview, Inbox, Tasks, Knowledge. On every page the list of
   sessions follows (New session, Pinned, Recent, View all). New session, a
   session's row and View all are marked while their page is shown.
-- Workspace sidebar: Account home, Tasks, Workflows, Knowledge, Agents, and under
-  "Workspace" General, Repositories, Connectors, Environment variables, Image and
-  Members, those the user may open. The app's texts name these "Workspace → Image".
+- Workspace sidebar, one list: General, Tasks, Workflows, Agents, Knowledge,
+  Repositories, Connectors, Environment variables, Image, Members, Account home.
+  Settings the user may not open are left out. The app's texts name a page
+  "Workspace → Image".
   New session is only on the account's pages.
 - The top of both is one menu, named after the place the user is in:
   "ApexBuild" on the account's pages, else the workspace. It is where the

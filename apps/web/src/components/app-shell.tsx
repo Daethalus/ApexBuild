@@ -43,7 +43,7 @@ export function AppShell({
   header: ReactNode;
   /** The sidebar's links, a `SidebarNav`. */
   nav: ReactNode;
-  /** What scrolls below the links. */
+  /** What scrolls below the links. Without it the links do. */
   sidebar?: ReactNode;
   children: ReactNode;
 }) {
@@ -92,9 +92,14 @@ export function AppShell({
             </Button>
           </div>
 
-          {nav}
-
-          <div className="min-h-0 flex-1 overflow-y-auto border-t">{sidebar}</div>
+          {sidebar ? (
+            <>
+              {nav}
+              <div className="min-h-0 flex-1 overflow-y-auto border-t">{sidebar}</div>
+            </>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-y-auto">{nav}</div>
+          )}
 
           <div className="border-t p-2">
             <ModelUsage />

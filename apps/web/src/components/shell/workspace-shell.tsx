@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { useUnreadInbox } from "@/components/inbox/inbox-provider";
-import { workspaceSections } from "@/components/settings/settings-sections";
+import { type WorkspaceSection, workspaceSections } from "@/components/settings/settings-sections";
 import { WorkspaceSwitcher } from "@/components/workspaces/workspace-switcher";
 import { useWorkspaces } from "@/components/workspaces/workspaces-provider";
 import { useAppMode } from "@/lib/app-mode";
@@ -26,34 +26,25 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const sections = workspaceSections(role, useAppMode());
   const unread = useUnreadInbox();
   const href = (path: string) => workspaceHref(slug, path);
+  // The settings the user may open are pages like the others: General leads, the rest follow the work.
+  const item = ({ slug: section, label, icon }: WorkspaceSection) => ({ href: href(`/${section}`), label, icon });
   return (
     <AppShell
       header={<WorkspaceSwitcher />}
       nav={
         <SidebarNav
           items={[
-            // The inbox is there, for all workspaces.
-            { href: "/", label: "Account home", icon: HouseIcon, count: unread },
+            ...sections.filter((section) => section.slug === "general").map(item),
             { href: href("/tasks"), label: "Tasks", icon: ListTodoIcon },
             { href: href("/workflows"), label: "Workflows", icon: WorkflowIcon },
-            { href: href("/knowledge"), label: "Knowledge", icon: BookOpenIcon },
             { href: href("/agents"), label: "Agents", icon: ServerIcon },
+            { href: href("/knowledge"), label: "Knowledge", icon: BookOpenIcon },
+            ...sections.filter((section) => section.slug !== "general").map(item),
+            // The way out. The inbox is there, for all workspaces.
+            { href: "/", label: "Account home", icon: HouseIcon, count: unread },
           ]}
           label="Main"
         />
-      }
-      sidebar={
-        sections.length > 0 && (
-          <SidebarNav
-            heading
-            items={sections.map(({ slug: section, label, icon }) => ({
-              href: href(`/${section}`),
-              label,
-              icon,
-            }))}
-            label="Workspace"
-          />
-        )
       }
     >
       <WorkspaceTitle name={workspace?.name ?? null}>{children}</WorkspaceTitle>
