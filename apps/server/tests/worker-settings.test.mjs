@@ -89,7 +89,11 @@ test("a worker gets its settings with the next heartbeat; the revision grows wit
 const found = { available: true, detail: "29.1.3" };
 const missing = { available: false, reason: "No /dev/kvm." };
 const unknown = { available: false, reason: "Not known yet.", unknown: true };
-const load = { cpuPercent: 38, memory: { usedBytes: 12e9, totalBytes: 32e9 } };
+const load = {
+  cpuPercent: 38,
+  memory: { usedBytes: 12e9, totalBytes: 32e9 },
+  disk: { readBytesPerSecond: 13e6, writtenBytesPerSecond: 0 },
+};
 const capabilities = { platform: "linux", arch: "x64", docker: found, podman: missing, sandbox: missing, gpu: unknown };
 
 test("what a worker reports is shown, and forgotten when another process takes over", async () => {
@@ -138,6 +142,8 @@ test("a malformed report is dropped and the worker keeps its lease", async () =>
     [{ cpuPercent: 101, memory: load.memory }, { memory: load.memory }],
     [{ cpuPercent: 5, memory: { usedBytes: 2, totalBytes: 1 } }, { cpuPercent: 5 }],
     [{ cpuPercent: "5", memory: { usedBytes: -1, totalBytes: 1 } }, {}],
+    [{ cpuPercent: 5, disk: { readBytesPerSecond: 1 } }, { cpuPercent: 5 }],
+    [{ disk: { readBytesPerSecond: -1, writtenBytesPerSecond: 1.5 } }, {}],
   ]) {
     await worker.beat({ load: bad });
     assert.deepEqual((await listed(worker.name)).load, kept);

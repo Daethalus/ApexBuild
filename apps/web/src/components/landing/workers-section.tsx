@@ -15,6 +15,7 @@ import { displayName, formatAgo, runsWith, workerHref, workerState } from "@/lib
 import { sessionHref } from "@/lib/workspaces/links";
 import type { OverviewWorker } from "@apex/protocol/director";
 import { formatBytes } from "@apex/protocol/files";
+import type { WorkerLoad } from "@apex/protocol/worker-settings";
 
 import { plural } from "./format";
 import { SectionHeading } from "./section-heading";
@@ -122,7 +123,7 @@ function Usage({ worker }: { worker: OverviewWorker }) {
   const { active, load, settings } = worker;
   const memory = load?.memory;
   return (
-    <div className="grid grid-cols-3 gap-4 px-4 pb-4">
+    <div className="grid grid-cols-3 gap-x-4 gap-y-3 px-4 pb-4">
       {/* Full is what the slots are for, so they are never a warning. */}
       <Use fill={FILL.normal} label="Runs" percent={(100 * active) / settings.slots}>
         {active} / {settings.slots}
@@ -137,9 +138,37 @@ function Usage({ worker }: { worker: OverviewWorker }) {
       >
         {memory && `${Math.round((100 * memory.usedBytes) / memory.totalBytes)}%`}
       </Use>
+      <DiskUse disk={load?.disk} />
     </div>
   );
 }
+
+/** What the machine's disks read and write. Without a bar: nobody knows how much they could. */
+function DiskUse({ disk }: { disk: WorkerLoad["disk"] }) {
+  return (
+    <div
+      className="col-span-full flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs"
+      title={disk ? "All disks of the machine together" : "Not known"}
+    >
+      <span className="text-muted-foreground">Disk</span>
+      {disk ? (
+        <span className="flex gap-4">
+          <Rate bytes={disk.readBytesPerSecond} label="Read" />
+          <Rate bytes={disk.writtenBytesPerSecond} label="Write" />
+        </span>
+      ) : (
+        <span className="font-medium">–</span>
+      )}
+    </div>
+  );
+}
+
+const Rate = ({ label, bytes }: { label: string; bytes: number }) => (
+  <span className="whitespace-nowrap">
+    <span className="text-muted-foreground">{label}</span>{" "}
+    <span className="font-medium tabular-nums">{formatBytes(bytes)}/s</span>
+  </span>
+);
 
 /** How much of one thing is in use. Without `percent` it isn't known. */
 function Use({

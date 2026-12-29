@@ -70,11 +70,14 @@ export function parseStatus(raw: unknown): WorkerStatus | undefined {
 
 export function parseLoad(raw: unknown): WorkerLoad | undefined {
   if (!isObject(raw)) return undefined;
-  const { cpuPercent, memory } = raw;
+  const { cpuPercent, memory, disk } = raw;
   const load: WorkerLoad = {};
   if (typeof cpuPercent === "number" && cpuPercent >= 0 && cpuPercent <= 100) load.cpuPercent = cpuPercent;
   if (isObject(memory) && isCount(memory.usedBytes) && isCount(memory.totalBytes) && memory.usedBytes <= memory.totalBytes) {
     load.memory = { usedBytes: memory.usedBytes, totalBytes: memory.totalBytes };
+  }
+  if (isObject(disk) && isCount(disk.readBytesPerSecond) && isCount(disk.writtenBytesPerSecond)) {
+    load.disk = { readBytesPerSecond: disk.readBytesPerSecond, writtenBytesPerSecond: disk.writtenBytesPerSecond };
   }
   return load;
 }

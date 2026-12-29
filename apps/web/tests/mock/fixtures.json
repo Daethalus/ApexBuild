@@ -1385,6 +1385,10 @@
      },
      "load": {
       "cpuPercent": 38,
+      "disk": {
+       "readBytesPerSecond": 13002342,
+       "writtenBytesPerSecond": 860160
+      },
       "memory": {
        "usedBytes": 13314398618,
        "totalBytes": 34359738368
@@ -2003,6 +2007,10 @@
     },
     "load": {
      "cpuPercent": 38,
+     "disk": {
+      "readBytesPerSecond": 13002342,
+      "writtenBytesPerSecond": 860160
+     },
      "memory": {
       "usedBytes": 13314398618,
       "totalBytes": 34359738368
