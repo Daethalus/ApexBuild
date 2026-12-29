@@ -189,7 +189,7 @@ function Detail({
             <DeleteRow
               blocked={
                 workspaces.length
-                  ? "Move its workspaces to another organization first, in each one's General settings."
+                  ? "Move its workspaces to another organization first, or delete them, in each one's General settings."
                   : workers.length
                     ? "It still has workers. A server admin gives them to another organization first, in Server settings → Workers."
                     : null

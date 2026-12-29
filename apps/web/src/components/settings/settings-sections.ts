@@ -70,7 +70,7 @@ export const settingsSections = [
     icon: SlidersHorizontalIcon,
     description: "Manage the name, description, and organization of your workspace.",
     localDescription: "Manage the name, description, and details of your workspace.",
-    keywords: ["name", "description", "id", "workspace", "organization", "move"],
+    keywords: ["name", "description", "id", "workspace", "organization", "move", "delete"],
   },
   {
     // Repositories are the workspace's; reaching them is each member's own

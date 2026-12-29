@@ -15,13 +15,11 @@ import { isOAuthProvider } from "../lib/auth/types.ts";
 
 import { db, isUuid, type Tx } from "./db/index.ts";
 import {
-  agents,
   files,
   oauthAccounts,
   organizationMembers,
   organizations,
   sessions,
-  tasks,
   type UserRow,
   users,
   workspaceMembers,
@@ -32,6 +30,7 @@ import { syncWorkspaceAccess } from "./organizations-store.ts";
 import { signal } from "./signals.ts";
 import { workerOf } from "./worker-organizations.ts";
 import { transcriptStorageKeys } from "./transcripts.ts";
+import { deleteWorkspaceInTx } from "./workspace-deletion.ts";
 
 export class ServerUserError extends Error {
   readonly status: number;
@@ -187,18 +186,6 @@ const organizationMembersOf = (tx: Tx, organizationId: string): Promise<MemberRo
     .orderBy(asc(organizationMembers.createdAt), asc(organizationMembers.userId));
 
 /**
- * Delete a workspace with everything in it. Workspaces don't cascade to
- * sessions, agents or tasks, so those go first; the rest (inbox, credentials,
- * workflows, old invite rows) cascades.
- */
-async function deleteWorkspaceRows(tx: Tx, workspaceId: string): Promise<void> {
-  await tx.delete(sessions).where(eq(sessions.workspaceId, workspaceId));
-  await tx.delete(tasks).where(eq(tasks.workspaceId, workspaceId));
-  await tx.delete(agents).where(eq(agents.workspaceId, workspaceId));
-  await tx.delete(workspaces).where(eq(workspaces.id, workspaceId));
-}
-
-/**
  * Delete an account and its sessions, files and inbox. The acting admin can't
  * delete their own account, and the last server admin can't be deleted.
  *
@@ -310,35 +297,26 @@ export async function deleteServerUser(
         )
       );
 
+    const fileKeys: string[] = [];
+    for (const workspace of deletedWorkspaces) {
+      fileKeys.push(...(await deleteWorkspaceInTx(tx, workspace.id)));
+    }
+
     // Storage doesn't cascade: read the keys of every file that goes with the
     // account, delete the rows, then the content once the transaction commits.
     const ownSessions = await tx
       .select({ id: sessions.id })
       .from(sessions)
       .where(eq(sessions.userId, userId));
-    const fileKeys =
-      ownSessions.length || deletedWorkspaces.length
-        ? await tx
-            .select({ key: files.storageKey })
-            .from(files)
-            .where(
-              or(
-                ...(ownSessions.length
-                  ? [inArray(files.sessionId, ownSessions.map((session) => session.id))]
-                  : []),
-                ...(deletedWorkspaces.length
-                  ? [inArray(files.workspaceId, deletedWorkspaces.map((workspace) => workspace.id))]
-                  : [])
-              )
-            )
-        : [];
+    const sessionIds = ownSessions.map((session) => session.id);
+    if (sessionIds.length) {
+      const own = await tx
+        .select({ key: files.storageKey })
+        .from(files)
+        .where(inArray(files.sessionId, sessionIds));
+      fileKeys.push(...own.map((file) => file.key), ...(await transcriptStorageKeys(tx, { sessionIds })));
+    }
 
-    const transcriptKeys = await transcriptStorageKeys(tx, {
-      sessionIds: ownSessions.map((session) => session.id),
-      workspaceIds: deletedWorkspaces.map((workspace) => workspace.id),
-    });
-
-    for (const workspace of deletedWorkspaces) await deleteWorkspaceRows(tx, workspace.id);
     if (deletedOrganizations.length) {
       await tx.delete(organizations).where(inArray(organizations.id, deletedOrganizations));
     }
@@ -348,7 +326,7 @@ export async function deleteServerUser(
     return {
       deletedWorkspaces: deletedWorkspaces.map((workspace) => workspace.name),
       promotedAdmins,
-      fileKeys: [...fileKeys.map((file) => file.key), ...transcriptKeys],
+      fileKeys,
     };
   });
 

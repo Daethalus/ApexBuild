@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { expect, ids, placeButton, test } from "./app.ts";
+import { expect, ids, pathOf, placeButton, setCookies, test } from "./app.ts";
 import { fixtures } from "./mock/api.ts";
 
 type Workspace = { id: string; name: string; slug: string };
@@ -102,5 +102,79 @@ test.describe("a request that says 404", () => {
       await expect(page.getByText(text)).toBeVisible();
       await expect(row(page, "Acme")).toHaveCount(0);
     }
+  });
+});
+
+test.describe("deleting a workspace", () => {
+  const open = (page: Page) => page.getByRole("button", { name: "Delete workspace" });
+  const dialog = (page: Page) => page.getByRole("dialog");
+  const confirm = (page: Page) => dialog(page).getByRole("button", { name: "Delete workspace" });
+  const name = (page: Page) => dialog(page).getByLabel("Type Acme to confirm");
+
+  test("asks for its name, then leaves for Account home without it", async ({ page }) => {
+    const server = await serve(page, all);
+    const deleted: string[] = [];
+    await page.route("**/api/workspaces/*", (route) => {
+      expect(route.request().method()).toBe("DELETE");
+      deleted.push(new URL(route.request().url()).pathname);
+      server.workspaces = [lab];
+      return route.fulfill({ status: 204 });
+    });
+    await page.goto("/acme/general");
+    await open(page).click();
+    await expect(confirm(page)).toBeDisabled();
+    await name(page).fill("acme");
+    await expect(confirm(page)).toBeDisabled();
+    await name(page).press("Enter");
+    await dialog(page).getByRole("button", { name: "Cancel" }).click();
+    expect(deleted).toEqual([]);
+
+    // What was typed is gone with the dialog.
+    await expect(dialog(page)).toHaveCount(0);
+    await open(page).click();
+    await expect(name(page)).toHaveValue("");
+    await name(page).fill("Acme");
+    await confirm(page).click();
+    await expect.poll(() => pathOf(page)).toBe("/");
+    expect(deleted).toEqual(["/api/workspaces/acme"]);
+    await expect(dialog(page)).toHaveCount(0);
+    await placeButton(page).click();
+    await expect(row(page, "Research lab")).toBeVisible();
+    await expect(row(page, "Acme")).toHaveCount(0);
+  });
+
+  test.describe("that fails", () => {
+    test.use({ allowed: [/500/] });
+
+    test("says why and changes nothing", async ({ page }) => {
+      await serve(page, all);
+      await page.route("**/api/workspaces/acme", (route) =>
+        route.fulfill({ status: 500, json: { error: "The disk is full." } })
+      );
+      await page.goto("/acme/general");
+      await open(page).click();
+      await name(page).fill("Acme");
+      await name(page).press("Enter");
+      await expect(dialog(page).getByRole("alert")).toHaveText("The disk is full.");
+      await expect(confirm(page)).toBeEnabled();
+      expect(pathOf(page)).toBe("/acme/general");
+    });
+  });
+
+  test("is only for its admins", async ({ page, context }) => {
+    await setCookies(context, { mock: "member" });
+    await serve(page, all.map((workspace) => ({ ...workspace, role: "member" })));
+    await page.goto("/acme/general");
+    await expect(placeButton(page)).toBeVisible();
+    await expect(open(page)).toHaveCount(0);
+  });
+
+  test("elsewhere is said on its settings page", async ({ page }) => {
+    const server = await serve(page, all);
+    await page.goto("/acme/general");
+    await expect(open(page)).toBeVisible();
+    server.workspaces = [lab];
+    await comeBack(page);
+    await expect(page.getByText("This workspace was deleted, or you can no longer open it.")).toBeVisible();
   });
 });

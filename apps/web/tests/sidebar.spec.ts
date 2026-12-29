@@ -161,10 +161,38 @@ test("the list is read again on another page, every 30 seconds, and not while th
   await expect.poll(() => reads).toBe(before + 1);
 });
 
-test("a long list keeps its place while the user moves around", async ({ page }) => {
+/** 30 more sessions than the fixtures have. */
+async function longList(page: Page) {
   const { sessions } = fixtures["/api/sessions"] as { sessions: { id: string }[] };
   const more = Array.from({ length: 30 }, (_, i) => ({ ...sessions[1], id: `more-${i}`, title: `More ${i}` }));
   await page.route("**/api/sessions?*", (route) => route.fulfill({ json: { sessions: [...more, ...sessions] } }));
+}
+
+test("New session stays in sight while the sessions scroll", async ({ page }) => {
+  await longList(page);
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await page.goto("/");
+  await expect(link(page, "More 0")).toBeVisible();
+  const button = link(page, "New session");
+  const place = await button.boundingBox();
+  await link(page, "View all").scrollIntoViewIfNeeded();
+  await expect(link(page, "View all")).toBeInViewport({ ratio: 1 });
+  await expect(link(page, "More 0")).not.toBeInViewport();
+  await expect(button).toBeInViewport({ ratio: 1 });
+  expect(await button.boundingBox()).toEqual(place);
+  await button.click();
+  await expect.poll(() => pathOf(page)).toBe("/sessions");
+
+  // A phone on its side has no room for both: there it scrolls with them, and every session can be reached.
+  await page.setViewportSize({ width: 1000, height: 360 });
+  await link(page, "View all").scrollIntoViewIfNeeded();
+  await expect(link(page, "View all")).toBeInViewport({ ratio: 1 });
+  await button.scrollIntoViewIfNeeded();
+  await expect(button).toBeInViewport({ ratio: 1 });
+});
+
+test("a long list keeps its place while the user moves around", async ({ page }) => {
+  await longList(page);
   await page.setViewportSize({ width: 1440, height: 600 });
   await page.goto("/");
   await expect(link(page, "More 0")).toBeVisible();

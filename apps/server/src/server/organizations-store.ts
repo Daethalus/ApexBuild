@@ -349,7 +349,7 @@ export async function renameOrganization(organizationId: string, body: unknown):
 
 /**
  * Delete an organization that has nothing left in it. Admins only (the route
- * checks that). Workspaces are moved out first, and a server admin gives its
+ * checks that). Workspaces are moved out or deleted first, and a server admin gives its
  * workers to another one: deleting it must never delete work, or turn a
  * worker public. Nobody deletes their own: it is where their workspaces go.
  */
@@ -370,7 +370,7 @@ export async function deleteOrganization(organizationId: string): Promise<void> 
       );
     }
     if (organization.workspaces) {
-      throw new OrganizationError("Move its workspaces to another organization first.", 409);
+      throw new OrganizationError("Move its workspaces to another organization first, or delete them.", 409);
     }
     if (await workerOf(tx, [organizationId])) {
       throw new OrganizationError(
