@@ -53,7 +53,7 @@ import {
   type ConnectorPendingSignIn,
   type ConnectorRequestAuth,
 } from "./connectors-client.ts";
-import { db, type Tx } from "./db/index.ts";
+import { afterCommit, db, type Tx } from "./db/index.ts";
 import { connectorSessions, connectors, users, workspaces } from "./db/schema.ts";
 import { expiresWithin, type HeldTokens, type McpCallResult } from "./mcp-http.ts";
 import { CONNECTOR_CALLBACK_PATH, clientMetadataUrlFor, isOwnClientMetadataId } from "./oauth-client-metadata.ts";
@@ -606,6 +606,18 @@ export async function deleteConnector(workspaceId: string, connectorId: string):
   const grant = row.auth.type === "oauth" ? safeGrant(row) : null;
   if (grant) await revokeConnectorGrant(row.name, grant).catch(() => false);
   return true;
+}
+
+/**
+ * Revoke the OAuth grants of a workspace's connectors at their servers, best
+ * effort, once `tx` commits. For deleting the workspace, before its rows go.
+ */
+export async function revokeWorkspaceGrants(tx: Tx, workspaceId: string): Promise<void> {
+  const rows = await tx.select().from(connectors).where(eq(connectors.workspaceId, workspaceId));
+  for (const row of rows) {
+    const grant = row.auth.type === "oauth" ? safeGrant(row) : null;
+    if (grant) afterCommit(tx, () => void revokeConnectorGrant(row.name, grant).catch(() => false));
+  }
 }
 
 function safeGrant(row: ConnectorRow): ConnectorGrant | null {

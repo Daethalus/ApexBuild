@@ -520,6 +520,12 @@ As in ApexAgent: an organization owns workspaces, people and workers.
   again (`access:<user>` signal) and end with `event: gone`. Their director
   sessions stay, without that workspace as anchor.
 - Moving a workspace takes an admin of both organizations.
+- Its admins can delete a workspace (Workspace → General), the last one too. It
+  goes with everything in it, everyone's (`workspace-deletion.ts`): workers are
+  told to stop its runs, open event streams end with `event: gone`, stored files
+  are removed and its connectors' sign-ins revoked. What is at the git host stays.
+  Director sessions anchored there stay too, without an anchor. Nothing brings a
+  workspace back, so the page asks for its name first; the API doesn't.
 
 | Request | Response |
 | --- | --- |
@@ -527,6 +533,7 @@ As in ApexAgent: an organization owns workspaces, people and workers.
 | `GET`, `PATCH`, `DELETE /api/organizations/:id` | one with its people, workspaces and workers; rename; delete an empty one |
 | `GET /api/organizations/:id/users?query=` | accounts to add, for its admins |
 | `POST /api/organizations/:id/members`, `PATCH`, `DELETE …/members/:userId` | add, change the role, remove or leave |
+| `DELETE /api/workspaces/:workspace` | 204: deletes the workspace for good. Its admins only |
 
 They replace `POST /api/workspaces/:workspace/members`, its `/members/:userId`
 and its `/users`; `GET /api/workspaces/:workspace/members` stays.
@@ -1092,7 +1099,8 @@ workspace itself still names it, because that is what the page is about.
 - The slugs `sessions`, `tasks`, `inbox` and every other first segment the app
   or the server uses are reserved.
 - Account sidebar: Overview, Inbox, Tasks, Knowledge. On every page the list of
-  sessions follows (New session, Pinned, Recent, View all). New session, a
+  sessions follows (New session, which stays in place while the rest scrolls,
+  then Pinned, Recent, View all). New session, a
   session's row and View all are marked while their page is shown.
 - Workspace sidebar, one list: General, Tasks, Workflows, Agents, Knowledge,
   Repositories, Connectors, Environment variables, Image, Members, Account home.
