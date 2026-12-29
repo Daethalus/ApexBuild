@@ -116,6 +116,7 @@ test("what a device is called", () => {
   const chrome = (system: string, more = "") => `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) ${more}Chrome/161.0.0.0 Safari/537.36`;
   assert.equal(deviceName(PHONE), "Pixel 8");
   assert.equal(deviceName(chrome("Linux; Android 10; K")), "Chrome on Android");
+  assert.equal(deviceName(chrome("Linux; Android 10; K; wv", "Version/4.0 ")), "Chrome on Android");
   assert.equal(deviceName(`${chrome("Windows NT 10.0; Win64; x64")} Edg/161.0.0.0`), "Edge on Windows");
   assert.equal(deviceName(`${chrome("Macintosh; Intel Mac OS X 10_15_7", "ApexBuild/0.1.0 ")} Electron/45.8.2`), "ApexBuild on macOS");
   assert.equal(deviceName("Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1"), "Safari on iPhone");

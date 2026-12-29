@@ -5,6 +5,7 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -15,6 +16,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.JavaScriptReplyProxy
@@ -75,6 +77,7 @@ internal class ServerPage(private val activity: Activity, private val server: St
             allowFileAccess = false
             allowContentAccess = false
             setSupportMultipleWindows(true)
+            userAgentString = namingPhone(userAgentString, Build.VERSION.RELEASE, Build.MODEL)
         }
         view.webViewClient = Client()
         view.webChromeClient = Chrome()
@@ -236,6 +239,25 @@ internal class ServerPage(private val activity: Activity, private val server: St
         fun problem(activity: Activity): Boolean =
             WebViewCompat.getCurrentWebViewPackage(activity) == null ||
                 !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
-                !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+                !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
+                isTooOld(WebSettings.getDefaultUserAgent(activity))
     }
+}
+
+/** The first Chromium with everything the web app calls: `Object.groupBy` came with 117, `URL.canParse` with 120. */
+private const val OLDEST_CHROMIUM = 120
+
+/** By its `User-Agent`: some phones have a WebView of their maker's, with other version numbers. */
+internal fun isTooOld(agent: String): Boolean {
+    val chromium = Regex("""Chrome/(\d+)""").find(agent)?.groupValues?.get(1)?.toIntOrNull() ?: return false
+    return chromium < OLDEST_CHROMIUM
+}
+
+/**
+ * A newer WebView calls every phone "K" in its `User-Agent`, as Chrome does. Its real name goes back
+ * in: the desktop app lists a paired phone by it (`apps/server/src/server/devices.ts`).
+ */
+internal fun namingPhone(agent: String, release: String, model: String): String {
+    val name = model.filter { it in ' '..'~' && it !in ";()" }.trim()
+    return if (name.isEmpty()) agent else agent.replace("; Android 10; K;", "; Android $release; $name;")
 }
