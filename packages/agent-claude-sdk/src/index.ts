@@ -4,6 +4,7 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import {
   createSdkMcpServer,
@@ -54,6 +55,8 @@ import { readTranscript, sessionUsage, TranscriptStore, type SessionUsage } from
 const STDERR_TAIL_CHARS = 4_096;
 /** How long model discovery may take before the backend falls back to the last report. */
 const MODEL_DISCOVERY_TIMEOUT_MS = 20_000;
+/** Claude Code needs some 50 ms to end. The SDK kills one that takes longer than 2 s. */
+const CLI_EXIT_TIMEOUT_MS = 3_000;
 /**
  * Tools of the Claude Code preset that need a host the worker doesn't have:
  * schedules and wakeups outlive a run that exits when the reply is done, and
@@ -583,13 +586,20 @@ export async function planUsage(): Promise<ClaudePlanAnswer | null> {
   });
 }
 
-/** Ask Claude Code itself something, in a session that never gets a message, and end it. */
+/**
+ * Ask Claude Code itself something, in a session that never gets a message, and
+ * end it. Returns once it has ended: whoever asked may exit next, and what is
+ * left of its processes is then killed. Claude Code would leave the session's
+ * files in `~/.claude/sessions`, one of them a key.
+ */
 async function askClaudeCode<T>(env: NodeJS.ProcessEnv, ask: (run: Query) => Promise<T>): Promise<T> {
   let release = () => {};
   const closed = new Promise<void>((resolve) => (release = resolve));
   async function* noMessages(): AsyncGenerator<SDKUserMessage> {
     await closed;
   }
+  const { spawnClaudeCodeProcess: start, ...cli } = cliOptions();
+  let ended: Promise<void> | undefined;
   const run = query({
     prompt: noMessages(),
     options: {
@@ -605,7 +615,15 @@ async function askClaudeCode<T>(env: NodeJS.ProcessEnv, ask: (run: Query) => Pro
       verbatimPrompts: true,
       maxTurns: 1,
       env,
-      ...cliOptions(),
+      ...cli,
+      spawnClaudeCodeProcess: (options) => {
+        const child = start!(options);
+        ended = new Promise((resolve) => {
+          child.once("exit", () => resolve());
+          child.once("error", () => resolve());
+        });
+        return child;
+      },
     },
   });
   try {
@@ -613,6 +631,7 @@ async function askClaudeCode<T>(env: NodeJS.ProcessEnv, ask: (run: Query) => Pro
   } finally {
     release();
     run.close();
+    if (ended) await Promise.race([ended, delay(CLI_EXIT_TIMEOUT_MS, undefined, { ref: false })]);
   }
 }
 
