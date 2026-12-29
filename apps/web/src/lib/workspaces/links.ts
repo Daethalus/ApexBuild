@@ -35,6 +35,12 @@ export const newTaskHref = (status?: string) => `${tasksHref}/new${status ? `?st
 /** A task's page. */
 export const taskHref = (id: string) => `/tasks/${encodeURIComponent(id)}`;
 
+/** The inbox, of all workspaces. `item` opens one of its items, `workspace` (a slug) shows one workspace's. */
+export function inboxHref(open: { item?: string; workspace?: string } = {}): string {
+  const query = new URLSearchParams(open).toString();
+  return `/inbox${query && `?${query}`}`;
+}
+
 /** A workspace-scoped API path: `/api/workspaces/{slug}{path}`. */
 export function workspaceApi(workspace: string, path = ""): string {
   return `/api/workspaces/${encodeURIComponent(workspace)}${path}`;

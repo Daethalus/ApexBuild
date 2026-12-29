@@ -12,6 +12,7 @@ import {
   type RunStatus,
   type SessionAutonomy,
   type SessionEventEnvelope,
+  type SessionRun,
   type Subagent,
 } from "@apex/protocol/sessions";
 
@@ -24,6 +25,11 @@ export type SessionState = {
   activeRun: RunInfo | null;
   /** Manager agent of the latest run (see `SessionDetail.agentId`). */
   agentId: string | null;
+  /**
+   * Every run and what it used (`SessionDetail.runs`). Absent on the server:
+   * the runs table is the source of truth.
+   */
+  runs?: SessionRun[];
   /** Subagents spawned in this session, oldest first. */
   subagents: Subagent[];
   /**
@@ -60,13 +66,14 @@ export function applySessionEvent(
     case "message-added": {
       // Idempotent: replaces an existing message with the same id (e.g. the
       // optimistic copy the client inserted before the server confirmed it).
-      const exists = state.messages.some((m) => m.id === event.message.id);
+      const message = { ...event.message, sentAt: event.message.sentAt ?? event.at };
+      const exists = state.messages.some((m) => m.id === message.id);
       return {
         ...state,
         updatedAt: event.at,
         messages: exists
-          ? state.messages.map((m) => (m.id === event.message.id ? event.message : m))
-          : [...state.messages, event.message],
+          ? state.messages.map((m) => (m.id === message.id ? message : m))
+          : [...state.messages, message],
       };
     }
 
@@ -91,32 +98,46 @@ export function applySessionEvent(
 
     case "message-finished":
       return {
-        ...updateMessage(state, event.messageId, finishMessage),
+        ...updateMessage(state, event.messageId, (m) => finishMessage(m, event.at)),
         updatedAt: event.at,
       };
 
     case "run-updated": {
+      const runs = state.runs && withRun(state.runs, event.run, event.at);
       if (!isTerminalRunStatus(event.run.status)) {
-        return { ...state, activeRun: event.run, agentId: event.run.agentId ?? state.agentId };
+        return { ...state, runs, activeRun: event.run, agentId: event.run.agentId ?? state.agentId };
       }
       // A run that ends (even abnormally) leaves nothing in a streaming state.
       return {
         ...state,
+        runs,
         updatedAt: event.at,
         activeRun: state.activeRun?.id === event.run.id ? null : state.activeRun,
         agent:
           state.activeRun && state.activeRun.id !== event.run.id
             ? state.agent
             : endedAgent(state.agent, event.run.status),
-        messages: state.messages.map((m) => (m.streaming ? finishMessage(m) : m)),
+        messages: state.messages.map((m) => (m.streaming ? finishMessage(m, event.at) : m)),
       };
     }
 
     case "session-updated":
       return { ...state, title: event.title, updatedAt: event.at };
 
-    case "agent-updated":
-      return { ...state, agent: event.agent };
+    case "agent-updated": {
+      const manager = event.agent?.manager;
+      return {
+        ...state,
+        agent: event.agent,
+        runs: manager
+          ? state.runs?.map((run) =>
+              run.id === event.runId
+                ? { ...run, agentName: manager.name, model: manager.model, runtime: manager.runtime, ...manager.stats }
+                : run
+            )
+          : state.runs,
+      };
+    }
 
     case "attachment-added":
       return updateMessage(state, event.messageId, (m) =>
@@ -154,6 +175,18 @@ export function applySessionEvent(
   }
 }
 
+/** The session's runs after `run` changed at `at`, as the server's table has them. */
+function withRun(runs: SessionRun[], run: RunInfo, at: string): SessionRun[] {
+  const known = runs.find((r) => r.id === run.id);
+  const next: SessionRun = {
+    ...(known ?? { id: run.id, trigger: run.trigger ?? "user", createdAt: at }),
+    status: run.status,
+    ...(run.status === "running" && !known?.startedAt && { startedAt: at }),
+    ...(isTerminalRunStatus(run.status) && { finishedAt: at }),
+  };
+  return known ? runs.map((r) => (r === known ? next : r)) : [...runs, next];
+}
+
 /**
  * The agent's panel once its run has ended. The runner says so itself, unless
  * it was cut off: then the panel would show it at work forever. The words are
@@ -170,7 +203,7 @@ export function endedAgent(agent: AgentSession | null, status: RunStatus): Agent
   return { ...agent, manager: { ...agent.manager, ...end } };
 }
 
-function finishMessage(m: ChatMessage): ChatMessage {
+function finishMessage(m: ChatMessage, at: string): ChatMessage {
   // A run that ends (even abnormally) leaves nothing in a streaming state;
   // reasoning phases that never ended keep their text, just not the flag.
   return {
@@ -178,6 +211,7 @@ function finishMessage(m: ChatMessage): ChatMessage {
       blocks.map((b) => (b.type === "reasoning" && b.streaming ? { ...b, streaming: false } : b))
     ),
     streaming: false,
+    sentAt: at,
   };
 }
 

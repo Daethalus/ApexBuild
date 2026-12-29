@@ -26,7 +26,7 @@ async function asToolError<T>(work: () => Promise<T>): Promise<T> {
     // Never a 500: the runner would retry the call for minutes.
     if (err instanceof SecretError) {
       throw new ToolError(
-        "ApexBuild can't read this connector's credentials with the server's current key. Tell the user: a workspace admin must enter them again in Settings → Connectors."
+        "ApexBuild can't read this connector's credentials with the server's current key. Tell the user: a workspace admin must enter them again in Workspace → Connectors."
       );
     }
     throw err;

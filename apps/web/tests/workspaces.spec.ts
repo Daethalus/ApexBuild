@@ -26,14 +26,14 @@ async function serve(page: Page, workspaces: Workspace[]) {
 /** Its row in the menu at the top of the sidebar, which must be open. */
 const row = (page: Page, name: string) => page.getByRole("menuitem", { name });
 const named = (page: Page, name: string) => page.getByRole("link", { name, exact: true }).filter({ visible: true });
-/** The user comes back to the window: the app then reads the inboxes, as it does every half a minute. */
+/** The user comes back to the window: the app then reads the inbox, as it does every half a minute. */
 async function comeBack(page: Page) {
   const answer = page.waitForResponse("**/api/inbox");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await (await answer).finished();
 }
 
-test("a workspace lost or added elsewhere shows with the next read of the inboxes", async ({ page }) => {
+test("a workspace lost or added elsewhere shows with the next read of the inbox", async ({ page }) => {
   const server = await serve(page, all);
   await page.goto("/tasks");
   await expect(page.getByRole("heading", { name: "Nothing assigned to you" })).toBeVisible();

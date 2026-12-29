@@ -100,12 +100,14 @@ jobs:
 
       - name: App tests (fake server)
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 10
         working-directory: apps/desktop
         run: |
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run test:e2e; else npm run test:e2e; fi
 
       - name: Packaged app tests (real server)
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.package.outcome == 'success' }}
+        timeout-minutes: 20
         working-directory: apps/desktop
         run: |
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run test:packaged; else npm run test:packaged; fi

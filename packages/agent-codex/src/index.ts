@@ -12,6 +12,7 @@ import {
   type ThreadEvent,
   type ThreadItem,
   type ThreadOptions,
+  type Usage,
 } from "@openai/codex-sdk";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -37,7 +38,7 @@ import {
   selectProvider,
   type ProviderChoice,
 } from "./catalog.ts";
-import { turnStats } from "./cost.ts";
+import { turnStats, usageSince } from "./cost.ts";
 import {
   codexEnv,
   createCodexHome,
@@ -50,6 +51,8 @@ import { PROFILE, sandboxProblem, unsupportedPlatform } from "./guarded.ts";
 import {
   readTranscript,
   restoreSession,
+  RolloutReader,
+  rolloutUsage,
   TranscriptWriter,
 } from "./transcript.ts";
 
@@ -126,9 +129,8 @@ function codexFor(home: CodexHome, plan: Plan): Codex {
     // On the command line too: a resumed thread keeps the permissions it was
     // saved with (another run's paths, or none at all) unless they are given there.
     ...(home.guard && { config: { default_permissions: PROFILE } }),
-    // `CODEX_API_KEY` wins over auth.json when both are configured, as
-    // Claude Code uses an API key over an OAuth token.
-    ...(plan.provider.id === "openai" && apiKey ? { apiKey } : {}),
+    // `CODEX_API_KEY` wins over auth.json, so a run with a sign-in gets none.
+    ...(plan.provider.id === "openai" && apiKey && !home.signIn ? { apiKey } : {}),
   });
 }
 
@@ -159,6 +161,10 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
   /** The turn completed (`turn.completed` arrived). */
   let completed = false;
   let lastError: string | undefined;
+  /** What a resumed thread had used before this run. */
+  let before: Usage | undefined;
+  let rollout: RolloutReader | undefined;
+  let compactions = 0;
   /** How much of each item's text has been written to the reply. */
   const written = new Map<string, { text: number; reasoning: number }>();
   /** Tool calls already added, so a later update doesn't add the block again. */
@@ -173,6 +179,26 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     return created;
   };
 
+  /** What this run used, given what its thread did. */
+  const statsOf = (total: Usage) => turnStats(plan.provider.id, request.model.id, usageSince(total, before));
+
+  /** Report what the rollout says is new, one read at a time. */
+  let following = Promise.resolve();
+  const followRollout = () =>
+    (following = following
+      .then(async () => {
+        const { total, context, compactions: more } = rolloutUsage((await rollout?.read()) ?? []);
+        if (!total && !context && !more) return;
+        compactions += more;
+        progress({
+          ...(total && statsOf(total)),
+          ...(context && { context }),
+          ...(compactions > 0 && { compactions }),
+        });
+      })
+      // The turn goes on without its numbers.
+      .catch((err: unknown) => log("[codex]", `Couldn't read the rollout: ${errorMessage(err)}`)));
+
   const handle = (event: ThreadEvent) => {
     switch (event.type) {
       case "thread.started":
@@ -182,7 +208,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         return;
       case "turn.completed":
         completed = true;
-        progress(turnStats(plan.provider.id, request.model.id, event.usage));
+        progress(statsOf(event.usage));
         return;
       case "turn.failed":
         failure = event.error.message;
@@ -197,6 +223,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       case "item.updated":
       case "item.completed":
         handleItem(event.item, event.type);
+        if (event.type !== "item.updated") void followRollout();
         return;
     }
   };
@@ -312,6 +339,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       builtinSubagents: request.builtinSubagents,
       tools: request.tools,
       signal,
+      ...(request.credential && { credential: request.credential }),
       ...(guarded && { guardedWorkdir: context.workdir }),
       ...(plan.provider.context !== undefined && { contextWindow: plan.provider.context }),
     });
@@ -339,8 +367,11 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     if (request.resume) {
       try {
         const saved = await readTranscript(request.resume.transcript, workdir);
-        await restoreSession(saved, home.dir);
+        const file = await restoreSession(saved, home.dir);
         threadId = saved.threadId;
+        before = rolloutUsage(saved.lines).total;
+        rollout = new RolloutReader(home.dir, threadId);
+        await rollout.skip(file);
         savedFile = saved.sessionFile;
         log("[codex]", `Continuing thread ${threadId} (${saved.lines.length} entries).`);
       } catch (err) {
@@ -370,6 +401,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       if (event.type === "thread.started" && !threadId) {
         // A new thread: from here on the transcript follows its rollout.
         writer.start(event.thread_id);
+        rollout = new RolloutReader(home.dir, event.thread_id);
       }
       handle(event);
     }
@@ -380,6 +412,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     }
   } finally {
     await writer?.stop().catch(() => {});
+    // The last response's, and all there is for a turn that was stopped or failed.
+    await followRollout();
     if (home) {
       await keepRefreshedSignIn(home, context);
       await removeCodexHome(home);
@@ -423,6 +457,7 @@ async function complete(request: CompletionRequest, context: CompletionContext):
       instructions: request.instructions,
       builtinSubagents: false,
       once: true,
+      ...(request.credential && { credential: request.credential }),
       ...(provider.context !== undefined && { contextWindow: provider.context }),
     });
     const codex = codexFor(home, { provider });

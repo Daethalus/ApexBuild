@@ -1,5 +1,5 @@
 import { KeyRoundIcon, PencilIcon, PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
-import { type FormEvent, Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, Fragment, useCallback, useEffect, useState } from "react";
 
 import { SettingsGroup, SettingsPageHeader } from "@/components/settings/settings-page";
 import { Badge } from "@/components/ui/badge";
@@ -24,35 +24,64 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { request } from "@/lib/api-client";
+import { cn } from "@/lib/utils";
 import {
+  type AddModelSecretInput,
   MODEL_PROVIDERS,
+  MODEL_SECRET_LABEL_LIMIT,
   MODEL_SECRET_RUNTIMES,
   MODEL_SECRET_VALUE_LIMIT,
   type ModelSecret,
   type ModelSecretList,
+  type ModelSecretSettingsInput,
+  type ModelSecretStrategy,
+  type UpdateModelSecretInput,
 } from "@apex/protocol/model-secrets";
 
 import { MODEL_SECRETS_CHANGE } from "../usage/model-usage";
 
 type Provider = (typeof MODEL_PROVIDERS)[number];
-type SecretsByName = ReadonlyMap<string, ModelSecret>;
+type Definition = Provider["secrets"][number];
+
+const API = "/api/account/model-secrets";
 
 const runtimeNames = (provider: Provider) => provider.runtimes.map((id) => MODEL_SECRET_RUNTIMES[id]);
 
-/** The provider's secrets that are set, in catalog order. */
-const storedSecrets = (provider: Provider, stored: SecretsByName) =>
-  provider.secrets.flatMap((definition) => {
-    const secret = stored.get(definition.name);
-    return secret ? [{ definition, secret }] : [];
-  });
+const definitionOf = (provider: Provider, secret: ModelSecret): Definition =>
+  provider.secrets.find((definition) => definition.name === secret.name) ?? provider.secrets[0];
+
+/** The user's secrets for `provider`, in the order they were added. */
+const secretsOf = (provider: Provider, secrets: ModelSecret[]) =>
+  secrets.filter((secret) => provider.secrets.some((definition) => definition.name === secret.name));
+
+/** "API key ••••1234", or what a pasted file is. */
+const hintOf = (definition: Definition, secret: ModelSecret) =>
+  secret.hint === "file" ? `${definition.label} · a file's contents` : `${definition.label} ••••${secret.hint}`;
+
+const STRATEGIES: { id: ModelSecretStrategy; label: string; summary: string }[] = [
+  {
+    id: "round-robin",
+    label: "Round robin",
+    summary: "Shares your runs between them, so that all plans stay about equally used.",
+  },
+  {
+    id: "in-order",
+    label: "One after the other",
+    summary: "Uses the first in the list until its plan has no usage left, then the next.",
+  },
+];
+
+/** What a dialog is open for. */
+type Editing = { provider: Provider; secret: ModelSecret | null };
 
 /**
  * Settings → Model secrets: the signed-in user's own (docs/user-ownership.md).
  * Every run of theirs gets them, in every workspace: their chats, the tasks
  * they start a manager on, their subagents, the workflows they execute and
- * their director. The page lists only the providers the user configured, so
- * it stays short however many providers the runtimes support; the rest are a
- * search away in "Add provider".
+ * their director. A provider can have several; agents don't see them, and which
+ * one a run uses follows the strategy chosen here. The page lists only the
+ * providers the user configured, so it stays short however many providers the
+ * runtimes support; the rest are a search away in "Add secret".
  */
 export function ModelSecretsSettings({
   embedded = false,
@@ -63,26 +92,23 @@ export function ModelSecretsSettings({
   /** Whether the user has at least one model secret, once loaded or changed. */
   onConfiguredChange?: (configured: boolean) => void;
 } = {}) {
-  const apiBase: string | null = "/api/account/model-secrets";
   const [secrets, setSecrets] = useState<ModelSecret[]>([]);
+  const [strategy, setStrategy] = useState<ModelSecretStrategy>("round-robin");
   const [developmentKey, setDevelopmentKey] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
-  const [editing, setEditing] = useState<Provider | null>(null);
-  const [removing, setRemoving] = useState<Provider | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [removing, setRemoving] = useState<{ provider: Provider; secret: ModelSecret } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const stored: SecretsByName = useMemo(
-    () => new Map(secrets.map((secret) => [secret.name, secret])),
-    [secrets]
-  );
-  const configured = MODEL_PROVIDERS.filter((provider) => storedSecrets(provider, stored).length > 0);
+  const configured = MODEL_PROVIDERS.filter((provider) => secretsOf(provider, secrets).length > 0);
 
   const apply = useCallback(
     (list: ModelSecretList) => {
       setSecrets(list.secrets);
+      setStrategy(list.strategy);
       setDevelopmentKey(list.developmentKey);
       setError(null);
       onConfiguredChange?.(list.secrets.length > 0);
@@ -91,20 +117,18 @@ export function ModelSecretsSettings({
   );
 
   const load = useCallback(async () => {
-    if (!apiBase) return;
     try {
-      apply(await request<ModelSecretList>(apiBase));
+      apply(await request<ModelSecretList>(API));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the model secrets.");
     } finally {
       setLoading(false);
     }
-  }, [apiBase, apply]);
+  }, [apply]);
 
   useEffect(() => {
-    if (!apiBase) return;
     let cancelled = false;
-    request<ModelSecretList>(apiBase).then(
+    request<ModelSecretList>(API).then(
       (list) => {
         if (cancelled) return;
         apply(list);
@@ -119,21 +143,32 @@ export function ModelSecretsSettings({
     return () => {
       cancelled = true;
     };
-  }, [apiBase, apply]);
+  }, [apply]);
+
+  const changeStrategy = async (next: ModelSecretStrategy) => {
+    const previous = strategy;
+    setStrategy(next);
+    setError(null);
+    try {
+      const body: ModelSecretSettingsInput = { strategy: next };
+      await request(API, { method: "PATCH", body: JSON.stringify(body) });
+    } catch (err) {
+      setStrategy(previous);
+      setError(err instanceof Error ? err.message : "Could not save the setting.");
+    }
+  };
 
   const remove = async () => {
-    if (!apiBase || !removing) return;
+    if (!removing) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      for (const { definition } of storedSecrets(removing, stored)) {
-        await request<void>(`${apiBase}/${definition.name}`, { method: "DELETE" });
-      }
-      setNotice(`Removed the ${removing.name} secrets.`);
+      await request<void>(`${API}/${removing.secret.id}`, { method: "DELETE" });
+      setNotice(`Removed "${removing.secret.label}" from ${removing.provider.name}.`);
       window.dispatchEvent(new Event(MODEL_SECRETS_CHANGE));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not remove them.");
+      setError(err instanceof Error ? err.message : "Could not remove it.");
     } finally {
       setRemoving(null);
       setBusy(false);
@@ -175,7 +210,7 @@ export function ModelSecretsSettings({
         </p>
       ) : (
         <div className="space-y-4">
-          <SettingsGroup title="Providers">
+          <SettingsGroup title="Secrets">
             <div className="flex items-start gap-3 py-4">
               <div className="min-w-0 flex-1">
                 <p className="font-medium text-sm">Keys for model providers</p>
@@ -183,11 +218,12 @@ export function ModelSecretsSettings({
                   Your runs get them in every workspace — your chats, the tasks you start, the
                   subagents your managers spawn, the workflows you execute and your director — in
                   place of the worker&apos;s own credentials for the same provider. Providers you
-                  don&apos;t set here use the worker&apos;s.
+                  don&apos;t set here use the worker&apos;s. Add several for one provider, such as
+                  two subscriptions, to use them all.
                 </p>
               </div>
               <Button onClick={() => setPicking(true)} size="sm">
-                <PlusIcon />Add provider
+                <PlusIcon />Add secret
               </Button>
             </div>
             {configured.length === 0 ? (
@@ -196,16 +232,17 @@ export function ModelSecretsSettings({
               </p>
             ) : (
               configured.map((provider) => (
-                <ProviderRow
+                <ProviderSecrets
                   key={provider.id}
-                  onEdit={() => setEditing(provider)}
-                  onRemove={() => setRemoving(provider)}
+                  onEdit={(secret) => setEditing({ provider, secret })}
+                  onRemove={(secret) => setRemoving({ provider, secret })}
                   provider={provider}
-                  stored={stored}
+                  secrets={secretsOf(provider, secrets)}
                 />
               ))
             )}
           </SettingsGroup>
+          {!embedded && <StrategyChoice onChange={(next) => void changeStrategy(next)} value={strategy} />}
           <p className="text-muted-foreground text-xs">
             Runs that start after a change use it. Agents in a sandbox can read the secrets their
             run gets. Values are encrypted at rest and never shown again; nobody else sees them,
@@ -219,26 +256,25 @@ export function ModelSecretsSettings({
           <ProviderPicker
             onPick={(provider) => {
               setPicking(false);
-              setEditing(provider);
+              setEditing({ provider, secret: null });
             }}
-            stored={stored}
+            secrets={secrets}
           />
         )}
       </Dialog>
 
       <Dialog onOpenChange={(open) => !open && setEditing(null)} open={editing !== null}>
-        {editing && apiBase && (
-          <ProviderForm
-            apiBase={apiBase}
-            key={editing.id}
+        {editing && (
+          <SecretForm
+            key={editing.secret?.id ?? editing.provider.id}
             onSaved={async (message) => {
               setEditing(null);
               setNotice(message);
               window.dispatchEvent(new Event(MODEL_SECRETS_CHANGE));
               await load();
             }}
-            provider={editing}
-            stored={stored}
+            provider={editing.provider}
+            secret={editing.secret}
           />
         )}
       </Dialog>
@@ -247,14 +283,11 @@ export function ModelSecretsSettings({
         {removing && (
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Remove the {removing.name} secrets?</DialogTitle>
+              <DialogTitle>Remove &quot;{removing.secret.label}&quot;?</DialogTitle>
               <DialogDescription>
-                Removes the{" "}
-                {storedSecrets(removing, stored)
-                  .map(({ definition }) => definition.label)
-                  .join(" and ")}
-                . Runs that start from now on use the worker&apos;s own credentials for {removing.name}, if it
-                has any.
+                {secretsOf(removing.provider, secrets).length > 1
+                  ? `Runs that start from now on use your other ${removing.provider.name} secrets.`
+                  : `Runs that start from now on use the worker's own credentials for ${removing.provider.name}, if it has any.`}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
@@ -270,54 +303,112 @@ export function ModelSecretsSettings({
   );
 }
 
-/** One configured provider: which runtimes use it and the hints of its secrets. */
-function ProviderRow({
+/** One configured provider, which runtimes use it, and each of its secrets. */
+function ProviderSecrets({
   provider,
-  stored,
+  secrets,
   onEdit,
   onRemove,
 }: {
   provider: Provider;
-  stored: SecretsByName;
-  onEdit: () => void;
-  onRemove: () => void;
+  secrets: ModelSecret[];
+  onEdit: (secret: ModelSecret) => void;
+  onRemove: (secret: ModelSecret) => void;
 }) {
-  const set = storedSecrets(provider, stored);
-  const updated = Math.max(...set.map(({ secret }) => Date.parse(secret.updatedAt)));
-  const unreadable = set.filter(({ secret }) => !secret.readable);
   return (
-    <div className="flex min-w-0 items-center gap-3 py-4">
-      <KeyRoundIcon className="size-4 shrink-0 text-muted-foreground" />
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <p className="truncate font-medium text-sm">{provider.name}</p>
-          <RuntimeBadges provider={provider} />
-        </div>
-        <p className="truncate text-muted-foreground text-xs">
-          {set
-            .map(({ definition, secret }) =>
-              secret.hint === "file"
-                ? `${definition.label} · a file's contents`
-                : `${definition.label} ••••${secret.hint}`
-            )
-            .join(" · ")}{" "}
-          · updated{" "}
-          {new Date(updated).toLocaleDateString()}
-        </p>
-        {unreadable.length > 0 && (
-          <p className="text-destructive text-xs">
-            Can&apos;t read the {unreadable.map(({ definition }) => definition.label).join(" and ")} with the
-            current key. Replace {unreadable.length === 1 ? "it" : "them"}.
-          </p>
-        )}
+    <div className="space-y-3 py-4">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <p className="truncate font-medium text-sm">{provider.name}</p>
+        <RuntimeBadges provider={provider} />
       </div>
-      <Button aria-label={`Edit ${provider.name}`} onClick={onEdit} size="icon-sm" variant="ghost">
-        <PencilIcon />
-      </Button>
-      <Button aria-label={`Remove ${provider.name}`} onClick={onRemove} size="icon-sm" variant="ghost">
-        <Trash2Icon />
-      </Button>
+      <ul aria-label={`${provider.name} secrets`} className="space-y-3">
+        {secrets.map((secret) => (
+          <li className="flex min-w-0 items-center gap-3" key={secret.id}>
+            <KeyRoundIcon className="size-4 shrink-0 text-muted-foreground" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm">{secret.label}</p>
+              <p className="truncate text-muted-foreground text-xs">
+                {hintOf(definitionOf(provider, secret), secret)} · updated{" "}
+                {new Date(secret.updatedAt).toLocaleDateString()}
+              </p>
+              {!secret.readable && (
+                <p className="text-destructive text-xs">Can&apos;t be read with the current key. Replace it.</p>
+              )}
+            </div>
+            <Button
+              aria-label={`Edit ${provider.name} ${secret.label}`}
+              onClick={() => onEdit(secret)}
+              size="icon-sm"
+              variant="ghost"
+            >
+              <PencilIcon />
+            </Button>
+            <Button
+              aria-label={`Remove ${provider.name} ${secret.label}`}
+              onClick={() => onRemove(secret)}
+              size="icon-sm"
+              variant="ghost"
+            >
+              <Trash2Icon />
+            </Button>
+          </li>
+        ))}
+      </ul>
     </div>
+  );
+}
+
+/** Which of a provider's secrets a run uses. */
+function StrategyChoice({
+  value,
+  onChange,
+}: {
+  value: ModelSecretStrategy;
+  onChange: (strategy: ModelSecretStrategy) => void;
+}) {
+  return (
+    <fieldset className="pb-4">
+      <legend className="font-medium text-sm">When a provider has several secrets</legend>
+      <p className="mt-1 mb-3 text-muted-foreground text-sm">
+        Keys that bill per token are only used when no plan has usage left.
+      </p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {STRATEGIES.map(({ id, label, summary }) => (
+          <RadioCard checked={value === id} key={id} label={label} name="model-secret-strategy" onSelect={() => onChange(id)}>
+            {summary}
+          </RadioCard>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+function RadioCard({
+  name,
+  label,
+  checked,
+  disabled = false,
+  onSelect,
+  children,
+}: {
+  name: string;
+  label: string;
+  checked: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+  children?: string;
+}) {
+  return (
+    <label
+      className={cn(
+        "block cursor-pointer rounded-lg border p-3 transition-colors has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50",
+        checked ? "border-primary bg-primary/5" : "hover:bg-muted/50"
+      )}
+    >
+      <input checked={checked} className="sr-only" disabled={disabled} name={name} onChange={onSelect} type="radio" />
+      <span className="block font-medium text-sm">{label}</span>
+      {children && <span className="block text-muted-foreground text-xs">{children}</span>}
+    </label>
   );
 }
 
@@ -329,26 +420,26 @@ function RuntimeBadges({ provider }: { provider: Provider }) {
   ));
 }
 
-/** Search the catalog. A provider that is already set opens for editing. */
+/** Search the catalog. A provider that has secrets can get another one. */
 function ProviderPicker({
-  stored,
+  secrets,
   onPick,
 }: {
-  stored: SecretsByName;
+  secrets: ModelSecret[];
   onPick: (provider: Provider) => void;
 }) {
   return (
     <DialogContent className="sm:max-w-lg">
       <DialogHeader>
-        <DialogTitle>Add a model provider</DialogTitle>
-        <DialogDescription>Choose the provider whose key your agents should use.</DialogDescription>
+        <DialogTitle>Add a model secret</DialogTitle>
+        <DialogDescription>Choose its provider. You can add several for the same one.</DialogDescription>
       </DialogHeader>
       <Command className="rounded-lg! border bg-transparent p-0" label="Model providers">
         <CommandInput autoFocus placeholder="Search providers" />
         <CommandList className="max-h-80">
           <CommandEmpty>No provider matches.</CommandEmpty>
           {MODEL_PROVIDERS.map((provider) => {
-            const added = storedSecrets(provider, stored).length > 0;
+            const added = secretsOf(provider, secrets).length;
             return (
               <CommandItem
                 key={provider.id}
@@ -363,7 +454,7 @@ function ProviderPicker({
                   </div>
                   <p className="truncate text-muted-foreground text-xs">{provider.description}</p>
                 </div>
-                {added && <span className="shrink-0 text-muted-foreground text-xs">Added</span>}
+                {added > 0 && <span className="shrink-0 text-muted-foreground text-xs">{added} added</span>}
               </CommandItem>
             );
           })}
@@ -373,153 +464,130 @@ function ProviderPicker({
   );
 }
 
-/**
- * A provider's secrets. Blank fields keep what is stored; a stored one can be
- * marked for removal. Nothing changes until Save.
- */
-function ProviderForm({
-  apiBase,
+/** A new secret, or one to rename or replace: its stored value stays when the field is blank. */
+function SecretForm({
   provider,
-  stored,
+  secret,
   onSaved,
 }: {
-  /** `/api/account/model-secrets`. */
-  apiBase: string;
   provider: Provider;
-  stored: SecretsByName;
+  /** Null: a new one. */
+  secret: ModelSecret | null;
   onSaved: (message: string) => Promise<void>;
 }) {
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [removals, setRemovals] = useState<ReadonlySet<string>>(new Set());
+  const [name, setName] = useState<Definition["name"]>(secret?.name ?? provider.secrets[0].name);
+  const [value, setValue] = useState("");
+  const [label, setLabel] = useState(secret?.label ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const isNew = storedSecrets(provider, stored).length === 0;
-  const changes = provider.secrets.filter(
-    (definition) => removals.has(definition.name) || values[definition.name]?.trim()
-  );
-
-  const toggleRemoval = (name: string) => {
-    setRemovals((current) => {
-      const next = new Set(current);
-      if (!next.delete(name)) next.add(name);
-      return next;
-    });
-    setValues((current) => ({ ...current, [name]: "" }));
-    setError(null);
-  };
+  const definition = provider.secrets.find((candidate) => candidate.name === name) ?? provider.secrets[0];
+  const multiline = "multiline" in definition && definition.multiline === true;
+  const renamed = label.trim() !== "" && label.trim() !== secret?.label;
+  const ready = secret ? Boolean(value.trim()) || renamed : Boolean(value.trim());
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving || !changes.length) return;
+    if (saving || !ready) return;
     setSaving(true);
     setError(null);
     try {
-      for (const definition of changes) {
-        const path = `${apiBase}/${definition.name}`;
-        if (removals.has(definition.name)) {
-          await request<void>(path, { method: "DELETE" });
-        } else {
-          await request(path, { method: "PUT", body: JSON.stringify({ value: values[definition.name] }) });
-        }
+      if (secret) {
+        const body: UpdateModelSecretInput = { ...(value.trim() && { value }), ...(renamed && { label }) };
+        await request(`${API}/${secret.id}`, { method: "PATCH", body: JSON.stringify(body) });
+        await onSaved(`Saved "${label.trim() || secret.label}".`);
+      } else {
+        const body: AddModelSecretInput = { name, value, ...(label.trim() && { label }) };
+        const added = await request<{ secret: ModelSecret }>(API, { method: "POST", body: JSON.stringify(body) });
+        await onSaved(`Added "${added.secret.label}" to ${provider.name}. Runs that start from now on can use it.`);
       }
-      await onSaved(`Saved ${provider.name}. Runs that start from now on use it.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save it.");
       setSaving(false);
     }
   };
 
+  const field = {
+    "aria-describedby": "model-secret-value-description",
+    autoComplete: "off",
+    disabled: saving,
+    id: "model-secret-value",
+    maxLength: MODEL_SECRET_VALUE_LIMIT,
+    placeholder: secret
+      ? secret.hint === "file"
+        ? "Leave blank to keep the stored value"
+        : `••••${secret.hint} (leave blank to keep)`
+      : definition.placeholder,
+    spellCheck: false,
+    value,
+  };
+  const change = (next: string) => {
+    setValue(next);
+    setError(null);
+  };
+
   return (
     <DialogContent className="sm:max-w-md">
       <DialogHeader>
-        <DialogTitle>{isNew ? `Add ${provider.name}` : provider.name}</DialogTitle>
-        <DialogDescription>
-          {provider.description} Used by {runtimeNames(provider).join(" and ")}.
-        </DialogDescription>
+        <DialogTitle>{secret ? `${provider.name}: ${secret.label}` : `Add a secret for ${provider.name}`}</DialogTitle>
+        <DialogDescription>{provider.description}</DialogDescription>
       </DialogHeader>
       <form className="space-y-4" onSubmit={submit}>
-        {provider.secrets.map((definition) => {
-          const secret = stored.get(definition.name);
-          const removed = removals.has(definition.name);
-          const multiline = "multiline" in definition && definition.multiline === true;
-          const id = `model-secret-${definition.name.toLowerCase()}`;
-          return (
-            <div className="space-y-1.5 text-sm" key={definition.name}>
-              <div className="flex items-baseline gap-2">
-                <label className="font-medium" htmlFor={id}>
-                  {definition.label}
-                </label>
-                <code className="min-w-0 flex-1 truncate font-mono text-muted-foreground text-xs">
-                  {definition.name}
-                </code>
-                {secret && (
-                  <Button
-                    className="h-auto px-1.5 py-0.5 text-xs"
-                    disabled={saving}
-                    onClick={() => toggleRemoval(definition.name)}
-                    size="sm"
-                    type="button"
-                    variant="ghost"
-                  >
-                    {removed ? "Keep" : "Remove"}
-                  </Button>
-                )}
-              </div>
-              {multiline ? (
-                <Textarea
-                  aria-describedby={`${id}-description`}
-                  autoComplete="off"
-                  className="min-h-32 font-mono text-xs"
-                  disabled={saving || removed}
-                  id={id}
-                  maxLength={MODEL_SECRET_VALUE_LIMIT}
-                  onChange={(event) => {
-                    setValues((current) => ({ ...current, [definition.name]: event.target.value }));
-                    setError(null);
+        {!secret && provider.secrets.length > 1 && (
+          <fieldset>
+            <legend className="mb-1.5 font-medium text-sm">Type</legend>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {provider.secrets.map((candidate) => (
+                <RadioCard
+                  checked={candidate.name === name}
+                  disabled={saving}
+                  key={candidate.name}
+                  label={candidate.label}
+                  name="model-secret-type"
+                  onSelect={() => {
+                    setName(candidate.name);
+                    change("");
                   }}
-                  placeholder={
-                    removed
-                      ? "Removed when you save"
-                      : secret
-                        ? "Leave blank to keep the stored value"
-                        : definition.placeholder
-                  }
-                  spellCheck={false}
-                  value={values[definition.name] ?? ""}
                 />
-              ) : (
-                <Input
-                  aria-describedby={`${id}-description`}
-                  autoComplete="off"
-                  className="font-mono"
-                  disabled={saving || removed}
-                  id={id}
-                  maxLength={MODEL_SECRET_VALUE_LIMIT}
-                  onChange={(event) => {
-                    setValues((current) => ({ ...current, [definition.name]: event.target.value }));
-                    setError(null);
-                  }}
-                  placeholder={
-                    removed
-                      ? "Removed when you save"
-                      : secret
-                        ? `••••${secret.hint} (leave blank to keep)`
-                        : definition.placeholder
-                  }
-                  spellCheck={false}
-                  type="password"
-                  value={values[definition.name] ?? ""}
-                />
-              )}
-              <p className="text-muted-foreground text-xs" id={`${id}-description`}>
-                <Described text={definition.description} />
-                {secret && !secret.readable && (
-                  <span className="text-destructive"> Can&apos;t be read with the current key; replace it.</span>
-                )}
-              </p>
+              ))}
             </div>
-          );
-        })}
+          </fieldset>
+        )}
+        <div className="space-y-1.5 text-sm">
+          <div className="flex items-baseline gap-2">
+            <label className="font-medium" htmlFor={field.id}>
+              {definition.label}
+            </label>
+            <code className="min-w-0 flex-1 truncate font-mono text-muted-foreground text-xs">{definition.name}</code>
+          </div>
+          {multiline ? (
+            <Textarea {...field} className="min-h-32 font-mono text-xs" onChange={(event) => change(event.target.value)} />
+          ) : (
+            <Input {...field} className="font-mono" onChange={(event) => change(event.target.value)} type="password" />
+          )}
+          <p className="text-muted-foreground text-xs" id={field["aria-describedby"]}>
+            <Described text={definition.description} />
+            {secret && !secret.readable && (
+              <span className="text-destructive"> Can&apos;t be read with the current key; replace it.</span>
+            )}
+          </p>
+        </div>
+        <div className="space-y-1.5 text-sm">
+          <label className="block font-medium" htmlFor="model-secret-label">
+            Name{!secret && <span className="font-normal text-muted-foreground"> (optional)</span>}
+          </label>
+          <Input
+            autoComplete="off"
+            disabled={saving}
+            id="model-secret-label"
+            maxLength={MODEL_SECRET_LABEL_LIMIT}
+            onChange={(event) => {
+              setLabel(event.target.value);
+              setError(null);
+            }}
+            placeholder="Work, Personal, …"
+            value={label}
+          />
+        </div>
         {error && (
           <p className="text-destructive text-sm" role="alert">
             {error}
@@ -527,7 +595,7 @@ function ProviderForm({
         )}
         <DialogFooter>
           <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
-          <Button disabled={saving || !changes.length} type="submit">
+          <Button disabled={saving || !ready} type="submit">
             {saving && <Spinner />}
             {saving ? "Saving…" : "Save"}
           </Button>

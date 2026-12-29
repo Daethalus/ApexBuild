@@ -116,7 +116,7 @@ All tools act as the API key's user. Workspace tools accept `workspace` (slug or
 | `set_environment_variable` | Add or replace a workspace environment variable (workspace admins). The value is stored encrypted, is never returned again, and every run of the workspace gets it in its environment; don't repeat the value in your reply. |
 | `delete_environment_variable` | Remove a workspace environment variable (workspace admins). Runs queued after it no longer get it. |
 | `list_runtimes` | The agent runtimes and models this server offers. |
-| `get_usage_limits` | How much of your own plan limits your model providers (Claude, OpenCode Go, Codex and any others the sidebar lists) have used: plan, state, each window's percent used of its 100% limit and reset time, and any error or not-configured message. Read with the credentials your own runs use (your account's model secrets; in the desktop app also the computer's sign-ins) from the sidebar's cached account model-usage route; never secrets or credentials. |
+| `get_usage_limits` | How much of your own plan limits your model providers (Claude, OpenCode Go, Codex and any others the sidebar lists) have used, once for each of your model secrets: plan, state, each window's percent used of its 100% limit and reset time, and any error or not-configured message. Read with the credentials your own runs use (your account's model secrets; in the desktop app also the computer's sign-ins) from the sidebar's cached account model-usage route; never secrets or credentials. |
 | `list_sessions` | The user's chat sessions, newest first, with run status, real last activity and what the active run is doing; `archived: true` lists the archive. |
 | `get_session` | One session's details and transcript, with its last activity and current activity, optionally with the agent's tool calls. |
 | `get_session_progress` | A lightweight progress view of a session for polling: status, activity, last N tool calls with truncated results, tool-call and commit counts, latest test result, and (`since`) only newer activity. |
@@ -154,9 +154,9 @@ All tools act as the API key's user. Workspace tools accept `workspace` (slug or
 | `list_workflow_runs` | The workflow's runs, newest first. |
 | `get_workflow_run` | One run's node statuses, agent outputs and (optionally) the log. |
 | `cancel_workflow_run` | Cancel a running workflow run. |
-| `list_inbox` | The user's notifications in a workspace, with the unread count. |
-| `mark_inbox_read` | Mark one item or everything read. |
-| `archive_inbox_item` | Move one item, or every item, out of the inbox. |
+| `list_inbox` | The user's notifications of all their workspaces, or of one, with the unread count. |
+| `mark_inbox_read` | Mark one item or everything read, in all workspaces or in one. |
+| `archive_inbox_item` | Move one item, or every item, out of the inbox, in all workspaces or in one. |
 | `list_registration_invites` | Whether public sign-up is open and which invite links work. Server admins. |
 | `create_registration_invite` | Create a one-use invite link (returned once, 1–30 days). Server admins. |
 | `revoke_registration_invite` | Revoke an invite link. Server admins. |

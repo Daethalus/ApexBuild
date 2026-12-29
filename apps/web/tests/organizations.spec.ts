@@ -67,7 +67,7 @@ test("an organization's people are found, added, changed and removed", async ({ 
 });
 
 test("a workspace's members are its organization's", async ({ page }) => {
-  await page.goto("/acme/settings/members");
+  await page.goto("/acme/members");
   await expect(page.getByText("This workspace belongs to Acme Inc")).toBeVisible();
   await expect(page.getByText("Grace Hopper")).toBeVisible();
   await page.getByRole("link", { name: "Acme Inc" }).click();
@@ -76,7 +76,7 @@ test("a workspace's members are its organization's", async ({ page }) => {
 
 test("a workspace is moved from its general settings, after a question", async ({ page, allowed }) => {
   allowed.push(/409/);
-  await page.goto("/acme/settings/general");
+  await page.goto("/acme/general");
   await page.getByRole("button", { name: "Move…" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("Whoever is only in Acme Inc no longer can.");
@@ -137,7 +137,7 @@ test.describe("the desktop app", () => {
     await page.goto("/settings/account");
     await expect(page.getByRole("link", { name: "Account" }).first()).toBeVisible();
     await nothing();
-    await page.goto("/acme/settings/general");
+    await page.goto("/acme/general");
     await expect(page.getByText("Workspace ID")).toBeVisible();
     await nothing();
     await page.getByRole("button", { name: "Acme, switch workspace" }).click();
@@ -151,7 +151,7 @@ test.describe("the desktop app", () => {
     await expect.poll(() => pathOf(page)).toBe("/settings/account");
     await page.goto(`/settings/organizations/${ids.organization}`);
     await expect.poll(() => pathOf(page)).toBe("/settings/account");
-    await page.goto("/acme/settings/members");
-    await expect.poll(() => pathOf(page)).toBe("/acme/settings/general");
+    await page.goto("/acme/members");
+    await expect.poll(() => pathOf(page)).toBe("/acme/general");
   });
 });

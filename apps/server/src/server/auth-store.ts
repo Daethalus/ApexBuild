@@ -6,7 +6,7 @@ import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } fr
 import { userInfo } from "node:os";
 import { promisify } from "node:util";
 
-import { and, asc, eq, lt, ne } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, ne } from "drizzle-orm";
 
 import {
   type AuthUser,
@@ -16,6 +16,7 @@ import {
 import { authCookie } from "../lib/auth/constants.ts";
 
 import { currentRequest, requestCookie } from "../http/context.ts";
+import { isLocalMode } from "./config.ts";
 import { db, isUniqueViolation, type Tx } from "./db/index.ts";
 import {
   authSessions,
@@ -30,6 +31,9 @@ import { claimRegistrationAccess, REGISTRATION_CLOSED_MESSAGE } from "./registra
 const scrypt = promisify(scryptCallback);
 
 export const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+/** A paired device's (`devices.ts`): pairing it again needs someone at the computer. Browsers keep no cookie much longer. */
+const DEVICE_TTL_MS = 1000 * 60 * 60 * 24 * 365;
+const LAST_USED_UPDATE_MS = 60_000;
 
 export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 200;
@@ -118,12 +122,21 @@ export async function toAuthUser(row: UserRow, providers: OAuthProvider[]): Prom
     hasPassword: !!row.passwordHash,
     providers,
     serverAdmin: row.serverAdmin,
+    setupDone: row.setupDoneAt !== null,
   };
 }
 
 export async function userById(id: string): Promise<AuthUser | null> {
   const [row] = await db().select().from(users).where(eq(users.id, id));
   return row ? await toAuthUser(row, await providerRows(id)) : null;
+}
+
+/** They left the welcome setup for the app. The first time counts. */
+export async function finishSetup(userId: string): Promise<void> {
+  await db()
+    .update(users)
+    .set({ setupDoneAt: new Date() })
+    .where(and(eq(users.id, userId), isNull(users.setupDoneAt)));
 }
 
 export async function userByEmail(email: string): Promise<UserRow | null> {
@@ -144,28 +157,38 @@ export async function getAuthUser(): Promise<AuthUser | null> {
   if (!token) return null;
   const [row] = await db()
     .select({
+      id: authSessions.id,
       userId: authSessions.userId,
       expiresAt: authSessions.expiresAt,
+      device: authSessions.device,
+      lastUsedAt: authSessions.lastUsedAt,
     })
     .from(authSessions)
     .where(eq(authSessions.tokenHash, hashToken(token)));
   if (!row || row.expiresAt.getTime() <= Date.now()) return null;
-  return userById(row.userId);
+  const user = await userById(row.userId);
+  if (!user || row.device === null) return user;
+  if (Date.now() - row.lastUsedAt.getTime() > LAST_USED_UPDATE_MS) {
+    await db().update(authSessions).set({ lastUsedAt: new Date() }).where(eq(authSessions.id, row.id));
+  }
+  return { ...user, viaDevice: true };
 }
 
-/** Create a browser session and return its cookie value. */
+/** Create a browser session, or with `device` a paired device's, and return its cookie value. */
 export async function createAuthSession(
   userId: string,
-  tx?: Tx
+  tx?: Tx,
+  device: string | null = null
 ): Promise<{ token: string; expiresAt: Date }> {
   const conn = tx ?? db();
   const token = randomBytes(32).toString("base64url");
-  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+  const expiresAt = new Date(Date.now() + (device === null ? SESSION_TTL_MS : DEVICE_TTL_MS));
   // Drop stale rows as we go; the expiry index makes this cheap.
   await conn.delete(authSessions).where(lt(authSessions.expiresAt, new Date()));
   await conn.insert(authSessions).values({
     userId,
     tokenHash: hashToken(token),
+    device,
     expiresAt,
   });
   return { token, expiresAt };
@@ -371,11 +394,17 @@ async function ensureServerAdminExists(): Promise<void> {
     .where(eq(users.id, oldest.id));
 }
 
+/** `local` mode has no passwords, not even one an account got when the data directory was a server's. */
+function refuseInLocalMode(): void {
+  if (isLocalMode()) throw new AuthError("The desktop app has no passwords. Other devices are paired with it instead.", 403);
+}
+
 /** Check email and password. The error is deliberately vague. */
 export async function loginUser(body: {
   email: unknown;
   password: unknown;
 }): Promise<{ user: AuthUser; token: string; expiresAt: Date }> {
+  refuseInLocalMode();
   const email = normalizeEmail(body.email);
   const password = typeof body.password === "string" ? body.password : "";
   if (password.length > PASSWORD_MAX_LENGTH) {
@@ -403,6 +432,7 @@ export async function changePassword(
   body: { currentPassword?: unknown; newPassword: unknown },
   keepToken?: string | null
 ): Promise<AuthUser> {
+  refuseInLocalMode();
   const [row] = await db().select().from(users).where(eq(users.id, userId));
   if (!row) throw new AuthError("Account not found", 404);
   if (row.passwordHash) {
@@ -455,8 +485,7 @@ export async function oauthUser(
 /**
  * Find the account for a provider identity, link it to an account with the
  * same verified email, or create a new account. OAuth-only accounts have no
- * password until the user sets one in Settings -> Account. `created` says a
- * new account was made, so its sign-in can start with the welcome setup.
+ * password until the user sets one in Settings -> Account.
  */
 export async function findOrCreateOAuthUser(input: {
   provider: OAuthProvider;
@@ -466,14 +495,13 @@ export async function findOrCreateOAuthUser(input: {
   avatarUrl?: string | null;
   /** The registration invite link the sign-in came from; lets a new account in when sign-up is closed. */
   invite?: string | null;
-}): Promise<{ user: AuthUser; created: boolean }> {
+}): Promise<AuthUser> {
   const existing = await oauthUser(input.provider, input.providerAccountId);
-  if (existing) return { user: existing, created: false };
+  if (existing) return existing;
 
   const email = normalizeEmail(input.email);
   const name = normalizeName(input.name);
   let row = await userByEmail(email);
-  let created = false;
   if (!row) {
     try {
       row = await db().transaction(async (tx) => {
@@ -488,7 +516,6 @@ export async function findOrCreateOAuthUser(input: {
         }
         return newRow;
       });
-      created = true;
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
       // Another callback created the account between our lookup and insert.
@@ -497,7 +524,7 @@ export async function findOrCreateOAuthUser(input: {
     }
   }
   await linkOAuthAccount(row.id, input.provider, input.providerAccountId);
-  return { user: await toAuthUser(row, await providerRows(row.id)), created };
+  return toAuthUser(row, await providerRows(row.id));
 }
 
 /** Whether the user has created (or joined) at least one workspace. */

@@ -8,7 +8,7 @@
 // file treats them as one more kind of credential.
 import { randomUUID } from "node:crypto";
 
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, type AnyColumn, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
 
@@ -39,6 +39,7 @@ import { parseRepositoryUrl, webLinks } from "@apex/git/url";
 
 import { db, isUniqueViolation, isUuid, type Tx } from "./db/index.ts";
 import {
+  ciWatches,
   gitCredentials,
   type GitCredentialRow,
   githubInstallations,
@@ -51,6 +52,7 @@ import {
   subagents,
   users,
   workspaceMembers,
+  workspaceImages,
   workspaces,
 } from "./db/schema.ts";
 import type { BranchMergeContext } from "./agent-environment.ts";
@@ -645,7 +647,7 @@ export async function touchRepositoryAccess(
 
 /** Why a person can't reach a repository, for a settings or API answer. */
 const noAccessMessage = (name: string) =>
-  `You have no git access to ${name}. Add a token or connect GitHub in ${GIT_ACCESS_SETTINGS}, then connect it from Settings → Repositories.`;
+  `You have no git access to ${name}. Add a token or connect GitHub in ${GIT_ACCESS_SETTINGS}, then connect it from Workspace → Repositories.`;
 
 /**
  * Credentials to read a repository with on a person's behalf: their access,
@@ -657,6 +659,25 @@ async function readAuthFor(userId: string | null, row: RepositoryRow): Promise<G
   if (credential) return settingsAuth(credential, { repositoryUrl: row.url, access: "read" });
   if (row.public) return null;
   throw new GitStoreError(noAccessMessage(row.name), 403);
+}
+
+/** Whether a person may read a repository: with access of their own, or because it is public. */
+export async function canReadRepository(userId: string, row: RepositoryRow): Promise<boolean> {
+  return row.public || !!(await accessCredential(db(), userId, row.id));
+}
+
+/**
+ * The workspace's repository `name`, which the person must be able to read
+ * right now: their credential is opened too. Throws a `GitStoreError` for them.
+ */
+export async function readableRepository(workspaceId: string, userId: string, name: string): Promise<RepositoryRow> {
+  const [row] = await db()
+    .select()
+    .from(repositories)
+    .where(and(eq(repositories.workspaceId, workspaceId), eq(repositories.name, name)));
+  if (!row) throw new GitStoreError(`There's no repository named "${name}" in this workspace.`, 400);
+  await readAuthFor(userId, row);
+  return row;
 }
 
 /**
@@ -674,7 +695,7 @@ export async function repositoryApiToken(
   if (!credential) {
     throw new GitStoreError(
       userId
-        ? `The session's person has no git access of their own to ${repository.name}, so ApexBuild can't reach GitHub for it. They can connect it in Settings → Repositories, with a token or GitHub connection from ${GIT_ACCESS_SETTINGS}.`
+        ? `The session's person has no git access of their own to ${repository.name}, so ApexBuild can't reach GitHub for it. They can connect it in Workspace → Repositories, with a token or GitHub connection from ${GIT_ACCESS_SETTINGS}.`
         : `The session belongs to nobody any more, so ApexBuild has no git access to reach GitHub for ${repository.name} with.`,
       409
     );
@@ -683,6 +704,24 @@ export async function repositoryApiToken(
     return (await githubAppApiAuth(credential.id, repository.url, permissions)).token;
   }
   return decryptSecret(credential.tokenCiphertext ?? "", `git_credentials:${credential.id}`);
+}
+
+/**
+ * The person's own access token for a repository, or null when they reach it
+ * another way (a GitHub App connection) or not at all. For `github_api`:
+ * nothing narrows this token to the repository or to a permission, so the
+ * caller checks each call it makes with it. Throws `SecretError`.
+ */
+export async function ownAccessToken(
+  userId: string,
+  repositoryId: string
+): Promise<{ credentialId: string; token: string } | null> {
+  const credential = await accessCredential(db(), userId, repositoryId);
+  if (credential?.kind !== "token") return null;
+  return {
+    credentialId: credential.id,
+    token: decryptSecret(credential.tokenCiphertext ?? "", `git_credentials:${credential.id}`),
+  };
 }
 
 /**
@@ -924,7 +963,7 @@ export async function removeRepositoryAccess(
 }
 
 // ---------------------------------------------------------------------------
-// The workspace's repositories (Settings → Repositories)
+// The workspace's repositories (Workspace → Repositories)
 
 function repositoriesWithAccess(workspaceId: string, userId: string) {
   return db()
@@ -1130,12 +1169,24 @@ export async function updateRepository(
   }
 }
 
+/** Refuses the repository whose Dockerfile makes the workspace's image. */
 export async function deleteRepository(
   workspaceId: string,
   repositoryId: string
 ): Promise<boolean> {
   if (!isUuid(repositoryId)) return false;
   return db().transaction(async (tx) => {
+    const [image] = await tx
+      .select({ workspaceId: workspaceImages.workspaceId })
+      .from(workspaceImages)
+      .where(and(eq(workspaceImages.repositoryId, repositoryId), eq(workspaceImages.workspaceId, workspaceId)));
+    // Not turned into the default image by itself: agents may need what theirs has.
+    if (image) {
+      throw new GitStoreError(
+        "The workspace's image is built from this repository. Choose another image in Workspace → Image first.",
+        409
+      );
+    }
     const rows = await tx
       .delete(repositories)
       .where(
@@ -1155,7 +1206,7 @@ export async function deleteRepository(
  * have none to. Repositories they can't reach aren't listed: their runs
  * don't see them.
  */
-async function reachableRepositories(
+export async function reachableRepositories(
   q: Tx | ReturnType<typeof db>,
   workspaceId: string,
   userId: string | null
@@ -1259,10 +1310,22 @@ export async function sessionRepositoriesFor(
       mergeNote: sessionRepositories.mergeNote,
       claimSessionTitle: claimer.title,
       updatedAt: sessionRepositories.updatedAt,
+      ciState: ciWatches.state,
+      ciRuns: ciWatches.runs,
+      ciError: ciWatches.error,
     })
     .from(sessionRepositories)
     .innerJoin(repositories, eq(repositories.id, sessionRepositories.repositoryId))
     .leftJoin(claimer, eq(claimer.id, sessionRepositories.mergeClaimSessionId))
+    // Only a watch of the commit pushed last says anything.
+    .leftJoin(
+      ciWatches,
+      and(
+        eq(ciWatches.sessionId, sessionRepositories.sessionId),
+        eq(ciWatches.repositoryId, sessionRepositories.repositoryId),
+        eq(ciWatches.sha, sessionRepositories.pushedSha)
+      )
+    )
     .where(
       and(
         eq(sessionRepositories.sessionId, sessionId),
@@ -1315,6 +1378,15 @@ export async function sessionRepositoriesFor(
                 : null,
           }
         : null,
+      ci:
+        row.ciState && row.pushedSha
+          ? {
+              state: row.ciState,
+              sha: row.pushedSha,
+              runs: (row.ciRuns ?? []).map(({ name, status, url }) => ({ name, status, url })),
+              error: row.ciError,
+            }
+          : null,
     };
   });
 }
@@ -1355,6 +1427,7 @@ export async function loadGitAssignment(
       kind: sessions.kind,
       parentSessionId: sessions.parentSessionId,
       autoMerge: workspaces.autoMerge,
+      waitForCi: workspaces.waitForCi,
       authorName: users.gitAuthorName,
       authorEmail: users.gitAuthorEmail,
     })
@@ -1390,7 +1463,11 @@ export async function loadGitAssignment(
 
   let merges: BranchMergeContext | null = null;
   if (session.kind === "chat" || session.kind === "task") {
-    merges = { role: "manager", autoMergeDefault: session.autoMerge };
+    merges = {
+      role: "manager",
+      autoMergeDefault: session.autoMerge,
+      waitForCi: session.waitForCi,
+    };
   } else if (session.kind === "subagent" && session.parentSessionId) {
     // Only delegated work is merged; a conflict fixer's prompt says what to push.
     const [subagent] = await tx
@@ -1502,20 +1579,20 @@ export async function gitAccessInWorkspace(
     return {
       ok: false,
       error: userId
-        ? `${row.name} is one of the workspace's repositories, but the person this session works for has no git access to it, so it can't be cloned or pushed here. They can add a token or connect GitHub in ${GIT_ACCESS_SETTINGS}, then connect it in Settings → Repositories.`
+        ? `${row.name} is one of the workspace's repositories, but the person this session works for has no git access to it, so it can't be cloned or pushed here. They can add a token or connect GitHub in ${GIT_ACCESS_SETTINGS}, then connect it in Workspace → Repositories.`
         : `${row.name} is one of the workspace's repositories, but this session belongs to nobody any more, so it has no git access to it.`,
     };
   }
   if (request.access === "write" && row.readOnly) {
     return {
       ok: false,
-      error: `${row.name} is read-only in this workspace, so it can't be pushed. A workspace admin can turn that off in Settings → Repositories.`,
+      error: `${row.name} is read-only in this workspace, so it can't be pushed. A workspace admin can turn that off in Workspace → Repositories.`,
     };
   }
   if (request.access === "write" && !credential) {
     return {
       ok: false,
-      error: `${row.name} is public, and the person this session works for has no git access of their own to it, so it can't be pushed. They can add a token or connect GitHub in ${GIT_ACCESS_SETTINGS}, then connect it in Settings → Repositories.`,
+      error: `${row.name} is public, and the person this session works for has no git access of their own to it, so it can't be pushed. They can add a token or connect GitHub in ${GIT_ACCESS_SETTINGS}, then connect it in Workspace → Repositories.`,
     };
   }
 
@@ -1549,9 +1626,24 @@ export async function gitAccessInWorkspace(
 
   return {
     ok: true,
-    repository: { name: row.name, url: row.url, defaultBranch: row.defaultBranch },
+    repository: { id: row.id, name: row.name, url: row.url, defaultBranch: row.defaultBranch },
     auth,
   };
+}
+
+/**
+ * For a row whose branch got new commits: a merged pull request can't take
+ * them, so the row forgets it and the new work gets its own. An open one stays.
+ */
+export const withoutMergedPullRequest = {
+  pullRequestNumber: unlessMerged(sessionRepositories.pullRequestNumber),
+  pullRequestUrl: unlessMerged(sessionRepositories.pullRequestUrl),
+  pullRequestTitle: unlessMerged(sessionRepositories.pullRequestTitle),
+  pullRequestState: unlessMerged(sessionRepositories.pullRequestState),
+};
+
+function unlessMerged(column: AnyColumn) {
+  return sql`case when ${sessionRepositories.pullRequestState} = 'merged' then null else ${column} end`;
 }
 
 /** `POST /api/runner/runs/:id/git/state`: remember what the session works on. */
@@ -1642,6 +1734,7 @@ export async function recordGitState(
     await db()
       .update(sessionRepositories)
       .set({
+        ...withoutMergedPullRequest,
         autoMergeState: null,
         autoMergeInto: null,
         autoMergeSha: null,

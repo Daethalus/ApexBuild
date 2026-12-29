@@ -179,14 +179,14 @@ test("another filter never shows the last one's sessions, even when they come la
 });
 
 test("an inbox item links to its session, however old it is", async ({ page }) => {
-  const inbox = fixtures["/api/workspaces/acme/inbox"] as { items: object[] };
+  const inbox = fixtures["/api/inbox"] as { items: object[] };
   await withMany(page, 300);
-  await page.route("**/api/workspaces/acme/inbox", (route) =>
+  await page.route("**/api/inbox", (route) =>
     route.fulfill({
-      json: { unread: 1, items: [{ ...inbox.items[0], sessionId: ids.chat, sessionTitle: "Retry failed webhook deliveries" }] },
+      json: { ...inbox, unread: 1, items: [{ ...inbox.items[0], sessionId: ids.chat, sessionTitle: "Retry failed webhook deliveries" }] },
     })
   );
-  await page.goto("/acme/inbox");
+  await page.goto("/inbox");
   await page.getByText("Something needs attention in Acme").filter(visible).first().click();
   await expect(page.getByRole("link", { name: "Open session: Retry failed webhook deliveries" })).toHaveAttribute(
     "href",

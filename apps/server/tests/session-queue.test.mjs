@@ -268,3 +268,32 @@ test("a queue no manager could start waits for the sweeper's pass", { timeout: 6
     select assignment from runs where id = ${snapshot.activeRun.id}`;
   assert.equal(started.assignment.agent.id, replacement.id, "the replacement manager answers");
 });
+
+test("a message has the time it was written, and a reply the time it was finished", { timeout: 60_000 }, async () => {
+  const env = await setUp();
+  const first = await send(env, "First");
+  await send(env, "Second", "msg-second");
+  // It waits for a while.
+  const written = new Date(Date.now() - 3_600_000);
+  await sql`update queued_messages set created_at = ${written} where message_id = 'msg-second'`;
+
+  const append = (event) =>
+    dbModule.db().transaction(async (tx) => (await store.appendEvents(tx, env.sessionId, [event], first.run.id))[0].at);
+  const reply = { role: "assistant", versions: [""], streaming: true };
+  const started = await append({ type: "message-added", message: { ...reply, id: "msg-reply" } });
+  assert.equal((await detail(env)).messages.at(-1).sentAt, started, "when it started, while it is written");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const finished = await append({ type: "message-finished", messageId: "msg-reply" });
+  assert.notEqual(finished, started);
+  // A reply that the end of its run cut off.
+  const cutOff = await append({ type: "message-added", message: { ...reply, id: "msg-cut-off" } });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  await finishActive(env.sessionId, "failed");
+
+  const { messages } = await detail(env);
+  const sentAt = Object.fromEntries(messages.map((m) => [m.versions[0] || m.id, m.sentAt]));
+  assert.ok(sentAt.First && sentAt.First <= started);
+  assert.equal(sentAt["msg-reply"], finished);
+  assert.ok(sentAt["msg-cut-off"] > cutOff);
+  assert.equal(sentAt.Second, written.toISOString(), "not when its turn started");
+});

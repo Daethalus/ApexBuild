@@ -22,6 +22,8 @@ import { after, afterEach, before, describe, it } from "node:test";
 
 import { _electron } from "playwright";
 
+import { killApp, rememberProcess } from "../app-process.mjs";
+import { startFakeDocker } from "../fake-docker.mjs";
 import { startFakeModel } from "../fake-model.mjs";
 import { keepFailure } from "../keep-failure.mjs";
 
@@ -111,13 +113,18 @@ const gone = (list, what) =>
 let model;
 let running = null;
 
-async function launch(userData) {
+async function launch(userData, env = {}) {
   const app = await _electron.launch({
     executablePath: executable,
     args: [...flags, `--user-data-dir=${userData}`],
-    env: { ...process.env, ANTHROPIC_API_KEY: "sk-ant-test", ANTHROPIC_AUTH_TOKEN: "", CLAUDE_CODE_OAUTH_TOKEN: "" },
+    env: { ...process.env, ANTHROPIC_API_KEY: "sk-ant-test", ANTHROPIC_AUTH_TOKEN: "", CLAUDE_CODE_OAUTH_TOKEN: "", ...env },
   });
   running = app;
+  await rememberProcess(app);
+  if (!existsSync(path.join(userData, "settings.json"))) {
+    const welcome = await until(() => app.windows().find((p) => p.url().endsWith("welcome.html")), "the first start's question", 90_000);
+    await welcome.getByRole("button", { name: /^On this computer/ }).click();
+  }
   const page = await until(() => app.windows().find((p) => /^http:\/\/127\.0\.0\.1:\d+\/(?!api\/)/.test(p.url())), "the signed-in page", 90_000);
   page.setDefaultTimeout(60_000);
   const api = (method, url, body) =>
@@ -217,7 +224,7 @@ before(async () => {
 afterEach(async (test) => {
   await keepFailure(test, running);
   model.release();
-  running?.process().kill("SIGKILL");
+  if (running) killApp(running);
   running = null;
 });
 after(async () => {
@@ -238,6 +245,21 @@ describe("packaged app", { timeout: 600_000 }, () => {
     const { page, api, go } = session;
     kept.origin = session.origin;
     assert.equal((await api("GET", "/api/auth/me")).status, 200);
+
+    // The first start leads to the setup, which asks how agents run here.
+    assert.equal(new URL(page.url()).pathname, "/onboarding");
+    await page.getByRole("heading", { name: "Where agents run" }).waitFor();
+    await page.getByText("This computer takes runs with these settings.").waitFor();
+    await shot(page, "setup");
+    await page.getByRole("button", { name: "Continue to dashboard" }).click();
+    // The menu under the user's name says which server this is.
+    await page.getByRole("button", { name: /account menu/ }).click();
+    assert.equal(await page.getByRole("menuitemcheckbox", { name: "Use this computer" }).isChecked(), true);
+    await shot(page, "user-menu");
+    await page.getByRole("menuitem", { name: "Connect to a server…" }).click();
+    const connect = await until(() => session.app.windows().find((p) => p.url().endsWith("connect.html")), "the dialog");
+    await connect.getByRole("button", { name: "Cancel" }).click().catch(() => {});
+    await until(() => session.app.windows().length === 1, "the dialog to close");
 
     await page.getByRole("button", { name: "Create workspace" }).click();
     const dialog = page.getByRole("dialog");
@@ -396,7 +418,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
     await panel.getByText("Failed", { exact: true }).waitFor();
     for (const text of ["Live", "Running"]) assert.equal(await panel.getByText(text, { exact: true }).count(), 0, text);
     await shot(page, "interrupted-run");
-    await go("/desk/inbox");
+    await go("/inbox");
     await page.getByRole("button", { name: /Run failed: Streaming/ }).first().click();
     await page.getByText(reason).filter({ visible: true }).first().waitFor();
     assert.equal(await page.getByText("stopped unexpectedly").count(), 0);
@@ -418,7 +440,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
     const session = await launch(userData);
     const { page, api, go } = session;
     // Made up: Codex lists its models only for someone who has a key. No run uses it.
-    assert.equal((await api("PUT", "/api/account/model-secrets/OPENAI_API_KEY", { value: "sk-test-made-up" })).status, 200);
+    assert.equal((await api("POST", "/api/account/model-secrets", { name: "OPENAI_API_KEY", value: "sk-test-made-up" })).status, 201);
 
     // What the runner of the package reports, not the server's built-in lists.
     const file = path.join(userData, "data", "apex.db");
@@ -446,19 +468,24 @@ describe("packaged app", { timeout: 600_000 }, () => {
     }
 
     await page.getByRole("textbox", { name: "Name" }).fill("Trusted");
-    const access = page.getByRole("checkbox", { name: /Full access to this computer/ });
-    assert.equal(await access.isChecked(), false);
-    await access.check();
-    await access.scrollIntoViewIfNeeded();
     await shot(page, "agent-page");
     await page.getByRole("button", { name: "Create agent" }).click();
     await page.getByRole("link", { name: /Trusted/ }).first().waitFor();
-    const { agents } = (await api("GET", "/api/workspaces/desk/agents")).body;
-    assert.deepEqual(agents.filter((agent) => agent.fullAccess).map((agent) => agent.name), ["Trusted"]);
 
-    for (const url of ["/settings/account", "/desk/settings/general"]) {
+    await go("/settings/workers");
+    const access = page.getByRole("checkbox", { name: "Full access to this computer" });
+    await access.waitFor();
+    assert.equal(await access.isChecked(), false);
+    await access.check();
+    await shot(page, "computer-page");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await page.getByText("Changes saved").last().waitFor();
+    const { workers } = (await api("GET", "/api/workers")).body;
+    assert.equal(workers.find((worker) => worker.builtIn).settings.fullAccess, true);
+
+    for (const [url, heading] of [["/settings/account", "Account"], ["/desk/general", "General"]]) {
       await go(url);
-      await page.getByRole("heading", { level: 2 }).first().waitFor();
+      await page.getByRole("heading", { name: heading, exact: true }).first().waitFor();
       assert.equal(await page.getByText(/organization/i).filter({ visible: true }).count(), 0, url);
     }
     await quit(session);
@@ -466,6 +493,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
 
   it("leaves a database of another version alone, and says which folder to delete", async () => {
     const other = mkdtempSync(path.join(root, "other-"));
+    writeFileSync(path.join(other, "settings.json"), JSON.stringify({ mode: "local" }));
     const data = path.join(other, "data");
     mkdirSync(data);
     const file = path.join(data, "apex.db");
@@ -475,6 +503,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
 
     const app = await _electron.launch({ executablePath: executable, args: [...flags, `--user-data-dir=${other}`] });
     running = app;
+    await rememberProcess(app);
     const page = await until(() => app.windows().find((p) => p.url().endsWith("status.html")), "the status page", 90_000);
     const message = page.locator("#message");
     await until(async () => (await message.textContent()).includes("another development version"), "the reason");
@@ -486,6 +515,67 @@ describe("packaged app", { timeout: 600_000 }, () => {
     assert.deepEqual(database.prepare("select name from sqlite_master").all().map((row) => row.name), ["kept"]);
     assert.equal(database.prepare("select note from kept").get().note, "still here");
     database.close();
+  });
+
+  // Before the next ones, which make Claude the agent of new sessions.
+  it("runs agents in the computer's containers, and leaves none behind", { skip: process.platform !== "linux" }, async () => {
+    // The image of the app's own version, and no other.
+    const { version } = JSON.parse(readFileSync(path.join(desktop, "package.json"), "utf8"));
+    const docker = await startFakeDocker({ image: `ghcr.io/daethalus/apexbuild:${version}`, runnerDir: path.join(resources, "runner") });
+    const { engine } = docker;
+    const roles = () => [...engine.containers.values()].map((container) => container.labels["build.apex.role"]);
+    const ready = ({ api }) =>
+      until(async () => {
+        const { status } = (await api("GET", "/api/workers")).body.workers[0];
+        return status?.state === "ready" && status;
+      }, "the worker to be ready", 60_000);
+    const work = async (session) => {
+      await newSession(session);
+      await send(session.page, script("Contained", { reply: "From a container." }, { sleep: 600_000 }));
+      await log(session.page).getByRole("paragraph").filter({ hasText: "From a container." }).waitFor();
+      assert.deepEqual(roles(), ["run"]);
+    };
+    const serverLog = () => execFileSync("find", [userData, "-name", "server.log", "-exec", "cat", "{}", ";"], { encoding: "utf8" });
+    try {
+      let session = await launch(userData, docker.env);
+      const [worker] = (await session.api("GET", "/api/workers")).body.workers;
+      docker.state.hangPulls = true;
+      // As Settings does it: full access, on since the test before, goes with it.
+      const changed = await session.api("PATCH", `/api/workers/${worker.id}/settings`, { runtime: "container", fullAccess: false });
+      assert.equal(changed.status, 200, JSON.stringify(changed.body));
+      // Quit while the image downloads: the app doesn't wait for it.
+      await until(() => engine.calls.some(([command]) => command === "pull"), "the download to start");
+      await quit(session);
+      docker.state.hangPulls = false;
+
+      session = await launch(userData, docker.env);
+      await ready(session);
+      await work(session);
+      const before = Date.now();
+      await quit(session);
+      assert.ok(Date.now() - before < 10_000, `it took ${Date.now() - before} ms`);
+      assert.deepEqual(roles(), [], "containers left after quitting");
+      assert.doesNotMatch(serverLog(), /did not stop in time/);
+
+      // App and server killed at once: nobody is left to stop the container.
+      session = await launch(userData, docker.env);
+      await ready(session);
+      await work(session);
+      const [left] = engine.containers.keys();
+      const server = descendants(session.app.process().pid).find((p) => /[\\/]server[\\/]index\.js/.test(p.command));
+      process.kill(server.pid, "SIGKILL");
+      killApp(session.app);
+      running = null;
+      await gone([server], "the server");
+      assert.ok(engine.containers.has(left), "the container goes on");
+      session = await launch(userData, docker.env);
+      await ready(session);
+      assert.ok(!engine.containers.has(left), "the next start removes it");
+      assert.equal((await session.api("PATCH", `/api/workers/${worker.id}/settings`, { runtime: "local" })).status, 200);
+      await quit(session);
+    } finally {
+      await docker.close();
+    }
   });
 
   // The bundled Claude Code, held in the middle of a turn: a real agent process
@@ -536,7 +626,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
   it("leaves no process behind when the app is killed", async () => {
     const session = await launch(userData);
     const { all } = await startClaudeRun(session);
-    session.app.process().kill("SIGKILL");
+    killApp(session.app);
     running = null;
     // Opened again at once, while the old server may still be stopping.
     const again = await launch(userData);

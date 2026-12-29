@@ -144,7 +144,12 @@ function sessionText(session: SessionDetail, options: { tools: boolean; maxChars
   let omitted = 0;
   for (const message of session.messages) {
     const who = message.role === "user" ? "user" : "assistant";
-    const kind = message.kind === "subagent-report" ? " (subagent report)" : "";
+    const kind =
+      message.kind === "subagent-report"
+        ? " (subagent report)"
+        : message.kind === "ci-failure"
+          ? " (CI failure)"
+          : "";
     const text = messageText(message);
     const tools = options.tools ? toolText(message) : [];
     const files = (message.attachments ?? []).map(

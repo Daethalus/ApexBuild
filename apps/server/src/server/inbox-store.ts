@@ -1,28 +1,30 @@
-// The Inbox store. Every query is scoped to both the workspace and the user:
-// two people in the same workspace never see each other's notifications.
+// The Inbox store. A user has one inbox, with the items of every workspace they
+// can open. Every query goes through `itemsOf`: two people in the same workspace
+// never see each other's notifications, and nobody those of a workspace they left.
 // Rows are only ever written by the backend's producers
 // (see `inbox-produce.ts`); there is no public create endpoint.
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, type SQL, sql } from "drizzle-orm";
 
-import type { AllInboxItem } from "../lib/inbox/all-inbox.ts";
+import type { WorkspaceRef } from "@apex/protocol/sessions";
+
 import type { InboxItem, InboxKind } from "../lib/inbox/types.ts";
 
 import { db, isUuid, type Tx } from "./db/index.ts";
 import { type InboxItemRow, inboxItems, sessions, workspaceMembers, workspaces } from "./db/schema.ts";
 
-const toInboxItem = (row: InboxItemRow): InboxItem => ({
-  id: row.id,
-  kind: row.kind as InboxKind,
-  title: row.title,
-  from: row.sender,
-  preview: row.preview,
-  body: row.body,
-  when: row.createdAt.toISOString(),
-  unread: row.unread,
-  archivedAt: row.archivedAt?.toISOString(),
-  sessionId: row.sessionId ?? undefined,
-  actions: row.actions ?? undefined,
-});
+/** This user's items of the workspaces they can open, or of `workspaceId` only. */
+const itemsOf = (userId: string, workspaceId?: string) =>
+  and(
+    eq(inboxItems.userId, userId),
+    inArray(
+      inboxItems.workspaceId,
+      db()
+        .select({ id: workspaceMembers.workspaceId })
+        .from(workspaceMembers)
+        .where(eq(workspaceMembers.userId, userId))
+    ),
+    workspaceId === undefined ? undefined : eq(inboxItems.workspaceId, workspaceId)
+  );
 
 /** The item's session, when its workspace's member finds it in their own lists. */
 const sessionListedFor = (userId: string) =>
@@ -33,203 +35,56 @@ const sessionListedFor = (userId: string) =>
     isNull(sessions.archivedAt)
   );
 
-/**
- * This user's items in the workspace: the inbox itself, or — with
- * `{ archived: true }` — the items archiving moved out of it, most recently
- * archived first.
- */
-export async function listInbox(
-  workspaceId: string,
-  userId: string,
-  options: { archived?: boolean } = {}
-): Promise<InboxItem[]> {
-  const archived = options.archived ?? false;
-  const rows = await db()
-    .select({ item: inboxItems, sessionTitle: sessions.title })
-    .from(inboxItems)
-    .leftJoin(sessions, sessionListedFor(userId))
-    .where(
-      and(
-        eq(inboxItems.workspaceId, workspaceId),
-        eq(inboxItems.userId, userId),
-        eq(inboxItems.archived, archived)
-      )
-    )
-    .orderBy(
-      ...(archived
-        ? [desc(inboxItems.archivedAt), desc(inboxItems.id)]
-        : [desc(inboxItems.createdAt), desc(inboxItems.id)])
-    );
-  return rows.map(({ item, sessionTitle }) => ({
-    ...toInboxItem(item),
-    ...(sessionTitle !== null && { sessionTitle }),
-  }));
-}
+const toInboxItem = (row: InboxItemRow, workspace: WorkspaceRef, sessionTitle: string | null): InboxItem => ({
+  id: row.id,
+  kind: row.kind as InboxKind,
+  title: row.title,
+  from: row.sender,
+  preview: row.preview,
+  body: row.body,
+  when: row.createdAt.toISOString(),
+  unread: row.unread,
+  archivedAt: row.archivedAt?.toISOString(),
+  workspace,
+  sessionId: row.sessionId ?? undefined,
+  sessionTitle: sessionTitle ?? undefined,
+  actions: row.actions ?? undefined,
+});
 
-export async function unreadInboxCount(workspaceId: string, userId: string): Promise<number> {
-  const rows = await db()
-    .select({ id: inboxItems.id })
-    .from(inboxItems)
-    .where(
-      and(
-        eq(inboxItems.workspaceId, workspaceId),
-        eq(inboxItems.userId, userId),
-        eq(inboxItems.archived, false),
-        eq(inboxItems.unread, true)
-      )
-    );
-  return rows.length;
-}
-
-/** Mark one item read/unread. `null` if it is not this user's. */
-export async function setInboxItemRead(
-  id: string,
-  workspaceId: string,
-  userId: string,
-  unread: boolean
-): Promise<InboxItem | null> {
-  if (!isUuid(id)) return null;
-  const [row] = await db()
-    .update(inboxItems)
-    .set({ unread, updatedAt: new Date() })
-    .where(
-      and(
-        eq(inboxItems.id, id),
-        eq(inboxItems.workspaceId, workspaceId),
-        eq(inboxItems.userId, userId)
-      )
-    )
-    .returning();
-  return row ? toInboxItem(row) : null;
-}
-
-/** Archive one item. `false` if it is not this user's. */
-export async function archiveInboxItem(
-  id: string,
-  workspaceId: string,
-  userId: string
-): Promise<boolean> {
-  if (!isUuid(id)) return false;
-  const rows = await db()
-    .update(inboxItems)
-    .set({ archived: true, archivedAt: new Date(), unread: false, updatedAt: new Date() })
-    .where(
-      and(
-        eq(inboxItems.id, id),
-        eq(inboxItems.workspaceId, workspaceId),
-        eq(inboxItems.userId, userId)
-      )
-    )
-    .returning({ id: inboxItems.id });
-  return rows.length > 0;
-}
-
-/** Restore one archived item to the inbox. `false` if it is not this user's. */
-export async function unarchiveInboxItem(
-  id: string,
-  workspaceId: string,
-  userId: string
-): Promise<boolean> {
-  if (!isUuid(id)) return false;
-  const rows = await db()
-    .update(inboxItems)
-    .set({ archived: false, archivedAt: null, updatedAt: new Date() })
-    .where(
-      and(
-        eq(inboxItems.id, id),
-        eq(inboxItems.workspaceId, workspaceId),
-        eq(inboxItems.userId, userId)
-      )
-    )
-    .returning({ id: inboxItems.id });
-  return rows.length > 0;
-}
-
-/** Archive every item still in this user's inbox. Returns how many left. */
-export async function archiveAllInbox(workspaceId: string, userId: string): Promise<number> {
-  const rows = await db()
-    .update(inboxItems)
-    .set({ archived: true, archivedAt: new Date(), unread: false, updatedAt: new Date() })
-    .where(
-      and(
-        eq(inboxItems.workspaceId, workspaceId),
-        eq(inboxItems.userId, userId),
-        eq(inboxItems.archived, false)
-      )
-    )
-    .returning({ id: inboxItems.id });
-  return rows.length;
-}
-
-export async function markAllInboxRead(workspaceId: string, userId: string): Promise<number> {
-  const rows = await db()
-    .update(inboxItems)
-    .set({ unread: false, updatedAt: new Date() })
-    .where(
-      and(
-        eq(inboxItems.workspaceId, workspaceId),
-        eq(inboxItems.userId, userId),
-        eq(inboxItems.archived, false),
-        eq(inboxItems.unread, true)
-      )
-    )
-    .returning({ id: inboxItems.id });
-  return rows.length;
-}
-
-// ---------------------------------------------------------------------------
-// The account landing page's inbox: one user's items across every workspace
-// they are a member of. Every query filters by `userId`
-// too, so these functions can never return or change another account's item.
-// ---------------------------------------------------------------------------
-
-/** One item tagged with the workspace it came from. */
-const toAllInboxItem = (
-  row: InboxItemRow,
-  workspace: { id: string; name: string; slug: string }
-): AllInboxItem => ({ ...toInboxItem(row), workspace });
-
-/**
- * Every inbox item of this user, across the workspaces they are still a member
- * of, each tagged with its workspace. The inbox by default; with
- * `{ archived: true }`, the archived items, most recently archived first.
- */
-export async function listAllInbox(
-  userId: string,
-  options: { archived?: boolean } = {}
-): Promise<AllInboxItem[]> {
-  const archived = options.archived ?? false;
+async function readItems(userId: string, where: SQL | undefined, ...order: SQL[]): Promise<InboxItem[]> {
   const rows = await db()
     .select({
       item: inboxItems,
-      workspaceId: workspaces.id,
-      workspaceName: workspaces.name,
-      workspaceSlug: workspaces.slug,
+      workspace: { id: workspaces.id, name: workspaces.name, slug: workspaces.slug },
+      sessionTitle: sessions.title,
     })
     .from(inboxItems)
     .innerJoin(workspaces, eq(workspaces.id, inboxItems.workspaceId))
-    .innerJoin(
-      workspaceMembers,
-      and(
-        eq(workspaceMembers.workspaceId, inboxItems.workspaceId),
-        eq(workspaceMembers.userId, userId)
-      )
-    )
-    .where(and(eq(inboxItems.userId, userId), eq(inboxItems.archived, archived)))
-    .orderBy(
-      ...(archived
-        ? [desc(inboxItems.archivedAt), desc(inboxItems.id)]
-        : [desc(inboxItems.createdAt), desc(inboxItems.id)])
-    );
-  return rows.map(({ item, workspaceId, workspaceName, workspaceSlug }) =>
-    toAllInboxItem(item, { id: workspaceId, name: workspaceName, slug: workspaceSlug })
+    .leftJoin(sessions, sessionListedFor(userId))
+    .where(where)
+    .orderBy(...order);
+  return rows.map(({ item, workspace, sessionTitle }) => toInboxItem(item, workspace, sessionTitle));
+}
+
+/**
+ * This user's inbox, newest first, or — with `{ archived: true }` — the items
+ * archiving moved out of it, most recently archived first. With `workspaceId`,
+ * only that workspace's.
+ */
+export async function listInbox(
+  userId: string,
+  { workspaceId, archived = false }: { workspaceId?: string; archived?: boolean } = {}
+): Promise<InboxItem[]> {
+  return readItems(
+    userId,
+    and(itemsOf(userId, workspaceId), eq(inboxItems.archived, archived)),
+    desc(archived ? inboxItems.archivedAt : inboxItems.createdAt),
+    desc(inboxItems.id)
   );
 }
 
 /** Unread, non-archived item counts by workspace id, for this user: every workspace they can open, 0 included. */
-export async function unreadInboxCountsByWorkspace(
-  userId: string
-): Promise<Record<string, number>> {
+export async function unreadInboxCounts(userId: string): Promise<Record<string, number>> {
   const rows = await db()
     .select({ workspaceId: workspaceMembers.workspaceId, total: sql<number>`count(${inboxItems.id})` })
     .from(workspaceMembers)
@@ -247,98 +102,54 @@ export async function unreadInboxCountsByWorkspace(
   return Object.fromEntries(rows.map((row) => [row.workspaceId, row.total]));
 }
 
-/** Mark one item read/unread, wherever it is. `null` if it is not this user's. */
-export async function setAllInboxItemRead(
-  id: string,
-  userId: string,
-  unread: boolean
-): Promise<AllInboxItem | null> {
+/** Change the items `where` names. Returns how many there were. */
+async function updateItems(
+  values: Partial<Pick<InboxItemRow, "unread" | "archived" | "archivedAt">>,
+  where: SQL | undefined
+): Promise<number> {
+  const rows = await db()
+    .update(inboxItems)
+    .set({ ...values, updatedAt: new Date() })
+    .where(where)
+    .returning({ id: inboxItems.id });
+  return rows.length;
+}
+
+const archivedNow = () => ({ archived: true, archivedAt: new Date(), unread: false });
+
+/** Mark one item read/unread. `null` if it is not this user's. */
+export async function setInboxItemRead(id: string, userId: string, unread: boolean): Promise<InboxItem | null> {
   if (!isUuid(id)) return null;
-  const [row] = await db()
-    .update(inboxItems)
-    .set({ unread, updatedAt: new Date() })
-    .where(and(eq(inboxItems.id, id), eq(inboxItems.userId, userId)))
-    .returning();
-  if (!row) return null;
-  const [workspace] = await db()
-    .select({ id: workspaces.id, name: workspaces.name, slug: workspaces.slug })
-    .from(workspaces)
-    .where(eq(workspaces.id, row.workspaceId));
-  return workspace ? toAllInboxItem(row, workspace) : null;
+  const where = and(itemsOf(userId), eq(inboxItems.id, id));
+  await updateItems({ unread }, where);
+  const [item] = await readItems(userId, where);
+  return item ?? null;
 }
 
-/** Archive one item, wherever it is. `false` if it is not this user's. */
-export async function archiveAllInboxItem(id: string, userId: string): Promise<boolean> {
+/** Archive one item. `false` if it is not this user's. */
+export async function archiveInboxItem(id: string, userId: string): Promise<boolean> {
   if (!isUuid(id)) return false;
-  const rows = await db()
-    .update(inboxItems)
-    .set({ archived: true, archivedAt: new Date(), unread: false, updatedAt: new Date() })
-    .where(and(eq(inboxItems.id, id), eq(inboxItems.userId, userId)))
-    .returning({ id: inboxItems.id });
-  return rows.length > 0;
+  return (await updateItems(archivedNow(), and(itemsOf(userId), eq(inboxItems.id, id)))) > 0;
 }
 
-/** Restore one archived item to its workspace inbox, wherever it is. `false`
- *  if it is not this user's. */
-export async function restoreAllInboxItem(id: string, userId: string): Promise<boolean> {
+/** Restore one archived item to the inbox. `false` if it is not this user's. */
+export async function restoreInboxItem(id: string, userId: string): Promise<boolean> {
   if (!isUuid(id)) return false;
-  const rows = await db()
-    .update(inboxItems)
-    .set({ archived: false, archivedAt: null, updatedAt: new Date() })
-    .where(and(eq(inboxItems.id, id), eq(inboxItems.userId, userId)))
-    .returning({ id: inboxItems.id });
-  return rows.length > 0;
+  const values = { archived: false, archivedAt: null };
+  return (await updateItems(values, and(itemsOf(userId), eq(inboxItems.id, id)))) > 0;
 }
 
-/** Mark every unread item of this user read, optionally only in one workspace.
- *  Returns how many changed. */
-export async function markAllInboxReadAcrossWorkspaces(
-  userId: string,
-  workspaceId?: string
-): Promise<number> {
-  if (workspaceId !== undefined && !isUuid(workspaceId)) return 0;
-  const rows = await db()
-    .update(inboxItems)
-    .set({ unread: false, updatedAt: new Date() })
-    .where(
-      workspaceId
-        ? and(
-            eq(inboxItems.userId, userId),
-            eq(inboxItems.archived, false),
-            eq(inboxItems.unread, true),
-            eq(inboxItems.workspaceId, workspaceId)
-          )
-        : and(
-            eq(inboxItems.userId, userId),
-            eq(inboxItems.archived, false),
-            eq(inboxItems.unread, true)
-          )
-    )
-    .returning({ id: inboxItems.id });
-  return rows.length;
+/** Mark every unread item read, optionally only one workspace's. Returns how many changed. */
+export async function markInboxRead(userId: string, workspaceId?: string): Promise<number> {
+  return updateItems(
+    { unread: false },
+    and(itemsOf(userId, workspaceId), eq(inboxItems.archived, false), eq(inboxItems.unread, true))
+  );
 }
 
-/** Archive every item still in this user's inbox, optionally only one
- *  workspace's. Returns how many left. */
-export async function archiveAllInboxAcrossWorkspaces(
-  userId: string,
-  workspaceId?: string
-): Promise<number> {
-  if (workspaceId !== undefined && !isUuid(workspaceId)) return 0;
-  const rows = await db()
-    .update(inboxItems)
-    .set({ archived: true, archivedAt: new Date(), unread: false, updatedAt: new Date() })
-    .where(
-      workspaceId
-        ? and(
-            eq(inboxItems.userId, userId),
-            eq(inboxItems.archived, false),
-            eq(inboxItems.workspaceId, workspaceId)
-          )
-        : and(eq(inboxItems.userId, userId), eq(inboxItems.archived, false))
-    )
-    .returning({ id: inboxItems.id });
-  return rows.length;
+/** Archive every item still in the inbox, optionally only one workspace's. Returns how many left. */
+export async function archiveInbox(userId: string, workspaceId?: string): Promise<number> {
+  return updateItems(archivedNow(), and(itemsOf(userId, workspaceId), eq(inboxItems.archived, false)));
 }
 
 /** One inbox item a producer wants to create; `sessionId` links the item to
@@ -362,7 +173,7 @@ export async function createInboxItemInTx(
   workspaceId: string,
   userId: string,
   item: NewInboxItem
-): Promise<InboxItem> {
+): Promise<InboxItemRow> {
   const [row] = await tx
     .insert(inboxItems)
     .values({
@@ -377,5 +188,5 @@ export async function createInboxItemInTx(
       actions: item.actions ?? null,
     })
     .returning();
-  return toInboxItem(row);
+  return row;
 }

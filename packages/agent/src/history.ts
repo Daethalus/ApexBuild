@@ -15,7 +15,8 @@
 // report the manager has already acted on is kept short: its end (where the
 // conclusions and the platform's merge lines are) and a pointer to
 // `get_subagent`, which returns it in full. The most recent report message
-// stays complete, for a turn that continues a wake that was cut off.
+// stays complete, for a turn that continues a wake that was cut off. The same
+// goes for failed GitHub Actions jobs: only the latest message keeps its logs.
 import type { ChatMessage } from "@apex/protocol/sessions";
 
 import type { AgentRequest, AgentResume } from "./index.ts";
@@ -26,12 +27,17 @@ export const OLDER_REPORT_CHARS = 2_000;
 /** One report in a report message (see `reportMessage` in the backend). */
 const REPORT = /(<subagent_report\b[^\n]*>\n)([\s\S]*?)(\n<\/subagent_report>)/g;
 
+/** One job's log in a message about failed workflows (`ciFailureMessage` in the backend). */
+const JOB_LOG = /(<job_log>\n)[\s\S]*?(\n<\/job_log>)/g;
+
 /**
  * Opens the prompt of every resumed run. The transcript shows the earlier
- * runs' tool calls as if their effects were still there; most of them aren't.
+ * runs' tool calls as if their effects were still there. Whether they are
+ * depends on what the run runs in, and files that are kept are a cache that may
+ * go at any time (docs/runtimes.md §5), so this is true either way.
  */
 export const RESUMED_NOTE =
-  "[ApexBuild: This message continues the conversation above in a new run. Your working directory was set up again: the session's repositories were cloned from their pushed branches (work a run left uncommitted is committed and pushed when it ends) and the session's files were restored. Anything else from earlier runs (installed dependencies, build output, other files) may be gone; check before you rely on it.]";
+  "[ApexBuild: This message continues the conversation above in a new run. Your working directory is either as the last run left it, or it was set up again: then the session's repositories were cloned from their pushed branches (work a run left uncommitted is committed and pushed when it ends) and the session's files were restored, and anything else from earlier runs (installed dependencies, build output, other files) is gone. Programs that earlier runs started may have ended. Check before you rely on any of it.]";
 
 /**
  * The text to send for `request`: its prompt, after the earlier turns in
@@ -72,13 +78,16 @@ export function buildResumePrompt(
 function withHistory(earlier: ChatMessage[], prompt: string): string {
   const shown = earlier.filter((m) => m.versions[0]?.trim());
   const latestReport = shown.findLast((m) => m.kind === "subagent-report");
+  const latestFailure = shown.findLast((m) => m.kind === "ci-failure");
   const turns = shown.map((m) => {
-    // Reports and task briefs come from the platform, not the user.
-    const tag = m.kind === "subagent-report" || m.kind === "task-assignment" ? "platform" : m.role;
+    // Reports, task briefs and failed workflows come from the platform, not the user.
+    const tag = m.kind ? "platform" : m.role;
     const text =
       m.kind === "subagent-report" && m !== latestReport
         ? shortenReports(m.versions[0])
-        : m.versions[0];
+        : m.kind === "ci-failure" && m !== latestFailure
+          ? m.versions[0].replace(JOB_LOG, "$1[ApexBuild: this older log is left out of the history.]$2")
+          : m.versions[0];
     return `<${tag}>\n${text}\n</${tag}>`;
   });
   if (!turns.length) return prompt;

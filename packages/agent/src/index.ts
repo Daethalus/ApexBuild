@@ -10,14 +10,14 @@
 // failure that happens up front (bad credentials, unknown model) as
 // `{ status: "failed" }` without touching `context.reply`.
 import type { RuntimeModel } from "@apex/protocol/agents";
-import type { ChatTool } from "@apex/protocol/sessions";
+import type { ChatTool, RunStats } from "@apex/protocol/sessions";
 import type { RunAssignment } from "@apex/protocol/runner";
 
 /**
  * What the agent may touch.
  * - "sandbox": everything, with no approval. Its sandbox is the boundary
  *   (isolation `container` or `vm`), or there is none, because the user gave
- *   the agent full access to their own computer (`RunAssignment.fullAccess`).
+ *   agents full access to their own computer (`RunAssignment.fullAccess`).
  * - "workdir": the agent runs on a machine that isn't a sandbox (isolation
  *   `none`). File tools stay inside `context.workdir`, shell commands run
  *   only inside an OS-level sandbox or not at all, web requests reach public
@@ -73,6 +73,8 @@ export type CompletionRequest = {
   model: { id: string; name: string };
   /** Upper bound on the answer's length, for runtimes that can set one. */
   maxTokens: number;
+  /** As in `AgentRequest`. */
+  credential?: string;
 };
 
 export type CompletionContext = Pick<AgentContext, "signal" | "log" | "saveSecret">;
@@ -92,6 +94,12 @@ export type AgentRequest = Pick<RunAssignment, "prompt" | "history"> & {
    * saved, so clamp or ignore a level the model no longer accepts.
    */
   thinking?: string;
+  /**
+   * The environment variable with the credential to sign in with, when the
+   * environment may hold more than one the model's provider takes. Absent: the
+   * runtime's own order.
+   */
+  credential?: string;
   /** Platform tools to offer next to the runtime's own tools. */
   tools: AgentTool[];
   /**
@@ -168,9 +176,11 @@ export type AgentContext = {
    * director run) with a value the runtime refreshed during the run (Codex's
    * ChatGPT sign-in rotates its tokens). The worker only accepts names the
    * run was given; a secret from the worker's own environment is ignored.
+   * `previous` is the value it replaces, which tells which secret it is when
+   * the user has several of that name.
    * Best effort: a failure must not fail the run. Absent: nothing is kept.
    */
-  saveSecret?(name: string, value: string): Promise<void>;
+  saveSecret?(name: string, value: string, previous: string): Promise<void>;
   /**
    * Mask a credential in what the run sends out, in addition to those the
    * runner knows: one the runtime found or refreshed itself.
@@ -182,7 +192,12 @@ export type AgentContext = {
   log(...args: unknown[]): void;
 };
 
-export type AgentProgress = {
+/**
+ * What changed since the last report. The statistics are running totals of this
+ * run alone: an SDK that continues a saved session (`AgentRequest.resume`) goes
+ * on counting from its earlier runs' total, which the runtime takes off.
+ */
+export type AgentProgress = RunStats & {
   /** What the agent is doing right now, e.g. "Thinking" or "Running WebSearch". */
   step?: string;
   /**
@@ -190,10 +205,6 @@ export type AgentProgress = {
    * Shown in the agent panel and on the workers page.
    */
   thinking?: string;
-  /** Tokens used by the run so far (a running total). */
-  tokens?: number;
-  /** Cost of the run so far in US dollars (a running total). */
-  costUsd?: number;
 };
 
 /**

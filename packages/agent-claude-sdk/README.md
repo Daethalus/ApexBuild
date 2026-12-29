@@ -11,7 +11,7 @@ const outcome = await createAgent().run(request, context);
 
 `listModels()` asks the SDK which models the installed Claude Code and account offer, with the effort levels each model supports. The worker reports that list to the backend at startup and every minute, which is what the agent model pickers use.
 
-Credentials come from the runner's environment: `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. A workspace sets its own in Settings → Model secrets, and the runner puts them in its environment in place of its own (the server's environment). Without any, the SDK falls back to the local Claude Code login, which is fine for local testing only.
+Credentials come from the runner's environment: `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. With both, the run uses the one `AgentRequest.credential` names, or else the API key. A workspace sets its own in Settings → Model secrets, and the runner puts them in its environment in place of its own (the server's environment). Without any, the SDK falls back to the local Claude Code login, which is fine for local testing only.
 
 ## The binary
 
@@ -24,6 +24,7 @@ The SDK starts Claude Code's native binary from its platform package (`@anthropi
 - Model discovery uses a short-lived, tool-less `query()` and returns the SDK's canonical model ids (aliases such as `opus` are folded into the id they resolve to). Names are built from the id ("Claude Opus 5.6"), because with an API key or OAuth token the SDK only says "Opus". With those credentials it also lists only the latest of each family, so `PREVIOUS_MODELS` keeps the version before it available to agents that chose it. Its prompt is a stream that never yields a message, so discovery sends no model request. A string prompt, even `""`, reaches the default model as "(no content)", and runners discover models every minute of every run.
 - Runs use adaptive thinking and report `adaptive` as their thinking level.
 - Isolated from the host's Claude Code configuration: no settings files, MCP servers or the host's saved sessions.
+- No Claude attribution: the `attribution` setting is empty, so commits get no `Co-Authored-By: Claude` line and pull requests no "Generated with Claude Code".
 - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` unless the runner's environment sets it: besides telemetry and update checks, it stops the extra request on the run's model that Claude Code makes to title every session (the runner titles sessions itself).
 - Confinements: `sandbox` and `workdir`.
 - Tools in `sandbox` confinement: the full Claude Code preset (shell, files, search, `WebSearch` and `WebFetch`, subagents, notebooks, background tasks, …) with permissions bypassed, because the sandbox is the boundary. `IS_SANDBOX=1` is set so Claude Code accepts this as root. Removed: tools that need a host the worker lacks (cron, wakeups, push notifications, remote triggers, design sync, review findings), and for managers (`builtinSubagents` false) the tools that start Claude's in-process subagents: `Agent`/`Task` and `Workflow`, which runs many at once on the run's model and account.

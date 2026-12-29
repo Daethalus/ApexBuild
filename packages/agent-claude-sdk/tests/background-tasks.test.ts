@@ -14,7 +14,7 @@ import { after, before, test } from "node:test";
 
 import "../../../scripts/test-env.ts";
 
-import type { AgentContext, AgentRequest } from "@apex/agent";
+import type { AgentContext, AgentProgress, AgentRequest } from "@apex/agent";
 
 import { createAgent } from "../src/index.ts";
 
@@ -66,6 +66,8 @@ class MockApi {
   script: Script = () => "ok";
   /** Main-loop requests seen since the last `reset()`. */
   requests: ApiRequest[] = [];
+  /** What a main-loop request says it used, on top of one token in and one out. */
+  cached: { cache_read_input_tokens?: number; cache_creation_input_tokens?: number } = {};
 
   constructor() {
     this.server = createServer((req, res) => {
@@ -86,7 +88,7 @@ class MockApi {
         const stop = typeof answer === "string" ? "end_turn" : "tool_use";
         if (request.stream) {
           res.writeHead(200, { "content-type": "text/event-stream" });
-          res.end(sse(content, stop));
+          res.end(sse(content, stop, mainLoop ? this.cached : {}));
         } else {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ ...messageShell(), content, stop_reason: stop }));
@@ -102,6 +104,7 @@ class MockApi {
   reset(script: Script) {
     this.script = script;
     this.requests = [];
+    this.cached = {};
   }
 }
 
@@ -126,9 +129,11 @@ function messageShell() {
 }
 
 /** `content` as a Messages API event stream. */
-function sse(content: Block[], stop: string): string {
+function sse(content: Block[], stop: string, cached: object): string {
+  const shell = messageShell();
+  Object.assign(shell.usage, cached);
   const events: object[] = [
-    { type: "message_start", message: { ...messageShell(), content: [], stop_reason: null } },
+    { type: "message_start", message: { ...shell, content: [], stop_reason: null } },
   ];
   content.forEach((block, index) => {
     if (block.type === "text") {
@@ -210,7 +215,7 @@ after(async () => {
 });
 
 /** One sandbox turn of the agent, its reply and diagnostics; cleans up after itself. */
-async function runTurn(savedSession?: string) {
+async function runTurn(savedSession?: string, signal = AbortSignal.timeout(60_000)) {
   const dir = await mkdtemp(path.join(tmpdir(), "apex-claude-run-"));
   const workdir = path.join(dir, "work");
   const transcript = path.join(dir, "transcript.jsonl");
@@ -232,6 +237,8 @@ async function runTurn(savedSession?: string) {
   /** What was written, and where a block ended. */
   const writes: string[] = [];
   const logs: string[] = [];
+  const usage: AgentProgress[] = [];
+  const progress: AgentProgress[] = [];
   const context: AgentContext = {
     reply: {
       beginThinking() {},
@@ -245,10 +252,13 @@ async function runTurn(savedSession?: string) {
       tool() {},
       toolResult() {},
     },
-    progress() {},
+    progress: (update) => {
+      progress.push(update);
+      if (update.tokens) usage.push({ tokens: update.tokens, costUsd: update.costUsd });
+    },
     workdir,
     transcript,
-    signal: AbortSignal.timeout(60_000),
+    signal,
     log: (...args) => void logs.push(args.join(" ")),
   };
   const started = Date.now();
@@ -256,7 +266,7 @@ async function runTurn(savedSession?: string) {
     const outcome = await createAgent().run(request, context);
     const seconds = (Date.now() - started) / 1000;
     const saved = await readFile(transcript, "utf8").catch(() => "");
-    return { outcome, reply, writes, logs, seconds, transcript: saved };
+    return { outcome, reply, writes, logs, usage, progress, seconds, transcript: saved };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -350,4 +360,75 @@ test("continues from the transcript after losing both workdir and Claude config"
   assert.match(text(messages[0]), /go/);
   assert.match(text(messages[1]), /The first answer/);
   assert.match(text(messages[2]), /continue/);
+});
+
+/** The scripted API counts one token in and one out per request. */
+const ONE_REQUEST = { input: 1, cacheRead: 0, cacheWrite: 0, output: 1 };
+
+test("a resumed session reports only what each run used", options, async () => {
+  api.reset(() => "HELLO");
+  const first = await runTurn();
+  assert.deepEqual(first.usage.at(-1)?.tokens, ONE_REQUEST);
+  const cost = first.usage.at(-1)!.costUsd!;
+  assert.ok(cost > 0);
+
+  let saved = first.transcript;
+  for (let i = 0; i < 2; i++) {
+    const next = await runTurn(saved);
+    assert.deepEqual(next.outcome, { status: "completed" });
+    assert.deepEqual(next.usage.at(-1)?.tokens, ONE_REQUEST);
+    assert.ok(Math.abs(next.usage.at(-1)!.costUsd! - cost) < 1e-9);
+    saved = next.transcript;
+  }
+});
+
+test("a stopped run reports what it used", options, async () => {
+  const stop = new AbortController();
+  api.reset(() => {
+    setTimeout(() => stop.abort(), 1_000);
+    return bash({ command: "sleep 60", description: "Wait" });
+  });
+  const run = await runTurn(undefined, stop.signal);
+  assert.deepEqual(run.outcome, { status: "aborted" });
+  assert.deepEqual(run.usage.at(-1)?.tokens, ONE_REQUEST);
+
+  // The next run goes on from the stopped one's totals.
+  api.reset(() => "HELLO");
+  const next = await runTurn(run.transcript);
+  assert.deepEqual(next.outcome, { status: "completed" });
+  assert.deepEqual(next.usage.at(-1)?.tokens, ONE_REQUEST);
+});
+
+test("reports usage and the context while the run goes on", options, async () => {
+  api.reset((r) => {
+    api.cached = { cache_read_input_tokens: turns(r) * 1000, cache_creation_input_tokens: 500 };
+    return turns(r) === 0 ? bash({ command: "true", description: "Nothing" }) : "DONE";
+  });
+  const run = await runTurn();
+  assert.deepEqual(run.outcome, { status: "completed" });
+  const [first] = run.usage;
+  assert.deepEqual(first.tokens, { input: 1, cacheRead: 0, cacheWrite: 500, output: 1 }, "after the first response");
+  assert.equal(first.costUsd, undefined, "the cost comes with the result");
+  assert.deepEqual(run.usage.at(-1)?.tokens, { input: 2, cacheRead: 1000, cacheWrite: 1000, output: 2 });
+  assert.ok(run.usage.at(-1)!.costUsd! > 0);
+
+  const contexts = run.progress.flatMap((update) => update.context ?? []);
+  assert.equal(contexts[0].tokens, 502);
+  const known = contexts.findIndex((context) => context.window);
+  assert.equal(contexts[known].tokens, 502, "the window is known once the first tool ran");
+  assert.equal(contexts.at(-1)?.tokens, 1502, "the last response's, not the run's");
+  assert.ok(contexts.at(-1)?.window);
+});
+
+test("reports that Claude Code summarized the conversation", options, async () => {
+  api.reset((r) => {
+    const first = api.requests.length === 1;
+    api.cached = first ? { cache_read_input_tokens: 990_000 } : {};
+    return first ? bash({ command: "true", description: "Nothing" }) : "DONE";
+  });
+  const run = await runTurn();
+  assert.deepEqual(run.outcome, { status: "completed" });
+  assert.ok(run.progress.some((update) => update.step === "Summarizing the conversation"));
+  assert.equal(run.progress.findLast((update) => update.compactions)?.compactions, 1);
+  assert.equal(run.progress.findLast((update) => update.context)?.context?.tokens, 2);
 });

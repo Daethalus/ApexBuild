@@ -99,6 +99,8 @@ export type CreateGitHubAppInput = {
   name?: string;
   /** Whether any GitHub account may install it (default), or only its owner. */
   public?: boolean;
+  /** `/onboarding` to come back from GitHub to the welcome setup, not the app's settings. */
+  returnTo?: string;
 };
 
 /** Response of `POST /api/github-app`: what the browser posts to GitHub. */
@@ -327,7 +329,7 @@ export type SessionPullRequest = {
 /**
  * The state of an automatic merge of a session's work:
  * a chat session's branch into the default branch, when the workspace has
- * it on (Settings → Repositories), or a subagent's branch into its manager's
+ * it on (Workspace → Repositories), or a subagent's branch into its manager's
  * branch, always. Both are done with the session's user's git access.
  *
  * `pending` and `merging` are the platform's own steps; `merged` and `blocked`
@@ -370,6 +372,29 @@ export type SessionAutoMerge = {
   claim: SessionMergeClaim | null;
 };
 
+/** One GitHub Actions workflow run on a commit a session pushed. */
+export type CiRun = {
+  /** The workflow's name. */
+  name: string;
+  status: "running" | "passed" | "failed";
+  /** The run on github.com. */
+  url: string;
+};
+
+/**
+ * What GitHub Actions says about the commit a session pushed, when the
+ * workspace waits for it (Workspace → Repositories). `passed` with no runs: no
+ * workflow runs on that branch.
+ */
+export type SessionCi = {
+  state: "waiting" | "passed" | "failed";
+  /** The commit, always the session's last pushed one. */
+  sha: string;
+  runs: CiRun[];
+  /** Why the workflows can't be read, for a `failed` one that no run explains. */
+  error: string | null;
+};
+
 /** A repository a session works on, for the session header. */
 export type SessionRepository = {
   id: string;
@@ -392,6 +417,8 @@ export type SessionRepository = {
    * has it on, or into the manager's branch for a subagent's session.
    */
   autoMerge: SessionAutoMerge | null;
+  /** GitHub Actions on `pushedSha`, while the workspace waits for it before merging. */
+  ci: SessionCi | null;
 };
 
 /** Basic-auth credentials for one network operation. */
@@ -411,7 +438,8 @@ export type GitAccessRequest = {
 export type GitAccessResponse =
   | {
       ok: true;
-      repository: { name: string; url: string; defaultBranch: string };
+      /** `id` names the worker's copy of it, if there is one (docs/runtimes.md §5). */
+      repository: { id?: string; name: string; url: string; defaultBranch: string };
       /** Null: a public repository its user has no access of their own to (read only). */
       auth: GitAuth | null;
     }

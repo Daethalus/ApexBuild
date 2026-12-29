@@ -6,9 +6,10 @@
 //
 // The per-workspace numbers are aggregates of data the workspace's members can
 // already see. `recentSessions` and `unreadInbox` are the caller's own, and the
-// open escalations belong to the caller's workspaces. Nothing here returns
-// another account's session content or inbox.
-import { and, asc, eq, gt, gte, inArray, isNull, sql } from "drizzle-orm";
+// open escalations belong to the caller's workspaces. The workers come from
+// `overview-workers.ts`. Nothing here returns another account's session content
+// or inbox.
+import { and, asc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 
 import type { PlatformOverview } from "@apex/protocol/director";
 import { TASK_STATUSES } from "@apex/protocol/tasks";
@@ -16,21 +17,18 @@ import type { RunInfo, RunStatus } from "@apex/protocol/sessions";
 
 import { db } from "./db/index.ts";
 import {
-  externalWorkers,
   ACTIVE_RUN_STATUSES,
   inboxItems,
   runs,
   sessions,
   tasks,
-  workers,
   workspaceMembers,
   workspaces,
 } from "./db/schema.ts";
 import { escalationsForOverview } from "./escalations-store.ts";
+import { overviewWorkers } from "./overview-workers.ts";
 import { countedFor, countedWorkspace } from "./session-access.ts";
 import { listAccountSessions } from "./sessions-store.ts";
-import { WORKER_LEASE_MS } from "./worker-lease.ts";
-import { servesUser } from "./worker-organizations.ts";
 
 /** Runs that failed in this window are reported as "failed 24h". */
 const FAILED_RUN_WINDOW_MS = 24 * 60 * 60 * 1_000;
@@ -52,8 +50,9 @@ type Membership = {
 /**
  * The landing page's aggregates over every workspace the user is a member of.
  * An account with no workspace still has its director sessions, which need none.
+ * A server admin sees every worker, as in Server settings → Workers.
  */
-export async function getPlatformOverview(userId: string): Promise<PlatformOverview> {
+export async function getPlatformOverview(userId: string, serverAdmin = false): Promise<PlatformOverview> {
   const memberships: Membership[] = await db()
     .select({
       id: workspaces.id,
@@ -68,7 +67,6 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
 
   const workspaceIds = memberships.map((workspace) => workspace.id);
   const failedSince = new Date(Date.now() - FAILED_RUN_WINDOW_MS);
-  const onlineSince = new Date(Date.now() - WORKER_LEASE_MS);
 
   const [
     sessionCountRows,
@@ -78,7 +76,7 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
     unreadRows,
     recent,
     escalationRows,
-    [onlineWorkerRow],
+    workers,
   ] = await Promise.all([
     // Chat sessions that aren't archived, all members' — the workspace-wide
     // aggregate the overview contract defines (not just the caller's chats).
@@ -141,15 +139,7 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
     // Watchdog escalations: problems in the caller's workspaces that nobody has
     // resolved or dismissed yet.
     escalationsForOverview(userId, OPEN_ESCALATIONS_LIMIT),
-    // The workers there for the caller: public ones and their organizations'.
-    // A worker is online while its lease is fresh.
-    db()
-      .select({ total: countRows })
-      .from(workers)
-      .leftJoin(externalWorkers, eq(externalWorkers.id, workers.id))
-      .where(
-        and(gt(workers.lastSeenAt, onlineSince), servesUser(externalWorkers.organizationId, userId))
-      ),
+    overviewWorkers(userId, workspaceIds, serverAdmin),
   ]);
 
   const sessionCounts = byWorkspace(sessionCountRows);
@@ -204,13 +194,14 @@ export async function getPlatformOverview(userId: string): Promise<PlatformOverv
       failedRuns24h: failedRunRows.find((row) => row.workspaceId === null)?.total ?? 0,
       unreadInbox: 0,
       tasksInReview: 0,
-      onlineWorkers: onlineWorkerRow?.total ?? 0,
+      onlineWorkers: workers.filter((worker) => worker.online).length,
     }
   );
 
   return {
     totals,
     workspaces: overviewWorkspaces,
+    workers,
     recentSessions: recent,
     escalations: escalationRows,
   };

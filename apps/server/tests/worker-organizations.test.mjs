@@ -449,12 +449,12 @@ test("why a run waits counts only the workers and runs of its organization", asy
   await bens.beat([], 3);
   await queueRun(ben);
   const run = await queueRun(ann);
-  await notice(run, /^The workers online belong to other organizations\. It's queued and starts as soon as one of yours, or a public one, connects\.$/);
+  await notice(run, /^The workers online belong to other organizations\. This run is queued and starts as soon as one of yours, or a public one, connects\.$/);
 
   await anns.beat([], 2);
   await notice(run, /^Waiting for a worker to pick it up\.$/);
   await sql`update workers set active = slots where id = ${anns.id}`;
-  await notice(run, /^All 2 worker slots are in use\. It's queued/);
+  await notice(run, /^All 2 worker slots are in use\. This run is queued/);
   // A public worker takes Ben's run first.
   await (await worker()).beat([], 1);
   await notice(run, /^Waiting for a free worker slot: 1 run is ahead of it\.$/);

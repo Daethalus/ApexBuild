@@ -1,6 +1,7 @@
 // Database schema (Drizzle, SQLite). After changing it, run
 // `npm run db:generate -w apps/server` to rewrite `database/schema.sql`, the
-// script that creates the database.
+// script that creates the database, and add a migration for the ones there are
+// (`database/migrations/`, docs/architecture.md §5.5).
 //
 // - Ids are UUIDs as text, timestamps integer milliseconds, JSON and lists
 //   text. Defaults for ids and times come from the
@@ -33,6 +34,9 @@
 // - Director sessions are `sessions.kind = 'director'`; their `workspace_id` is
 //   only an optional anchor, and every director query filters by `user_id` and
 //   `kind`.
+// - `workers` are the workers that connected, `worker_settings` what an admin set
+//   for them. `workspace_images` is each workspace's choice of an image and
+//   `worker_images` how far each worker is with it (docs/runtimes.md §4).
 // - `escalations` is the watchdog's queue: workspace problems a director (or the
 //   user) must look at, deduplicated by source key.
 import { randomUUID } from "node:crypto";
@@ -41,6 +45,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
   check,
+  foreignKey,
   index,
   integer,
   primaryKey,
@@ -55,18 +60,24 @@ import type {
   ChatMessage,
   ChatSource,
   ChatTool,
+  CiFailureReport,
   RunInfo,
+  RunStats,
   SessionAutonomy,
   SessionEvent,
   SubagentReport,
 } from "@apex/protocol/sessions";
 import type { ConnectorAuthConfig } from "@apex/protocol/connectors";
 import type { FileAttachment } from "@apex/protocol/files";
-import type { SessionAutoMerge, SessionPullRequest } from "@apex/protocol/git";
+import type { CiRun, SessionAutoMerge, SessionCi, SessionPullRequest } from "@apex/protocol/git";
 import type { RuntimeChoice, RuntimeModel } from "@apex/protocol/agents";
 import type { TaskActor, TaskActivityKind, TaskLabelColor } from "@apex/protocol/tasks";
-import type { PlatformToolResult, RunAssignment } from "@apex/protocol/runner";
+import type { PlatformToolResult, RunAssignment, RunWorkspaceState } from "@apex/protocol/runner";
+import type { RemoteAccessSettings } from "@apex/protocol/remote-access";
 import type { RunIssueSource, RunnerHealth } from "@apex/protocol/run-issues";
+import type { WantedImage } from "@apex/protocol/dispatch";
+import type { WorkerCapabilities, WorkerLoad, WorkerSettings, WorkerStatus } from "@apex/protocol/worker-settings";
+import type { WorkerInfo } from "@apex/protocol/workers";
 import type {
   WorkflowGraph,
   WorkflowNodeKind,
@@ -74,6 +85,7 @@ import type {
 } from "@apex/protocol/workflows";
 import type { OrganizationRole } from "../../lib/organizations/types.ts";
 import type { WorkspaceRole } from "../../lib/workspaces/types.ts";
+import { MODEL_SECRET_STRATEGIES } from "@apex/protocol/model-secrets";
 import type { KnowledgeLevel } from "@apex/protocol/knowledge";
 
 // Column types, under the names ApexAgent's Postgres schema used.
@@ -94,15 +106,17 @@ const enumColumn = <const T extends readonly [string, ...string[]]>(values: T) =
  * What a run stores when it is queued. The isolation and git assignment are
  * known only when a runner fetches it, so the assignment route adds them. The
  * model secrets are added there too, so they are never stored with a run.
- * `fullAccess` is what the agent had when the run was queued; the route checks
- * the agent again.
+ * `fullAccess` is what the computer's settings said when the run was queued; the
+ * route checks them again.
  */
 export type StoredRunAssignment = Omit<
   RunAssignment,
-  "isolation" | "fullAccessOffered" | "git" | "modelSecrets" | "environmentVariables"
+  "isolation" | "fullAccessOffered" | "git" | "modelSecrets" | "secretChoices" | "environmentVariables"
 >;
 
 export const sessionKind = enumColumn(["chat", "subagent", "workflow", "task", "director"]);
+
+export const modelSecretStrategy = enumColumn(MODEL_SECRET_STRATEGIES);
 
 /**
  * Accounts that can sign in. A user signs in with a password, an OAuth
@@ -129,6 +143,10 @@ export const users = sqliteTable("users", {
    */
   gitAuthorName: text("git_author_name").notNull().default(""),
   gitAuthorEmail: text("git_author_email").notNull().default(""),
+  /** Which of a provider's model secrets a run gets (Settings → Model secrets). */
+  modelSecretStrategy: modelSecretStrategy("model_secret_strategy").notNull().default("round-robin"),
+  /** When they left the welcome setup (`/onboarding`) for the app. Null: signing in still leads there. */
+  setupDoneAt: timestamptz("setup_done_at"),
   createdAt: timestamptz("created_at").notNull().$defaultFn(now),
   updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
 }, (t) => [uniqueIndex("users_email_idx").on(t.email)]);
@@ -158,7 +176,8 @@ export const directorAgents = sqliteTable(
 );
 
 /**
- * A user's model credentials (Settings → Model secrets):
+ * A user's model credentials (Settings → Model secrets), any number per
+ * provider and variable:
  * every run of a session the user owns gets them (chats, the task sessions
  * they start, subagents, the workflows they execute, their director), and
  * their model checks run with them. Values are encrypted and never returned
@@ -167,18 +186,23 @@ export const directorAgents = sqliteTable(
 export const accountModelSecrets = sqliteTable(
   "account_model_secrets",
   {
+    id: uuid("id").primaryKey().$defaultFn(randomUUID),
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     /** The environment variable, e.g. "ANTHROPIC_API_KEY". */
     name: text("name").notNull(),
+    /** Tells a provider's secrets apart, for people. */
+    label: text("label").notNull(),
     valueCiphertext: text("value_ciphertext").notNull(),
     /** The value's last 4 characters, for settings. */
     valueHint: text("value_hint").notNull(),
+    /** When a run last started with it. Null: never. */
+    lastUsedAt: timestamptz("last_used_at"),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
     updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.name] })]
+  (t) => [index("account_model_secrets_user_idx").on(t.userId, t.createdAt)]
 );
 
 /** A GitHub or Google identity linked to a user. */
@@ -213,8 +237,11 @@ export const authSessions = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull(),
+    /** What a paired device is called (docs/architecture.md §5.9). Null for every other browser. */
+    device: text("device"),
     expiresAt: timestamptz("expires_at").notNull(),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
+    /** Kept up to date for paired devices only. */
     lastUsedAt: timestamptz("last_used_at").notNull().$defaultFn(now),
   },
   (t) => [
@@ -409,9 +436,14 @@ export const workspaces = sqliteTable("workspaces", {
   nextTaskNumber: integer("next_task_number").notNull().default(1),
   /**
    * Merge a session's finished work into its repository's default branch
-   * (Settings → Repositories). Off unless an admin opts in.
+   * (Workspace → Repositories). Off unless an admin opts in.
    */
   autoMerge: boolean("auto_merge").notNull().default(false),
+  /**
+   * Watch GitHub Actions on what sessions push (`ci_watches`): merges into the
+   * default branch wait for it. Off unless an admin opts in.
+   */
+  waitForCi: boolean("wait_for_ci").notNull().default(false),
   createdAt: timestamptz("created_at").notNull().$defaultFn(now),
   updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
 }, (t) => [index("workspaces_organization_idx").on(t.organizationId)]);
@@ -574,7 +606,7 @@ export const repositories = sqliteTable(
      * Read-only in this workspace: members may still clone it when they have
      * access (or it is public), but no run can push to it, and ApexBuild
      * won't open or merge pull requests, auto-merge or delete its branches.
-     * Admins set it in Settings → Repositories.
+     * Admins set it in Workspace → Repositories.
      */
     readOnly: boolean("read_only").notNull().default(false),
     /**
@@ -623,7 +655,7 @@ export const repositoryAccess = sqliteTable(
 );
 
 /**
- * A workspace's environment variables (Settings → Environment
+ * A workspace's environment variables (Workspace → Environment
  * variables): name/value pairs a workspace admin sets,
  * encrypted at rest and injected into every agent run's sandbox environment.
  * Values are write-only: the API and UI never return them, only names.
@@ -662,7 +694,7 @@ export type ConnectorCachedTool = {
 
 /**
  * A workspace's connectors: remote MCP servers a
- * workspace admin added in Settings → Connectors, whose tools every agent of
+ * workspace admin added in Workspace → Connectors, whose tools every agent of
  * the workspace gets. The URL, the transport and the non-secret part of the
  * authentication are kept in clear; secrets, custom header values and OAuth
  * grants encrypted, each bound to its row and column.
@@ -869,9 +901,8 @@ export const inboxItems = sqliteTable(
   },
   (t) => [
     index("inbox_items_user_idx").on(t.workspaceId, t.userId, t.updatedAt),
-    // The inbox's "Archived" view reads one user's archived items in one
-    // workspace; the landing page's all-inbox view reads them across every
-    // workspace. Both are partial, so active items never pay for the index.
+    // The inbox's "Archived" view reads one user's archived items, of one
+    // workspace or of all. Both are partial, so active items never pay for the index.
     index("inbox_items_archived_idx")
       .on(t.workspaceId, t.userId, t.archivedAt)
       .where(sql`${t.archivedAt} is not null`),
@@ -1013,6 +1044,60 @@ export const sessionRepositories = sqliteTable(
   (t) => [primaryKey({ columns: [t.sessionId, t.repositoryId] })]
 );
 
+/** One workflow run as a watch remembers it. */
+export type WatchedCiRun = CiRun & {
+  /** GitHub's id and attempt: a re-run keeps the id and is the next attempt. */
+  id: number;
+  attempt: number;
+  /** Its failure is in `ci_watches.failures`, or was sent to the manager. */
+  reported?: boolean;
+};
+
+/** A failed workflow run, with what the manager needs to fix it. */
+export type CiFailure = {
+  workflow: string;
+  url: string;
+  /** GitHub's conclusion in words: "failure", "timed out"… */
+  conclusion: string;
+  /** The failed jobs; `log` is the part around the error, null when it can't be read. */
+  jobs: { name: string; url: string; step: string | null; log: string | null }[];
+};
+
+/**
+ * GitHub Actions on a commit a session pushed, for workspaces that wait for it
+ * (`workspaces.wait_for_ci`, see `ci-watch.ts`). A row says something only
+ * while `sha` is the `pushed_sha` of its `session_repositories` row: after
+ * another push it is about an old commit, and the next watch replaces it.
+ */
+export const ciWatches = sqliteTable(
+  "ci_watches",
+  {
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    repositoryId: uuid("repository_id")
+      .notNull()
+      .references(() => repositories.id, { onDelete: "cascade" }),
+    sha: text("sha").notNull(),
+    state: text("state").$type<SessionCi["state"]>().notNull().default("waiting"),
+    runs: jsonb("runs").$type<WatchedCiRun[]>().notNull().$defaultFn(() => []),
+    /** Why the workflows can't be read. */
+    error: text("error"),
+    /** Failures the manager hasn't been told about yet. */
+    failures: jsonb("failures").$type<CiFailure[]>(),
+    /** The commit's workflow files were read, and a pull request opened if they need one. */
+    prepared: boolean("prepared").notNull().default(false),
+    /** When the wait began; again after a re-run or a new pull request. */
+    startedAt: timestamptz("started_at").notNull().$defaultFn(now),
+    /** When to ask GitHub next. Null: never again. */
+    checkAt: timestamptz("check_at").$defaultFn(now),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.repositoryId] }),
+    index("ci_watches_check_idx").on(t.checkAt),
+  ]
+);
+
 export const messages = sqliteTable(
   "messages",
   {
@@ -1023,6 +1108,8 @@ export const messages = sqliteTable(
     /** Seq of the event that added the message; orders the conversation. */
     position: integer("position").notNull(),
     role: text("role").$type<ChatMessage["role"]>().notNull(),
+    /** When a person wrote the message, or the reply was finished (`ChatMessage.sentAt`). */
+    sentAt: timestamptz("sent_at").notNull().$defaultFn(now),
     /**
      * The run the message belongs to: the run a user message started, or the
      * run whose worker wrote an assistant message.
@@ -1039,6 +1126,8 @@ export const messages = sqliteTable(
     kind: text("kind").$type<NonNullable<ChatMessage["kind"]>>(),
     /** For kind 'subagent-report': which subagents the report covers (for the UI). */
     report: jsonb("report").$type<SubagentReport>(),
+    /** For kind 'ci-failure': the workflows that failed (for the UI). */
+    ci: jsonb("ci").$type<CiFailureReport>(),
     /** The files on the message, in the order added. Null: none. */
     attachments: jsonb("attachments").$type<FileAttachment[]>(),
   },
@@ -1164,16 +1253,12 @@ export const runs = sqliteTable(
      * worker claims the run; replaced on every claim.
      */
     tokenHash: text("token_hash"),
-    assignment: jsonb("assignment").$type<StoredRunAssignment>().notNull(),
     /**
-     * The workspace's environment variables as they were when the run was
-     * queued, encrypted JSON bound to the run.
-     * An empty string marks a run queued with no variables; null is a run
-     * from before the feature (snapshotted on its first assignment fetch).
-     * Never stored in `assignment`, so a queued run keeps its values even
-     * after an edit or deletion, without exposing them in the assignment.
+     * The model secret chosen for the run when its runner fetched it. Null:
+     * none, so it uses the worker's own credentials. Not a FK: history
+     * outlives secrets.
      */
-    environmentVariablesCiphertext: text("environment_variables_ciphertext"),
+    modelSecretId: uuid("model_secret_id"),
     /** The runner has fetched its assignment or reported events. */
     attached: boolean("attached").notNull().default(false),
     /** The worker holding the current attempt. Not a FK: history outlives workers. */
@@ -1190,6 +1275,12 @@ export const runs = sqliteTable(
      * guarded.
      */
     isolation: text("isolation"),
+    /**
+     * The engine that has the files the run worked in (`SessionDataItem.engine`),
+     * set and reset with `isolation`. Also reset when its worker is removed: one
+     * with the same name may be another machine.
+     */
+    engine: text("engine"),
     /** Last worker event seq applied; lower ones are duplicates. */
     workerSeq: integer("worker_seq").notNull().default(0),
     cancelRequested: boolean("cancel_requested").notNull().default(false),
@@ -1199,8 +1290,16 @@ export const runs = sqliteTable(
      */
     leaseExpiresAt: timestamptz("lease_expires_at").notNull(),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
+    /** When its runner started. Null: it didn't. */
+    startedAt: timestamptz("started_at"),
     finishedAt: timestamptz("finished_at"),
     trigger: runTrigger("trigger").notNull().default("user"),
+    /** Who ran it, as its runner last reported (`SessionRun`). */
+    agentName: text("agent_name"),
+    model: text("model"),
+    runtime: text("runtime"),
+    /** What it used, from the same report. */
+    stats: jsonb("stats").$type<RunStats>(),
     /** For a subagent's run: the manager run that spawned it. Not a FK. */
     parentRunId: text("parent_run_id"),
     /**
@@ -1213,11 +1312,35 @@ export const runs = sqliteTable(
     sandboxSeenAt: timestamptz("sandbox_seen_at"),
     /** The latest health the runner sent with its events (`RunnerHealth`). */
     runnerHealth: jsonb("runner_health").$type<RunnerHealth>(),
+    /** What the run left in its working directory. Null when its runner didn't say. */
+    workspaceState: jsonb("workspace_state").$type<RunWorkspaceState>(),
+    // The long columns come last: SQLite reads a row up to the last column a
+    // query wants, and a session's list of runs wants none of these.
+    assignment: jsonb("assignment").$type<StoredRunAssignment>().notNull(),
+    /**
+     * The workspace's environment variables as they were when the run was
+     * queued, encrypted JSON bound to the run.
+     * An empty string marks a run queued with no variables; null is a run
+     * from before the feature (snapshotted on its first assignment fetch).
+     * Never stored in `assignment`, so a queued run keeps its values even
+     * after an edit or deletion, without exposing them in the assignment.
+     */
+    environmentVariablesCiphertext: text("environment_variables_ciphertext"),
   },
   (t) => {
     const active = sql`${t.status} in ('queued', 'running')`;
     return [
-      index("runs_session_idx").on(t.sessionId),
+      // A session's runs, newest last. It holds everything the session files'
+      // rules ask of the last ones (`session-files-store.ts`), so they read no row.
+      index("runs_session_idx").on(
+        t.sessionId,
+        t.createdAt,
+        t.finishedAt,
+        t.workerId,
+        t.isolation,
+        t.engine,
+        sql`(${t.workspaceState} ->> 'clean')`
+      ),
       // At most one reply in progress per session.
       uniqueIndex("runs_one_active_per_session_idx").on(t.sessionId).where(active),
       // For the sweeper that closes runs whose lease expired.
@@ -1284,6 +1407,8 @@ export const runTranscripts = sqliteTable(
     workspaceId: uuid("workspace_id").references(() => workspaces.id, { onDelete: "cascade" }),
     /** `RuntimeInfo.id` of the runtime that wrote it; only it can read it. */
     runtime: text("runtime").notNull(),
+    /** The model secret it was written with, when one was chosen. Not a FK, as in `runs`. */
+    modelSecretId: uuid("model_secret_id"),
     /** `<workspace id or account>/<session id>/transcript-<run id>`. */
     storageKey: text("storage_key").notNull(),
     /** Compressed size in bytes. */
@@ -1334,7 +1459,133 @@ export const workers = sqliteTable("workers", {
   active: integer("active").notNull().default(0),
   startedAt: timestamptz("started_at").notNull().$defaultFn(now),
   lastSeenAt: timestamptz("last_seen_at").notNull().$defaultFn(now),
+  /** What this process found on its machine. Null until it said. */
+  capabilities: jsonb("capabilities").$type<WorkerCapabilities>(),
+  /** How far this process is with its settings. Null until it said, and for a worker that never does. */
+  status: jsonb("status").$type<WorkerStatus>(),
+  /** How busy its machine was at the last heartbeat. Null until it said. */
+  load: jsonb("load").$type<WorkerLoad>(),
+  /** The session files it keeps, in sum. Null until it said. */
+  sessionData: jsonb("session_data").$type<NonNullable<WorkerInfo["sessionData"]>>(),
 });
+
+/**
+ * The settings of a worker, once an admin changed them (docs/runtimes.md §2).
+ * No row: `defaultWorkerSettings`. The built-in worker has one like the others,
+ * so there is no FK to `external_workers`; removing a worker deletes its row.
+ */
+export const workerSettings = sqliteTable("worker_settings", {
+  workerId: text("worker_id").primaryKey(),
+  /** Grows with every change. */
+  revision: integer("revision").notNull(),
+  /**
+   * The revision that last changed how runs are made, as opposed to how many or
+   * for how long. A worker that hasn't got that far gets no runs: it would
+   * still make them the old way.
+   */
+  runtimeRevision: integer("runtime_revision").notNull(),
+  value: jsonb("value").$type<WorkerSettings>().notNull(),
+  updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
+});
+
+/**
+ * Names this installation, one row that is made with the database
+ * (`database/installation.sql`). Workers label what they create with it, so two
+ * servers can share a machine.
+ */
+export const installation = sqliteTable(
+  "installation",
+  {
+    id: integer("id").primaryKey().default(1),
+    installId: text("install_id").notNull(),
+  },
+  (t) => [check("installation_single_row", sql`${t.id} = 1`)]
+);
+
+/**
+ * The image a workspace's runs start from (docs/runtimes.md §4). No row: nobody
+ * chose one, the worker's default image.
+ */
+export const workspaceImages = sqliteTable(
+  "workspace_images",
+  {
+    workspaceId: uuid("workspace_id")
+      .primaryKey()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["default", "registry", "dockerfile"] }).notNull(),
+    /** `registry`: what to pull. */
+    image: text("image"),
+    /**
+     * `dockerfile`: whose repository. No `on delete`: `deleteRepository` refuses
+     * one that is in use here, or the workspace's runs would wait forever.
+     */
+    repositoryId: uuid("repository_id").references(() => repositories.id),
+    dockerfile: text("dockerfile"),
+    context: text("context"),
+    /** Null: the default branch. */
+    branch: text("branch"),
+    /** `img_` and 20 characters, new with every save and rebuild. Null for the default. */
+    imageId: text("image_id").unique(),
+    /** Whose git access the workers read the repository with. */
+    savedBy: uuid("saved_by").references(() => users.id, { onDelete: "set null" }),
+    /** When `image_id` was made. */
+    updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
+  },
+  (t) => [
+    index("workspace_images_repository_idx").on(t.repositoryId),
+    index("workspace_images_saved_by_idx").on(t.savedBy),
+  ]
+);
+
+/**
+ * Where a worker is with a workspace's image: the current one, and until that is
+ * ready there, the last one that was. Written from its heartbeats
+ * (`worker-images.ts`), which also delete what is no longer either.
+ */
+export const workerImages = sqliteTable(
+  "worker_images",
+  {
+    imageId: text("image_id").notNull(),
+    workerId: text("worker_id").notNull(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    /** What it is made from: the workspace may have chosen another since. */
+    source: jsonb("source").$type<WantedImage["source"]>().notNull(),
+    /** `workspace_images.updated_at` when the image was the current one: which of two is newer. */
+    chosenAt: timestamptz("chosen_at").notNull(),
+    state: text("state", { enum: ["queued", "preparing", "ready", "failed"] }).notNull(),
+    error: text("error"),
+    commit: text("commit"),
+    sizeBytes: integer("size_bytes"),
+    updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
+  },
+  (t) => [
+    primaryKey({ columns: [t.imageId, t.workerId] }),
+    index("worker_images_worker_idx").on(t.workerId, t.workspaceId),
+    index("worker_images_workspace_idx").on(t.workspaceId),
+  ]
+);
+
+/** The end of the log of a `worker_images` row's latest build. Apart, so that row stays small. */
+export const workerImageLogs = sqliteTable(
+  "worker_image_logs",
+  {
+    imageId: text("image_id").notNull(),
+    workerId: text("worker_id").notNull(),
+    /** The last chunk in `text` (`ImageLogChunk.seq`). */
+    seq: integer("seq").notNull(),
+    /** At most `MAX_IMAGE_LOG_CHARS`. */
+    text: text("text").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.imageId, t.workerId] }),
+    foreignKey({
+      columns: [t.imageId, t.workerId],
+      foreignColumns: [workerImages.imageId, workerImages.workerId],
+    }).onDelete("cascade"),
+  ]
+);
 
 /**
  * The backend's own bookkeeping, one row (`id = 1`). The run sweeper records
@@ -1535,7 +1786,11 @@ export const agents = sqliteTable(
     /** Primary runtime first, then fallbacks. Checked against the catalog on write. */
     runtimes: jsonb("runtimes").$type<RuntimeChoice[]>().notNull(),
     isDefault: boolean("is_default").notNull().default(false),
-    /** The user's switch for unguarded runs. Counts in `local` mode only (`hasFullAccess`). */
+    /**
+     * Not used any more: full access is a setting of the computer
+     * (`WorkerSettings.fullAccess`). The column stays until the schema changes
+     * for another reason, because a changed one makes existing databases unusable.
+     */
     fullAccess: boolean("full_access").notNull().default(false),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
     updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
@@ -1690,11 +1945,10 @@ export const subagents = sqliteTable(
     /** Runs it has been given: 1, plus one per `retry_subagent` (at most `MAX_SUBAGENT_ATTEMPTS`). */
     attempts: integer("attempts").notNull().default(1),
     status: runStatus("status").notNull().default("queued"),
-    /** Mirrors the child run's agent panel: step, model, runtime, stats. */
+    /** Mirrors the child run's agent panel: step, model, runtime. What it used is on its runs. */
     step: text("step").notNull().default("Queued"),
     model: text("model"),
     runtime: text("runtime"),
-    stats: jsonb("stats").$type<{ tokens: string; cost: string }>(),
     /** Final reply text of the subagent's run, cut to `MAX_RESULT_CHARS` by `reportResult` (start and end kept). */
     result: text("result"),
     error: text("error"),
@@ -1726,6 +1980,8 @@ export const serverSettings = sqliteTable(
     id: integer("id").primaryKey().default(1),
     /** Anyone may create an account. Off: only with a registration invite. */
     registrationOpen: boolean("registration_open").notNull().default(false),
+    /** `local` mode: whether other devices may connect, and from where. Null: never set, so off. */
+    remoteAccess: jsonb("remote_access").$type<RemoteAccessSettings>(),
     updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
   },
   (t) => [check("server_settings_single_row", sql`${t.id} = 1`)]
@@ -1746,6 +2002,8 @@ export type RunRow = typeof runs.$inferSelect;
 export type RunIssueRow = typeof runIssues.$inferSelect;
 export type FileRow = typeof files.$inferSelect;
 export type WorkerRow = typeof workers.$inferSelect;
+export type WorkspaceImageRow = typeof workspaceImages.$inferSelect;
+export type WorkerImageRow = typeof workerImages.$inferSelect;
 export type RunToolCallRow = typeof runToolCalls.$inferSelect;
 export type SubagentRow = typeof subagents.$inferSelect;
 export type RuntimeModelsRow = typeof runtimeModels.$inferSelect;

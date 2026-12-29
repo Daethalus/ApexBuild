@@ -1,16 +1,20 @@
--- Generated from src/server/db/schema.ts and database/search.sql by
+-- Generated from src/server/db/schema.ts, database/search.sql and database/installation.sql by
 -- `npm run db:generate -w apps/server`. Don't edit it.
 
 CREATE TABLE `account_model_secrets` (
+	`id` text PRIMARY KEY NOT NULL,
 	`user_id` text NOT NULL,
 	`name` text NOT NULL,
+	`label` text NOT NULL,
 	`value_ciphertext` text NOT NULL,
 	`value_hint` text NOT NULL,
+	`last_used_at` integer,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
-	PRIMARY KEY(`user_id`, `name`),
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
 );
+
+CREATE INDEX `account_model_secrets_user_idx` ON `account_model_secrets` (`user_id`,`created_at`);
 
 CREATE TABLE `agents` (
 	`id` text PRIMARY KEY NOT NULL,
@@ -53,6 +57,7 @@ CREATE TABLE `auth_sessions` (
 	`id` text PRIMARY KEY NOT NULL,
 	`user_id` text NOT NULL,
 	`token_hash` text NOT NULL,
+	`device` text,
 	`expires_at` integer NOT NULL,
 	`created_at` integer NOT NULL,
 	`last_used_at` integer NOT NULL,
@@ -64,6 +69,24 @@ CREATE UNIQUE INDEX `auth_sessions_token_idx` ON `auth_sessions` (`token_hash`);
 CREATE INDEX `auth_sessions_user_idx` ON `auth_sessions` (`user_id`);
 
 CREATE INDEX `auth_sessions_expires_idx` ON `auth_sessions` (`expires_at`);
+
+CREATE TABLE `ci_watches` (
+	`session_id` text NOT NULL,
+	`repository_id` text NOT NULL,
+	`sha` text NOT NULL,
+	`state` text DEFAULT 'waiting' NOT NULL,
+	`runs` text NOT NULL,
+	`error` text,
+	`failures` text,
+	`prepared` integer DEFAULT false NOT NULL,
+	`started_at` integer NOT NULL,
+	`check_at` integer,
+	PRIMARY KEY(`session_id`, `repository_id`),
+	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`repository_id`) REFERENCES `repositories`(`id`) ON UPDATE no action ON DELETE cascade
+);
+
+CREATE INDEX `ci_watches_check_idx` ON `ci_watches` (`check_at`);
 
 CREATE TABLE `connector_sessions` (
 	`connector_id` text NOT NULL,
@@ -291,6 +314,12 @@ CREATE INDEX `inbox_items_archived_idx` ON `inbox_items` (`workspace_id`,`user_i
 
 CREATE INDEX `inbox_items_user_archived_idx` ON `inbox_items` (`user_id`,`archived_at`) WHERE "inbox_items"."archived_at" is not null;
 
+CREATE TABLE `installation` (
+	`id` integer PRIMARY KEY DEFAULT 1 NOT NULL,
+	`install_id` text NOT NULL,
+	CONSTRAINT "installation_single_row" CHECK("installation"."id" = 1)
+);
+
 CREATE TABLE `knowledge_articles` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
@@ -357,6 +386,7 @@ CREATE TABLE `messages` (
 	`id` text NOT NULL,
 	`position` integer NOT NULL,
 	`role` text NOT NULL,
+	`sent_at` integer NOT NULL,
 	`run_id` text,
 	`versions` text NOT NULL,
 	`blocks` text,
@@ -366,6 +396,7 @@ CREATE TABLE `messages` (
 	`streaming` integer DEFAULT false NOT NULL,
 	`kind` text,
 	`report` text,
+	`ci` text,
 	`attachments` text,
 	PRIMARY KEY(`session_id`, `id`),
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade
@@ -539,6 +570,7 @@ CREATE TABLE `run_transcripts` (
 	`session_id` text NOT NULL,
 	`workspace_id` text,
 	`runtime` text NOT NULL,
+	`model_secret_id` text,
 	`storage_key` text NOT NULL,
 	`size` integer NOT NULL,
 	`updated_at` integer NOT NULL,
@@ -555,28 +587,36 @@ CREATE TABLE `runs` (
 	`status` text NOT NULL,
 	`error` text,
 	`token_hash` text,
-	`assignment` text NOT NULL,
-	`environment_variables_ciphertext` text,
+	`model_secret_id` text,
 	`attached` integer DEFAULT false NOT NULL,
 	`worker_id` text,
 	`dispatch_attempts` integer DEFAULT 0 NOT NULL,
 	`claimed_at` integer,
 	`sandbox_id` text,
 	`isolation` text,
+	`engine` text,
 	`worker_seq` integer DEFAULT 0 NOT NULL,
 	`cancel_requested` integer DEFAULT false NOT NULL,
 	`lease_expires_at` integer NOT NULL,
 	`created_at` integer NOT NULL,
+	`started_at` integer,
 	`finished_at` integer,
 	`trigger` text DEFAULT 'user' NOT NULL,
+	`agent_name` text,
+	`model` text,
+	`runtime` text,
+	`stats` text,
 	`parent_run_id` text,
 	`last_contact_at` integer,
 	`sandbox_seen_at` integer,
 	`runner_health` text,
+	`workspace_state` text,
+	`assignment` text NOT NULL,
+	`environment_variables_ciphertext` text,
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade
 );
 
-CREATE INDEX `runs_session_idx` ON `runs` (`session_id`);
+CREATE INDEX `runs_session_idx` ON `runs` (`session_id`,`created_at`,`finished_at`,`worker_id`,`isolation`,`engine`,("workspace_state" ->> 'clean'));
 
 CREATE UNIQUE INDEX `runs_one_active_per_session_idx` ON `runs` (`session_id`) WHERE "runs"."status" in ('queued', 'running');
 
@@ -597,6 +637,7 @@ CREATE INDEX `runtime_models_reported_at_idx` ON `runtime_models` (`reported_at`
 CREATE TABLE `server_settings` (
 	`id` integer PRIMARY KEY DEFAULT 1 NOT NULL,
 	`registration_open` integer DEFAULT false NOT NULL,
+	`remote_access` text,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT "server_settings_single_row" CHECK("server_settings"."id" = 1)
 );
@@ -691,7 +732,6 @@ CREATE TABLE `subagents` (
 	`step` text DEFAULT 'Queued' NOT NULL,
 	`model` text,
 	`runtime` text,
-	`stats` text,
 	`result` text,
 	`error` text,
 	`delivery` text DEFAULT 'pending' NOT NULL,
@@ -799,17 +839,55 @@ CREATE TABLE `users` (
 	`server_admin` integer DEFAULT false NOT NULL,
 	`git_author_name` text DEFAULT '' NOT NULL,
 	`git_author_email` text DEFAULT '' NOT NULL,
+	`model_secret_strategy` text DEFAULT 'round-robin' NOT NULL,
+	`setup_done_at` integer,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL
 );
 
 CREATE UNIQUE INDEX `users_email_idx` ON `users` (`email`);
 
+CREATE TABLE `worker_image_logs` (
+	`image_id` text NOT NULL,
+	`worker_id` text NOT NULL,
+	`seq` integer NOT NULL,
+	`text` text NOT NULL,
+	PRIMARY KEY(`image_id`, `worker_id`),
+	FOREIGN KEY (`image_id`,`worker_id`) REFERENCES `worker_images`(`image_id`,`worker_id`) ON UPDATE no action ON DELETE cascade
+);
+
+CREATE TABLE `worker_images` (
+	`image_id` text NOT NULL,
+	`worker_id` text NOT NULL,
+	`workspace_id` text NOT NULL,
+	`source` text NOT NULL,
+	`chosen_at` integer NOT NULL,
+	`state` text NOT NULL,
+	`error` text,
+	`commit` text,
+	`size_bytes` integer,
+	`updated_at` integer NOT NULL,
+	PRIMARY KEY(`image_id`, `worker_id`),
+	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade
+);
+
+CREATE INDEX `worker_images_worker_idx` ON `worker_images` (`worker_id`,`workspace_id`);
+
+CREATE INDEX `worker_images_workspace_idx` ON `worker_images` (`workspace_id`);
+
 CREATE TABLE `worker_instances` (
 	`worker_id` text NOT NULL,
 	`instance_id` text NOT NULL,
 	`first_seen_at` integer NOT NULL,
 	PRIMARY KEY(`worker_id`, `instance_id`)
+);
+
+CREATE TABLE `worker_settings` (
+	`worker_id` text PRIMARY KEY NOT NULL,
+	`revision` integer NOT NULL,
+	`runtime_revision` integer NOT NULL,
+	`value` text NOT NULL,
+	`updated_at` integer NOT NULL
 );
 
 CREATE TABLE `workers` (
@@ -820,7 +898,11 @@ CREATE TABLE `workers` (
 	`slots` integer NOT NULL,
 	`active` integer DEFAULT 0 NOT NULL,
 	`started_at` integer NOT NULL,
-	`last_seen_at` integer NOT NULL
+	`last_seen_at` integer NOT NULL,
+	`capabilities` text,
+	`status` text,
+	`load` text,
+	`session_data` text
 );
 
 CREATE TABLE `workflow_run_logs` (
@@ -916,6 +998,28 @@ CREATE TABLE `workspace_environment_variables` (
 	FOREIGN KEY (`updated_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
 );
 
+CREATE TABLE `workspace_images` (
+	`workspace_id` text PRIMARY KEY NOT NULL,
+	`kind` text NOT NULL,
+	`image` text,
+	`repository_id` text,
+	`dockerfile` text,
+	`context` text,
+	`branch` text,
+	`image_id` text,
+	`saved_by` text,
+	`updated_at` integer NOT NULL,
+	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`repository_id`) REFERENCES `repositories`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`saved_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
+);
+
+CREATE UNIQUE INDEX `workspace_images_image_id_unique` ON `workspace_images` (`image_id`);
+
+CREATE INDEX `workspace_images_repository_idx` ON `workspace_images` (`repository_id`);
+
+CREATE INDEX `workspace_images_saved_by_idx` ON `workspace_images` (`saved_by`);
+
 CREATE TABLE `workspace_members` (
 	`workspace_id` text NOT NULL,
 	`user_id` text NOT NULL,
@@ -936,6 +1040,7 @@ CREATE TABLE `workspaces` (
 	`description` text DEFAULT '' NOT NULL,
 	`next_task_number` integer DEFAULT 1 NOT NULL,
 	`auto_merge` integer DEFAULT false NOT NULL,
+	`wait_for_ci` integer DEFAULT false NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`organization_id`) REFERENCES `organizations`(`id`) ON UPDATE no action ON DELETE no action
@@ -965,3 +1070,7 @@ END;
 CREATE TRIGGER `knowledge_search_delete` AFTER DELETE ON `knowledge_articles` BEGIN
 	DELETE FROM `knowledge_search` WHERE `article_id` = old.`id`;
 END;
+
+-- This installation's id (docs/runtimes.md §3), made with the database: what
+-- workers create carries it.
+INSERT INTO `installation` (`id`, `install_id`) VALUES (1, lower(hex(randomblob(16))));

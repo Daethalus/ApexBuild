@@ -12,7 +12,7 @@ import { after, before, test } from "node:test";
 
 import type { Confinement } from "@apex/agent";
 
-import { credentialStaysInEnv, pipedCredential, withoutCredentials } from "../src/credentials.ts";
+import { claudeEnv, credentialStaysInEnv, pipedCredential, withoutCredentials } from "../src/credentials.ts";
 import { createAgent } from "../src/index.ts";
 
 const require = createRequire(import.meta.url);
@@ -210,6 +210,17 @@ test("guarded, no command sees one either", options, async (t) => {
   t.diagnostic(/PATH=/.test(output) ? "ran in the sandbox" : "the sandbox doesn't work here: no command ran");
   assert.match(output, /DEPLOY_TOKEN=workspace-value|No such tool available|bwrap/);
   assert.doesNotMatch(output, /canary/);
+});
+
+test("with a token and a key, Claude Code only gets the one the run was told to use", (t) => {
+  const names = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] as const;
+  const before = names.map((name) => process.env[name]);
+  t.after(() => names.forEach((name, i) => before[i] === undefined ? delete process.env[name] : (process.env[name] = before[i])));
+  for (const name of names) process.env[name] = `made-up ${name}`;
+  const given = (credential?: string) => pipedCredential(claudeEnv(credential), "linux").credential;
+  assert.equal(given("CLAUDE_CODE_OAUTH_TOKEN"), "made-up CLAUDE_CODE_OAUTH_TOKEN");
+  assert.equal(given("ANTHROPIC_API_KEY"), "made-up ANTHROPIC_API_KEY");
+  assert.equal(given(), "made-up ANTHROPIC_API_KEY", "its own order");
 });
 
 test("on Windows the credential stays in the variable and commands unset it", () => {

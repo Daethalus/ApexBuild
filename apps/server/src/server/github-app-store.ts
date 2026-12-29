@@ -61,7 +61,7 @@ import { decryptSecret, encryptSecret, SecretError } from "./secrets.ts";
 export const GITHUB_APP_STATE_COOKIE = cookieName("apex_github_app_state");
 /** `<userId>.<state>`: the user connecting GitHub, and the state to check on the way back. */
 export const GITHUB_CONNECT_COOKIE = cookieName("apex_github_connect");
-/** `settings` or `onboarding`: where the GitHub connect round trip lands. */
+/** `settings` or `onboarding`: where a round trip through GitHub lands, connecting it or creating the app. */
 export const GITHUB_RETURN_COOKIE = cookieName("apex_github_return");
 /**
  * The installation ids a user may connect, encrypted and sealed to that user
@@ -74,21 +74,23 @@ export const GITHUB_INSTALLATIONS_TTL_SECONDS = 900;
 
 /** Where Settings → Git access lives. */
 export const GIT_ACCESS_PATH = "/settings/git-access";
+/** Where the server's GitHub App lives. */
+export const GITHUB_APP_PATH = "/settings/github-app";
 /** Where the welcome setup lives. */
 export const ONBOARDING_PATH = "/onboarding";
 
 /**
- * The destination of a GitHub connect round trip: the welcome setup when it
- * started there, otherwise Git access settings. Only these two local paths are
- * accepted (from `?returnTo=` or the return cookie), so it can't become an
- * open redirect.
+ * The destination of a round trip through GitHub: the welcome setup when it
+ * started there, otherwise `settings`, the page it is about. Nothing else is
+ * accepted (from `returnTo` or the return cookie), so it can't become an open
+ * redirect.
  */
-export function connectReturnPath(value: string | null | undefined): string {
-  return value === ONBOARDING_PATH || value === "onboarding" ? ONBOARDING_PATH : GIT_ACCESS_PATH;
+export function gitHubReturnPath(value: unknown, settings: string): string {
+  return value === ONBOARDING_PATH || value === "onboarding" ? ONBOARDING_PATH : settings;
 }
 
 /** The return cookie's value for a destination; no slashes, safe in a cookie. */
-export function connectReturnCookieValue(path: string): string {
+export function gitHubReturnCookieValue(path: string): string {
   return path === ONBOARDING_PATH ? "onboarding" : "settings";
 }
 

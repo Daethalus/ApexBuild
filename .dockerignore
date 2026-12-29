@@ -11,6 +11,7 @@
 .idea
 apps/desktop/release
 apps/desktop/stage
+apps/android
 docs
 Dockerfile
 compose.yaml

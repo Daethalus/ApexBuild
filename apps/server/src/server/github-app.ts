@@ -54,7 +54,7 @@ export class GitHubAppError extends Error {
 /** What signs the app's JWT. */
 export type GitHubAppKeys = { clientId: string; privateKey: string };
 
-type Options = {
+export type Options = {
   /** For tests. */
   fetch?: typeof fetch;
   signal?: AbortSignal;
@@ -360,7 +360,7 @@ export async function createInstallationToken(
     }
     if (request.repositories?.length && (/repositor/i.test(message) || !message)) {
       throw new GitHubAppError(
-        `${request.repositories.join(", ")} isn't one of the repositories the GitHub App can access. Choose it on GitHub (Settings → Repositories → Manage on GitHub).`,
+        `${request.repositories.join(", ")} isn't one of the repositories the GitHub App can access. Choose it on GitHub (Workspace → Repositories → Manage on GitHub).`,
         422
       );
     }
@@ -422,7 +422,7 @@ export type GitHubPullRequest = {
 };
 
 /** Path of a repository, relative to api.github.com. */
-function repositoryPath({ owner, repo }: GitHubRepositoryRef, rest = "") {
+export function repositoryPath({ owner, repo }: GitHubRepositoryRef, rest = "") {
   return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}${rest}`;
 }
 
@@ -565,7 +565,12 @@ export type MergePullRequestResult =
  */
 export async function mergePullRequest(
   auth: GitHubApiToken,
-  request: GitHubRepositoryRef & { number: number; method?: MergeMethod },
+  request: GitHubRepositoryRef & {
+    number: number;
+    method?: MergeMethod;
+    /** Refuse (`not-ready`) unless this is the head commit. */
+    sha?: string;
+  },
   options: Options = {}
 ): Promise<MergePullRequestResult> {
   const response = await call(
@@ -573,7 +578,10 @@ export async function mergePullRequest(
     {
       method: "PUT",
       auth: `Bearer ${auth.token}`,
-      body: request.method ? { merge_method: request.method } : {},
+      body: {
+        ...(request.method && { merge_method: request.method }),
+        ...(request.sha && { sha: request.sha }),
+      },
     },
     options
   );
@@ -915,9 +923,13 @@ export async function revokeUserToken(
 // ---------------------------------------------------------------------------
 // Requests
 
-async function call(
+/**
+ * One request to api.github.com. A redirect is an error, because it would take
+ * the token along, unless the caller handles it (`redirect: "manual"`).
+ */
+export async function call(
   path: string,
-  init: { method?: string; auth?: string; body?: unknown },
+  init: { method?: string; auth?: string; body?: unknown; redirect?: "error" | "manual" },
   { fetch: fetchImpl = fetch, signal }: Options
 ): Promise<Response> {
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
@@ -934,7 +946,7 @@ async function call(
       method: init.method ?? "GET",
       headers,
       ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
-      redirect: "error",
+      redirect: init.redirect ?? "error",
       signal: abort,
     });
   } catch (err) {
@@ -1009,7 +1021,7 @@ function pullRequestRefusal(body: ErrorBody, { head, base }: { head: string; bas
     : "GitHub didn't open the pull request. Check that the branch has commits the base branch doesn't.";
 }
 
-async function apiError(response: Response): Promise<GitHubAppError> {
+export async function apiError(response: Response): Promise<GitHubAppError> {
   const message = await errorMessage(response);
   if (response.status === 401) {
     return new GitHubAppError(

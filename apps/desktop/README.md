@@ -15,6 +15,14 @@ npm run dev:desktop    # builds runner, web app and server, then opens the app
 Electron is downloaded on the first start. An app run from source keeps its data
 apart from an installed one (`ApexBuild-dev` instead of `ApexBuild`).
 
+The first start asks whether to work on this computer or on a server. Later that is
+changed in the menu under your name. To be asked again, quit the app and
+delete `settings.json`, next to the folder that Help → Open data folder opens.
+
+Closing the window leaves the app in the tray (macOS: the menu bar), with its agents
+still working. Quit from the icon's menu, or with Window → Quit (macOS: ApexBuild → Quit).
+On a Linux desktop without a tray, start the app again to get the window back.
+
 ## Work on it
 
 In `apps/desktop`:
@@ -42,7 +50,7 @@ npm run test:packaged                # the packaged app with the real server
 - `test:packaged` needs a package made from the real builds (`npm run build` in
   the root, then `npm run package -- --dir`). No model is called and your own
   credentials and sign-ins are left out, so it passes without a network: `unshare -rn sh -c 'ip link set lo up && xvfb-run -a npm run test:packaged'`.
-- The app drops inherited `APEX_*` variables. A test turns the scripted runtime
+- The app drops inherited `APEX_*` variables, except `APEX_IMAGE`. A test turns the scripted runtime
   on with `test-env.json` in the app's `resources` (see `src/main/env.ts`).
 - If Electron's binary is missing, run `npx install-electron`.
 - On Ubuntu 24.04 and newer, Electron from `node_modules` needs
@@ -51,17 +59,54 @@ npm run test:packaged                # the packaged app with the real server
 
 ## Agents on this computer
 
-Claude Code, Codex and Pi come with the app. They run guarded, in a folder of
+Claude Code, Codex and Pi come with the app. Agents run in one of two ways, chosen in the
+setup on the first start, and later under Settings → This computer.
+
+**In containers**, with every tool and without access to the rest of the computer. It
+needs Docker or Podman. The app takes the one your terminal uses: `PATH`, `DOCKER_HOST`,
+`DOCKER_CONTEXT`, `DOCKER_CONFIG` and the like come from the login shell, and the
+installers' own folders are searched too (`src/main/env.ts`). Turning it on downloads
+ApexBuild's image of the app's version, more than 600 MB; without a published one, see
+[docs/deploy.md](../../docs/deploy.md#build-the-image-yourself). Quitting removes the
+containers; what a killed app leaves goes at the next start. BoxLite, which runs sandboxes, is
+in that image and not in the app. On macOS and Windows this wasn't tried yet.
+
+**Directly on the computer**, the way the app starts out. They then run guarded, in a folder of
 their own: Claude Code has a shell only where its sandbox works, Codex needs its
 sandbox and refuses to run without it (always on Windows, and on Ubuntu 24.04 as
-installed), and Pi has no shell. "Full access to this computer" on an agent's
-page lifts that for one agent. What each system needs: `docs/architecture.md` §10.
+installed), and Pi has no shell. "Full access to this computer" in
+Settings → This computer lifts that for all agents. What each system needs: `docs/architecture.md` §10.
+
+## From other devices
+
+Your phone, or another computer, can use the ApexBuild on this one. Settings → This computer →
+Other devices:
+
+1. Turn on "Allow other devices to connect" and choose the network. **Tailscale** works from
+   anywhere and is encrypted; it has to run on both devices. **Local network** is plain http,
+   which others in the same Wi-Fi could read.
+2. On the other device, open the address shown there, such as `http://100.101.102.103:47800`, in a
+   browser, the [Android app](../android/README.md) or this app ("Connect to a server…").
+3. Choose "Pair a device" here and enter its code there. It counts once, for 5 minutes.
+
+The computer has to be on, with ApexBuild running; the window may be closed. There are no
+passwords. A paired device can do what you can do here, starting agents included, except change
+which devices connect, turn on full access, create API keys, connect MCP clients or set up GitHub.
+Remove a lost one in the same place. What exactly happens: `docs/architecture.md` §5.9.
+
+- **MCP clients** on other devices use the same address with `/mcp` and an API key, made on this
+  computer under Settings → API keys. A key isn't removed with a device.
+- **https**, which a browser wants for notifications: `tailscale serve --bg 47800` on this
+  computer, then open the address it prints (47800 is the port in the address above). Tailscale must be on here.
+- **Nothing answers?** The computer's firewall may be blocking ApexBuild. Allow it for private
+  networks, or the port in the address.
 
 ## Installers
 
 Package each platform on that platform: only the installed agent SDK binaries
 of the building machine go into the app (`scripts/stage.mjs`). Build first
-(`npm run build` in the root).
+(`npm run build` in the root). `apps/desktop` and `apps/server` must have the same
+version: it names the image the app downloads.
 
 The workflow `.github/workflows/desktop.yml` does this on GitHub: Actions →
 Desktop → Run workflow, choosing all systems or one (to repeat a failed one).

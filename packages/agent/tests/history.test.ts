@@ -12,7 +12,7 @@ import {
   shortenReports,
 } from "../src/history.ts";
 
-const message = (role: ChatMessage["role"], text: string, kind?: "subagent-report"): ChatMessage => ({
+const message = (role: ChatMessage["role"], text: string, kind?: ChatMessage["kind"]): ChatMessage => ({
   id: Math.random().toString(36).slice(2),
   role,
   versions: [text],
@@ -154,4 +154,21 @@ test("a retry continues the stopped attempt instead of repeating the prompt", ()
   assert.ok(prompt.endsWith(RESUMED_NOTE));
   assert.ok(!prompt.includes("Details"));
   assert.ok(!prompt.includes("Do it"));
+});
+
+test("only the latest message about failed workflows keeps its logs", () => {
+  const failure = (log: string) =>
+    `[ApexBuild] GitHub Actions failed.\n\n<ci_failure workflow="CI">\nJob "test" failed\n<job_log>\n${log}\n</job_log>\n</ci_failure>\n\nFix it.`;
+  const history = [
+    message("user", failure("first error\nmore of it"), "ci-failure"),
+    message("assistant", "Fixed the first."),
+    message("user", failure("second error"), "ci-failure"),
+    message("assistant", "Fixed the second."),
+    message("user", "Thanks"),
+  ];
+  const prompt = buildPrompt({ prompt: "Thanks", history });
+  assert.doesNotMatch(prompt, /first error|more of it/);
+  assert.match(prompt, /Job "test" failed\n<job_log>\n\[ApexBuild: this older log is left out of the history\.\]\n<\/job_log>/);
+  assert.match(prompt, /<job_log>\nsecond error\n<\/job_log>/);
+  assert.equal(prompt.match(/<platform>/g)?.length, 2);
 });

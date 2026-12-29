@@ -11,6 +11,7 @@ import {
   isModelSecretName,
   MODEL_CREDENTIAL_ENV,
   MODEL_PROVIDERS,
+  type ModelSecretChoice,
   type ModelSecretValues,
 } from "@apex/protocol/model-secrets";
 
@@ -37,6 +38,15 @@ export function applyModelSecrets(
   }
   for (const [name, value] of given) env[name] = value;
   return [...names];
+}
+
+/**
+ * Put a secret chosen for the next attempt where the runtimes read it. The
+ * provider's other variables stay for the model report, so the runtime is also
+ * told which one to use (`AgentRequest.credential`).
+ */
+export function useModelSecret({ name, value }: ModelSecretChoice, env: NodeJS.ProcessEnv = process.env): void {
+  env[name] = value;
 }
 
 /**

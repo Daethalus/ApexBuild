@@ -3,6 +3,7 @@ import { expect, ids, pathOf, setCookies, test } from "./app.ts";
 /** Every page, with something only its loaded state shows and what the browser's tab says. */
 const pages: [path: string, text: string | RegExp, tab: string][] = [
   ["/", "Overview", "Overview"],
+  ["/inbox", "Triage finished", "Inbox"],
   ["/knowledge", "Manager / worker knowledge", "Knowledge"],
   ["/knowledge/apex-merges", "Merging branches (the merge queue and the merge tools)", "Merging branches (the merge queue and the merge tools)"],
   ["/sessions", "How can I help you today?", "New session"],
@@ -17,7 +18,6 @@ const pages: [path: string, text: string | RegExp, tab: string][] = [
   ["/tasks/new", /new task/i, "New task"],
   [`/tasks/${ids.task}`, /only the scheduler is missing/, "#1 Retry failed webhook deliveries"],
   ["/onboarding", "Welcome to ApexBuild", "Welcome"],
-  ["/acme/inbox", "Triage finished", "Inbox · Acme"],
   ["/acme/tasks", "Add dark mode to invoices", "Tasks · Acme"],
   ["/acme/workflows", "Nightly triage", "Workflows · Acme"],
   [`/acme/workflows/${ids.workflow}`, "Tidy up", "Nightly triage · Acme"],
@@ -29,11 +29,12 @@ const pages: [path: string, text: string | RegExp, tab: string][] = [
   ["/acme/agents", "Reviewer", "Agents · Acme"],
   ["/acme/agents/new", "Add fallback", "New agent · Acme"],
   [`/acme/agents/${ids.agent}`, "Add fallback", "Lead · Acme"],
-  ["/acme/settings/general", "Payments platform team", "Settings · Acme"],
-  ["/acme/settings/repositories", /hello-world/i, "Settings · Acme"],
-  ["/acme/settings/connectors", "Docs search", "Settings · Acme"],
-  ["/acme/settings/environment-variables", "ELEVENLABS_API_KEY", "Settings · Acme"],
-  ["/acme/settings/members", "Grace Hopper", "Settings · Acme"],
+  ["/acme/general", "Payments platform team", "General · Acme"],
+  ["/acme/repositories", /hello-world/i, "Repositories · Acme"],
+  ["/acme/connectors", "Docs search", "Connectors · Acme"],
+  ["/acme/environment-variables", "ELEVENLABS_API_KEY", "Environment variables · Acme"],
+  ["/acme/image", "From a registry", "Image · Acme"],
+  ["/acme/members", "Grace Hopper", "Members · Acme"],
   ["/settings/account", "ada@example.com", "Settings"],
   ["/settings/organizations", "Acme Inc", "Settings"],
   [`/settings/organizations/${ids.organization}`, "Grace Hopper", "Settings"],
@@ -46,6 +47,8 @@ const pages: [path: string, text: string | RegExp, tab: string][] = [
   ["/settings/registration", "Registered users (3)", "Server settings"],
   ["/settings/github-app", "GitHub App", "Server settings"],
   ["/settings/workers", "build-box", "Server settings"],
+  ["/settings/workers/local", "12 sessions, 4.2 GB", "Server settings"],
+  ["/settings/workers/build-box", /hasn.t connected yet/, "Server settings"],
 ];
 
 for (const [path, text, tab] of pages) {
@@ -66,7 +69,13 @@ for (const [path, text, tab] of pages) {
 const redirects: [from: string, to: string][] = [
   ["/acme", "/acme/tasks"],
   ["/settings", "/settings/account"],
-  ["/acme/settings", "/acme/settings/general"],
+  ["/acme/settings", "/acme/general"],
+  ["/acme/settings/general", "/acme/general"],
+  ["/acme/settings/repositories", "/acme/repositories"],
+  ["/acme/settings/connectors", "/acme/connectors"],
+  ["/acme/settings/environment-variables", "/acme/environment-variables"],
+  ["/acme/settings/image", "/acme/image"],
+  ["/acme/settings/members", "/acme/members"],
   ["/acme/settings/account", "/settings/account"],
   ["/acme/settings/registration", "/settings/registration"],
   ["/acme/settings/github-app", "/settings/github-app"],
@@ -95,9 +104,10 @@ test.describe("not found", () => {
   for (const path of [
     "/a/b/c/d",
     "/nope/tasks",
-    // Sessions and tasks were in a workspace, the director's apart.
+    // Sessions, tasks and the inbox were in a workspace, the director's apart.
     "/director",
     `/director/${ids.director}`,
+    "/acme/inbox",
     "/acme/sessions",
     `/acme/sessions/${ids.chat}`,
     "/acme/tasks/new",
@@ -143,7 +153,7 @@ test.describe("signed out", () => {
     "/onboarding",
     "/acme",
     "/acme/tasks",
-    "/acme/settings/general",
+    "/acme/general",
     "/a/b/c/d",
   ]) {
     test(`${path} goes to sign in`, async ({ page }) => {
@@ -189,12 +199,15 @@ test.describe("a member who isn't an admin", () => {
   test.beforeEach(({ context }) => setCookies(context, { mock: "member" }));
 
   for (const [from, to] of [
-    ["/acme/settings/general", "/acme/agents"],
-    ["/acme/settings/members", "/acme/agents"],
-    ["/acme/settings/connectors", "/acme/agents"],
+    ["/acme/general", "/acme/agents"],
+    ["/acme/members", "/acme/agents"],
+    ["/acme/connectors", "/acme/agents"],
     ["/settings/registration", "/settings/account"],
     ["/settings/github-app", "/settings/account"],
-    ["/acme/settings/repositories", "/acme/settings/repositories"],
+    ["/settings/workers", "/settings/account"],
+    ["/settings/workers/local", "/settings/account"],
+    ["/acme/image", "/acme/image"],
+    ["/acme/repositories", "/acme/repositories"],
   ]) {
     test(`${from} opens ${to}`, async ({ page }) => {
       await page.goto(from);

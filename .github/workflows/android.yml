@@ -1,0 +1,43 @@
+# Builds the Android app's .apk, an artifact of the run. Started by hand:
+# Actions → Android → Run workflow. See apps/android/README.md.
+name: Android
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The runner has the Android SDK; Gradle downloads the platform it is missing.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Build
+        run: ./gradlew assembleDebug
+
+      # Before any test, so that a failing test still leaves the app.
+      - name: Upload the app
+        uses: actions/upload-artifact@v7
+        with:
+          name: ApexBuild-android
+          path: apps/android/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Lint and unit tests
+        run: ./gradlew lint testDebugUnitTest assembleRelease

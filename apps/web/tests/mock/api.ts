@@ -6,11 +6,18 @@
 //
 // The `mock` cookie picks who is asking: nothing or `admin` is the server
 // admin, `member` an ordinary member, `out` nobody. `mock-mode=local` makes it
-// the desktop app's server, `mock-closed=1` closes registration.
+// the desktop app's server, `mock-device=1` then makes the browser another device,
+// paired unless it is `out`, and `mock-closed=1` closes registration.
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Plugin } from "vite";
+
+import type { OverviewResponse } from "@apex/protocol/director";
+import type { RemoteAccess } from "@apex/protocol/remote-access";
+import { applyWorkerSettings } from "@apex/protocol/worker-settings";
+import type { WorkersResponse } from "@apex/protocol/workers";
+import type { ImageSource, WorkspaceImage } from "@apex/protocol/workspace-image";
 
 export const fixtures = JSON.parse(
   readFileSync(new URL("./fixtures.json", import.meta.url), "utf8")
@@ -24,6 +31,7 @@ const admin = {
   hasPassword: true,
   providers: [],
   serverAdmin: true,
+  setupDone: true,
 };
 
 type Workspace = { id: string; name: string; slug: string };
@@ -140,6 +148,64 @@ async function taskWrite(request: IncomingMessage, url: URL) {
   return { status: 200, body: { task, activity: [] } };
 }
 
+/** `GET /api/workers`; the desktop app has its own computer alone, which runs agents without containers. */
+export function workerList(mode = "server"): WorkersResponse {
+  const all = fixtures["/api/workers"] as WorkersResponse;
+  if (mode !== "local") return all;
+  const [computer] = all.workers;
+  return {
+    ...all,
+    workers: [{ ...computer, settings: { ...computer.settings!, runtime: "local" } }],
+    organizations: [],
+  };
+}
+
+/** `GET /api/overview`, with the same workers. */
+export function overviewOf(mode = "server"): OverviewResponse {
+  const { overview } = fixtures["/api/overview"] as OverviewResponse;
+  if (mode !== "local") return { overview };
+  const [computer] = overview.workers;
+  return { overview: { ...overview, workers: [{ ...computer, settings: { ...computer.settings, runtime: "local" } }] } };
+}
+
+/** What changing a worker's settings or a workspace's image answers, or null when the path is neither's. */
+async function runtimeWrite(request: IncomingMessage, url: URL, mode?: string) {
+  const settings = /^\/api\/workers\/([^/]+)\/settings$/.exec(url.pathname);
+  if (settings && request.method === "PATCH") {
+    const worker = workerList(mode).workers.find(({ id }) => id === decodeURIComponent(settings[1]));
+    if (!worker) return { status: 404, body: { error: "Worker not found" } };
+    const next = applyWorkerSettings(worker.settings!, JSON.parse((await bodyOf(request)).toString()));
+    if (typeof next === "string") return { status: 400, body: { error: next } };
+    return { status: 200, body: { ...worker, settings: next, revision: worker.revision + 1 } };
+  }
+  const image = /^(\/api\/workspaces\/[^/]+\/image)(\/rebuild)?$/.exec(url.pathname);
+  const stored = image && (fixtures[image[1]] as WorkspaceImage | undefined);
+  if (!stored || request.method !== (image[2] ? "POST" : "PUT")) return null;
+  const source = image[2] ? stored.source : (JSON.parse((await bodyOf(request)).toString()) as ImageSource);
+  const updatedAt = new Date().toISOString();
+  const body: WorkspaceImage =
+    source.kind === "default"
+      ? { source, id: null, updatedAt, workers: [] }
+      : {
+          source,
+          id: crypto.randomUUID(),
+          updatedAt,
+          workers: [{ workerId: "local", state: "queued", error: null, commit: null, sizeBytes: null, updatedAt }],
+        };
+  return { status: 200, body };
+}
+
+/** `GET /api/remote-access` before anybody has touched it, on a computer in both networks. */
+export const remoteAccess = (): RemoteAccess => ({
+  settings: { enabled: false, tailscale: true, lan: false },
+  addresses: [
+    { network: "tailscale", url: "http://100.101.102.103:47800", open: false, error: null },
+    { network: "lan", url: "http://192.168.1.20:47800", open: false, error: null },
+  ],
+  pairing: null,
+  devices: [],
+});
+
 async function bodyOf(request: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(chunk as Buffer);
@@ -194,6 +260,7 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
       mode: cookies.get("mock-mode") ?? "server",
       canRegister: cookies.get("mock-closed") !== "1",
       providers: [],
+      ...(cookies.get("mock-device") && { pairing: true }),
     });
   }
   if (path === "/api/registration/invites/preview") {
@@ -222,7 +289,8 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
   if (who === "out") return send(401, { error: "Not signed in" });
 
   if (path === "/api/auth/me") {
-    return send(200, { user: { ...admin, serverAdmin: who === "admin" } });
+    const viaDevice = cookies.has("mock-device") && { viaDevice: true };
+    return send(200, { user: { ...admin, serverAdmin: who === "admin", ...viaDevice } });
   }
   const access = /^\/api\/workspaces\/([^/]+)\/access$/.exec(path);
   if (access) {
@@ -240,10 +308,13 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
     const created = Object.entries(newSessions).find(([, id]) => path === `/api/sessions/${id}`);
     if (created) {
       return send(200, {
-        session: { ...newSession(created[0]), messages: [], subagents: [], repositories: [], queued: [], agent: null, agentId: null, cursor: 0 },
+        session: { ...newSession(created[0]), messages: [], runs: [], subagents: [], repositories: [], queued: [], agent: null, agentId: null, cursor: 0 },
       });
     }
     if (path === "/api/sessions" && !url.searchParams.has("archived")) return send(200, sessionList(url.searchParams));
+    if (path === "/api/workers") return send(200, workerList(cookies.get("mock-mode")));
+    if (path === "/api/remote-access" && cookies.get("mock-mode") === "local") return send(200, remoteAccess());
+    if (path === "/api/overview") return send(200, overviewOf(cookies.get("mock-mode")));
     if (path === "/api/tasks") return send(200, accountTasks(url.searchParams.get("archived")));
     const task = Object.entries(newTasks).find(([, id]) => path === `/api/tasks/${id}`);
     if (task) {
@@ -255,11 +326,17 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
       const inbox = fixtures[path] as { counts: Record<string, number> };
       return send(200, { ...inbox, counts: { ...Object.fromEntries(workspaces.map(({ id }) => [id, 0])), ...inbox.counts } });
     }
-    const found = fixtures[path + url.search] ?? fixtures[path];
+    // Like the server: a worker that has no log yet has an empty one.
+    const empty = /\/image\/log$/.test(path) ? { log: "" } : undefined;
+    const found = fixtures[path + url.search] ?? fixtures[path] ?? empty;
     return found ? send(200, found) : send(404, { error: "Not found" });
   }
-  const write = path.startsWith("/api/sessions") ? sessionWrite : taskWrite;
-  void write(request, url).then((answer) => {
+  const write = path.startsWith("/api/sessions")
+    ? sessionWrite
+    : /^\/api\/workers\/|\/image(\/rebuild)?$/.test(path)
+      ? runtimeWrite
+      : taskWrite;
+  void write(request, url, cookies.get("mock-mode")).then((answer) => {
     if (!answer) return send(200, {});
     if (answer.body) return send(answer.status, answer.body);
     response.writeHead(answer.status);

@@ -3,9 +3,13 @@
 // the runner itself.
 import type { RuntimeThinking } from "@apex/protocol/agents";
 import { isBranchName, type GitAccessRequest, type GitStateReport } from "@apex/protocol/git";
-import type { AgentSession, ChatSource, ChatTool } from "@apex/protocol/sessions";
+import type { AgentSession, ChatSource, ChatTool, RunStats } from "@apex/protocol/sessions";
 import {
   MAX_SESSION_TITLE_CHARS,
+  MAX_WORKSPACE_COPIES,
+  MAX_WORKSPACE_DIRT,
+  type RunWorkspaceDirt,
+  type RunWorkspaceState,
   type RuntimeModelsReport,
   type RunnerEvent,
 } from "@apex/protocol/runner";
@@ -136,6 +140,27 @@ function isAgent(v: unknown): v is AgentSession {
   );
 }
 
+/** What is well-formed of a runner's stats. An older runner's tokens are one number, or text. */
+function runStats({ tokens, costUsd, context, compactions }: Record<string, unknown>): RunStats {
+  const isAmount = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  const stats: RunStats = {};
+  if (isObject(tokens)) {
+    const { input, cacheRead, cacheWrite, output } = tokens;
+    if (isAmount(input) && isAmount(cacheRead) && isAmount(cacheWrite) && isAmount(output)) {
+      stats.tokens = { input, cacheRead, cacheWrite, output };
+    }
+  }
+  if (isAmount(costUsd)) stats.costUsd = costUsd;
+  if (isObject(context) && isAmount(context.tokens)) {
+    stats.context = {
+      tokens: context.tokens,
+      ...(isAmount(context.window) && context.window > 0 && { window: context.window }),
+    };
+  }
+  if (isAmount(compactions)) stats.compactions = compactions;
+  return stats;
+}
+
 /**
  * Checks a runner's model report. A malformed report is rejected; the
  * backend ignores runtime ids it doesn't know when storing it.
@@ -177,6 +202,40 @@ export function parseRuntimeModelsReport(raw: unknown): RuntimeModelsReport | nu
   return { runtimes };
 }
 
+const DIRT_KINDS: readonly unknown[] = [
+  "uncommitted",
+  "untracked",
+  "unpushed",
+  "stash",
+  "outside",
+  "error",
+] satisfies RunWorkspaceDirt["kind"][];
+
+/**
+ * Checks what a run says it left in its working directory. Undefined when any of
+ * it is malformed: "clean" lets the files be deleted, so nothing is guessed.
+ */
+export function parseWorkspaceState(raw: unknown): RunWorkspaceState | undefined {
+  if (!isObject(raw) || typeof raw.clean !== "boolean") return undefined;
+  // Unreadable, it counts as not known.
+  const copies = Array.isArray(raw.copies) && raw.copies.length <= MAX_WORKSPACE_COPIES && raw.copies.every(isUuid) && { copies: raw.copies as string[] };
+  if (raw.dirty === undefined) return { clean: raw.clean, ...copies };
+  if (!Array.isArray(raw.dirty) || raw.dirty.length > MAX_WORKSPACE_DIRT) return undefined;
+  if (raw.clean && raw.dirty.length) return undefined;
+  const dirty: RunWorkspaceDirt[] = [];
+  for (const item of raw.dirty) {
+    if (!isObject(item) || typeof item.path !== "string" || item.path.length > 4096) return undefined;
+    if (!DIRT_KINDS.includes(item.kind)) return undefined;
+    if (item.detail !== undefined && (typeof item.detail !== "string" || item.detail.length > 200)) return undefined;
+    dirty.push({
+      path: item.path,
+      kind: item.kind as RunWorkspaceDirt["kind"],
+      ...(item.detail !== undefined && { detail: item.detail }),
+    });
+  }
+  return { clean: raw.clean, ...(dirty.length && { dirty }), ...copies };
+}
+
 /**
  * Checks the shape of one event received from a runner. Runners are our own
  * code, but they run untrusted model output in a sandbox, so nothing from
@@ -214,7 +273,11 @@ export function parseRunnerEvent(raw: unknown): RunnerEvent | null {
       return { type: e.type, seq: e.seq, messageId: e.messageId };
     case "agent-updated":
       if (!isAgent(e.agent)) return null;
-      return { type: e.type, seq: e.seq, agent: e.agent };
+      return {
+        type: e.type,
+        seq: e.seq,
+        agent: { ...e.agent, manager: { ...e.agent.manager, stats: runStats(e.agent.manager.stats) } },
+      };
     case "session-title":
       if (
         typeof e.title !== "string" ||
@@ -227,19 +290,22 @@ export function parseRunnerEvent(raw: unknown): RunnerEvent | null {
     case "file-attached":
       if (!isId(e.messageId) || !isUuid(e.fileId)) return null;
       return { type: e.type, seq: e.seq, messageId: e.messageId, fileId: e.fileId };
-    case "run-finished":
+    case "run-finished": {
       if (
         !["completed", "cancelled", "failed"].includes(e.status as string) ||
         !isOptionalString(e.error)
       ) {
         return null;
       }
+      const workspace = parseWorkspaceState(e.workspace);
       return {
         type: e.type,
         seq: e.seq,
         status: e.status as "completed" | "cancelled" | "failed",
         ...(typeof e.error === "string" && { error: e.error }),
+        ...(workspace && { workspace }),
       };
+    }
     default:
       return null;
   }

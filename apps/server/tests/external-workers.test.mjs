@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
 
+import { defaultWorkerSettings } from "@apex/protocol/worker-settings";
+
 process.env.APEX_QUEUE_CHECK_MS = "300";
 process.env.APEX_CLAIM_WAIT_MS = "2000";
 const { baseUrl, workerToken: builtInToken } = await startTestServer();
@@ -93,9 +95,22 @@ test("only a server admin's browser adds a worker, and its token is stored as a 
   const [stored] = await sql`select * from external_workers where id = 'Build-Box'`;
   assert.equal(stored.token_hash, createHash("sha256").update(token).digest("hex"));
   const { data: listed } = await call("/workers", { headers: admin });
-  assert.deepEqual(listed.workers, [
-    { id: "Build-Box", organization: null, builtIn: false, online: false, slots: null, active: 0, lastSeenAt: null },
-  ]);
+  assert.deepEqual(listed.workers.map((worker) => worker.id), ["local", "Build-Box"]);
+  assert.deepEqual(listed.workers[1], {
+    id: "Build-Box",
+    organization: null,
+    builtIn: false,
+    online: false,
+    slots: null,
+    revision: 0,
+    active: 0,
+    lastSeenAt: null,
+    settings: defaultWorkerSettings("server"),
+    capabilities: null,
+    status: null,
+    load: null,
+    sessionData: null,
+  });
   assert.ok(!JSON.stringify(listed).includes(token));
 
   for (const name of ["build-box", "local", "LOCAL"]) {
@@ -264,13 +279,13 @@ test("the queue notice counts every online worker's slots", async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   };
-  await notice(/^No worker is running\. It's queued and starts as soon as one is up\.$/);
+  await notice(/^No worker is running\. This run is queued and starts as soon as one is up\.$/);
   await a.process().beat([], 2);
   await b.process().beat([], 3);
   await notice(/^Waiting for a worker to pick it up\.$/);
   await sql`update workers set active = slots where id = ${a.name}`;
   await notice(/^Waiting for a worker/);
   await sql`update workers set active = slots`;
-  await notice(/^All 5 worker slots are in use\. It's queued/);
+  await notice(/^All 5 worker slots are in use\. This run is queued/);
   assert.equal((await row(runId)).status, "queued");
 });

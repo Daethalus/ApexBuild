@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { request } from "@/lib/api-client";
 import {
+  homePath,
   inviteTokenFromPath,
   type LoginResponse,
   type OAuthProvider,
@@ -63,21 +64,20 @@ export function AuthScreen({
     setError(null);
     try {
       if (isRegister) {
-        await request<RegisterResponse>("/api/auth/register", {
+        const { user } = await request<RegisterResponse>("/api/auth/register", {
           method: "POST",
           body: JSON.stringify({ name, email, password, invite: inviteTokenFromPath(next) }),
         });
         // Signing up used up the invite link, if there was one: a new account
         // starts with the welcome setup. Any other `next` path is kept.
-        go(next && !inviteTokenFromPath(next) ? next : "/onboarding");
+        go(next && !inviteTokenFromPath(next) ? next : homePath(user));
         return;
       }
-      await request<LoginResponse>("/api/auth/login", {
+      const { user } = await request<LoginResponse>("/api/auth/login", {
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
-      // `/` is the account home (the dashboard).
-      go(next ?? "/");
+      go(next ?? homePath(user));
     } catch (error) {
       setError(error instanceof Error ? error.message : "Could not sign you in.");
       setPending(false);

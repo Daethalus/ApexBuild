@@ -8,7 +8,8 @@ import { test } from "node:test";
 
 
 // The inbox's producers: the backend events that write inbox items, and only
-// those. Reading, marking and archiving are covered by tests/auth.test.mjs;
+// those. Reading, marking and archiving are covered by tests/auth.test.mjs and
+// tests/account-lists.test.mjs;
 // this suite checks what lands in whose inbox when
 //
 //   - an agent (not the user) moves a task to `in_review` or `done`,
@@ -84,8 +85,8 @@ test("backend events fill the inbox of the user they concern", { timeout: 240_00
     return data.session;
   }
 
-  async function inbox(cookie, workspace) {
-    return (await api("/inbox", { cookie, workspace })).data;
+  async function inbox(cookie) {
+    return (await api("/inbox", { cookie })).data;
   }
 
   async function waitFor(label, fn, timeout = 90_000) {
@@ -136,7 +137,7 @@ test("backend events fill the inbox of the user they concern", { timeout: 240_00
       });
 
       const data = await waitFor("the review notification", async () => {
-        const current = await inbox(owner.cookie, workspace.slug);
+        const current = await inbox(owner.cookie);
         return current.items.find((item) => item.kind === "review") ? current : null;
       });
 
@@ -151,11 +152,10 @@ test("backend events fill the inbox of the user they concern", { timeout: 240_00
       // Reading it (the route auth.test.mjs covers) clears the badge.
       await api("/inbox", {
         cookie: owner.cookie,
-        workspace: workspace.slug,
         method: "PATCH",
         body: { action: "read-all" },
       });
-      assert.equal((await inbox(owner.cookie, workspace.slug)).unread, 0);
+      assert.equal((await inbox(owner.cookie)).unread, 0);
     });
 
     await t.test("the same move made by the user does not notify", async () => {
@@ -164,7 +164,7 @@ test("backend events fill the inbox of the user they concern", { timeout: 240_00
         method: "PATCH",
         body: { status: "done" },
       });
-      const data = await inbox(owner.cookie, workspace.slug);
+      const data = await inbox(owner.cookie);
       assert.equal(data.items.length, 1); // still only the agent's review item
       assert.ok(!data.items.some((item) => item.kind === "done"));
     });
@@ -182,7 +182,7 @@ test("backend events fill the inbox of the user they concern", { timeout: 240_00
       });
 
       const data = await waitFor("the failure notification", async () => {
-        const current = await inbox(owner.cookie, workspace.slug);
+        const current = await inbox(owner.cookie);
         return current.items.find((item) => item.kind === "failure") ? current : null;
       });
 
@@ -192,11 +192,11 @@ test("backend events fill the inbox of the user they concern", { timeout: 240_00
       assert.match(item.preview, /Scripted failure for the inbox\./);
       assert.equal(item.sessionId, session.id);
       // The chat's owner hears about it; Bob, who never ran anything, doesn't.
-      assert.deepEqual((await inbox(bob.cookie, workspace.slug)).items, []);
+      assert.deepEqual((await inbox(bob.cookie)).items, []);
     });
 
     await t.test("a comment's mention reaches the member it names, once", async () => {
-      const before = (await inbox(owner.cookie, workspace.slug)).items.length;
+      const before = (await inbox(owner.cookie)).items.length;
       await api(`/tasks/${task.id}/comments`, {
         cookie: owner.cookie,
         method: "POST",
@@ -205,7 +205,7 @@ test("backend events fill the inbox of the user they concern", { timeout: 240_00
       });
 
       const data = await waitFor("Bob's mention", async () => {
-        const current = await inbox(bob.cookie, workspace.slug);
+        const current = await inbox(bob.cookie);
         return current.items.find((item) => item.kind === "mention") ? current : null;
       });
       const items = data.items.filter((item) => item.kind === "mention");
@@ -217,7 +217,7 @@ test("backend events fill the inbox of the user they concern", { timeout: 240_00
       assert.match(item.body, /please double-check/);
       assert.equal(item.sessionId, undefined); // a user's comment has no session
       // The author doesn't hear about their own comment, only Bob does.
-      assert.equal((await inbox(owner.cookie, workspace.slug)).items.length, before);
+      assert.equal((await inbox(owner.cookie)).items.length, before);
     });
   } finally {
     for (const id of workspaceIds) {

@@ -1,7 +1,5 @@
 import type { Page, Route } from "@playwright/test";
 
-import type { OverviewResponse } from "@apex/protocol/director";
-
 import { expect, ids, openWorkspace, pathOf, placeButton, setCookies, test } from "./app.ts";
 import { fixtures, type Listed, newSessions, sessionList } from "./mock/api.ts";
 
@@ -280,23 +278,6 @@ test("without a workspace there is the director, and one can be created on the s
   expect(pathOf(page)).toBe("/sessions");
 });
 
-test("the overview shows whose a recent session is, the director's with its sparkle", async ({ page }) => {
-  const { overview } = structuredClone(fixtures["/api/overview"]) as OverviewResponse;
-  const [first, second] = overview.recentSessions;
-  first.workspace = null;
-  await page.route("**/api/overview", (route) => route.fulfill({ json: { overview } }));
-  await page.goto("/");
-  const recent = page.getByRole("region", { name: "Recent sessions" });
-  const director = recent.getByRole("link", { name: first.title });
-  await expect(director).toContainText("Director");
-  await expect(director.locator(".lucide-sparkles")).toBeVisible();
-  const chat = recent.getByRole("link", { name: second.title });
-  await expect(chat).toContainText("Acme");
-  await expect(chat.locator(".lucide-sparkles")).toHaveCount(0);
-  await director.click();
-  await expect.poll(() => pathOf(page)).toBe(`/sessions/${first.id}`);
-});
-
 test("a workspace created from the overview starts with a session in it", async ({ page }) => {
   const list = (fixtures["/api/workspaces"] as { workspaces: Record<string, unknown>[] }).workspaces;
   const created = { ...list[1], id: "new-id", name: "Initech", slug: "initech" };
@@ -414,6 +395,107 @@ test("a transcript names its workspace and the agent that wrote it", async ({ pa
   }
 });
 
+test("the panel adds up what every run used, and breaks it down", async ({ page }) => {
+  const { session } = fixtures[`/api/sessions/${ids.subagents}`] as {
+    session: { subagents: { title: string; sessionId: string }[] };
+  };
+  const run = (id: string, minutes: number, more: object = {}) => ({
+    id,
+    status: "completed",
+    trigger: "user",
+    agentName: "Coordinator",
+    model: "Claude Opus 5.6",
+    runtime: "Claude Agent SDK",
+    createdAt: "2026-12-01T10:00:00.000Z",
+    startedAt: "2026-12-01T10:00:00.000Z",
+    finishedAt: new Date(Date.parse("2026-12-01T10:00:00.000Z") + minutes * 60_000).toISOString(),
+    ...more,
+  });
+  const tokens = (input: number, cacheRead: number, cacheWrite: number, output: number) => ({
+    input,
+    cacheRead,
+    cacheWrite,
+    output,
+  });
+  const [first, second] = session.subagents;
+  const json = {
+    session: {
+      ...session,
+      runs: [
+        run("a", 2, { tokens: tokens(10_000, 800_000, 60_000, 30_000), costUsd: 1.25, context: { tokens: 170_000, window: 200_000 } }),
+        // The window comes from the run before.
+        run("b", 3, { tokens: tokens(5_000, 100_000, 25_000, 20_000), costUsd: 0.5, status: "failed", context: { tokens: 84_200 }, compactions: 1 }),
+        run("c", 1, { trigger: "wake", status: "cancelled" }),
+      ],
+      subagents: [
+        { ...first, runs: [run("d", 50, { tokens: tokens(0, 1_950_000, 0, 50_000), costUsd: 4, trigger: "subagent", context: { tokens: 900_000, window: 1_000_000 } })] },
+        {
+          ...second,
+          runs: [
+            run("e", 10, { tokens: tokens(400, 0, 0, 100), trigger: "subagent", status: "failed" }),
+            run("f", 5, { tokens: tokens(1_000, 0, 0, 500), costUsd: 0.0125, trigger: "subagent", context: { tokens: 1_500 } }),
+          ],
+        },
+      ],
+    },
+  };
+  await page.route(`**/api/sessions/${ids.subagents}`, (route) => route.fulfill({ json }));
+  await page.goto(`/sessions/${ids.subagents}`);
+
+  const panel = page.getByRole("complementary", { name: "Session details" }).filter(visible);
+  const total = (label: string) => panel.locator("dl > div").filter({ hasText: label }).locator("dd");
+  await expect(total("Tokens")).toHaveText("3.05M");
+  await expect(total("Cost")).toHaveText("$5.76");
+  await expect(total("Elapsed")).toHaveText("1h 11m");
+  await expect(total("Input")).toHaveText("16.4k");
+  await expect(total("Cache write")).toHaveText("85.0k");
+  await expect(total("Cache read")).toHaveText("2.85M");
+  await expect(total("Output")).toHaveText("100.6k");
+  await expect(panel.getByText("84.2k / 200.0k · 42%")).toBeVisible();
+  await expect(panel.getByRole("meter", { name: "Manager's context" })).toHaveAttribute("aria-valuenow", "42");
+  await expect(panel.getByText("Compacted once")).toBeVisible();
+  await expect(panel.getByText("Nearly full")).toHaveCount(0);
+  await expect(panel.getByRole("listitem").filter({ hasText: first.title })).toContainText("Context 90%");
+  await expect(panel.getByRole("listitem").filter({ hasText: second.title })).toContainText("Context 1.5k");
+  await expect(panel.getByRole("row", { name: "Manager" })).toHaveText("Manager1.05M$1.756m 00s");
+  await expect(panel.getByRole("row", { name: "Subagents" })).toHaveText("Subagents2.00M$4.011h 05m");
+  await expect(panel.getByRole("listitem").filter({ hasText: second.title })).toContainText("2.0k · $0.0125");
+
+  await panel.getByRole("button", { name: "Breakdown" }).click();
+  const dialog = page.getByRole("dialog", { name: "Usage breakdown" });
+  const row = (name: RegExp) => dialog.getByRole("row", { name });
+  await expect(row(/^Manager \(3\)/)).toContainText("1.05M$1.756m 00s");
+  await expect(row(/^1 ?Message/)).toContainText("Done170.0k85% of 200.0k10.0k60.0k800.0k30.0k900.0k$1.252m 00s");
+  await expect(row(/^2 ?Message/)).toContainText("Failed84.2kcompacted 1×5.0k25.0k100.0k20.0k150.0k$0.50003m 00s");
+  await expect(row(/^3 ?Subagent reports/)).toContainText("Stopped———————1m 00s");
+  await expect(row(/^Subagents \(2\)/)).toContainText("2.00M$4.011h 05m");
+  await expect(row(/attempt 1/)).toContainText("Failed—40000100500—10m 00s");
+  await expect(row(/attempt 2/)).toContainText("1.5k$0.01255m 00s");
+  await expect(row(/^Total/)).toContainText("3.05M$5.761h 11m");
+  await expect(dialog.getByText("The cost of 1 run isn't known, so the total leaves it out.")).toBeVisible();
+  await dialog.getByRole("link", { name: first.title }).click();
+  expect(pathOf(page)).toBe(`/sessions/${first.sessionId}`);
+});
+
+test("the panel says when the session's context is nearly full", async ({ page }) => {
+  const recorded = fixtures[`/api/sessions/${ids.lab}`] as { session: object };
+  const run = {
+    id: "a",
+    status: "completed",
+    trigger: "user",
+    createdAt: "2026-12-01T10:00:00.000Z",
+    context: { tokens: 170_000, window: 200_000 },
+  };
+  await page.route(`**/api/sessions/${ids.lab}`, (route) =>
+    route.fulfill({ json: { session: { ...recorded.session, runs: [run], subagents: [] } } })
+  );
+  await page.goto(`/sessions/${ids.lab}`);
+  const panel = page.getByRole("complementary", { name: "Session details" }).filter(visible);
+  await expect(panel.getByRole("meter", { name: "Context" })).toHaveAttribute("aria-valuenow", "85");
+  await expect(panel.getByText("Nearly full")).toBeVisible();
+  await expect(panel.getByText("Compacted")).toHaveCount(0);
+});
+
 test("links to a session in an agent's message open in the app", async ({ page }) => {
   const recorded = fixtures[`/api/sessions/${ids.lab}`] as { session: { messages: object[] } };
   const text = `See [the audit](/sessions/${ids.subagents}) and [the task](/tasks/${ids.task}).`;
@@ -432,7 +514,7 @@ test("links to a session in an agent's message open in the app", async ({ page }
   await expect.poll(() => pathOf(page)).toBe(`/tasks/${ids.task}`);
 });
 
-test("each item of every inbox is notified once, wherever the user is", async ({ page }) => {
+test("each item of the inbox is notified once, wherever the user is", async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("apex.inbox.notifications", "on");
     const shown: { title: string; onclick?: () => void }[] = [];
@@ -482,16 +564,15 @@ test("each item of every inbox is notified once, wherever the user is", async ({
   await read();
   await expect.poll(titles).toEqual(["News from the lab"]);
   await page.getByRole("link", { name: "Back to app" }).click();
-  // The count of each workspace is in the menu.
-  await placeButton(page).click();
-  await expect(page.getByRole("menuitem", { name: /^Research lab/ })).toHaveAccessibleName("Research lab 1 unread");
-  await page.getByRole("menuitem", { name: /^Acme/ }).click();
+  await expect(page.getByRole("link", { name: "Inbox 6 unread" })).toBeVisible();
+  await openWorkspace(page, "Acme");
   await expect(page.getByText("Add dark mode to invoices")).toBeVisible();
   await read();
   expect(await titles()).toEqual(["News from the lab"]);
 
   await page.evaluate(() => (window as unknown as { shown: { onclick?: () => void }[] }).shown[0].onclick?.());
-  await expect.poll(() => new URL(page.url()).pathname + new URL(page.url()).search).toBe("/research-lab/inbox?item=lab-1");
+  await expect.poll(() => new URL(page.url()).pathname + new URL(page.url()).search).toBe("/inbox?item=lab-1");
+  await expect(page.getByRole("article").getByRole("heading", { name: "News from the lab" })).toBeVisible();
 });
 
 test.describe("on a phone", () => {

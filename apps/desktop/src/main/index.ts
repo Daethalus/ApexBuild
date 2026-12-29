@@ -9,6 +9,7 @@ import {
   app,
   BrowserWindow,
   dialog,
+  type IpcMainEvent,
   type IpcMainInvokeEvent,
   ipcMain,
   Menu,
@@ -17,18 +18,20 @@ import {
   type Session,
   session,
   shell,
+  type Tray,
   type WebContents,
 } from "electron";
 
-import { serverEnv, testEnv, userPath } from "./env.ts";
+import { serverEnv, testEnv, userEnv } from "./env.ts";
 import { redact, RotatingLog } from "./log.ts";
 import { buildMenu } from "./menu.ts";
 import { decideNavigation } from "./navigation.ts";
 import { agentEnv, bundledPaths } from "./paths.ts";
-import { choosePort } from "./port.ts";
+import { choosePort, isPortFree } from "./port.ts";
 import { ServerProcess } from "./server.ts";
 import { addRecent, loadSettings, saveSettings, type Settings } from "./settings.ts";
-import { isWebUrl, normalizeServerUrl, parseUrl, probeServer } from "./urls.ts";
+import { createTray } from "./tray.ts";
+import { isReadable, isWebUrl, normalizeServerUrl, parseUrl, probeServer } from "./urls.ts";
 
 const BACKGROUND = "#0a0a0a";
 const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write", "notifications"]);
@@ -53,7 +56,7 @@ else app.setAppLogsPath();
 
 let settings: Settings;
 let log: RotatingLog;
-let shellPath: Promise<string>;
+let user: Promise<Record<string, string>>;
 let server: ServerProcess | null = null;
 /** The launch token of the running local server. */
 let token = "";
@@ -62,6 +65,7 @@ let localUrl = "";
 let mainWindow: BrowserWindow | null = null;
 let mainPartition = "";
 let connectWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
 /** The server the main window shows (or is meant to show); null while none. */
 let currentOrigin: string | null = null;
 /** What the bundled status page shows. */
@@ -94,7 +98,8 @@ function windowBounds() {
 let saveTimer: NodeJS.Timeout | undefined;
 function rememberWindow(window: BrowserWindow): void {
   clearTimeout(saveTimer);
-  if (window.isDestroyed() || window.isMinimized() || window.isFullScreen()) return;
+  // Hidden in the tray, it was remembered when it was closed.
+  if (window.isDestroyed() || !window.isVisible() || window.isMinimized() || window.isFullScreen()) return;
   settings.window = { ...window.getNormalBounds(), maximized: window.isMaximized() };
   persist();
 }
@@ -106,6 +111,20 @@ function persist(): void {
     log.write(`desktop: could not save the settings: ${error}`);
   }
 }
+
+/** Closing the main window leaves its page and the server running; the tray icon brings it back. */
+function hideToTray(window: BrowserWindow): void {
+  rememberWindow(window);
+  for (const other of BrowserWindow.getAllWindows()) if (other !== window) other.close();
+  // macOS leaves a black screen behind a full-screen window that is hidden.
+  if (process.platform === "darwin" && window.isFullScreen()) {
+    window.once("leave-full-screen", () => window.hide());
+    window.setFullScreen(false);
+  } else window.hide();
+}
+
+/** The main window as a dialog's parent: a dialog on a hidden one couldn't be seen. */
+const visibleWindow = () => (mainWindow?.isVisible() ? mainWindow : null);
 
 /** The main window on `partition`. A server's cookies live in its own, so changing server replaces the window. */
 function windowFor(partition: string): BrowserWindow {
@@ -132,11 +151,13 @@ function windowFor(partition: string): BrowserWindow {
   };
   window.on("resize", later);
   window.on("move", later);
-  window.on("close", () => rememberWindow(window));
+  window.on("close", (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    hideToTray(window);
+  });
   window.on("closed", () => {
-    if (mainWindow !== window) return;
-    mainWindow = null;
-    for (const other of BrowserWindow.getAllWindows()) other.close();
+    if (mainWindow === window) mainWindow = null;
   });
 
   const contents = window.webContents;
@@ -183,10 +204,17 @@ async function load(url: string): Promise<void> {
   await mainWindow?.loadURL(url).catch(() => {});
 }
 
-function showStatus(next: Status, partition = mainPartition || "persist:local"): void {
+function showStatus(next: Status, partition?: string): void {
   status = next;
+  showBundled("status.html", partition);
+}
+
+/** The first start: this computer or a server? Nothing runs until that is chosen. */
+const showWelcome = () => showBundled("welcome.html");
+
+function showBundled(name: string, partition = mainPartition || "persist:local"): void {
   const window = windowFor(partition);
-  void window.loadFile(page("status.html")).then(
+  void window.loadFile(page(name)).then(
     () => window.isDestroyed() || window.webContents.navigationHistory.clear(),
     () => {},
   );
@@ -226,11 +254,16 @@ function readTestEnv(): Record<string, string> {
  * one of an app that was just killed is still ending its runs.
  */
 const LOCK_WAIT_MS = 30_000;
+/**
+ * How long a start waits for its usual port, which that server may still hold
+ * too. Another port would stay: it is remembered, and what was set up with the
+ * old address no longer finds the app.
+ */
+const PORT_WAIT_MS = 10_000;
 
 async function startLocal(retried = false, lockDeadline = Date.now() + LOCK_WAIT_MS): Promise<void> {
   settings.mode = "local";
   persist();
-  buildApplicationMenu();
   if (server?.running) {
     currentOrigin = localUrl;
     windowFor("persist:local");
@@ -244,12 +277,12 @@ async function startLocal(retried = false, lockDeadline = Date.now() + LOCK_WAIT
 
   let port: number;
   try {
-    port = await choosePort(settings.port);
+    port = await choosePort(settings.port, isPortFree, PORT_WAIT_MS);
     mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   } catch (error) {
     return startFailed((error as Error).message, "");
   }
-  const searchPath = await shellPath;
+  const userVariables = await user;
   // Nothing may be started once quitting: `stop` has already run.
   if (quitting) return;
 
@@ -259,7 +292,7 @@ async function startLocal(retried = false, lockDeadline = Date.now() + LOCK_WAIT
     execPath: process.execPath,
     entry: paths.serverEntry,
     env: serverEnv(process.env, {
-      path: searchPath,
+      user: userVariables,
       dataDir: DATA_DIR,
       port,
       token,
@@ -281,7 +314,7 @@ async function startLocal(retried = false, lockDeadline = Date.now() + LOCK_WAIT
     currentOrigin = null;
     for (const window of BrowserWindow.getAllWindows()) if (window !== mainWindow) window.close();
     status = { title: "The local server stopped", message: reason, log: child.tail(30), actions: ["restart", "logs"] };
-    // With the window closed (macOS), it is shown when one is opened again.
+    // In the tray, it is seen once the window is opened again.
     if (mainWindow) showStatus(status);
   };
 
@@ -333,7 +366,6 @@ function showUnreachable(origin: string, message: string): void {
 }
 
 async function openRemote(origin: string): Promise<void> {
-  buildApplicationMenu();
   const result = await probe(origin);
   if (quitting) return;
   if (!result.ok) return showUnreachable(origin, result.error);
@@ -353,7 +385,23 @@ async function confirmLeavingLocal(): Promise<boolean> {
     message: "Stop working on this computer?",
     detail: "The local server stops when you switch. Agents that are still working on this computer will be interrupted.",
   };
-  const parent = connectWindow ?? mainWindow;
+  const parent = connectWindow ?? visibleWindow();
+  const { response } = await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
+  return response === 0;
+}
+
+/** Before the first connection to a server whose traffic others in the network could read. */
+async function confirmReadable(origin: string): Promise<boolean> {
+  if (!isReadable(origin) || settings.recentServers.includes(origin)) return true;
+  const options: Electron.MessageBoxOptions = {
+    type: "warning",
+    buttons: ["Connect anyway", "Cancel"],
+    defaultId: 1,
+    cancelId: 1,
+    message: "This connection isn't encrypted",
+    detail: `${origin} uses plain http. Anyone in the same network can read what you do there, your sign-in too. Only connect in a network you trust.`,
+  };
+  const parent = connectWindow ?? visibleWindow();
   const { response } = await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
   return response === 0;
 }
@@ -362,6 +410,7 @@ async function confirmLeavingLocal(): Promise<boolean> {
 async function connectTo(input: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const normalized = normalizeServerUrl(input);
   if (!normalized.ok) return normalized;
+  if (!(await confirmReadable(normalized.origin))) return { ok: false, error: "" };
   const result = await probe(normalized.origin);
   if (!result.ok) return result;
   const origin = result.origin;
@@ -377,6 +426,7 @@ async function connectTo(input: string): Promise<{ ok: true } | { ok: false; err
     settings.recentServers = addRecent(settings.recentServers, origin);
     persist();
     await openRemote(origin);
+    showWindow();
     return true;
   });
   return switched ? { ok: true } : { ok: false, error: "" };
@@ -385,6 +435,7 @@ async function connectTo(input: string): Promise<{ ok: true } | { ok: false; err
 /** A window for what is chosen, after it was closed or lost. */
 function reopen(): Promise<unknown> {
   return enqueue(async () => {
+    if (settings.mode === null) return showWelcome();
     if (settings.mode === "remote" && settings.remoteUrl) return openRemote(settings.remoteUrl);
     if (status && !server?.running) return showStatus(status, "persist:local");
     return startLocal();
@@ -393,8 +444,7 @@ function reopen(): Promise<unknown> {
 
 function useLocal(): void {
   void enqueue(async () => {
-    // The click has toggled the menu's checkbox: build it again either way.
-    if (settings.mode === "local" && server?.running && mainWindow) return buildApplicationMenu();
+    if (settings.mode === "local" && server?.running && mainWindow) return;
     await startLocal();
   });
 }
@@ -403,7 +453,7 @@ function useLocal(): void {
 
 function openConnectDialog(): void {
   if (connectWindow) return connectWindow.focus();
-  const parent = mainWindow ?? undefined;
+  const parent = visibleWindow() ?? undefined;
   const window = new BrowserWindow({
     parent,
     modal: parent !== undefined && process.platform !== "darwin",
@@ -428,7 +478,7 @@ function openConnectDialog(): void {
   void window.loadFile(page("connect.html")).catch(() => {});
 }
 
-// ---- IPC: only the bundled pages may call ------------------------------------
+// ---- IPC: the bundled pages, and the few calls of a server's own pages --------
 
 function handle(channel: string, pageName: string, handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown): void {
   const expected = pathToFileURL(page(pageName)).href;
@@ -440,6 +490,22 @@ function handle(channel: string, pageName: string, handler: (event: IpcMainInvok
     return handler(event, ...args);
   });
 }
+
+/** For the page the main window shows, while that is one of its server's. */
+function handleServerPage(channel: string, handler: () => void): void {
+  ipcMain.handle(channel, (event) => {
+    if (!isServerPage(event)) throw new Error("Refused.");
+    handler();
+  });
+}
+
+function isServerPage(event: IpcMainInvokeEvent | IpcMainEvent): boolean {
+  const frame = event.senderFrame;
+  const shown = frame !== null && frame === event.sender.mainFrame && event.sender === mainWindow?.webContents;
+  return shown && isShownServer(frame.url);
+}
+
+const isShownServer = (url: string) => currentOrigin !== null && parseUrl(url)?.origin === currentOrigin;
 
 function openFolder(directory: string): void {
   mkdirSync(directory, { recursive: true });
@@ -460,12 +526,26 @@ function registerIpc(): void {
     const origin = settings.remoteUrl;
     if (action === "retry" && origin) void enqueue(() => openRemote(origin));
   });
+  handle("welcome:choose", "welcome.html", (_event, choice) => {
+    if (choice === "local") return useLocal();
+    if (choice === "connect") return openConnectDialog();
+  });
+  // The preload script asks, before the page runs, whether to offer the calls below at all.
+  ipcMain.on("server:shown", (event: IpcMainEvent, origin: unknown) => {
+    event.returnValue = typeof origin === "string" && isShownServer(origin) ? { local: settings.mode === "local" } : null;
+  });
+  handleServerPage("server:use-local", useLocal);
+  handleServerPage("server:connect", openConnectDialog);
   handle("connect:get", "connect.html", () => ({ current: settings.remoteUrl, recent: settings.recentServers }));
   handle("connect:submit", "connect.html", async (_event, url) => {
     if (typeof url !== "string") return { ok: false, error: "Enter the server's URL." };
     return connectTo(url);
   });
   handle("connect:cancel", "connect.html", () => connectWindow?.close());
+  // Not from a bundled page: the server's own, whose notification was clicked (src/preload.ts).
+  ipcMain.on("window:focus", (event) => {
+    if (isServerPage(event)) showWindow();
+  });
 }
 
 // ---- Rules for every page ----------------------------------------------------
@@ -540,35 +620,25 @@ function restrict(target: Session): void {
 
 // ---- Application --------------------------------------------------------------
 
-function buildApplicationMenu(): void {
-  Menu.setApplicationMenu(
-    buildMenu(
-      {
-        useLocal,
-        connect: openConnectDialog,
-        connectTo: (origin) =>
-          void connectTo(origin).then((result) => {
-            // The check failed: nothing was switched.
-            if (!result.ok && result.error) dialog.showErrorBox("Can't connect", result.error);
-            buildApplicationMenu();
-          }),
-        openLogs,
-        openData: () => openFolder(DATA_DIR),
-        home: () => {
-          if (currentOrigin) void load(`${currentOrigin}/`);
-        },
-      },
-      { remote: settings.mode === "remote" ? settings.remoteUrl : null, recent: settings.recentServers },
-    ),
-  );
+/** The app's first page. An online server is checked first: one that doesn't answer has no menu to leave it with. */
+function goHome(): void {
+  showWindow();
+  const origin = settings.remoteUrl;
+  if (settings.mode === "remote" && origin) void enqueue(() => openRemote(origin));
+  else if (currentOrigin) void load(`${currentOrigin}/`);
+}
+
+function showWindow(): void {
+  if (quitting || !mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
 }
 
 function focus(): void {
   if (quitting || !app.isReady()) return;
-  if (!mainWindow) return void reopen();
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show();
-  mainWindow.focus();
+  if (mainWindow) showWindow();
+  else void reopen();
 }
 
 function main(): void {
@@ -577,9 +647,8 @@ function main(): void {
   app.on("activate", focus);
   app.on("web-contents-created", (_event, contents) => guard(contents));
   app.on("session-created", restrict);
-  app.on("window-all-closed", () => {
-    if (process.platform !== "darwin") app.quit();
-  });
+  // Listening keeps the app from quitting: it stays in the tray.
+  app.on("window-all-closed", () => {});
   app.on("before-quit", (event) => {
     if (quitDone) return;
     event.preventDefault();
@@ -587,6 +656,8 @@ function main(): void {
     quitting = true;
     if (mainWindow) rememberWindow(mainWindow);
     for (const window of BrowserWindow.getAllWindows()) window.hide();
+    tray?.destroy();
+    tray = null;
     void stopLocal().finally(() => {
       quitDone = true;
       app.quit();
@@ -601,10 +672,11 @@ function main(): void {
     nativeTheme.themeSource = "dark";
     log = new RotatingLog(path.join(app.getPath("logs"), "desktop.log"));
     settings = loadSettings(SETTINGS_FILE);
-    shellPath = userPath();
+    user = userEnv();
     restrict(session.defaultSession);
     registerIpc();
-    buildApplicationMenu();
+    Menu.setApplicationMenu(buildMenu({ openLogs, openData: () => openFolder(DATA_DIR), home: goHome }));
+    tray = createTray(ICON, { open: focus, quit: () => app.quit() });
     void reopen();
   });
 }

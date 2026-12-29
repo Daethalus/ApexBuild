@@ -13,6 +13,8 @@
 //   APEX_RUN_TOKEN    the credential, for starting a runner by hand
 //   APEX_AGENT_WORKDIR directory the agents work in (default: a scratch
 //                     directory that is deleted after the run)
+//   APEX_REPOSITORY_COPIES where the worker's copies of repositories are, for
+//                     clones to borrow from (default: there are none)
 //   ANTHROPIC_API_KEY and other model credentials, read by the agent
 //                     runtimes (the local provider passes the worker's). A
 //                     workspace's own (Settings → Model secrets) come with
@@ -47,15 +49,18 @@ import { HealthMonitor, oomKillCount } from "./health.ts";
 import { fatal, log } from "./log.ts";
 import { AgentTracker, ReplyWriter } from "./output.ts";
 import { platformTools } from "./platform-tools.ts";
+import { borrowedCopies } from "./git/copies.ts";
 import { GitWorkspace } from "./git/workspace.ts";
 import { applyEnvironmentVariables } from "./environment-variables.ts";
-import { applyModelSecrets, knownCredentials } from "./model-secrets.ts";
+import { applyModelSecrets, knownCredentials, useModelSecret } from "./model-secrets.ts";
 import { addCredential, redactEvent, redactJsonLine, setRedactionValues } from "./redact.ts";
 // The agent implementations ("runtimes") the runner can run.
 import { loadRuntime, preloadRuntimes } from "./runtimes.ts";
 import { startTitling, TITLE_GRACE_MS } from "./title.ts";
 import { reportFatalSignals, RUNNER_TITLE, ToolActivity } from "./signals.ts";
-import { restoreTranscript, transcriptDir, TranscriptSync } from "./transcript.ts";
+import { canContinueWith, restoreTranscript, transcriptDir, TranscriptSync } from "./transcript.ts";
+import { hasEarlierFiles, workdirNote } from "./workdir.ts";
+import { workspaceState } from "./workspace-state.ts";
 
 // First thing: under Electron this process is Node only because of an
 // environment variable, which no command the agent runs may inherit.
@@ -190,10 +195,13 @@ async function main() {
     return;
   }
   const job = assigned.assignment;
+  /** The user's secrets to try each runtime with, best first. */
+  const choices = job.secretChoices ?? [];
   // Mask the run's secret values in everything the runner logs or sends.
   setRedactionValues(Object.values(job.environmentVariables ?? {}), [
     token,
     ...(await knownCredentials(job.modelSecrets)),
+    ...choices.flat().map(({ value }) => value),
   ]);
   // The workspace's environment variables, before the model credentials and
   // before any runtime reads the environment.
@@ -217,6 +225,7 @@ async function main() {
   // restored clones must still be there when the agent starts.
   const { dir: workdir, scratch } = await agentWorkdir();
   workdirForHealth = workdir;
+  const keptFiles = await hasEarlierFiles(workdir);
   const oomKillsAtStart = await oomKillCount();
 
   let stopReason: StopReason | undefined;
@@ -297,7 +306,7 @@ async function main() {
   const gitTools = gitWorkspace?.tools() ?? [];
   // Then the session's files, into ./attachments/. One that fails is skipped
   // and the agent is told.
-  const { missing } = await restoreFiles({
+  const { missing, restored } = await restoreFiles({
     files: job.files ?? [],
     workdir,
     backend,
@@ -338,6 +347,7 @@ async function main() {
   ];
   const environment = [
     job.environment ?? "",
+    workdirNote(keptFiles, job.history, job.filesOutdated),
     gitWorkspace?.environmentNote() ?? "",
     missingFilesNote(missing),
   ]
@@ -345,11 +355,14 @@ async function main() {
     .join("\n\n");
 
   // Only secrets this run was given come back; a credential from the
-  // runner's own environment isn't the workspace's to change.
-  const saveSecret = async (name: string, value: string) => {
+  // runner's own environment isn't the user's to change.
+  const secretIds = new Map(choices.flat().map(({ id, value }) => [value, id]));
+  const saveSecret = async (name: string, value: string, previous: string) => {
     addCredential(value);
-    if (!(job.modelSecrets && Object.hasOwn(job.modelSecrets, name))) return;
-    if (await backend.saveModelSecret(name, value)) {
+    const id = secretIds.get(previous);
+    if (!id && !(job.modelSecrets && Object.hasOwn(job.modelSecrets, name))) return;
+    if (id) secretIds.set(value, id);
+    if (await backend.saveModelSecret(name, value, id)) {
       log(`Saved the refreshed ${name}.`);
     } else {
       log(`The backend didn't accept the refreshed ${name}.`);
@@ -363,6 +376,7 @@ async function main() {
         load: loadRuntime,
         log,
         saveSecret,
+        credential: (index) => choices[index]?.[0]?.name,
         report: (title) => emit({ type: "session-title", title }),
       })
     : undefined;
@@ -372,15 +386,21 @@ async function main() {
     load: loadRuntime,
     confinement,
     guardedAdvice,
-    run: async (agent, runtime) => {
+    secrets: (index) => choices[index] ?? [],
+    run: async (agent, runtime, secret) => {
+      if (secret) {
+        useModelSecret(secret);
+        log(`${runtimeLabel(runtime)} uses the model secret "${secret.label}" (${secret.name}).`);
+      }
       reply = new ReplyWriter(emit);
+      tracker.beginAttempt();
       // Stopped while the runtime was loading: the abort listener closed the old reply.
       if (stop.signal.aborted) reply.finish();
-      await transcript.begin(runtime.id);
-      // Only the runtime that wrote a transcript can read it; a fallback
-      // starts a new session.
+      await transcript.begin(runtime.id, secret?.id);
+      // Only the runtime that wrote a transcript can read it, and sometimes
+      // only with the same account; otherwise it starts a new session.
       const resume: AgentResume | undefined =
-        resumeFile && job.resume?.runtime === runtime.id
+        resumeFile && job.resume?.runtime === runtime.id && canContinueWith(job.resume, secret)
           ? {
               transcript: resumeFile,
               covered: job.resume.covered,
@@ -394,6 +414,7 @@ async function main() {
         environment,
         model: runtime.model,
         ...(runtime.thinking && { thinking: runtime.thinking }),
+        ...(secret && { credential: secret.name }),
         tools: [...platformTools(job.tools ?? [], backend), ...gitTools, ...fileTools],
         builtinSubagents: (job.role ?? "manager") === "worker",
         confinement,
@@ -417,6 +438,14 @@ async function main() {
         `${runtimeLabel(runtime)} failed before replying; falling back to ${runtimeLabel(next)}: ${error}`,
         { runtime: runtime.id, model: runtime.model.id, next: next.id, error }
       ),
+    onSecretFallback: (runtime, error, secret, next) => {
+      tracker.update({ step: "Trying another model secret" });
+      void reportIssue(
+        "runtime_failed",
+        `${runtimeLabel(runtime)} failed before replying with the model secret "${secret.label}"; trying "${next.label}": ${error}`,
+        { runtime: runtime.id, model: runtime.model.id, secret: secret.id, next: next.id, error }
+      );
+    },
     onAttempt: (runtime, index) =>
       tracker.update({
         status: "running",
@@ -455,6 +484,13 @@ async function main() {
   if (outcome.status === "completed" && !stopReason) await titling?.settle(TITLE_GRACE_MS);
   titling?.cancel();
 
+  // The server keeps or deletes the session's files by this.
+  const workspace = reporter.closed ? undefined : await workspaceState(workdir, restored);
+  // And the worker's copies of repositories by this.
+  const copies = workspace && (await borrowedCopies(workdir));
+  if (copies) workspace.copies = copies;
+  if (workspace) log(`Working directory: ${workspace.clean ? "clean" : workspace.dirty?.map(({ kind }) => kind).join(", ")}.`);
+
   // The backend has already closed the run (lease expired, session deleted):
   // there is nobody left to tell.
   if (!reporter.closed) {
@@ -463,19 +499,19 @@ async function main() {
         status: "completed",
         step: gitWorkspace?.finalStep ?? "Reply delivered",
       });
-      emit({ type: "run-finished", status: "completed" });
+      emit({ type: "run-finished", status: "completed", workspace });
     } else if (stopReason === "cancel") {
       tracker.update({
         status: "completed",
         step: gitWorkspace?.finalStep ?? "Stopped by user",
       });
-      emit({ type: "run-finished", status: "cancelled" });
+      emit({ type: "run-finished", status: "cancelled", workspace });
     } else {
       const error =
         outcome.status === "failed" ? outcome.error : "The agent was stopped.";
       log(`Run failed: ${error}`);
       tracker.update({ status: "failed", step: "Run failed" });
-      emit({ type: "run-finished", status: "failed", error });
+      emit({ type: "run-finished", status: "failed", error, workspace });
     }
     await reporter.drain();
   }

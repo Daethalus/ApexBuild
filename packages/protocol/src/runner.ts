@@ -13,8 +13,9 @@
 //   POST /api/runner/runs/:id/files?name=<name>  raw body → `UploadFileResponse` (201)
 //   GET  /api/runner/runs/:id/commands  Server-Sent Events, one `RunnerCommand` per `data:` line
 //   GET  /api/runner/runs/:id/transcript  the transcript `RunAssignment.resume` continues (gzip)
-//   PUT  /api/runner/runs/:id/transcript?runtime=<id>  gzip body → 204: the run's own transcript
-//   POST /api/runner/runs/:id/model-secrets/:name  { value } → 204: a refreshed secret
+//   PUT  /api/runner/runs/:id/transcript?runtime=<id>&secret=<id>  gzip body → 204: the run's own
+//        transcript, and the model secret it was written with, if one was chosen
+//   POST /api/runner/runs/:id/model-secrets/:name  { value, id? } → 204: a refreshed secret
 //
 // A sandbox runs a run or a model check (`DiscoveryAssignment`). The worker
 // dispatches both the same way; the runner learns which one it got from
@@ -27,7 +28,7 @@ import type { SandboxIsolation } from "./dispatch.ts";
 import type { AssignedFile } from "./files.ts";
 import type { GitAuth } from "./git.ts";
 import type { AgentRole, RuntimeModel } from "./agents.ts";
-import type { ModelSecretValues } from "./model-secrets.ts";
+import type { ModelSecretChoice, ModelSecretValues } from "./model-secrets.ts";
 import type { RunnerHealth } from "./run-issues.ts";
 import type { AgentSession, ChatMessage, ChatSource, ChatTool } from "./sessions.ts";
 
@@ -97,13 +98,18 @@ export type RunAssignment = {
    */
   isolation: SandboxIsolation;
   /**
-   * The user gave this agent full access to their own computer (`local` mode
+   * The session's last run worked somewhere else, and an earlier one here:
+   * files that are still in the working directory are older than the session.
+   */
+  filesOutdated?: boolean;
+  /**
+   * The user gave agents full access to their own computer (`local` mode
    * only), so with isolation `none` it runs unguarded all the same. The
    * backend decides; anything but `true` means guarded.
    */
   fullAccess?: boolean;
   /**
-   * The agent runs guarded and its settings have the switch for full access,
+   * The agent runs guarded and the user has a switch for full access,
    * so a message about something guarded mode lacks can point to it.
    */
   fullAccessOffered?: boolean;
@@ -118,7 +124,15 @@ export type RunAssignment = {
    */
   modelSecrets?: ModelSecretValues;
   /**
-   * The workspace's environment variables (Settings → Environment variables),
+   * For each of `agent.runtimes`, in the same order, the user's secrets it can
+   * sign in with, best first. The runner tries the next one when a runtime
+   * fails before writing any of the reply, and only then the next runtime.
+   * Empty for a runtime without any: it uses what is in the environment.
+   * Absent from an older backend: `modelSecrets` is all there is.
+   */
+  secretChoices?: ModelSecretChoice[][];
+  /**
+   * The workspace's environment variables (Workspace → Environment variables),
    * by name, decrypted for the runner. The
    * runner sets them in its own process environment before any runtime loads,
    * for managers, subagents, task sessions and workflow nodes alike. Read
@@ -161,6 +175,8 @@ export type AssignedResume = {
    * reply was removed to try again: the run continues that attempt.
    */
   retry?: { error?: string };
+  /** The model secret it was written with (`ModelSecretChoice.id`), when one was chosen. */
+  secretId?: string;
 };
 
 /** Largest transcript a run may save, compressed. */
@@ -263,7 +279,39 @@ export type RunnerEventBody =
       type: "run-finished";
       status: "completed" | "cancelled" | "failed";
       error?: string;
+      /** What the working directory holds after the final push. Absent when there was none to check. */
+      workspace?: RunWorkspaceState;
     };
+
+/**
+ * Whether a run's working directory holds anything that exists nowhere else
+ * (docs/runtimes.md §5). Ignored files in a clone and output that can be made
+ * again outside one (`node_modules`, build directories) don't count.
+ */
+export type RunWorkspaceState = {
+  /** Nothing to lose: every clone is committed, pushed and without a stash, and nothing else is there. */
+  clean: boolean;
+  /** Why not, at most `MAX_WORKSPACE_DIRT` entries. Absent when clean. */
+  dirty?: RunWorkspaceDirt[];
+  /**
+   * Ids of the repositories from whose copies on the worker the clones in it
+   * borrow: without those copies they are broken. At most
+   * `MAX_WORKSPACE_COPIES`. Absent: it isn't known.
+   */
+  copies?: string[];
+};
+
+export type RunWorkspaceDirt = {
+  /** Relative to the working directory: a clone, or the file outside any clone. Max 4096 chars. */
+  path: string;
+  /** `outside`: a file in no clone. `error`: the check failed or took too long, which counts as dirty. */
+  kind: "uncommitted" | "untracked" | "unpushed" | "stash" | "outside" | "error";
+  /** E.g. "3 files" or "2 commits". Max 200 chars. */
+  detail?: string;
+};
+
+export const MAX_WORKSPACE_DIRT = 20;
+export const MAX_WORKSPACE_COPIES = 200;
 
 export type RunnerEvent = RunnerEventBody & {
   /**

@@ -8,9 +8,8 @@ import { WorkerError } from "../../../server/worker-token.ts";
 
 const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
 
-/** The server's workers. Server admins only; `local` mode has no such page. */
+/** The server's workers. Server admins only. In `local` mode the built-in one alone. */
 export const GET = withApi(async () => {
-  if (isLocalMode()) return notFound();
   await requireServerAdmin();
   return Response.json((await listWorkers()) satisfies WorkersResponse);
 });

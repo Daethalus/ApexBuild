@@ -26,13 +26,16 @@ import {
   CLAIM_ACK_MS,
   MAX_DISPATCH_ATTEMPTS,
   PROVISION_LEASE_MS,
+  provisionLeaseFor,
   QUEUE_TIMEOUT_MS,
+  stillCreating,
   WORKER_LEASE_MS,
 } from "./dispatch.ts";
-import { loadUserModelSecrets } from "./model-secrets-store.ts";
+import { loadUserModelSecrets, modelSecretValues } from "./model-secrets-store.ts";
 import { isActive, leaseFor, type RunnerAccess } from "./runs.ts";
 import { catalogNeedsDiscovery, saveRuntimeModels } from "./runtimes.ts";
 import { signal } from "./signals.ts";
+import { workerIsReady } from "./worker-settings-store.ts";
 import { servesCheck, servesOwner } from "./worker-organizations.ts";
 
 // No imports are used at module level: `dispatch.ts` imports this module.
@@ -161,10 +164,11 @@ export async function requestDiscovery(
   });
 }
 
-/** Online, and there for the owner's checks (worker-organizations.ts). */
+/** Online, taking runs, and there for the owner's checks (worker-organizations.ts). */
 const onlineFor = (owner: DiscoveryOwner) =>
   and(
     sql`${workers.lastSeenAt} > ${ago(WORKER_LEASE_MS)}`,
+    workerIsReady,
     servesOwner(externalWorkers.organizationId, owner)
   );
 
@@ -262,6 +266,11 @@ export async function reconcileDiscoveries(
       check.dispatchAttempts !== sandbox.attempt
     ) {
       destroy.push({ runId: sandbox.runId, attempt: sandbox.attempt });
+    } else if (stillCreating(check, sandbox)) {
+      await db()
+        .update(modelDiscoveries)
+        .set({ leaseExpiresAt: provisionLeaseFor(check) })
+        .where(and(eq(modelDiscoveries.id, check.id), eq(modelDiscoveries.attached, false)));
     }
   }
 
@@ -385,6 +394,19 @@ export async function sweepDiscoveries(): Promise<void> {
   }
 }
 
+/**
+ * The models the user can reach changed with their secrets: queue a model
+ * check, so the pickers follow without waiting for a run. Never throws: the
+ * secrets are saved either way.
+ */
+export async function checkModels(userId: string): Promise<void> {
+  try {
+    await requestDiscovery({ userId, workspaceId: null }, "secrets");
+  } catch (error) {
+    console.error(`[model-secrets] Couldn't queue a model check for user ${userId}:`, error);
+  }
+}
+
 /** `GET /api/runner/runs/:id` for a check: the runner starts it. */
 export async function getDiscoveryAssignment(
   id: string,
@@ -402,7 +424,7 @@ export async function getDiscoveryAssignment(
       status: "ok",
       // A check queued before model secrets belonged to users has no user:
       // it runs with the worker's own credentials.
-      value: { discoveryId: check.id, modelSecrets: await loadUserModelSecrets(tx, check.userId) },
+      value: { discoveryId: check.id, modelSecrets: modelSecretValues(await loadUserModelSecrets(tx, check.userId)) },
     };
   });
 }

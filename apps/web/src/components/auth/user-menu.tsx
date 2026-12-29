@@ -1,4 +1,4 @@
-import { LogOutIcon, ServerCogIcon, SettingsIcon, SparklesIcon, UserIcon } from "lucide-react";
+import { LogOutIcon, MonitorIcon, ServerCogIcon, SparklesIcon, UserIcon } from "lucide-react";
 import Link from "@/lib/link";
 import { useState } from "react";
 
@@ -11,19 +11,15 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
 import { useAppMode } from "@/lib/app-mode";
-import { isWorkspaceAdmin } from "@/lib/workspaces/types";
 import { cn } from "@/lib/utils";
-import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 
 import { initials } from "../landing/format";
-import { serverSettingsHref } from "../settings/settings-sections";
-import { useWorkspaces } from "../workspaces/workspaces-provider";
+import { serverSettingsHref, settingsHref } from "../settings/settings-sections";
+import { ServerChoiceItems } from "../desktop/server-choice";
 import { useCurrentUser } from "./current-user-provider";
 
 export function UserMenu() {
-  const workspace = useWorkspaceSlug();
   const { user, logout } = useCurrentUser();
-  const { role } = useWorkspaces();
   const mode = useAppMode();
   const [signingOut, setSigningOut] = useState(false);
 
@@ -67,13 +63,11 @@ export function UserMenu() {
           <SparklesIcon />
           Director settings
         </DropdownMenuItem>
-        {workspace && role && isWorkspaceAdmin(role) && (
-          <DropdownMenuItem
-            className="py-2"
-            render={<Link href={`/${encodeURIComponent(workspace)}/settings/general`} />}
-          >
-            <SettingsIcon />
-            Workspace settings
+        {/* How agents run on it: the desktop app's one worker. */}
+        {mode === "local" && (
+          <DropdownMenuItem className="py-2" render={<Link href={settingsHref("workers")} />}>
+            <MonitorIcon />
+            Computer settings
           </DropdownMenuItem>
         )}
         {/* The server's settings (accounts, GitHub App): server admins only. */}
@@ -83,8 +77,9 @@ export function UserMenu() {
             Server settings
           </DropdownMenuItem>
         )}
-        {/* The desktop app has one account, always signed in. */}
-        {mode !== "local" && (
+        <ServerChoiceItems />
+        {/* The desktop app has one account, always signed in at the computer itself. */}
+        {(mode !== "local" || user.viaDevice) && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem
@@ -93,7 +88,7 @@ export function UserMenu() {
               onClick={() => void signOut()}
             >
               <LogOutIcon />
-              Sign out
+              {user.viaDevice ? "Unpair this device" : "Sign out"}
             </DropdownMenuItem>
           </>
         )}

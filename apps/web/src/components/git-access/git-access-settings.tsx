@@ -39,6 +39,7 @@ import {
 } from "@apex/protocol/git";
 
 import { useCurrentUser } from "../auth/current-user-provider";
+import { CreateGitHubAppForm } from "../github-app/github-app-settings";
 import { takeSearchParams } from "../github-app/github-redirects";
 
 /** Where the browser starts connecting GitHub: the user's own git access. */
@@ -75,12 +76,15 @@ const connectedNotice = (name: string, connected: number) =>
 export function GitAccessSettings({
   embedded = false,
   onConfiguredChange,
+  onReturn,
   returnTo = "/settings/git-access",
 }: {
   /** Skip the section's own heading, when another page embeds it. */
   embedded?: boolean;
   /** Whether the user has at least one git credential, once loaded or changed. */
   onConfiguredChange?: (configured: boolean) => void;
+  /** The user is back from GitHub, and the page shows the answer. Stable. */
+  onReturn?: () => void;
   /** Where the GitHub round trip lands: this page or the welcome setup. */
   returnTo?: string;
 } = {}) {
@@ -95,6 +99,8 @@ export function GitAccessSettings({
   const [busy, setBusy] = useState<string | null>(null);
   const [credentialDialog, setCredentialDialog] = useState<GitCredential | null | undefined>(undefined);
   const [chooserOpen, setChooserOpen] = useState(false);
+  const [creatingApp, setCreatingApp] = useState(false);
+  const [returned, setReturned] = useState(false);
   const [deleting, setDeleting] = useState<GitCredential | null>(null);
 
   const fetchAll = useCallback(
@@ -134,9 +140,13 @@ export function GitAccessSettings({
         setLoading(false);
 
         // Back from GitHub: choose the installation to connect, or show why not.
-        const { github, githubError } = takeSearchParams(["github", "githubError"]);
+        const { github, githubApp: created, githubError } = takeSearchParams(["github", "githubApp", "githubError"]);
         if (githubError) setError(githubError);
         if (github === "choose" && appRes.app) setChooserOpen(true);
+        if (created === "created" && appRes.app) {
+          setNotice(`Created ${appRes.app.name}. Now connect GitHub, and choose the repositories your agents work on.`);
+        }
+        if (github || created || githubError) setReturned(true);
       },
       (err) => {
         if (cancelled) return;
@@ -148,6 +158,10 @@ export function GitAccessSettings({
       cancelled = true;
     };
   }, [fetchAll, onConfiguredChange]);
+
+  useEffect(() => {
+    if (returned) onReturn?.();
+  }, [returned, onReturn]);
 
   /** Read a GitHub connection's installation from GitHub again. */
   const checkInstallation = async (credential: GitCredential) => {
@@ -241,9 +255,19 @@ export function GitAccessSettings({
                     {user.serverAdmin ? (
                       <>
                         This server has no GitHub App yet.{" "}
-                        <Link className="underline underline-offset-2" href="/settings/github-app">
-                          Create it
-                        </Link>{" "}
+                        {embedded ? (
+                          <button
+                            className="underline underline-offset-2"
+                            onClick={() => setCreatingApp(true)}
+                            type="button"
+                          >
+                            Create it
+                          </button>
+                        ) : (
+                          <Link className="underline underline-offset-2" href="/settings/github-app">
+                            Create it
+                          </Link>
+                        )}{" "}
                         to connect GitHub.
                       </>
                     ) : (
@@ -321,7 +345,8 @@ export function GitAccessSettings({
             <div className="space-y-1 py-4 text-muted-foreground text-xs">
               <p>
                 <span className="font-medium text-foreground">GitHub tokens:</span> a fine-grained token with access
-                to the selected repositories and “Contents: Read and write”.
+                to the selected repositories and “Contents: Read and write”. Add “Pull requests: Read and write” to
+                open and merge pull requests, and “Issues” or “Actions” for your Director to work with those.
               </p>
               <p>
                 <span className="font-medium text-foreground">GitLab:</span> a project or group access token with
@@ -364,6 +389,20 @@ export function GitAccessSettings({
               }}
             />
           ))}
+      </Dialog>
+
+      <Dialog onOpenChange={setCreatingApp} open={creatingApp}>
+        {creatingApp && (
+          <DialogContent className="sm:max-w-xl">
+            <DialogHeader>
+              <DialogTitle>Create the GitHub App</DialogTitle>
+              <DialogDescription>
+                GitHub registers it and hands its key to this server. Then you connect GitHub through it.
+              </DialogDescription>
+            </DialogHeader>
+            <CreateGitHubAppForm returnTo={returnTo} />
+          </DialogContent>
+        )}
       </Dialog>
 
       <Dialog onOpenChange={setChooserOpen} open={chooserOpen}>

@@ -12,6 +12,8 @@ Agent credentials may be in the server's environment; the local provider passes 
 
 Users can bring their own model credentials instead (Settings → Model secrets: a Claude Code OAuth token or Anthropic API key, an OpenAI API key or ChatGPT sign-in, an OpenCode Go key). They come with the run's assignment, and the runner sets them in its environment before any runtime runs. (It loads the runtimes' code before it fetches the job, because importing them can take a while and fetching the job starts the run's lease; the SDKs read credentials per request, not at import.) For each provider a workspace configured, the runner first clears its own credentials for that provider (`replaces` in `protocol/src/model-secrets.ts`), so the workspace's always win; other providers keep the runner's.
 
+A user can have several secrets for a provider. The assignment then has all those each runtime can use, best first (`secretChoices`), and the runner tries a runtime with the next one when it fails before replying ([Model secrets](../../docs/architecture.md#58-model-secrets)).
+
 ## Protocol
 
 The local provider (`provider-local/`) gives the runner `APEX_BACKEND_URL` and `APEX_RUN_ID` in its environment, and the run token on stdin (it sets `APEX_RUN_TOKEN_STDIN=1` to say so), then talks to the backend with `Authorization: Bearer <token>`. When starting a runner by hand, put the token in `APEX_RUN_TOKEN` instead. `APEX_AGENT_WORKDIR` (optional, see below) sets where the agents work.
@@ -26,8 +28,8 @@ The local provider (`provider-local/`) gives the runner `APEX_BACKEND_URL` and `
 | `POST /api/runner/runs/:id/git/state` | Remember the repositories and branches a session works on |
 | `GET /api/runner/runs/:id/commands` | Server-Sent Events stream of commands (`cancel`) |
 | `GET /api/runner/runs/:id/transcript` | Download the runtime transcript the assignment's `resume` continues (gzip) |
-| `PUT /api/runner/runs/:id/transcript?runtime=<id>` | Save the run's own transcript (gzip), every 2 minutes while it changes and once more at the end |
-| `POST /api/runner/runs/:id/model-secrets/:name` | Write back a secret a runtime refreshed (Codex's ChatGPT sign-in), if the run was given it |
+| `PUT /api/runner/runs/:id/transcript?runtime=<id>&secret=<id>` | Save the run's own transcript (gzip), every 2 minutes while it changes and once more at the end, with the model secret it was written with |
+| `POST /api/runner/runs/:id/model-secrets/:name` | Write back a secret a runtime refreshed (Codex's ChatGPT sign-in) and its id, if the run was given it |
 
 The wire types live in the shared `@apex/protocol` package (`protocol/src/runner.ts`, plus the message, tool and agent shapes in `protocol/src/sessions.ts`), which the server and the web app import too. The server validates every event it receives: update its validation when you add or change an event.
 
@@ -49,9 +51,14 @@ When the workspace has repositories, the assignment carries a `git` block: the s
 - The agent's shell has no git credentials: the runner sets `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` and an empty credential helper in the agent's environment. Its `git` can do local work (status, diff, commit, switch, rebase), while fetch and push go through the tools.
 - The runner never pushes a repository's default branch and never force-pushes. Each session works on a branch of its own (`apex/<first 8 characters of the session id>` unless the agent names another).
 - When a run ends, finalize commits leftovers, moves changes made on the default branch to the session branch, pushes it, and reports `git/state`. This also happens after a cancel or timeout, with its own budget, unless the backend already closed the run.
-- Every command the runner runs in a clone is no-shell and uses the safe environment from `@apex/git` (no inherited `GIT_*`, no credential helper, protocols limited to HTTPS plus `APEX_GIT_ALLOWED_PROTOCOLS`, no hooks or fsmonitor). `checkClone` refuses a `.git` that is a link or file, alternates, a `remote.origin.url` that differs, and config that could run code.
+- The working directory may still hold the session's clones from its last run (`src/git/existing-clone.ts`). They are brought up to date and nothing that exists only there is dropped; what is no usable clone any more is moved to `./name.old` and cloned again. A new clone gets its name once it is complete.
+- Every command the runner runs in a clone is no-shell and uses the safe environment from `@apex/git` (no inherited `GIT_*`, no credential helper, protocols limited to HTTPS plus `APEX_GIT_ALLOWED_PROTOCOLS`, no hooks or fsmonitor). `checkClone` refuses a `.git` that is a link or file, alternates (but for the copy below), a `remote.origin.url` that differs, and config that could run code. `core.hooksPath` (husky) is allowed: the safe environment replaces it.
 
-To create tokens, see the GitHub fine-grained token page and GitLab's project or group access token page; the app's Settings → Repositories shows the required scopes. The tests use real git and a stub backend:
+- When the worker has a copy of the repository (`APEX_REPOSITORY_COPIES`, set by the provider; [runtimes.md §5](../../docs/runtimes.md)), a new clone borrows from it with `--reference` and downloads only the rest (`src/git/copies.ts`). The copy is checked first: with a damaged one git would start processes without end.
+
+After the final push every run reports what its working directory holds that exists nowhere else (`workspace` in `run-finished`, `src/workspace-state.ts`). The check has 30 seconds, never fails a run, and counts what it can't tell as something. The server decides by it how long the files are kept. With it goes from which of the worker's copies the clones there borrow, so that none of those is deleted.
+
+To create tokens, see the GitHub fine-grained token page and GitLab's project or group access token page; the app's Workspace → Repositories shows the required scopes. The tests use real git and a stub backend:
 
 ```sh
 npm test -w @apex/runner

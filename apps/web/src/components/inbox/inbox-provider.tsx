@@ -8,45 +8,54 @@ import {
 } from "react";
 
 import { request } from "@/lib/api-client";
-import type { AllInboxResponse } from "@/lib/inbox/all-inbox";
+import { mutedKinds } from "@/lib/inbox/notification-preferences";
 import {
   notificationPermission,
   showInboxNotification,
+  useInboxNotificationKinds,
   useInboxNotifications,
 } from "@/lib/inbox/notifications";
+import type { InboxResponse } from "@/lib/inbox/types";
+import { mobileApp } from "@/lib/mobile";
 import { useRouter } from "@/lib/navigation";
-import { workspaceHref } from "@/lib/workspaces/links";
+import { inboxHref } from "@/lib/workspaces/links";
 
 import { useWorkspaces } from "../workspaces/workspaces-provider";
 
-/** How often the inboxes are read again for items that arrived. */
+/** How often the inbox is read again for items that arrived. */
 const INBOX_POLL_MS = 30_000;
 
 /** Dispatched on `window` when the inbox page changed an item. */
 export const INBOX_CHANGE = "apex-inbox-change";
 
-/** Unread items by workspace id. */
-const UnreadContext = createContext<Record<string, number>>({});
+const UnreadContext = createContext(0);
 
-/** The unread inbox items of each workspace, by its id. */
+/** How many items of the inbox are unread. */
 export const useUnreadInbox = () => useContext(UnreadContext);
 
 /**
- * Follows the inboxes of all the user's workspaces, on every page: the counts
- * in the sidebars, and a desktop notification for each item that arrives while
- * the tab is open, when the user turned them on in Settings → Notifications.
- * They also tell that a workspace was added or lost elsewhere.
+ * Follows the user's inbox, the one of all their workspaces, on every page: the
+ * count in the sidebars, and a desktop notification for each item that arrives
+ * while the tab is open, when the user turned them on in Settings →
+ * Notifications. It also tells that a workspace was added or lost elsewhere.
  */
 export function InboxProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [enabled] = useInboxNotifications();
-  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [muted] = useInboxNotificationKinds();
+  const [unread, setUnread] = useState(0);
   const { workspaces, refresh: refreshWorkspaces } = useWorkspaces();
   const compareWorkspaces = useEffectEvent((ids: string[]) => {
     if (!workspaces) return;
     const known = new Set(workspaces.map(({ id }) => id));
     if (ids.length !== known.size || ids.some((id) => !known.has(id))) void refreshWorkspaces();
   });
+
+  // The mobile app looks into the inbox itself while this page is stopped.
+  const mutedValue = JSON.stringify(muted);
+  useEffect(() => {
+    mobileApp()?.followInbox({ enabled, muted: mutedKinds(mutedValue) });
+  }, [enabled, mutedValue]);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,10 +72,10 @@ export function InboxProvider({ children }: { children: ReactNode }) {
       }
       checking = true;
       try {
-        const { items, counts: next } = await request<AllInboxResponse>("/api/inbox");
+        const { items, unread, counts } = await request<InboxResponse>("/api/inbox");
         if (cancelled) return;
-        setCounts(next);
-        compareWorkspaces(Object.keys(next));
+        setUnread(unread);
+        compareWorkspaces(Object.keys(counts));
         // Turning notifications on doesn't replay the inbox's current items.
         const known = seen;
         // Oldest first, so the newest notification ends up on top.
@@ -76,11 +85,7 @@ export function InboxProvider({ children }: { children: ReactNode }) {
         seen = new Set([...(known ?? []), ...items.map((item) => item.id)]);
         if (!enabled) return;
         for (const item of fresh) {
-          showInboxNotification(item, () =>
-            router.push(
-              workspaceHref(item.workspace.slug, `/inbox?item=${encodeURIComponent(item.id)}`)
-            )
-          );
+          showInboxNotification(item, () => router.push(inboxHref({ item: item.id })));
         }
       } catch {
         // The next read has it.
@@ -115,5 +120,5 @@ export function InboxProvider({ children }: { children: ReactNode }) {
     };
   }, [enabled, router]);
 
-  return <UnreadContext value={counts}>{children}</UnreadContext>;
+  return <UnreadContext value={unread}>{children}</UnreadContext>;
 }

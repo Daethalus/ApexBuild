@@ -8,6 +8,7 @@ import { AuthorizeAppScreen } from "@/components/auth/authorize-app-screen";
 import { CurrentUserProvider } from "@/components/auth/current-user-provider";
 import { OnboardingScreen } from "@/components/auth/onboarding-screen";
 import { RegistrationInviteScreen } from "@/components/auth/registration-invite-screen";
+import { PairScreen } from "@/components/devices/pair-screen";
 import { buttonVariants } from "@/components/ui/button";
 import {
   type AuthUser,
@@ -45,8 +46,9 @@ export const loginLoader = ({ request }: LoaderFunctionArgs) => signInOptions(ne
 
 export function LoginPage() {
   useTitle("Sign in");
-  const { canRegister, mode, providers } = useRouteData<AuthOptions>();
+  const { canRegister, mode, pairing, providers } = useRouteData<AuthOptions>();
   const params = useSearchParams();
+  if (pairing) return <PairScreen next={safeNextPath(params.get("next"))} />;
   if (mode === "local") return <ReopenAppScreen />;
   return (
     <AuthScreen
@@ -60,7 +62,7 @@ export function LoginPage() {
   );
 }
 
-/** The desktop app signs its one account in when it opens the window: there is no form to show. */
+/** At the computer itself, the desktop app signs its one account in when it opens the window: there is no form to show. */
 function ReopenAppScreen() {
   return (
     <div className="w-full max-w-sm space-y-4 text-center">
@@ -70,7 +72,7 @@ function ReopenAppScreen() {
       <div className="space-y-1">
         <h1 className="font-semibold text-2xl tracking-tight">Reopen ApexBuild</h1>
         <p className="text-muted-foreground text-sm">
-          This window is signed out. Close the app and open it again: it signs you in by itself.
+          This window is signed out. Quit the app and open it again: it signs you in by itself.
         </p>
       </div>
     </div>

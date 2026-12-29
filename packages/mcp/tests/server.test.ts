@@ -299,11 +299,22 @@ test("get_usage_limits returns the sidebar's provider limits from the cached acc
         message: "OpenAI API keys bill per token, so there are no ChatGPT plan limits to show.",
         checkedAt: "2026-12-19T20:00:00.000Z",
       },
+      {
+        provider: "openai",
+        name: "Codex",
+        state: "ok",
+        plan: "ChatGPT plan",
+        secret: { id: "s2", name: "CODEX_AUTH_JSON", label: "Work" },
+        windows: [{ id: "primary_window", label: "Weekly", percent: 12, resetsAt: null, limited: false }],
+        message: null,
+        checkedAt: "2026-12-19T20:00:00.000Z",
+      },
     ],
   });
   const noLimits = (await client.callTool({ name: "get_usage_limits", arguments: {} })) as CallToolResult;
   assert.equal(noLimits.isError, undefined, text(noLimits));
   assert.match(text(noLimits), /Codex \(openai\) — state: no-limits \(billed per token\) · plan: API key/);
+  assert.match(text(noLimits), /Codex \(openai\) · model secret "Work" — state: ok · plan: ChatGPT plan/);
 
   await server.close();
 });
@@ -1004,18 +1015,28 @@ test("server settings: registration invites, accounts and the GitHub App", async
 test("the inbox marks items read and archives one or all of them", async () => {
   const { client, server } = await connect();
 
-  const listed = (await client.callTool({
-    name: "list_inbox",
-    arguments: {},
-  })) as CallToolResult;
-  assert.match(text(listed), /Inbox in acme: empty/);
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = (await client.callTool({ name, arguments: args })) as CallToolResult;
+    assert.equal(result.isError, undefined, text(result));
+    return text(result);
+  };
+  const lastPatch = () =>
+    fake.requests.filter(({ method, path }) => method === "PATCH" && path.startsWith("/api/inbox")).at(-1);
 
-  const marked = (await client.callTool({
-    name: "mark_inbox_read",
-    arguments: {},
-  })) as CallToolResult;
-  assert.equal(marked.isError, undefined, text(marked));
-  assert.match(text(marked), /Marked 1 item read/);
+  // One inbox for every workspace, which `workspace` narrows.
+  const listed = await call("list_inbox");
+  assert.match(listed, /^Inbox: 2 items, 2 unread/);
+  assert.match(listed, /Run failed — failure from Manager agent in acme · .* · id item-1/);
+  assert.match(listed, /Triage finished — workflow from Nightly triage in lab · /);
+  assert.match(await call("list_inbox", { workspace: "lab" }), /^Inbox, only lab: 1 item, 1 unread\n- .*Triage finished/);
+  assert.match(await call("list_inbox", { workspace: "empty" }), /^Inbox, only empty: empty/);
+
+  assert.match(await call("mark_inbox_read"), /Marked 1 item read/);
+  assert.deepEqual(lastPatch()?.body, { action: "read-all" });
+  await call("mark_inbox_read", { workspace: "lab" });
+  assert.deepEqual(lastPatch()?.body, { action: "read-all", workspace: "lab" });
+  assert.match(await call("mark_inbox_read", { item_id: "item-1" }), /Marked the item read/);
+  assert.equal(lastPatch()?.path, "/api/inbox/item-1");
 
   // Passing an id archives that one item.
   const one = (await client.callTool({
@@ -1026,7 +1047,7 @@ test("the inbox marks items read and archives one or all of them", async () => {
   assert.match(text(one), /Archived the inbox item/);
   assert.ok(
     fake.requests.some(
-      (request) => request.method === "DELETE" && request.path === "/api/workspaces/acme/inbox/item-1"
+      (request) => request.method === "DELETE" && request.path === "/api/inbox/item-1"
     )
   );
 
@@ -1040,7 +1061,7 @@ test("the inbox marks items read and archives one or all of them", async () => {
   const patched = fake.requests.find(
     (request) =>
       request.method === "PATCH" &&
-      request.path === "/api/workspaces/acme/inbox" &&
+      request.path === "/api/inbox" &&
       (request.body as { action?: string } | undefined)?.action === "archive-all"
   );
   assert.ok(patched, "archive-all reached the app");
@@ -1059,7 +1080,7 @@ test("list_repositories shows the caller's own git access to each repository", a
     "- web — https://github.com/acme/web (default branch main, your access: GitHub (acme)) · The front end"
   );
   assert.equal(lines[2], "- docs — https://github.com/acme/docs (default branch main, public: read-only for you)");
-  assert.match(lines[3], /^- secret — .*no access for you: connect it in Settings → Repositories\)$/);
+  assert.match(lines[3], /^- secret — .*no access for you: connect it in Workspace → Repositories\)$/);
   assert.equal(
     lines[4],
     "- handbook — https://github.com/acme/handbook (default branch main, read-only in this workspace: agents clone it and never push, your access: GitHub (acme)) · Team handbook"

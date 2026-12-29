@@ -399,6 +399,20 @@ test("GitHub App routes", { timeout: 120_000 }, async (t) => {
       assert.match(stateCookie, /Path=\/(;|$)/i);
       assert.match(stateCookie, /HttpOnly/i);
 
+      // From the welcome setup it comes back there, whatever became of it; nowhere else can be asked for.
+      for (const [returnTo, value, landing] of [
+        ["/onboarding", "onboarding", "/onboarding"],
+        ["https://evil.example/", "settings", "/settings/github-app"],
+        [undefined, "settings", "/settings/github-app"],
+      ]) {
+        const started = await asAdmin("/github-app", { method: "POST", body: { returnTo } });
+        const back = started.cookie("apex_github_return").split(";")[0];
+        assert.equal(back, `apex_github_return=${value}`);
+        const { location } = await asAdmin("/github-app/created?code=abc&state=other", { cookies: [back], status: 307 });
+        assert.equal(location.pathname, landing);
+        assert.match(location.searchParams.get("githubError"), /expired|another browser/);
+      }
+
       await asAdmin("/github-app", { method: "POST", body: { organization: "not/an/org" }, status: 400 });
 
       // The code is refused without the admin's state cookie, or with another state.

@@ -1,7 +1,7 @@
 // A git host on this machine: `git http-backend` behind HTTP Basic, with one
 // repository, `acme/web.git`, whose default branch has a README.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -17,6 +17,8 @@ export async function startGitServer() {
   const seed = path.join(root, "seed");
   git("init", "-q", "--bare", "-b", "main", bare);
   git("-C", bare, "config", "http.receivepack", "true");
+  // Clones without old files, as GitHub and GitLab allow them.
+  git("-C", bare, "config", "uploadpack.allowFilter", "true");
   git("init", "-q", "-b", "main", seed);
   await writeFile(path.join(seed, "README.md"), "# Web\n");
   git("-C", seed, "add", ".");
@@ -72,6 +74,20 @@ export async function startGitServer() {
     url: `http://${host}/acme/web.git`,
     /** Run git in the hosted repository. */
     git: (...args: string[]) => git("-C", bare, ...args),
+    /** Push a commit with these files to the default branch, or to a new one from it; gives its hash. */
+    async commit(files: Record<string, string>, branch = "main") {
+      if (branch !== "main") git("-C", seed, "checkout", "-q", "-B", branch, "main");
+      for (const [name, text] of Object.entries(files)) {
+        await mkdir(path.dirname(path.join(seed, name)), { recursive: true });
+        await writeFile(path.join(seed, name), text);
+      }
+      git("-C", seed, "add", ".");
+      git("-C", seed, "-c", "user.name=Seed", "-c", "user.email=seed@example.com", "commit", "-qm", "Change");
+      git("-C", seed, "push", "-q", bare, branch);
+      const commit = git("-C", seed, "rev-parse", "HEAD");
+      git("-C", seed, "checkout", "-q", "main");
+      return commit;
+    },
     async close() {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));

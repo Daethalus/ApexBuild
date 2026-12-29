@@ -5,6 +5,7 @@ import { type ComponentType, type ReactNode, useCallback, useEffect, useRef, use
 import { ClaudeLogo, OpenAILogo, OpenCodeLogo } from "@/components/provider-logos";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Meter } from "@/components/ui/meter";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { request } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
@@ -39,7 +40,7 @@ const PROVIDERS: Record<UsageProviderId, ProviderMeta> = {
   openai: { name: "Codex", Logo: OpenAILogo },
 };
 
-const level = (limit: UsageWindow): Level =>
+export const level = (limit: Pick<UsageWindow, "percent"> & { limited?: boolean }): Level =>
   limit.limited || limit.percent >= CRITICAL_PERCENT
     ? "critical"
     : limit.percent >= WARNING_PERCENT
@@ -57,13 +58,34 @@ function tightest(windows: UsageWindow[]): UsageWindow | null {
   return top;
 }
 
+/** What a provider's icon shows of all its plans together. */
+type Overall = {
+  /** The average of how much of each plan's tightest limit is used. */
+  percent: number;
+  /** No plan has room. */
+  limited: boolean;
+  /** The plans' tightest windows. */
+  windows: UsageWindow[];
+};
+
+/** `null` when no credential has a plan with limits. */
+function overall(usages: ProviderUsage[]): Overall | null {
+  const windows = usages.flatMap((usage) => (usage.state === "ok" ? (tightest(usage.windows) ?? []) : []));
+  if (!windows.length) return null;
+  return {
+    percent: Math.round(windows.reduce((sum, limit) => sum + limit.percent, 0) / windows.length),
+    limited: windows.every((limit) => limit.limited),
+    windows,
+  };
+}
+
 const STROKE: Record<Level, string> = {
   normal: "text-sidebar-foreground/70",
   warning: "text-amber-500 dark:text-amber-400",
   critical: "text-destructive",
 };
 
-const FILL: Record<Level, string> = {
+export const FILL: Record<Level, string> = {
   normal: "bg-foreground/70",
   warning: "bg-amber-500 dark:bg-amber-400",
   critical: "bg-destructive",
@@ -73,7 +95,8 @@ const FILL: Record<Level, string> = {
  * The sidebar's usage icons: one per model provider, each a ring showing how
  * much of the plan's tightest limit is used, with the details on hover or tap.
  * It shows what the signed-in user's runs use: their own model secrets, or in
- * the desktop app without one the computer's own sign-in.
+ * the desktop app without one the computer's own sign-in. With several secrets
+ * for a provider the ring is their average, and the details list each.
  */
 export function ModelUsage() {
   const { usage, error, refreshing, refresh } = useModelUsage();
@@ -88,16 +111,19 @@ export function ModelUsage() {
           meta={PROVIDERS[id]}
           onRefresh={refresh}
           refreshing={refreshing}
-          usage={usage[id] ?? null}
+          usages={usage[id] ?? NOTHING}
         />
       ))}
     </div>
   );
 }
 
-/** The signed-in account's usage, polled while the tab is visible and re-read when its secrets change. */
+/** A provider whose usage hasn't been read yet. */
+const NOTHING: ProviderUsage[] = [];
+
+/** The signed-in account's usage by provider, one entry per secret, polled while the tab is visible and re-read when its secrets change. */
 function useModelUsage() {
-  const [usage, setUsage] = useState<Partial<Record<UsageProviderId, ProviderUsage>>>({});
+  const [usage, setUsage] = useState<Partial<Record<UsageProviderId, ProviderUsage[]>>>({});
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const loadedAt = useRef(0);
@@ -118,7 +144,7 @@ function useModelUsage() {
             `/api/account/model-usage?partial=1${refresh && first ? "&refresh=1" : ""}`
           );
           for (const { provider } of providers) missing.delete(provider);
-          setUsage((last) => ({ ...last, ...Object.fromEntries(providers.map((one) => [one.provider, one])) }));
+          setUsage((last) => ({ ...last, ...Object.groupBy(providers, ({ provider }) => provider) }));
           setError(null);
         } catch (err) {
           // The last answers stay; a failed poll only matters when there's none.
@@ -164,14 +190,15 @@ function useModelUsage() {
 
 function UsageIndicator({
   meta,
-  usage,
+  usages,
   error,
   refreshing,
   onRefresh,
   canConfigure,
 }: {
   meta: ProviderMeta;
-  usage: ProviderUsage | null;
+  /** Empty while loading. */
+  usages: ProviderUsage[];
   /** The usage couldn't be loaded at all. */
   error: string | null;
   refreshing: boolean;
@@ -179,32 +206,37 @@ function UsageIndicator({
   canConfigure: boolean;
 }) {
   const { name, Logo } = meta;
-  const top = usage?.state === "ok" ? tightest(usage.windows) : null;
-  const failed = Boolean(error) || usage?.state === "error";
+  const plans = overall(usages);
+  const has = (state: ProviderUsage["state"]) => usages.some((usage) => usage.state === state);
+  const [only] = usages;
 
   let summary: ReactNode | null;
   let label: string;
-  if (top) {
-    summary = `${top.percent}%`;
-    label = `${name}: ${top.percent}% of the ${top.label.toLowerCase()} limit used${top.limited ? ", limit reached" : ""}`;
-  } else if (failed) {
+  if (plans) {
+    const { percent, limited, windows } = plans;
+    summary = `${percent}%`;
+    label =
+      windows.length === 1
+        ? `${name}: ${percent}% of the ${windows[0].label.toLowerCase()} limit used${limited ? ", limit reached" : ""}`
+        : `${name}: ${percent}% used on average across ${windows.length} plans${limited ? ", all limits reached" : ""}`;
+  } else if (error || has("error")) {
     summary = <TriangleAlertIcon aria-hidden className="size-3 text-amber-600 dark:text-amber-400" />;
     label = `${name}: usage unavailable`;
-  } else if (usage?.state === "no-limits") {
+  } else if (has("no-limits")) {
     summary = "API";
     label = `${name}: billed per token, no plan limits`;
-  } else if (usage?.state === "not-configured") {
+  } else if (has("not-configured")) {
     // Show only the logo, not a dash beside it.
     summary = null;
-    label = `${name}: ${usage.source === "computer" ? "not signed in on this computer" : "not set up in Model secrets"}`;
-  } else if (usage?.state === "ok") {
+    label = `${name}: ${only.source === "computer" ? "not signed in on this computer" : "not set up in Model secrets"}`;
+  } else if (has("ok")) {
     summary = "—";
     label = `${name}: no limits reported`;
   } else {
     summary = "…";
     label = `${name}: loading usage`;
   }
-  const inactive = !usage || usage.state === "not-configured";
+  const inactive = !only || only.state === "not-configured";
 
   return (
     <Popover>
@@ -219,7 +251,7 @@ function UsageIndicator({
         delay={200}
         openOnHover
       >
-        <UsageRing level={top ? level(top) : "normal"} percent={top?.percent ?? null}>
+        <UsageRing level={plans ? level(plans) : "normal"} percent={plans?.percent ?? null}>
           <Logo className={cn("size-3", inactive && "opacity-50")} />
         </UsageRing>
         {summary !== null && <span className="tabular-nums">{summary}</span>}
@@ -231,7 +263,7 @@ function UsageIndicator({
           meta={meta}
           onRefresh={onRefresh}
           refreshing={refreshing}
-          usage={usage}
+          usages={usages}
         />
       </PopoverContent>
     </Popover>
@@ -278,14 +310,14 @@ function UsageRing({ percent, level, children }: { percent: number | null; level
 
 function UsageDetails({
   meta,
-  usage,
+  usages,
   error,
   refreshing,
   onRefresh,
   canConfigure,
 }: {
   meta: ProviderMeta;
-  usage: ProviderUsage | null;
+  usages: ProviderUsage[];
   error: string | null;
   refreshing: boolean;
   onRefresh: () => Promise<void>;
@@ -293,41 +325,55 @@ function UsageDetails({
 }) {
   const now = useNow();
   const { name, Logo } = meta;
+  const several = usages.length > 1;
+  const plans = overall(usages);
   // The messages that advise a model secret name the page: as the fix, or in the
   // desktop app as the other way next to signing in on the computer.
-  const needsSecret =
-    usage?.state === "not-configured" ||
-    (usage?.state === "error" && /Model secrets/.test(usage.message ?? ""));
+  const needsSecret = usages.some(
+    ({ state, message }) => state === "not-configured" || (state === "error" && /Model secrets/.test(message ?? ""))
+  );
+  const checkedAt = Math.min(...usages.map((usage) => Date.parse(usage.checkedAt)));
 
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
         <Logo className="size-4 shrink-0" />
         <PopoverTitle className="text-sm">{name}</PopoverTitle>
-        {usage?.plan && (
-          <Badge className="ml-auto" variant="secondary">
-            {usage.plan}
-          </Badge>
-        )}
+        {several
+          ? plans &&
+            plans.windows.length > 1 && (
+              <span className="ml-auto text-muted-foreground text-xs tabular-nums">{plans.percent}% used on average</span>
+            )
+          : usages[0]?.plan && (
+              <Badge className="ml-auto" variant="secondary">
+                {usages[0].plan}
+              </Badge>
+            )}
       </div>
 
-      {usage?.state === "ok" && usage.windows.length > 0 && (
-        <ul className="space-y-2.5">
-          {usage.windows.map((limit) => (
-            <WindowRow key={limit.id} limit={limit} now={now} />
+      {several ? (
+        <ul
+          aria-label={`${name} model secrets`}
+          className="-mx-3 max-h-[min(26rem,60vh)] divide-y overflow-y-auto border-t px-3"
+        >
+          {usages.map((usage) => (
+            <li className="space-y-2.5 py-3 last:pb-0" key={usage.secret?.id}>
+              <div className="flex items-center gap-2">
+                <span className="min-w-0 truncate font-medium text-xs">{usage.secret?.label}</span>
+                {usage.plan && (
+                  <Badge className="ml-auto shrink-0" variant="secondary">
+                    {usage.plan}
+                  </Badge>
+                )}
+              </div>
+              <CredentialUsage now={now} usage={usage} />
+            </li>
           ))}
         </ul>
-      )}
-
-      {(usage?.message || error || !usage) && (
-        <p
-          className={cn(
-            "text-xs",
-            usage?.state === "error" || (!usage && error) ? "text-destructive" : "text-muted-foreground"
-          )}
-        >
-          {usage?.message ?? error ?? "Loading usage…"}
-        </p>
+      ) : usages[0] ? (
+        <CredentialUsage now={now} usage={usages[0]} />
+      ) : (
+        <p className={cn("text-xs", error ? "text-destructive" : "text-muted-foreground")}>{error ?? "Loading usage…"}</p>
       )}
 
       {needsSecret &&
@@ -344,7 +390,7 @@ function UsageDetails({
 
       <div className="flex items-center gap-2 border-t pt-2 text-muted-foreground text-xs">
         <span className="min-w-0 flex-1 truncate">
-          {usage && now !== null ? `Checked ${timeAgo(Date.parse(usage.checkedAt), now)}` : " "}
+          {usages.length && now !== null ? `Checked ${timeAgo(checkedAt, now)}` : " "}
         </span>
         <Button
           aria-label={`Check ${name} usage again`}
@@ -360,6 +406,26 @@ function UsageDetails({
   );
 }
 
+/** One credential's windows, and what there is to say about them. */
+function CredentialUsage({ usage, now }: { usage: ProviderUsage; now: number | null }) {
+  return (
+    <>
+      {usage.state === "ok" && usage.windows.length > 0 && (
+        <ul className="space-y-2.5">
+          {usage.windows.map((limit) => (
+            <WindowRow key={limit.id} limit={limit} now={now} />
+          ))}
+        </ul>
+      )}
+      {usage.message && (
+        <p className={cn("text-xs", usage.state === "error" ? "text-destructive" : "text-muted-foreground")}>
+          {usage.message}
+        </p>
+      )}
+    </>
+  );
+}
+
 function WindowRow({ limit, now }: { limit: UsageWindow; now: number | null }) {
   const status = level(limit);
   return (
@@ -368,16 +434,12 @@ function WindowRow({ limit, now }: { limit: UsageWindow; now: number | null }) {
         <span className="font-medium">{limit.label}</span>
         <span className="text-muted-foreground tabular-nums">{limit.percent}% used</span>
       </div>
-      <div
-        aria-label={`${limit.label} limit`}
-        aria-valuemax={100}
-        aria-valuemin={0}
-        aria-valuenow={limit.percent}
-        className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted"
-        role="meter"
-      >
-        <div className={cn("h-full rounded-full", FILL[status])} style={{ width: `${limit.percent}%` }} />
-      </div>
+      <Meter
+        className="mt-1"
+        fillClassName={FILL[status]}
+        label={`${limit.label} limit`}
+        percent={limit.percent}
+      />
       <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
         {status !== "normal" && (
           <TriangleAlertIcon

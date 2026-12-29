@@ -5,10 +5,13 @@
 //   GET    /api/workers       → WorkersResponse
 //   POST   /api/workers       CreateWorkerRequest → 201 CreateWorkerResponse
 //   POST   /api/workers/:id/organization   SetWorkerOrganizationRequest → WorkerInfo
+//   PATCH  /api/workers/:id/settings       WorkerSettingsPatch → WorkerInfo
 //   DELETE /api/workers/:id   → RemoveWorkerResponse
 //
-// For server admins, in `server` mode only: `local` mode answers 404.
+// For server admins. `local` mode has the built-in worker alone: there only GET
+// and PATCH work, the rest answers 404.
 import type { RuntimeInfo } from "./agents.ts";
+import type { WorkerCapabilities, WorkerLoad, WorkerSettings, WorkerStatus } from "./worker-settings.ts";
 
 /** What an external worker's name may look like. It is the worker's id too. */
 export const WORKER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -30,12 +33,31 @@ export type WorkerInfo = {
   active: number;
   /** ISO 8601. Null for one that never connected. */
   lastSeenAt: string | null;
+  settings: WorkerSettings;
+  /** Which settings these are. The worker follows them once `status.revision` is as high. */
+  revision: number;
+  /** As it last reported. Null for one that never connected. */
+  capabilities: WorkerCapabilities | null;
+  status: WorkerStatus | null;
+  /** Null while it is offline, and until it said. */
+  load: WorkerLoad | null;
+  /**
+   * The session files it keeps, also those on an engine it no longer uses. Null
+   * when it keeps none. Absent while a worker that connected hasn't said, e.g.
+   * because an engine it may have files on doesn't answer.
+   */
+  sessionData?: {
+    sessions: number;
+    bytes: number;
+    /** The copies of repositories (`WorkerSettings.repositoryCopies`). Absent when there is none. */
+    copies?: { count: number; bytes: number };
+  } | null;
 };
 
 export type WorkersResponse = {
   /** The built-in worker first, then by name. */
   workers: WorkerInfo[];
-  /** Every organization of the server, by name: what a worker can be given to. */
+  /** Every organization of the server, by name: what a worker can be given to. Empty in `local` mode. */
   organizations: WorkerOrganization[];
   /** Where workers reach this server, when `APEX_PUBLIC_URL` says so. */
   serverUrl: string | null;

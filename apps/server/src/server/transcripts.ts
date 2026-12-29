@@ -25,7 +25,7 @@ import type { AssignedResume } from "@apex/protocol/runner";
 import { MAX_TRANSCRIPT_BYTES } from "@apex/protocol/runner";
 import type { RunStatus } from "@apex/protocol/sessions";
 
-import { db, type Tx } from "./db/index.ts";
+import { db, isUuid, type Tx } from "./db/index.ts";
 import { messages, type RunRow, runs, runTranscripts, sessions } from "./db/schema.ts";
 import { fileStorage, storageKey } from "./files/storage.ts";
 import { deleteStoredFiles, FileError, receive, type UploadRequest } from "./files/store.ts";
@@ -140,10 +140,11 @@ const RUNTIME_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
  */
 export async function saveRunTranscript(
   run: RunRow,
-  runtime: string | null,
+  { runtime, secretId }: { runtime: string | null; secretId: string | null },
   upload: UploadRequest
 ): Promise<void> {
   if (!runtime || !RUNTIME_ID.test(runtime)) throw new FileError("`runtime` is invalid.", 400);
+  if (secretId !== null && !isUuid(secretId)) throw new FileError("`secret` is invalid.", 400);
   const [session] = await db()
     .select({ workspaceId: sessions.workspaceId, parentId: sessions.parentSessionId })
     .from(sessions)
@@ -162,6 +163,7 @@ export async function saveRunTranscript(
       sessionId: run.sessionId,
       workspaceId: session.workspaceId,
       runtime,
+      modelSecretId: secretId,
       storageKey: key,
       size: received.size,
     };
@@ -187,7 +189,7 @@ export async function saveRunTranscript(
           .values(values)
           .onConflictDoUpdate({
             target: runTranscripts.runId,
-            set: { runtime, size: received.size, updatedAt: sql`now()` },
+            set: { runtime, modelSecretId: secretId, size: received.size, updatedAt: sql`now()` },
           });
         const keep = [run.id, ...(run.assignment.resume ? [run.assignment.resume.runId] : [])];
         const rows = await tx

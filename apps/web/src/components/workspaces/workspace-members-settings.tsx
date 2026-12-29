@@ -1,17 +1,17 @@
 import Link from "@/lib/link";
 import { useEffect, useState } from "react";
 
-import { SettingsPageHeader } from "@/components/settings/settings-page";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { organizationsApi } from "@/lib/organizations/client";
 import type { OrganizationDetailResponse } from "@/lib/organizations/types";
 
 import { OrganizationMembers } from "../organizations/organization-members";
+import { WorkspacePage } from "./workspace-page";
 import { useWorkspaces } from "./workspaces-provider";
 
 /**
- * Settings → Members: who can open the workspace. They are the people of its
+ * Workspace → Members: who can open the workspace. They are the people of its
  * organization (docs/organizations.md), so this is the organization's list,
  * managed here for all its workspaces.
  */
@@ -43,8 +43,7 @@ export function WorkspaceMembersSettings() {
   }, [organizationId, attempt]);
 
   return (
-    <>
-      <SettingsPageHeader slug="members" />
+    <WorkspacePage slug="members">
       {error ? (
         <div className="flex items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
           <p className="min-w-0 flex-1 text-destructive" role="alert">
@@ -82,6 +81,6 @@ export function WorkspaceMembersSettings() {
           />
         </>
       )}
-    </>
+    </WorkspacePage>
   );
 }

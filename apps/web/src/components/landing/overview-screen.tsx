@@ -16,12 +16,12 @@ import type { OverviewResponse, PlatformOverview } from "@apex/protocol/director
 
 import { OverviewSections } from "./overview-sections";
 
-/** How often the dashboard re-reads its numbers while it is visible. */
-const REFRESH_MS = 30_000;
+/** How often the dashboard re-reads its numbers while it is visible. What the workers do is soon out of date. */
+const REFRESH_MS = 10_000;
 
 /**
  * The account's home (docs/directors.md §7): the cross-workspace overview,
- * with KPIs, workspace activity and recent sessions.
+ * with KPIs, the workers and workspace activity.
  */
 export function OverviewScreen({ loaded }: { loaded: PlatformOverview }) {
   const router = useRouter();
@@ -37,24 +37,34 @@ export function OverviewScreen({ loaded }: { loaded: PlatformOverview }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
+  const load = useCallback(async () => {
     try {
       const { overview: next } = await request<OverviewResponse>("/api/overview");
       setOverview(next);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not refresh the overview.");
-    } finally {
-      setRefreshing(false);
     }
   }, []);
 
+  const refresh = async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  };
+
   // Runs finish while the page is open; a slow poll keeps the cards honest.
   useEffect(() => {
-    const timer = setInterval(() => void refresh(), REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [refresh]);
+    const read = () => {
+      if (!document.hidden) void load();
+    };
+    const timer = setInterval(read, REFRESH_MS);
+    document.addEventListener("visibilitychange", read);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", read);
+    };
+  }, [load]);
 
   // The sidebar lists the same workspaces: one added elsewhere shows in both.
   useEffect(() => void refreshWorkspaces(), [refreshWorkspaces]);

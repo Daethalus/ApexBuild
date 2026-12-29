@@ -5,18 +5,17 @@ import { fixtures } from "./mock/api.ts";
 
 type Workspace = { id: string; name: string; slug: string };
 const { workspaces: all } = fixtures["/api/workspaces"] as { workspaces: Workspace[] };
-const inbox = fixtures["/api/inbox"] as { counts: object };
 const lab = all.find(({ slug }) => slug === "research-lab")!;
 
-const serve = (page: Page, workspaces: Workspace[], counts: Record<string, number> = {}) =>
+const serve = (page: Page, workspaces: Workspace[], unread = 0) =>
   Promise.all([
     page.route("**/api/workspaces", (route) => route.fulfill({ json: { workspaces } })),
     page.route("**/api/inbox", (route) =>
       route.fulfill({
         json: {
           items: [],
-          unread: 0,
-          counts: { ...Object.fromEntries(workspaces.map(({ id }) => [id, 0])), ...counts },
+          unread,
+          counts: Object.fromEntries(workspaces.map(({ id }, index) => [id, index ? 0 : unread])),
         },
       })
     ),
@@ -33,7 +32,6 @@ test("the menu at the top leads from the account to a workspace and back", async
   await expect(mark(page)).toHaveText(["Account home"]);
   await expect(page.getByRole("group", { name: "Acme Inc" }).getByRole("menuitem")).toHaveText([/Acme/]);
   await expect(page.getByRole("group", { name: "Ada Lovelace" }).getByRole("menuitem")).toHaveText([/Research lab/]);
-  await expect(item(page, "Workspace settings")).toHaveCount(0);
   await item(page, /^Acme/).click();
   await expect.poll(() => pathOf(page)).toBe("/acme/tasks");
 
@@ -42,7 +40,6 @@ test("the menu at the top leads from the account to a workspace and back", async
   await expect.poll(() => pathOf(page)).toBe("/acme/agents");
   await placeButton(page).click();
   await expect(mark(page)).toHaveAccessibleName(/^Acme/);
-  await expect(item(page, "Workspace settings")).toBeVisible();
   await item(page, /^Acme/).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
   expect(pathOf(page)).toBe("/acme/agents");
@@ -77,21 +74,21 @@ test("it works with the keyboard", async ({ page }) => {
   await expect.poll(() => pathOf(page)).toBe("/research-lab/tasks");
 });
 
-test("it counts what is unread, of each workspace and on Account home of all", async ({ page }) => {
-  await serve(page, all, { ...inbox.counts, [lab.id]: 2 });
+test("what is unread is counted once: at the inbox, and in a workspace at the way to it", async ({ page }) => {
+  await serve(page, all, 7);
   await page.goto("/");
-  await expect(placeButton(page)).toHaveAccessibleName("ApexBuild, 7 unread, switch workspace");
-  await expect(placeButton(page)).toContainText("7");
+  const counts = page.getByRole("complementary").getByText("unread").filter({ visible: true });
+  await expect(page.getByRole("link", { name: "Inbox 7 unread" })).toBeVisible();
+  await expect(counts).toHaveCount(1);
+  await expect(placeButton(page)).toHaveAccessibleName("ApexBuild, switch workspace");
   await placeButton(page).click();
-  await expect(item(page, /^Acme/)).toHaveAccessibleName("Acme 5 unread");
-  await expect(item(page, /^Research lab/)).toHaveAccessibleName("Research lab 2 unread");
+  await expect(item(page, /^Acme/)).toHaveAccessibleName("Acme");
   await item(page, /^Research lab/).click();
 
   await expect(placeButton(page)).toHaveAccessibleName("Research lab, switch workspace");
-  await expect(page.getByRole("link", { name: "Inbox 2 unread" })).toBeVisible();
-  await placeButton(page).click();
-  await expect(item(page, /^Acme/)).toHaveAccessibleName("Acme 5 unread");
-  await expect(item(page, /^Research lab/)).toHaveAccessibleName("Research lab 2 unread Current workspace");
+  await expect(page.getByRole("link", { name: "Account home 7 unread" })).toBeVisible();
+  await expect(counts).toHaveCount(1);
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Inbox/ })).toHaveCount(0);
 });
 
 test("nothing is said of nothing unread", async ({ page }) => {
@@ -99,9 +96,7 @@ test("nothing is said of nothing unread", async ({ page }) => {
   const read = page.waitForResponse("**/api/inbox");
   await page.goto("/");
   await (await read).finished();
-  await expect(placeButton(page)).toHaveAccessibleName("ApexBuild, switch workspace");
-  await placeButton(page).click();
-  await expect(item(page, "Acme")).toHaveAccessibleName("Acme");
+  await expect(page.getByRole("link", { name: /^Inbox/ })).toHaveAccessibleName("Inbox");
   await expect(page.getByRole("complementary").getByText("unread")).toHaveCount(0);
 });
 
@@ -171,7 +166,7 @@ test.describe("on a phone", () => {
       slug: i ? `many-${i}` : "acme",
       name: `Workspace ${i} with the very long name of a platform team`,
     }));
-    await serve(page, many, { "many-29": 1234 });
+    await serve(page, many);
     await page.goto("/sessions");
     const drawer = page.getByRole("complementary").filter({ has: placeButton(page) });
     const open = async () => {
@@ -184,7 +179,6 @@ test.describe("on a phone", () => {
     await expect(menu).toBeInViewport({ ratio: 1 });
     await item(page, /^Workspace 29/).scrollIntoViewIfNeeded();
     await expect(item(page, /^Workspace 29/)).toBeInViewport({ ratio: 1 });
-    await expect(item(page, /^Workspace 29/).getByText("1234")).toBeInViewport({ ratio: 1 });
     expect(await menu.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
     await item(page, "Create workspace").scrollIntoViewIfNeeded();
     await expect(item(page, "Create workspace")).toBeInViewport({ ratio: 1 });

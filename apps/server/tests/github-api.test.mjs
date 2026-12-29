@@ -18,6 +18,7 @@ import {
   normalizeConfirmationCode,
   parseGitHubApiPath,
   refusedCall,
+  refusedTokenCall,
   requestFingerprint,
 } from "../src/server/github-api.ts";
 
@@ -103,6 +104,57 @@ test("calls that act as the app itself or revoke the shared token are refused", 
   assert.match(refusedCall(parseGitHubApiPath("/repos/acme/web/installation")), /app's own key/);
   assert.equal(refusedCall(parseGitHubApiPath("/installation/repositories")), null);
   assert.equal(refusedCall(parseGitHubApiPath("/repos/acme/web/issues")), null);
+});
+
+test("a person's own token serves one repository, within the workspace's limits", () => {
+  const refused = (method, path, options = {}) =>
+    refusedTokenCall(method, parseGitHubApiPath(path), { admin: true, readOnly: false, ...options });
+
+  // GitHub can't narrow the token, so nothing but a repository's own paths.
+  for (const path of ["/user", "/user/repos", "/graphql", "/search/code?q=x", "/orgs/acme/members", "/gists", "/repositories/1"]) {
+    assert.match(refused("GET", path), /only calls paths under \/repos/, path);
+  }
+  assert.equal(refused("GET", "/repos/acme/web/issues"), null);
+  assert.equal(refused("PATCH", "/repos/acme/web", { private: true }), null);
+
+  // Read-only in the workspace: reads only, for admins too.
+  assert.equal(refused("GET", "/repos/acme/web/issues", { readOnly: true }), null);
+  for (const [method, path] of [
+    ["POST", "/repos/acme/web/issues"],
+    ["PUT", "/repos/acme/web/pulls/3/merge"],
+    ["DELETE", "/repos/acme/web/git/refs/heads/x"],
+  ]) {
+    assert.match(refused(method, path, { readOnly: true }), /read-only in this workspace/, path);
+  }
+
+  // Another repository made from this one could be a public copy of it.
+  assert.match(refused("POST", "/repos/acme/web/generate"), /makes another repository/);
+  assert.match(refused("POST", "/repos/acme/web/forks"), /makes another repository/);
+
+  // A member writes content and conversations, never settings.
+  const member = { admin: false };
+  for (const [method, path] of [
+    ["GET", "/repos/acme/web/branches/main/protection"],
+    ["POST", "/repos/acme/web/issues/3/comments"],
+    ["POST", "/repos/acme/web/pulls"],
+    ["PUT", "/repos/acme/web/contents/README.md"],
+    ["POST", "/repos/acme/web/actions/runs/9/rerun"],
+  ]) {
+    assert.equal(refused(method, path, member), null, path);
+  }
+  for (const [method, path] of [
+    ["PATCH", "/repos/acme/web"],
+    ["DELETE", "/repos/acme/web"],
+    ["POST", "/repos/acme/web/transfer"],
+    ["PUT", "/repos/acme/web/collaborators/mallory"],
+    ["PUT", "/repos/acme/web/branches/main/protection"],
+    ["POST", "/repos/acme/web/hooks"],
+    ["PUT", "/repos/acme/web/actions/permissions"],
+    ["PUT", "/repos/acme/web/actions/secrets/TOKEN"],
+    ["PUT", "/repos/acme/web/topics"],
+  ]) {
+    assert.match(refused(method, path, member), /only for workspace admins/, path);
+  }
 });
 
 // ---------------------------------------------------------------------------

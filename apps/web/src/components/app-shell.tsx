@@ -43,7 +43,7 @@ export function AppShell({
   header: ReactNode;
   /** The sidebar's links, a `SidebarNav`. */
   nav: ReactNode;
-  /** What scrolls below the links. */
+  /** What scrolls below the links. Without it the links do. */
   sidebar?: ReactNode;
   children: ReactNode;
 }) {
@@ -74,6 +74,8 @@ export function AppShell({
             "fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground transition-transform md:static md:translate-x-0",
             open ? "translate-x-0" : "-translate-x-full"
           )}
+          data-open={open || undefined}
+          data-slot="drawer"
           // A link to the page being shown doesn't navigate, but closes the drawer too.
           onClick={(event) => (event.target as Element).closest("a") && close()}
         >
@@ -90,9 +92,14 @@ export function AppShell({
             </Button>
           </div>
 
-          {nav}
-
-          <div className="min-h-0 flex-1 overflow-y-auto border-t">{sidebar}</div>
+          {sidebar ? (
+            <>
+              {nav}
+              <div className="min-h-0 flex-1 overflow-y-auto border-t">{sidebar}</div>
+            </>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-y-auto">{nav}</div>
+          )}
 
           <div className="border-t p-2">
             <ModelUsage />

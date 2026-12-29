@@ -8,8 +8,9 @@
 //   [{"tool": "spawn_subagents", "input": {…}}, {"reply": "Started."}]
 //
 // Steps: `reply`, `thinking`, `tool` + `input`, `sleep` (ms), `error`,
-// `errorUnlessRetry`, `title` (the session's title) and `resume: true`, which
-// replies with what the run resumed. `send_file` works on the session's files.
+// `errorUnlessRetry`, `title` (the session's title), `usage` (what the run used
+// so far, as `RunStats`) and `resume: true`, which replies with what the run
+// resumed. `send_file` works on the session's files.
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -156,6 +157,7 @@ class Runner {
       const lines = gunzipSync(Buffer.from(await saved.arrayBuffer())).toString("utf8");
       this.resumed = lines.split("\n").filter(Boolean).map((line) => JSON.parse(line).prompt);
     }
+    let usage = {};
     const agent = (status, step) => ({
       type: "agent-updated",
       agent: {
@@ -165,7 +167,7 @@ class Runner {
           runtime: job.agent.runtimes[0].name,
           status,
           step,
-          stats: { tokens: "—", cost: "—", elapsed: "0s" },
+          stats: usage,
         },
       },
     });
@@ -186,6 +188,10 @@ class Runner {
         return { status: "failed", error };
       }
       if (step.sleep) await sleep(step.sleep, undefined, { signal: this.stop.signal }).catch(() => {});
+      if (step.usage) {
+        usage = step.usage;
+        await this.emit(agent("running", "Working"));
+      }
       if (step.thinking) await this.write({ type: "reasoning-delta", delta: step.thinking });
       if (step.reply) await this.text(step.reply);
       if (step.resume) {
@@ -245,14 +251,16 @@ function startRealWorker({ baseUrl, workerToken, slots }) {
   const errors = [];
   const worker = (async () => {
     const { startWorker } = await import("@apex/worker");
+    const { patchWorkerSettings } = await import("../../src/server/worker-settings-store.ts");
+    await patchWorkerSettings("local", { runtime: "local", slots });
     return startWorker({
       backendUrl: baseUrl,
       token: workerToken,
-      workerId: "local",
-      slots,
       sandboxRoot: path.join(dataDir, "sandboxes"),
       runnerEntry: fileURLToPath(import.meta.resolve("@apex/runner")),
       denyRead: [dataDir],
+      apexImage: null,
+      release: null,
       log: (...args) => process.env.TEST_WORKER_LOG && console.log("[worker]", ...args),
       onFatal: (err) => errors.push(err),
     });

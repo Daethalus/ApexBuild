@@ -2,13 +2,19 @@
 // and `cookies()` from `next/headers` were in ApexAgent.
 import { AsyncLocalStorage } from "node:async_hooks";
 
-const storage = new AsyncLocalStorage<Request>();
+type Served = { request: Request; fromDevice: boolean };
+
+const storage = new AsyncLocalStorage<Served>();
 
 /** Run `work` as part of serving `request`. */
-export const withRequest = <T>(request: Request, work: () => T): T => storage.run(request, work);
+export const withRequest = <T>(request: Request, work: () => T, fromDevice = false): T =>
+  storage.run({ request, fromDevice }, work);
 
 /** The request being served; null outside one (a sweeper, a test that calls a store). */
-export const currentRequest = (): Request | null => storage.getStore() ?? null;
+export const currentRequest = (): Request | null => storage.getStore()?.request ?? null;
+
+/** Whether that request came to the desktop app's server from another device (docs/architecture.md §5.9). */
+export const isFromDevice = (): boolean => storage.getStore()?.fromDevice ?? false;
 
 /** The value of one cookie, or null. */
 export function requestCookie(request: Request | null, name: string): string | null {

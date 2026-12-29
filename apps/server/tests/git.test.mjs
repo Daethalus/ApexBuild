@@ -900,7 +900,7 @@ test("git settings and runner access", { timeout: 120_000 }, async (t) => {
       const read = await run.post(`/git/access`, { repository: "web", access: "read" });
       assert.deepEqual(read.data, {
         ok: true,
-        repository: { name: "web", url: "https://github.com/acme/web", defaultBranch: "main" },
+        repository: { id: web.id, name: "web", url: "https://github.com/acme/web", defaultBranch: "main" },
         auth: { username: "x-access-token", token },
       });
 
@@ -914,7 +914,7 @@ test("git settings and runner access", { timeout: 120_000 }, async (t) => {
       const readReference = await run.post(`/git/access`, { repository: "reference", access: "read" });
       assert.deepEqual(readReference.data, {
         ok: true,
-        repository: { name: "reference", url: "https://github.com/acme/reference", defaultBranch: "main" },
+        repository: { id: reference.id, name: "reference", url: "https://github.com/acme/reference", defaultBranch: "main" },
         auth: { username: "x-access-token", token },
       });
       const writeReference = await run.post(`/git/access`, { repository: "reference", access: "write" });

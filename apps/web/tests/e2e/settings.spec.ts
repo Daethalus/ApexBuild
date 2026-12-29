@@ -20,26 +20,43 @@ const mcpClient = async (url: string, token: string) => {
   return client;
 };
 
-test("model secrets: add a provider, replace the key, remove it", async ({ ada: { page } }) => {
+test("model secrets: add two for a provider, replace one, remove them", async ({ ada: { page } }) => {
   await page.goto("/settings/model-secrets");
-  await page.getByRole("button", { name: "Add provider" }).first().click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByPlaceholder("Search providers").fill("opencode");
-  await dialog.getByRole("option", { name: /OpenCode Go/ }).click();
-  await dialog.getByLabel(/key/i).fill("sk-or-first-1234");
-  await dialog.getByRole("button", { name: "Save" }).click();
+  const add = async (key: string, name?: string) => {
+    await page.getByRole("button", { name: "Add secret" }).first().click();
+    await dialog.getByPlaceholder("Search providers").fill("opencode");
+    await dialog.getByRole("option", { name: /OpenCode Go/ }).click();
+    await dialog.getByLabel(/key/i).fill(key);
+    if (name) await dialog.getByLabel(/^Name/).fill(name);
+    await dialog.getByRole("button", { name: "Save" }).click();
+  };
+  await add("sk-or-first-1234");
   await expect(page.getByText(/••••1234/)).toBeVisible();
-  await page.getByRole("button", { name: "Edit OpenCode Go" }).click();
+  await add("sk-or-other-9999", "Personal");
+  await expect(page.getByText(/••••9999/)).toBeVisible();
+  await expect(page.getByText(/••••1234/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Edit OpenCode Go API key" }).click();
   await dialog.getByLabel(/key/i).fill("sk-or-second-5678");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText(/••••5678/)).toBeVisible();
-  await page.getByRole("button", { name: "Remove OpenCode Go" }).click();
-  await dialog.getByRole("button", { name: "Remove" }).click();
-  await expect(page.getByText(/••••5678/)).toHaveCount(0);
+  await expect(page.getByText(/••••1234/)).toHaveCount(0);
+
+  await page.getByText("One after the other").click();
+  await page.reload();
+  await expect(page.getByRole("radio", { name: /One after the other/ })).toBeChecked();
+
+  for (const name of ["API key", "Personal"]) {
+    await page.getByRole("button", { name: `Remove OpenCode Go ${name}` }).click();
+    await dialog.getByRole("button", { name: "Remove" }).click();
+    await expect(page.getByRole("button", { name: `Remove OpenCode Go ${name}` })).toHaveCount(0);
+  }
+  await expect(page.getByText("No model secrets yet.")).toBeVisible();
 });
 
 test("environment variables: add, refuse a bad name, edit, remove", async ({ ada: { page }, team, allowed }) => {
-  await page.goto(`/${team.slug}/settings/environment-variables`);
+  await page.goto(`/${team.slug}/environment-variables`);
   await page.getByRole("button", { name: /^Add variable/ }).first().click();
   const dialog = page.getByRole("dialog");
   allowed.push(/environment-variables.* 400$/);
@@ -65,7 +82,7 @@ test("connectors: an API key, then a run uses its tool", async ({ ada: { page, a
   const mcp = await startFakeMcpServer({ authorize: (req) => req.headers.authorization === "Bearer mcp-secret" });
   try {
     await api.agent(team.slug, "Lead");
-    await page.goto(`/${team.slug}/settings/connectors`);
+    await page.goto(`/${team.slug}/connectors`);
     await page.getByRole("button", { name: "Add connector" }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Name", { exact: true }).fill("Tracker");
@@ -90,7 +107,7 @@ test("connectors: an API key, then a run uses its tool", async ({ ada: { page, a
     await expect(page.getByText("Asked it.", { exact: true })).toBeVisible();
     expect(mcp.state.calls).toEqual([expect.objectContaining({ tool: "echo", args: { text: "hello there" } })]);
 
-    await page.goto(`/${team.slug}/settings/connectors`);
+    await page.goto(`/${team.slug}/connectors`);
     await page.getByRole("button", { name: "Remove Tracker" }).click();
     await dialog.getByRole("button", { name: "Remove" }).click();
     await expect(page.getByText("No connectors yet")).toBeVisible();
@@ -104,7 +121,7 @@ test("connectors: sign in with OAuth", async ({ ada: { page }, team, allowed }) 
   // The browser goes through the other server's sign-in page.
   allowed.push(new RegExp(`^other host: ${mcp.base}/`));
   try {
-    await page.goto(`/${team.slug}/settings/connectors`);
+    await page.goto(`/${team.slug}/connectors`);
     await page.getByRole("button", { name: "Add connector" }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Name", { exact: true }).fill("Notes");
@@ -114,7 +131,7 @@ test("connectors: sign in with OAuth", async ({ ada: { page }, team, allowed }) 
     await dialog.getByRole("button", { name: /^(Add|Save)/ }).last().click();
     const card = page.getByRole("listitem").filter({ hasText: "Notes" });
     await expect(card).toContainText("signed in by Ada Lovelace", { timeout: 20_000 });
-    await expect(page).toHaveURL(new RegExp(`/${team.slug}/settings/connectors`));
+    await expect(page).toHaveURL(new RegExp(`/${team.slug}/connectors`));
   } finally {
     await mcp.close();
   }
@@ -125,7 +142,7 @@ test("repositories: add with a token, a run clones, commits and pushes", async (
   const written = gate(server);
   try {
     await api.agent(team.slug, "Lead");
-    await page.goto(`/${team.slug}/settings/repositories`);
+    await page.goto(`/${team.slug}/repositories`);
     await expect(page.getByText("You have no git access yet.")).toBeVisible();
     await page.getByRole("link", { name: "Connect GitHub or add a token" }).click();
     await page.getByRole("button", { name: /token/i }).first().click();
@@ -137,7 +154,7 @@ test("repositories: add with a token, a run clones, commits and pushes", async (
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(page.getByText("Added the access token Local host.")).toBeVisible();
 
-    await page.goto(`/${team.slug}/settings/repositories`);
+    await page.goto(`/${team.slug}/repositories`);
     await page.getByRole("button", { name: "Add repository" }).click();
     await dialog.getByLabel("HTTPS URL").fill(host.url);
     await dialog.getByLabel("Description").fill("The web app.");
@@ -274,6 +291,7 @@ test("every settings page opens", async ({ ada: { page }, team, server, browser,
     ["repositories", "Repositories"],
     ["connectors", "Connectors"],
     ["environment-variables", "Environment variables"],
+    ["image", "Image"],
     ["members", "Members"],
   ];
   const personal = [
@@ -287,8 +305,8 @@ test("every settings page opens", async ({ ada: { page }, team, server, browser,
     ["api-keys", "API keys"],
   ];
   for (const [slug, title] of sections) {
-    await page.goto(`/${team.slug}/settings/${slug}`);
-    await expect(page.getByRole("heading", { name: title, exact: true, level: 2 })).toBeVisible();
+    await page.goto(`/${team.slug}/${slug}`);
+    await expect(page.getByRole("heading", { name: title, exact: true, level: 1 })).toBeVisible();
   }
   for (const [slug, title] of personal) {
     await page.goto(`/settings/${slug}`);

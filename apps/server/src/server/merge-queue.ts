@@ -19,7 +19,7 @@ import type {
 import type { SessionAutoMerge } from "@apex/protocol/git";
 
 import type { Tx } from "./db/index.ts";
-import { repositories, sessionRepositories, sessions } from "./db/schema.ts";
+import { ciWatches, repositories, sessionRepositories, sessions } from "./db/schema.ts";
 import { sessionRepositoryFor } from "./git-store.ts";
 import { MERGE_CLAIM_STALE_MS, finishAutoMergeInTx } from "./pull-requests.ts";
 import { appendEvents, lockSession } from "./sessions-store.ts";
@@ -46,6 +46,7 @@ type MergeRow = {
   attempts: number;
   mergeSha: string | null;
   error: string | null;
+  ci: MergeEntry["ci"];
   claimSessionId: string | null;
   claimAgent: string | null;
   claimAt: Date | null;
@@ -68,6 +69,7 @@ const rowSelection = {
   attempts: sessionRepositories.autoMergeAttempts,
   mergeSha: sessionRepositories.autoMergeSha,
   error: sessionRepositories.autoMergeError,
+  ci: sql<MergeEntry["ci"]>`(select state from ${ciWatches} w where w.session_id = ${sessionRepositories.sessionId} and w.repository_id = ${sessionRepositories.repositoryId} and w.sha = ${sessionRepositories.pushedSha})`,
   claimSessionId: sessionRepositories.mergeClaimSessionId,
   claimAgent: sessionRepositories.mergeClaimAgent,
   claimAt: sessionRepositories.mergeClaimAt,
@@ -106,6 +108,7 @@ function toEntry(row: MergeRow): MergeEntry {
           note: row.note,
         }
       : null,
+    ci: row.ci,
     attempts: row.attempts,
     mergeSha: row.mergeSha,
     error: row.error,
@@ -135,7 +138,7 @@ async function repositoryNamed(tx: Tx, ctx: ToolContext, name: string) {
     throw new ToolError(
       names.length
         ? `This workspace has no repository named "${clean}". It has: ${names.map((r) => r.name).join(", ")}.`
-        : "This workspace has no repositories. A person adds them in Settings → Repositories."
+        : "This workspace has no repositories. A person adds them in Workspace → Repositories."
     );
   }
   return row;
@@ -192,7 +195,7 @@ function blockedReason(row: MergeRow, ctx: ToolContext): string | null {
     return `Nothing is queued for ${row.source} in ${row.repository}. list_merges shows what is queued.`;
   }
   if (row.readOnly) {
-    return `${row.repository} is read-only in this workspace, so ${row.source} → ${targetOf(row)} can't be merged. A workspace admin can turn that off in Settings → Repositories.`;
+    return `${row.repository} is read-only in this workspace, so ${row.source} → ${targetOf(row)} can't be merged. A workspace admin can turn that off in Workspace → Repositories.`;
   }
   return null;
 }
@@ -268,7 +271,7 @@ function claimSteps(entry: MergeEntry) {
     entry.into === entry.source
       ? `clone ${entry.into}`
       : `clone ${entry.into} (clone_repository with branch "${entry.into}", and from "${entry.source}" when it doesn't exist on the host yet)`;
-  return `You hold the merge of ${entry.sha} (${entry.source}) into ${entry.into}. In your sandbox: ${clone}, merge ${entry.sha} into it, resolve any conflict there, push ${entry.into} with push_repository, then finish_merge with state "merged" and the merge commit. ApexBuild won't merge it again.`;
+  return `You hold the merge of ${entry.sha} (${entry.source}) into ${entry.into}. In your working directory: ${clone}, merge ${entry.sha} into it, resolve any conflict there, push ${entry.into} with push_repository, then finish_merge with state "merged" and the merge commit. ApexBuild won't merge it again.`;
 }
 
 const noteOrNull = (note: string | undefined, field: string) => {
@@ -432,7 +435,7 @@ export async function finishMerge(tx: Tx, ctx: ToolContext, input: FinishMergeIn
   }
   if (repository.readOnly && input.state !== "blocked") {
     throw new ToolError(
-      `${repository.name} is read-only in this workspace, so its merges can't finish as "${input.state}". A workspace admin can turn that off in Settings → Repositories, or finish_merge with state "blocked".`
+      `${repository.name} is read-only in this workspace, so its merges can't finish as "${input.state}". A workspace admin can turn that off in Workspace → Repositories, or finish_merge with state "blocked".`
     );
   }
   const owner = await lockSession(tx, found.sessionId);

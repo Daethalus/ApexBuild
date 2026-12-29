@@ -1,5 +1,6 @@
-// Apps started from the Dock or a Linux launcher get a minimal PATH. Ask the
-// user's login shell for theirs, so agents find git, node and other tools.
+// Apps started from the Dock or a Linux launcher get a minimal environment. Ask
+// the user's login shell for theirs, so agents find git, node and other tools, and
+// the worker finds the user's Docker or Podman.
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -7,16 +8,34 @@ import path from "node:path";
 const START = "__APEX_ENV_START__";
 const END = "__APEX_ENV_END__";
 
-/** `PATH` out of the shell's output; anything its startup files print is ignored. */
-export function parseShellPath(output: string): string | null {
+/**
+ * What else people set in their shell that says where their engine and its
+ * sign-ins are, and which image ApexBuild takes (docs/deploy.md, "Build the image
+ * yourself"). `APEX_IMAGE` is the one `APEX_*` variable the app passes on.
+ */
+const ENGINE_VARIABLES = [
+  "DOCKER_HOST",
+  "DOCKER_CONTEXT",
+  "DOCKER_CONFIG",
+  "DOCKER_TLS_VERIFY",
+  "DOCKER_CERT_PATH",
+  "CONTAINER_HOST",
+  "CONTAINER_CONNECTION",
+  "XDG_RUNTIME_DIR",
+  "APEX_IMAGE",
+];
+
+/** `PATH` and the engine's variables out of the shell's output; anything its startup files print is ignored. */
+export function parseShellEnv(output: string): Record<string, string> | null {
   const start = output.indexOf(START);
   const end = output.indexOf(END, start);
   if (start < 0 || end < 0) return null;
-  const line = output
-    .slice(start + START.length, end)
-    .split("\n")
-    .find((l) => l.startsWith("PATH="));
-  return line?.slice("PATH=".length).trim() || null;
+  const found: Record<string, string> = {};
+  for (const line of output.slice(start + START.length, end).split("\n")) {
+    const [, name, value] = /^(\w+)=(.*)$/.exec(line.trim()) ?? [];
+    if (name && value && (name === "PATH" || ENGINE_VARIABLES.includes(name))) found[name] = value;
+  }
+  return found.PATH ? found : null;
 }
 
 /** `first`'s directories, then those of `second` it lacks. */
@@ -39,8 +58,29 @@ export function fallbackPath(home = homedir()): string {
   ].join(":");
 }
 
+/**
+ * Where the installers of Docker and Podman put their commands and Docker's
+ * sign-in helpers. Searched last: an app that was running, or a shell that was
+ * set up, before Docker was installed doesn't know them.
+ */
+export function enginePaths(platform: string = process.platform, env = process.env, home = homedir()): string[] {
+  if (platform === "win32") {
+    const programs = env.ProgramFiles ?? "C:\\Program Files";
+    return [
+      `${programs}\\Docker\\Docker\\resources\\bin`,
+      `${programs}\\RedHat\\Podman`,
+      ...(env.LOCALAPPDATA ? [`${env.LOCALAPPDATA}\\Programs\\Podman`] : []),
+    ];
+  }
+  if (platform === "darwin") {
+    return ["/usr/local/bin", "/opt/homebrew/bin", `${home}/.docker/bin`, "/Applications/Docker.app/Contents/Resources/bin", "/opt/podman/bin"];
+  }
+  // `~/bin`: Docker's script for a rootless engine.
+  return ["/usr/local/bin", "/usr/bin", "/snap/bin", `${home}/bin`];
+}
+
 /** Null when the shell fails or takes longer than `timeoutMs`. */
-export function readShellPath(shell: string, timeoutMs = 5000, env = process.env): Promise<string | null> {
+export function readShellEnv(shell: string, timeoutMs = 5000, env = process.env): Promise<Record<string, string> | null> {
   return new Promise((resolve) => {
     let output = "";
     // `env` rather than `$PATH`: fish prints its list with spaces.
@@ -50,7 +90,7 @@ export function readShellPath(shell: string, timeoutMs = 5000, env = process.env
       // No controlling terminal for the interactive shell to take over.
       detached: true,
     });
-    const done = (result: string | null) => {
+    const done = (result: Record<string, string> | null) => {
       clearTimeout(timer);
       try {
         if (child.pid) process.kill(-child.pid, "SIGKILL");
@@ -60,32 +100,40 @@ export function readShellPath(shell: string, timeoutMs = 5000, env = process.env
       child.stdout?.destroy();
       resolve(result);
     };
-    const timer = setTimeout(() => done(parseShellPath(output)), timeoutMs);
+    const timer = setTimeout(() => done(parseShellEnv(output)), timeoutMs);
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       output += chunk;
-      if (output.includes(END)) done(parseShellPath(output));
+      if (output.includes(END)) done(parseShellEnv(output));
     });
     child.on("error", () => done(null));
-    child.on("close", () => done(parseShellPath(output)));
+    child.on("close", () => done(parseShellEnv(output)));
   });
 }
 
-/** The PATH to give the server. */
-export async function userPath(env = process.env, platform = process.platform, timeoutMs = 5000): Promise<string> {
-  const current = env.PATH ?? "";
-  // Windows gives every program the user's PATH.
-  if (platform === "win32") return current;
+/** `PATH` and the engine's variables for the server. What the app itself was started with counts before the shell's. */
+export async function userEnv(env = process.env, platform: string = process.platform, timeoutMs = 5000): Promise<Record<string, string>> {
+  // Windows gives every program the user's variables.
+  const windows = platform === "win32";
   const shell = env.SHELL || (platform === "darwin" ? "/bin/zsh" : "/bin/bash");
-  const found = await readShellPath(shell, timeoutMs, env);
-  return found ? mergePaths(found, current, ":") : mergePaths(current, fallbackPath(), ":");
+  const found = windows ? null : await readShellEnv(shell, timeoutMs, env);
+  const delimiter = windows ? ";" : ":";
+  const current = env.PATH ?? "";
+  const searched = windows ? current : found ? mergePaths(found.PATH!, current, ":") : mergePaths(current, fallbackPath(), ":");
+  const result: Record<string, string> = { PATH: mergePaths(searched, enginePaths(platform, env).join(delimiter), delimiter) };
+  for (const name of ENGINE_VARIABLES) {
+    const value = env[name] ?? found?.[name];
+    if (value) result[name] = value;
+  }
+  return result;
 }
 
 /** The environment of the local server (docs/architecture.md §5.1). */
 export function serverEnv(
   base: NodeJS.ProcessEnv,
   values: {
-    path: string;
+    /** `userEnv`: `PATH` and what the engine's client needs. */
+    user: Record<string, string>;
     dataDir: string;
     port: number;
     token: string;
@@ -106,7 +154,7 @@ export function serverEnv(
     ...env,
     ...values.agentEnv,
     ...values.testEnv,
-    PATH: values.path,
+    ...values.user,
     ELECTRON_RUN_AS_NODE: "1",
     APEX_MODE: "local",
     APEX_DATA_DIR: values.dataDir,

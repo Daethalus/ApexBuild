@@ -152,6 +152,18 @@ test("a workflow node is told what it lacks, not that it has no tools", () => {
 test("the isolation text differs between sandboxes and a shared machine", () => {
   assert.match(isolationEnvironment({ isolation: "container" }), /You run in a sandbox/);
   assert.match(isolationEnvironment({ isolation: "vm" }), /You run in a sandbox/);
+  for (const isolation of ["container", "vm"]) {
+    const text = isolationEnvironment({ isolation });
+    assert.match(text, /as root/);
+    assert.match(text, /system packages too/);
+    // What the session's next message finds, and what it doesn't.
+    assert.match(text, /Only your working directory stays, for a while/);
+    assert.match(text, /installed system packages, files anywhere else .* are gone/);
+  }
+  assert.match(isolationEnvironment({ isolation: "container" }), /a container,/);
+  assert.match(isolationEnvironment({ isolation: "vm" }), /virtual machine/);
+  assert.match(isolationEnvironment({ isolation: "vm" }), /no private networks/);
+  assert.doesNotMatch(isolationEnvironment({ isolation: "container" }), /private networks/);
   assert.match(isolationEnvironment({ isolation: "none" }), /not in a sandbox/);
   assert.match(isolationEnvironment({ isolation: "none" }), /only inside your working directory/);
   // In the sandbox such a write goes to an empty folder of its own and reports success.
@@ -258,6 +270,10 @@ test("the repositories text says where branches are merged, per role", () => {
   assert.match(off, /only when the user merges it/);
   const on = repositoriesEnvironment(repositories, git, { role: "manager", autoMergeDefault: true });
   assert.match(on, /merges your branch into the default branch by itself/);
+  assert.doesNotMatch(on, /GitHub Actions/);
+  const waits = repositoriesEnvironment(repositories, git, { role: "manager", autoMergeDefault: true, waitForCi: true });
+  assert.match(waits, /waits for the GitHub Actions workflows on your branch, then merges it into the default branch/);
+  assert.match(waits, /When one fails, you are woken with its error/);
 
   const worker = repositoriesEnvironment(
     repositories,

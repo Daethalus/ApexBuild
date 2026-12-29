@@ -2,7 +2,7 @@
 // chat, the panel beside it and the inbox say the same, and tell a stop from a
 // crash (docs/architecture.md §5.2).
 import { dataDir } from "./helpers/env.ts";
-import { type Api, apiWith, cookieOf, LOCAL, localOwner, startOn } from "./helpers/process.ts";
+import { type Api, apiWith, cookieOf, LOCAL, localOwner, startOn, useLocalRuntime } from "./helpers/process.ts";
 
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -39,7 +39,7 @@ async function expectEnded(api: Api, route: string, reason: string) {
   assert.equal(session.agent.manager.status, "failed", "the panel");
   assert.equal(session.agent.manager.step, "Run failed");
   assert.equal(session.messages.at(-1).streaming ?? false, false);
-  const { items } = await api("/workspaces/desk/inbox");
+  const { items } = await api("/inbox");
   assert.equal(items.length, 1);
   assert.equal(items[0].title, "Run failed: Cut off");
   assert.equal(items[0].preview, reason);
@@ -80,6 +80,7 @@ test("online server: restarted during a run", async () => {
     body: JSON.stringify({ email: "ann@example.com", password: "test-password-123", name: "Ann" }),
   });
   const cookie = cookieOf(response);
+  await useLocalRuntime(apiWith(server.url, cookie));
   const route = await startRun(apiWith(server.url, cookie));
   assert.equal(await server.stop(), 0);
 

@@ -31,7 +31,7 @@ export const PLATFORM_TOOLS = [
   "update_knowledge_article",
   "delete_knowledge_article",
   // Workspace connectors: any tool of a remote MCP
-  // server the workspace added in Settings → Connectors. Offered only to the
+  // server the workspace added in Workspace → Connectors. Offered only to the
   // runs of a workspace with a usable connector, beside each connector tool
   // of its own (`<slug>__<tool>`, not listed here: the names are the
   // workspace's).
@@ -77,8 +77,8 @@ export const PLATFORM_TOOLS = [
   "notify_user",
   "get_platform_overview",
   "list_run_issues",
-  // GitHub through the server's GitHub App: the
-  // installations connected to the workspaces the user can open.
+  // GitHub through the server's GitHub App (the installations connected to
+  // the workspaces the user can open) or the user's own access tokens.
   "list_github_connections",
   "github_api",
 ] as const;
@@ -213,6 +213,11 @@ export type MergeEntry = {
     since: string;
     note: string | null;
   } | null;
+  /**
+   * GitHub Actions on `sha`, when the workspace waits for it: a pending merge
+   * with `waiting` goes on by itself once the workflows pass. Null: not watched.
+   */
+  ci: "waiting" | "passed" | "failed" | null;
   /** Conflict fixers started for this commit. */
   attempts: number;
   /** The merge commit on `into`, when one was made. */
@@ -333,6 +338,8 @@ export type UpdateWorkspaceInput = {
   name?: string;
   description?: string;
   autoMerge?: boolean;
+  /** Merge only commits whose GitHub Actions workflows passed. */
+  waitForCi?: boolean;
   /** Move it to this organization. The caller administers both. */
   organization?: OrganizationRef;
 };
@@ -598,7 +605,8 @@ export type ListRunIssuesInput = {
 /**
  * `list_github_connections`: the GitHub App installations connected to the
  * workspaces the user can open, what the director may reach through each and
- * with which permissions. Without `workspace` every one is covered.
+ * with which permissions, and the repositories it reaches with the user's own
+ * access token instead. Without `workspace` every one is covered.
  */
 export type ListGitHubConnectionsInput = {
   workspace?: WorkspaceRef;
@@ -609,7 +617,8 @@ export type GitHubApiMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 /**
  * `github_api`: one GitHub REST (or GraphQL) call through a workspace's
  * GitHub App connection, as the app, with the permissions its installation
- * granted.
+ * granted. A workspace's repository no connection covers is reached with the
+ * user's own access token, as the user.
  */
 export type GitHubApiInput = {
   /** The workspace whose connection is used. */

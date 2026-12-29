@@ -175,7 +175,7 @@ test("an inbox item names its session when the user's own list has it", async ()
       values (${one.id}, ${as.id}, 'failure', 'Look', 'Watchdog', ${id})`;
   }
   const titles = async () => {
-    const { items } = await api(`/workspaces/${one.slug}/inbox`, { as });
+    const { items } = await api("/inbox", { as });
     assert.equal(items.length, 3);
     return items.flatMap(({ sessionId, sessionTitle }) => (sessionTitle ? [[sessionId, sessionTitle]] : []));
   };
@@ -292,6 +292,58 @@ test("the inbox counts name every workspace the caller can open, and no other", 
   const { counts, unread } = await api("/inbox", { as });
   assert.deepEqual(counts, { [one.id]: 2, [two.id]: 0 });
   assert.equal(unread, 2);
+});
+
+test("the inbox has the items of every workspace, and can be narrowed to one", async () => {
+  const { as, one, two } = await setup();
+  const other = await setup();
+  const add = async (workspace, title) => {
+    const [row] = await sql`
+      insert into inbox_items (workspace_id, user_id, kind, title, sender)
+      values (${workspace.id}, ${as.id}, 'failure', ${title}, 'Watchdog') returning id`;
+    return row.id;
+  };
+  await add(one, "One");
+  await add(two, "Two");
+  // Of a workspace they are not in, or no longer: hidden, and out of reach by its id too.
+  const hidden = await add(other.one, "Hidden");
+
+  const read = (query = "") => api(`/inbox${query}`, { as });
+  const titles = async (query) => (await read(query)).items.map(({ title }) => title).sort();
+  const all = (body, status = 200) => api("/inbox", { as, method: "PATCH", body, status });
+
+  const { items, unread } = await read();
+  assert.deepEqual(items.map(({ title, workspace }) => [title, workspace]).sort(), [["One", ref(one)], ["Two", ref(two)]]);
+  assert.equal(unread, 2);
+  for (const name of [one.slug, one.id]) {
+    const narrowed = await read(`?workspace=${name}`);
+    assert.deepEqual(narrowed.items.map(({ title }) => title), ["One"]);
+    assert.equal(narrowed.unread, 1);
+    // They still count every workspace.
+    assert.deepEqual(narrowed.counts, { [one.id]: 1, [two.id]: 1 });
+  }
+
+  assert.deepEqual(await all({ action: "read-all", workspace: one.slug }), { marked: 1 });
+  assert.deepEqual((await read()).counts, { [one.id]: 0, [two.id]: 1 });
+  assert.deepEqual(await all({ action: "archive-all", workspace: two.id }), { archived: 1 });
+  assert.deepEqual(await titles(), ["One"]);
+  assert.deepEqual(await titles("?archived=true"), ["Two"]);
+  assert.deepEqual(await titles(`?archived=true&workspace=${one.slug}`), []);
+  assert.deepEqual(await all({ action: "archive-all" }), { archived: 1 });
+  assert.deepEqual(await titles("?archived=true"), ["One", "Two"]);
+
+  for (const name of [other.one.slug, "nope", ""]) {
+    await api(`/inbox?workspace=${name}`, { as, status: 404 });
+    await all({ action: "archive-all", workspace: name }, 404);
+  }
+  await all({ action: "read-all", workspace: 1 }, 400);
+  await api(`/inbox/${hidden}`, { as, method: "PATCH", body: { unread: false }, status: 404 });
+  await api(`/inbox/${hidden}`, { as, method: "DELETE", status: 404 });
+  await api(`/inbox/${hidden}/restore`, { as, method: "POST", status: 404 });
+  const [row] = await sql`select unread, archived from inbox_items where id = ${hidden}`;
+  assert.deepEqual([!!row.unread, !!row.archived], [true, false]);
+  // A workspace has none of its own.
+  await api(`/workspaces/${one.slug}/inbox`, { as, status: 404 });
 });
 
 test("it all works for the one account of `local` mode", async () => {

@@ -1,5 +1,5 @@
 // Connectors: remote MCP servers a workspace admin adds
-// in Settings → Connectors, like custom connectors in Claude. ApexBuild keeps
+// in Workspace → Connectors, like custom connectors in Claude. ApexBuild keeps
 // each server's URL and credentials (a bearer token, an API key in a header
 // or the query string, Basic auth, custom headers, an OAuth sign-in or OAuth
 // client credentials), encrypted, and calls the server on the agents' behalf:
@@ -137,7 +137,7 @@ export type ConnectorToolInfo = {
   destructive?: boolean;
 };
 
-/** A connector as Settings → Connectors shows it (admins). */
+/** A connector as Workspace → Connectors shows it (admins). */
 export type ConnectorInfo = {
   id: string;
   name: string;

@@ -51,6 +51,7 @@ import {
   appendEvents,
   clearQueuedMessages,
   hasQueuedMessages,
+  loadSessionRuns,
   loadSubagents,
   lockSession,
   newMessageId,
@@ -110,17 +111,22 @@ async function taskNumbers(tx: Tx, ids: (string | null)[]): Promise<Map<string, 
 
 /** The UI's shape for one row. */
 export async function subagentView(tx: Tx, row: SubagentRow): Promise<Subagent> {
-  const numbers = await taskNumbers(tx, [row.taskId]);
-  return toSubagent(row, row.taskId ? (numbers.get(row.taskId) ?? null) : null);
+  return (await subagentViews(tx, [row]))[0];
 }
 
-/** Rows for the UI, with task numbers in one query. */
+/** Rows for the UI, with their runs and task numbers in one query each. */
 export async function subagentViews(tx: Tx, rows: SubagentRow[]): Promise<Subagent[]> {
   const numbers = await taskNumbers(
     tx,
     rows.map((r) => r.taskId)
   );
-  return rows.map((row) => toSubagent(row, row.taskId ? (numbers.get(row.taskId) ?? null) : null));
+  const runsOf = await loadSessionRuns(
+    tx,
+    rows.map((r) => r.sessionId)
+  );
+  return rows.map((row) =>
+    toSubagent(row, runsOf.get(row.sessionId) ?? [], row.taskId ? (numbers.get(row.taskId) ?? null) : null)
+  );
 }
 
 type SpawnInput = {
@@ -450,7 +456,6 @@ export async function retrySubagent(tx: Tx, ctx: ToolContext, input: RetryInput)
       agentName: agent.name,
       model: null,
       runtime: null,
-      stats: null,
       result: null,
       error: null,
       // Back in its batch: the manager hears of it with the rest.
@@ -637,7 +642,6 @@ type MirrorUpdate = {
       step: string;
       model: string;
       runtime?: string;
-      stats: { tokens: string; cost: string };
     };
   };
   /** The batch also finishes the run: write the last progress unthrottled. */
@@ -645,7 +649,7 @@ type MirrorUpdate = {
 };
 
 /**
- * Mirror the child run's progress (step, model, stats) into the parent's
+ * Mirror the child run's progress (step, model, what it used) into the parent's
  * panel. Only `finishSubagentRun` sets a final status: the worker's own
  * "completed" comes before the run is closed and its result stored.
  */
@@ -688,7 +692,6 @@ function mirrorPatch(row: SubagentRow, update: MirrorUpdate, now: Date) {
       patch.step = manager.step;
       patch.model = manager.model;
       patch.runtime = manager.runtime ?? null;
-      patch.stats = { tokens: manager.stats.tokens, cost: manager.stats.cost };
       patch.mirroredAt = now;
     }
   }
@@ -764,6 +767,16 @@ export async function finishSubagentRun(
     const { queueAutoMergeForSession } = await import("./pull-requests.ts");
     await queueAutoMergeForSession(tx, next.sessionId, next.workspaceId);
   }
+}
+
+/** Whether subagents of the session are queued or running. */
+export async function hasActiveSubagents(tx: Tx, parentSessionId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: subagents.id })
+    .from(subagents)
+    .where(and(eq(subagents.parentSessionId, parentSessionId), activeStatuses))
+    .limit(1);
+  return !!row;
 }
 
 /**
@@ -1046,64 +1059,84 @@ export async function prepareReportDelivery(tx: Tx, session: SessionRow) {
   return { events: [event], ids: rows.map((r) => r.id) };
 }
 
+/** A session the platform may continue by itself now, or null. */
+export async function wakeableSession(
+  tx: Tx,
+  sessionId: string
+): Promise<(SessionRow & { workspaceId: string }) | null> {
+  // Another wake may be on its way.
+  const [session] = await tx.select().from(sessions).where(eq(sessions.id, sessionId));
+  if (!session || !isManagerSessionKind(session.kind) || session.activeRun) return null;
+  const { workspaceId } = session;
+  if (!workspaceId) return null;
+  // Archived sessions don't silently start runs; what they would hear waits
+  // until the session is restored.
+  if (session.archivedAt) return null;
+  // A message the person queued goes first; the turn it starts delivers the
+  // reports, or the wake follows it.
+  if (await hasQueuedMessages(tx, session.id)) return null;
+  return { ...session, workspaceId };
+}
+
+/**
+ * Give a session's manager a message from the platform and start its run. When
+ * it can't start (too many continuations without a person, no manager), the
+ * message is only added, with a note that says why. Returns the run, if any.
+ */
+export async function continueSession(
+  tx: Tx,
+  session: SessionRow & { workspaceId: string },
+  build: (outcome: {
+    continued: boolean;
+    note?: string;
+  }) => Promise<{ text: string; event: SessionEvent }> | { text: string; event: SessionEvent }
+): Promise<{ id: string } | null> {
+  let note: string | undefined;
+  const manager =
+    session.autoWakes >= MAX_AUTO_WAKES
+      ? undefined
+      : await managerForRun(tx, undefined, session.agentId, {
+          workspaceId: session.workspaceId,
+          userId: session.userId,
+        });
+  if (session.autoWakes >= MAX_AUTO_WAKES) {
+    note = `Paused after ${MAX_AUTO_WAKES} automatic continuations. Reply to continue.`;
+  } else if (!manager?.ok) {
+    note = manager?.error ?? "No manager agent can run.";
+  }
+
+  const { text, event } = await build({ continued: !!manager?.ok, ...(note && { note }) });
+  if (!manager?.ok) {
+    await appendEvents(tx, session.id, [event]);
+    return null;
+  }
+  const run = await queueRun(tx, {
+    session,
+    prompt: text,
+    events: [event],
+    agent: manager.agent,
+    role: "manager",
+    trigger: "wake",
+  });
+  await tx
+    .update(sessions)
+    .set({ autoWakes: sql`${sessions.autoWakes} + 1` })
+    .where(eq(sessions.id, session.id));
+  return run;
+}
+
 /** Wake a session whose finished batches are still pending. Safe to race. */
 export async function wakeSession(parentSessionId: string): Promise<void> {
   await db().transaction(async (tx) => {
-    // Another wake may be on its way.
-    const [session] = await tx
-      .select()
-      .from(sessions)
-      .where(eq(sessions.id, parentSessionId));
-    if (!session || !isManagerSessionKind(session.kind) || session.activeRun) return null;
-    const workspaceId = session.workspaceId;
-    if (!workspaceId) return null;
-    // Archived sessions don't silently start runs; the reports wait until the
-    // session is restored (its next user turn delivers them).
-    if (session.archivedAt) return null;
-    // A message the person queued goes first; the
-    // turn it starts delivers the reports, or the wake follows it.
-    if (await hasQueuedMessages(tx, session.id)) return null;
+    const session = await wakeableSession(tx, parentSessionId);
+    if (!session) return null;
 
     const { ready: rows, stillRunning } = await readyBatches(tx, session.id, true);
     if (!rows.length) return null;
 
-    let note: string | undefined;
-    const manager =
-      session.autoWakes >= MAX_AUTO_WAKES
-        ? undefined
-        : await managerForRun(tx, undefined, session.agentId, {
-            workspaceId,
-            userId: session.userId,
-          });
-    if (session.autoWakes >= MAX_AUTO_WAKES) {
-      note = `Paused after ${MAX_AUTO_WAKES} automatic continuations. Reply to continue.`;
-    } else if (!manager?.ok) {
-      note = manager?.error ?? "No manager agent can run.";
-    }
-
-    const { text, event } = await buildReport(tx, rows, {
-      continued: !!manager?.ok,
-      ...(note && { note }),
-      stillRunning,
-    });
-
-    let run: { id: string } | null = null;
-    if (manager?.ok) {
-      run = await queueRun(tx, {
-        session,
-        prompt: text,
-        events: [event],
-        agent: manager.agent,
-        role: "manager",
-        trigger: "wake",
-      });
-      await tx
-        .update(sessions)
-        .set({ autoWakes: sql`${sessions.autoWakes} + 1` })
-        .where(eq(sessions.id, session.id));
-    } else {
-      await appendEvents(tx, session.id, [event]);
-    }
+    const run = await continueSession(tx, session, (outcome) =>
+      buildReport(tx, rows, { ...outcome, stillRunning })
+    );
     await tx
       .update(subagents)
       .set({ delivery: "delivered", deliveredInRunId: run?.id ?? null })
@@ -1113,7 +1146,7 @@ export async function wakeSession(parentSessionId: string): Promise<void> {
       // goes on to the default branch now when the workspace has that on.
       // Not while subagents still run: their work isn't in it yet.
       const { queueAutoMergeForSession } = await import("./pull-requests.ts");
-      await queueAutoMergeForSession(tx, session.id, workspaceId);
+      await queueAutoMergeForSession(tx, session.id, session.workspaceId);
     }
     return run;
   });

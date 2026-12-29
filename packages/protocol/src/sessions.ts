@@ -67,6 +67,13 @@ export type ChatBlock =
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
+  /**
+   * ISO 8601. When the message was sent: a person's when they wrote it (also
+   * if it waited in the queue), a reply's when it was finished, or started
+   * while it is streaming. `applySessionEvent` sets it, so a `message-added`
+   * event only carries one that differs from the event's own time.
+   */
+  sentAt?: string;
   /** One entry per branch; most messages have a single version. */
   versions: string[];
   /** Segments of an assistant reply in order; absent in messages written before blocks existed. */
@@ -80,11 +87,13 @@ export type ChatMessage = {
   streaming?: boolean;
   /**
    * Set on messages the platform writes into the conversation: a report of
-   * finished subagents, or the brief a manager gets when a task of the board
-   * is assigned to it.
+   * finished subagents, the brief a manager gets when a task of the board is
+   * assigned to it, or the GitHub Actions workflows that failed on what it pushed.
    */
-  kind?: "subagent-report" | "task-assignment";
+  kind?: "subagent-report" | "task-assignment" | "ci-failure";
   report?: SubagentReport;
+  /** For kind `ci-failure`: which workflows failed, and where. */
+  ci?: CiFailureReport;
   /**
    * Files on the message: what the user attached, what the agent sent with
    * `send_file`, or (on a report) what the subagents sent. In the order added.
@@ -93,6 +102,71 @@ export type ChatMessage = {
 };
 
 export type AgentStatus = "running" | "completed" | "queued" | "failed";
+
+/** Tokens by what they cost: no token is in two of these, so their sum is all of them. */
+export type TokenCounts = {
+  /** Sent to the model, and neither read from its cache nor written to it. */
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  /** Written by the model, its thinking included. */
+  output: number;
+};
+
+export const NO_TOKENS: TokenCounts = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+
+export const totalTokens = (t: TokenCounts) => t.input + t.cacheRead + t.cacheWrite + t.output;
+
+export const addTokens = (a: TokenCounts, b: TokenCounts): TokenCounts => ({
+  input: a.input + b.input,
+  cacheRead: a.cacheRead + b.cacheRead,
+  cacheWrite: a.cacheWrite + b.cacheWrite,
+  output: a.output + b.output,
+});
+
+/** What was used after `before`, given the total since the same start. */
+export const tokensSince = (total: TokenCounts, before: TokenCounts): TokenCounts => ({
+  input: Math.max(0, total.input - before.input),
+  cacheRead: Math.max(0, total.cacheRead - before.cacheRead),
+  cacheWrite: Math.max(0, total.cacheWrite - before.cacheWrite),
+  output: Math.max(0, total.output - before.output),
+});
+
+/** How full the model's context is, as of its last response. */
+export type ContextUse = {
+  tokens: number;
+  /** The most it can hold. Absent until the runtime knows it. */
+  window?: number;
+};
+
+/** What a run used so far. A value is absent until its runtime reports it, and for good when it never does. */
+export type RunStats = {
+  tokens?: TokenCounts;
+  /** US dollars, estimated from the model's prices. */
+  costUsd?: number;
+  context?: ContextUse;
+  /** Times the conversation was summarized to make room in the context. */
+  compactions?: number;
+};
+
+/**
+ * One run of a session and what it used. A session's totals are the sum of its
+ * runs, so a new message adds to them instead of starting over.
+ */
+export type SessionRun = RunStats & {
+  id: string;
+  status: RunStatus;
+  trigger: RunTrigger;
+  /** The agent that ran it, its model and runtime; absent until the runner reports them. */
+  agentName?: string;
+  model?: string;
+  runtime?: string;
+  /** ISO 8601 */
+  createdAt: string;
+  /** Absent for a run that hasn't started, or ended before it did. */
+  startedAt?: string;
+  finishedAt?: string;
+};
 
 /** One delegated assignment, as the UI shows it. */
 export type Subagent = {
@@ -111,7 +185,8 @@ export type Subagent = {
   runtime?: string;
   task: { id: string; number: number } | null;
   error?: string;
-  stats?: { tokens: string; cost: string };
+  /** Its runs, one per attempt, oldest first. */
+  runs: SessionRun[];
   /** ISO 8601 */
   createdAt: string;
   startedAt?: string;
@@ -131,6 +206,23 @@ export type SubagentReport = {
    * failed subagent was reported right away, before the rest of its batch.
    */
   stillRunning?: number;
+};
+
+/** The failed workflows a `ci-failure` message tells the manager about. */
+export type CiFailureReport = {
+  failures: {
+    repository: string;
+    branch: string;
+    sha: string;
+    /** The workflow, its run on github.com, and its failed jobs by name. */
+    workflow: string;
+    url: string;
+    jobs: string[];
+  }[];
+  /** False when the message was delivered without starting the manager (cap reached, no manager). */
+  continued: boolean;
+  /** Why it didn't continue, for the UI. */
+  note?: string;
 };
 
 export type CheckStatus = "passed" | "running" | "failed" | "pending";
@@ -169,7 +261,8 @@ export type AgentSession = {
     thinking?: string;
     status: AgentStatus;
     step: string;
-    stats: { tokens: string; cost: string; elapsed: string };
+    /** Of the run that reported it alone; `SessionDetail.runs` has every run's. */
+    stats: RunStats;
   };
   /** Repository, branch and pull request are only known once the agent works on a repo. */
   repo?: {
@@ -375,6 +468,8 @@ export type SessionDetail = SessionSummary & {
   parent?: { sessionId: string; title: string; subagentId: string };
   /** For a task session: the task it works on. */
   task?: { id: string; number: number; title: string };
+  /** Every run of this session, oldest first. Its subagents' are in `subagents`. */
+  runs: SessionRun[];
   /** Subagents spawned in this session, oldest first. */
   subagents: Subagent[];
   /** Repositories and branches this session works on (empty: none yet). */

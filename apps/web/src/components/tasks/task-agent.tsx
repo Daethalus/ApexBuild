@@ -11,6 +11,7 @@ import {
   XIcon,
 } from "lucide-react";
 import Link from "@/lib/link";
+import { mobileApp } from "@/lib/mobile";
 import { type FormEvent, useCallback, useRef, useState } from "react";
 
 import {
@@ -19,6 +20,7 @@ import {
   ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
 import { Message, MessageContent } from "@/components/ai-elements/message";
+import { WaitingNotice } from "@/components/chat/waiting-notice";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { useCurrentUser } from "@/components/auth/current-user-provider";
 import { ConversationMessages } from "@/components/chat/conversation-messages";
@@ -394,7 +396,10 @@ function LiveTaskSession({
               ...prev,
               messages: prev.messages.some((m) => m.id === id)
                 ? prev.messages
-                : [...prev.messages, { id, role: "user", versions: [text] }],
+                : [
+                    ...prev.messages,
+                    { id, role: "user", sentAt: new Date().toISOString(), versions: [text] },
+                  ],
               ...(!prev.activeRun && !finishedRunsRef.current.has(run.id) && { activeRun: run }),
             }
         );
@@ -563,15 +568,7 @@ function LiveTaskSession({
             />
           )}
           {activeRun?.waiting ? (
-            // No worker has claimed the run yet, e.g. every slot is busy. It
-            // never fails for that: it starts once one claims it.
-            <Message from="assistant">
-              <MessageContent>
-                <p className="text-muted-foreground text-sm" role="status">
-                  {activeRun.waiting}
-                </p>
-              </MessageContent>
-            </Message>
+            <WaitingNotice>{activeRun.waiting}</WaitingNotice>
           ) : (
             working &&
             lastMessage?.role !== "assistant" && (
@@ -641,7 +638,7 @@ function LiveTaskSession({
           className="max-h-60 min-h-14 resize-none border-0 bg-transparent px-3 py-2.5 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
           onChange={(e) => setInput(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && !e.shiftKey && !mobileApp() && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void send();
             }
@@ -654,9 +651,12 @@ function LiveTaskSession({
           value={input}
         />
         <div className="flex items-center gap-2 px-2 pb-2">
-          <span className="px-1 text-[11px] text-muted-foreground">
-            <kbd className="font-mono">Enter</kbd> to send · <kbd className="font-mono">Shift Enter</kbd> for a new line
-          </span>
+          {/* A phone's keyboard has no Shift+Enter: there Enter is a new line, and the button sends. */}
+          {!mobileApp() && (
+            <span className="px-1 text-[11px] text-muted-foreground">
+              <kbd className="font-mono">Enter</kbd> to send · <kbd className="font-mono">Shift Enter</kbd> for a new line
+            </span>
+          )}
           <div className="ml-auto flex items-center gap-1.5">
             {working && (
               <Button

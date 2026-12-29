@@ -29,11 +29,18 @@ export function setNotFoundHandler(handler: ((url: string) => void) | null): voi
 /** For what isn't asked with `request`: an event stream that ended. */
 export const reportNotFound = (url: string) => onNotFound?.(url);
 
-/** Fetch JSON from the app's API; a non-2xx response throws `ApiError` with the server's message. */
+/** For `signal`: a settings form locks its fields while it saves, so it can't wait forever. */
+export const SAVE_TIMEOUT_MS = 30_000;
+
+/** Fetch JSON from the app's API; a non-2xx response throws `ApiError` with the server's message, no answer one with status 0. */
 export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
     headers: { "Content-Type": "application/json", ...init?.headers },
+  }).catch((err: unknown) => {
+    // The browser's own words, "Failed to fetch", help nobody. Status 0: there was no answer.
+    if (init?.signal?.aborted && !(err instanceof DOMException && err.name === "TimeoutError")) throw err;
+    throw new ApiError("The server doesn't answer. Check your connection and try again.", 0);
   });
   if (!res.ok) {
     if (res.status === 401 && !url.startsWith("/api/auth/")) onSessionLost?.();

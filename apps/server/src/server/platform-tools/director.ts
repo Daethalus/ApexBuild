@@ -240,6 +240,7 @@ function workspaceView(workspace: Workspace, role: WorkspaceRole) {
     ? {
         ...base,
         autoMerge: workspace.autoMerge,
+        waitForCi: workspace.waitForCi,
       }
     : base;
 }
@@ -483,6 +484,7 @@ export const directorTools = {
         ...(input.name !== undefined && { name: input.name }),
         ...(input.description !== undefined && { description: input.description }),
         ...(input.autoMerge !== undefined && { autoMerge: input.autoMerge }),
+        ...(input.waitForCi !== undefined && { waitForCi: input.waitForCi }),
         ...(organization && { organizationId: organization.id }),
       })
     );
@@ -495,7 +497,7 @@ export const directorTools = {
   // -------------------------------------------------------------------------
 
   async listWorkspaceMembers(ctx: ToolContext, input: ListWorkspaceMembersInput) {
-    // The Members settings page is admin-only, and so is the member list: a
+    // The workspace's Members page is admin-only, and so is the member list: a
     // plain member can't read every teammate's email.
     const { workspace } = await adminAccessTo(ctx, input.workspace);
     return json({ members: await listWorkspaceMembers(workspace.id) });
@@ -673,7 +675,6 @@ export const directorTools = {
         role: agent.role,
         runtimes: agent.runtimes,
         isDefault: agent.isDefault,
-        ...(agent.fullAccess && { fullAccess: true }),
         available: !agent.issues.some((issue) => issue.level === "error"),
         issues: agent.issues,
         createdAt: agent.createdAt,

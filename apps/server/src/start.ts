@@ -18,7 +18,6 @@ import {
   listenPort,
   runnerEntry,
   webDirectory,
-  workerSlots,
 } from "./server/config.ts";
 import { explainDataDirectoryError } from "./server/data-directory.ts";
 import { stopComputerUsage } from "./server/computer-usage.ts";
@@ -27,6 +26,7 @@ import { lockDataDirectory } from "./server/instance-lock.ts";
 import { builtinArticles } from "./server/knowledge/builtin.ts";
 import { beginDrain, endDrain, serverCrashedReason, serverStoppedReason } from "./server/lifecycle.ts";
 import { settleRuns, shiftLeasesForGap, startRunSweeper, stopRunSweeper } from "./server/runs.ts";
+import { startRemoteAccess, stopRemoteAccess } from "./server/remote-access.ts";
 import { ensureSecretsKey } from "./server/secrets.ts";
 import { startWatchdog, stopWatchdog } from "./server/watchdog.ts";
 import { workerToken } from "./server/worker-token.ts";
@@ -120,21 +120,24 @@ export async function startServer(): Promise<RunningServer> {
     beginDrain();
     stopRunSweeper();
     stopWatchdog();
-    stopComputerUsage();
+    const usageStopped = stopComputerUsage();
     if (worker) {
       await within(worker.stop(), WORKER_STOP_MS, "Stopping the worker").catch((err) =>
         console.error("[shutdown] Stopping the worker failed:", err)
       );
     }
+    const devicesGone = stopRemoteAccess(REQUESTS_MS);
     if (http?.listening) {
       const closed = new Promise<void>((resolve) => http!.close(() => resolve()));
       http.closeIdleConnections();
       const force = setTimeout(() => http!.closeAllConnections(), REQUESTS_MS);
       await closed;
       clearTimeout(force);
+      await devicesGone;
       // A request whose client is gone may still be writing.
       await within(Promise.allSettled(answering), REQUESTS_MS, "Finishing the last requests");
     }
+    await within(usageStopped, REQUESTS_MS, "Stopping the reads of model limits");
     // Not after a database that couldn't be opened: this would try it again.
     if (opened) {
       await settleRuns(serverStoppedReason()).catch((err) =>
@@ -178,20 +181,30 @@ export async function startServer(): Promise<RunningServer> {
         answering.delete(response);
       }
     };
-    http = createAdaptorServer({ fetch: answer, autoCleanupIncoming: false }) as Server;
-    http.keepAliveTimeout = KEEP_ALIVE_MS;
+    const createServer = (remote: boolean) => {
+      const server = createAdaptorServer({
+        fetch: (request: Request, env: object) => answer(request, { ...env, remote }),
+        autoCleanupIncoming: false,
+      }) as Server;
+      server.keepAliveTimeout = KEEP_ALIVE_MS;
+      return server;
+    };
+    http = createServer(false);
     port = await listen(http, port, listenHost());
     currentUrl = localUrl(listenHost(), port);
+    if (isLocalMode()) await startRemoteAccess({ createServer: () => createServer(true), port: () => port });
     startRunSweeper();
     startWatchdog();
-    const slots = workerSlots();
-    const runner = slots > 0 ? (runnerEntry() ?? findRunner()) : null;
-    if (slots > 0 && !runner) console.error("[worker] No runner found, so no agent can run. Set APEX_RUNNER_ENTRY.");
-    if (runner) {
+    // Turning it off is one of its settings (docs/runtimes.md §2).
+    const runner = runnerEntry() ?? findRunner();
+    if (!runner || !existsSync(runner)) {
+      // The server is of use without it: external workers have their own.
+      const where = runner ? ` at ${runner}` : "";
+      console.error(`[worker] No runner found${where}, so this server runs no agents itself. Set APEX_RUNNER_ENTRY.`);
+    } else {
       worker = await startWorker({
         url: currentUrl,
         token: workerToken(),
-        slots,
         dataDirectory: directory,
         runnerEntry: runner,
       });

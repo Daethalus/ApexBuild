@@ -144,6 +144,11 @@ test("workspace persistence, slugs and isolation", { timeout: 120_000 }, async (
       assert.equal(listed.autoMerge, true);
       const off = await api("", { as: "main", workspace: a, method: "PATCH", body: { autoMerge: false } });
       assert.equal(off.data.workspace.autoMerge, false);
+      // Waiting for GitHub Actions is a setting of its own.
+      assert.equal(before.waitForCi, false);
+      await api("", { as: "main", workspace: a, method: "PATCH", body: { waitForCi: "yes" }, status: 400 });
+      const waits = await api("", { as: "main", workspace: a, method: "PATCH", body: { waitForCi: true } });
+      assert.deepEqual([waits.data.workspace.waitForCi, waits.data.workspace.autoMerge], [true, false]);
     });
 
     await t.test("answers a non-member like an unknown workspace", async () => {

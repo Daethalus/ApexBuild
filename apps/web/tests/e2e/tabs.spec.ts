@@ -95,6 +95,8 @@ async function goneAndBack(person: Person, team: Team, server: RunningServer, me
   await expect(reply(page, "Before.")).toBeVisible();
   await composer(page).fill("Half a thought");
   const scroller = page.getByRole("log").locator("> div").first();
+  // It opens gliding to its end. A wheel turned meanwhile goes to the top plus the glide's last step.
+  await expect.poll(() => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1);
   await scroller.hover();
   await page.mouse.wheel(0, -100_000);
   await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);

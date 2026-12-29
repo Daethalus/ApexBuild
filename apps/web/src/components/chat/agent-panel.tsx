@@ -7,6 +7,7 @@ import {
   CircleXIcon,
   ExternalLinkIcon,
   FolderGit2Icon,
+  GaugeIcon,
   GitBranchIcon,
   GitCommitHorizontalIcon,
   GitMergeIcon,
@@ -28,19 +29,36 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { Meter } from "@/components/ui/meter";
+import {
+  contextPercent,
+  currentContext,
+  formatCost,
+  formatTokens,
+  sumUsage,
+  TOKEN_KINDS,
+} from "@/lib/sessions/usage";
 import { cn } from "@/lib/utils";
 import { sessionHref, taskHref } from "@/lib/workspaces/links";
 
-import type { SessionPullRequest, SessionRepository } from "@apex/protocol/git";
+import type {
+  CiRun,
+  SessionCi,
+  SessionPullRequest,
+  SessionRepository,
+} from "@apex/protocol/git";
 import {
   type AgentSession,
   type AgentStatus,
   type RunStatus,
+  type SessionRun,
   type Subagent,
+  totalTokens,
 } from "@apex/protocol/sessions";
 
 import { ModelLogo, modelCompany } from "../agents/model-icon";
-import { formatElapsed, useNow } from "./elapsed";
+import { formatDuration, useNow } from "./elapsed";
+import { UsageBreakdown } from "./usage-breakdown";
 
 /** The manager's badge: its run's status, or waiting for its subagents. */
 type ManagerStatus = AgentStatus | "waiting";
@@ -118,6 +136,7 @@ const isActive = (subagent: Subagent) =>
 
 export function AgentPanel({
   agent,
+  runs,
   repositories,
   subagents,
   open,
@@ -134,6 +153,8 @@ export function AgentPanel({
 }: {
   /** Agent run details for the session; `null` when nothing has run yet. */
   agent: AgentSession | null;
+  /** Every run of the session, for what it used in all. */
+  runs: SessionRun[];
   /** Repositories and branches this session works on: the session detail's
    *  list, primary first. */
   repositories: SessionRepository[];
@@ -224,6 +245,7 @@ export function AgentPanel({
             pullBusy={pullBusy}
             pullNotes={pullNotes}
             repositories={repositories}
+            runs={runs}
             stopping={stopping}
             subagents={subagents}
             waitingForSubagents={waitingForSubagents}
@@ -244,6 +266,7 @@ export function AgentPanel({
 
 function AgentDetails({
   agent,
+  runs,
   repositories,
   subagents,
   onCancelSubagent,
@@ -256,6 +279,7 @@ function AgentDetails({
   waitingForSubagents,
 }: {
   agent: AgentSession | null;
+  runs: SessionRun[];
   repositories: SessionRepository[];
   subagents: Subagent[];
   pullBusy?: string | null;
@@ -303,6 +327,9 @@ function AgentDetails({
                 <p className="truncate text-muted-foreground text-xs">
                   {manager.runtime ? `${manager.model} · ${manager.runtime}` : manager.model}
                 </p>
+                {manager.thinking && (
+                  <p className="truncate text-muted-foreground text-xs">Thinking: {manager.thinking}</p>
+                )}
               </div>
             </div>
             <p className="text-muted-foreground text-xs leading-relaxed">
@@ -310,12 +337,17 @@ function AgentDetails({
                 ? "Waiting for subagents to finish. It is woken with their reports when the whole batch is done, or as soon as one fails."
                 : manager.step}
             </p>
-            <dl className="grid grid-cols-3 gap-2 text-center">
-              <Stat label="Tokens" value={manager.stats.tokens} />
-              <Stat label="Cost" value={manager.stats.cost} />
-              <Stat label="Elapsed" value={manager.stats.elapsed} />
-            </dl>
           </div>
+        </Section>
+      )}
+
+      {runs.length > 0 && (
+        <Section
+          action={<UsageBreakdown now={now} runs={runs} subagents={subagents} />}
+          icon={<GaugeIcon className="size-4" />}
+          title="Usage"
+        >
+          <SessionUsage now={now} runs={runs} subagents={subagents} />
         </Section>
       )}
 
@@ -376,6 +408,102 @@ function AgentDetails({
         </Section>
       )}
 
+    </div>
+  );
+}
+
+/** What the whole session used, and the manager's and the subagents' part of it. */
+function SessionUsage({
+  runs,
+  subagents,
+  now,
+}: {
+  runs: SessionRun[];
+  subagents: Subagent[];
+  now: number | null;
+}) {
+  const subagentRuns = subagents.flatMap((subagent) => subagent.runs);
+  const total = sumUsage([...runs, ...subagentRuns], now);
+  const parts = [
+    { label: "Manager", usage: sumUsage(runs, now) },
+    { label: "Subagents", usage: sumUsage(subagentRuns, now) },
+  ];
+  return (
+    <div className="space-y-3">
+      <SessionContext label={subagents.length > 0 ? "Manager's context" : "Context"} runs={runs} />
+      <dl className="grid grid-cols-3 gap-2 text-center">
+        <Stat label="Tokens" value={formatTokens(total.tokens && totalTokens(total.tokens))} />
+        <Stat label="Cost" value={formatCost(total.costUsd)} />
+        <Stat label="Elapsed" value={formatDuration(total.elapsedMs)} />
+      </dl>
+      {total.tokens && (
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs">
+          {TOKEN_KINDS.map(({ kind, label, hint }) => (
+            <div className="flex justify-between gap-2" key={kind} title={hint}>
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="tabular-nums">{formatTokens(total.tokens?.[kind])}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {subagents.length > 0 && (
+        <table className="w-full text-xs tabular-nums">
+          <tbody>
+            {parts.map(({ label, usage }) => (
+              <tr key={label}>
+                <th className="py-0.5 text-left font-normal text-muted-foreground" scope="row">
+                  {label}
+                </th>
+                <td className="text-right">{formatTokens(usage.tokens && totalTokens(usage.tokens))}</td>
+                <td className="text-right">{formatCost(usage.costUsd)}</td>
+                <td className="text-right">{formatDuration(usage.elapsedMs)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+/** Above it, the agent will soon have to summarize its conversation. */
+const NEARLY_FULL = 80;
+
+/** How much of its context the session's agent has filled, which its next run goes on from. */
+function SessionContext({ label, runs }: { label: string; runs: SessionRun[] }) {
+  const context = currentContext(runs);
+  if (!context) return null;
+  const percent = contextPercent(context);
+  const nearlyFull = percent !== undefined && percent >= NEARLY_FULL;
+  const { compactions } = sumUsage(runs, null);
+  return (
+    <div className="text-xs">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-medium">{label}</span>
+        <span className="text-muted-foreground tabular-nums" title={`${context.tokens.toLocaleString()} tokens`}>
+          {formatTokens(context.tokens)}
+          {percent !== undefined && ` / ${formatTokens(context.window)} · ${percent}%`}
+        </span>
+      </div>
+      {percent !== undefined && (
+        <Meter
+          className="mt-1"
+          fillClassName={nearlyFull ? "bg-amber-500 dark:bg-amber-400" : "bg-foreground/70"}
+          label={label}
+          percent={percent}
+        />
+      )}
+      {nearlyFull && (
+        <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
+          <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-amber-600 dark:text-amber-400" />
+          Nearly full. The agent summarizes the conversation when it runs out of room.
+        </p>
+      )}
+      {!!compactions && (
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          Compacted {compactions === 1 ? "once" : `${compactions} times`}: older messages were summarized to make room.
+        </p>
+      )}
     </div>
   );
 }
@@ -548,6 +676,11 @@ function RepositoryCard({
         </Button>
       ) : null}
 
+      {repository.ci && (
+        // A blocked merge says why itself.
+        <CiStatus ci={auto?.state === "blocked" ? { ...repository.ci, error: null } : repository.ci} />
+      )}
+
       {auto && (
         <div className="space-y-1 border-t pt-2">
           <p
@@ -593,6 +726,11 @@ function RepositoryCard({
                   )}
                   : the merge retries when it finishes.
                 </>
+              ) : auto.state === "pending" && repository.ci?.state === "waiting" ? (
+                <>
+                  Merges into <code className="font-mono">{auto.into}</code> when GitHub Actions
+                  passes.
+                </>
               ) : (
                 <>
                   {auto.state === "pending" ? "Queued to merge" : "Merging"} into{" "}
@@ -632,6 +770,58 @@ function RepositoryCard({
   );
 }
 
+/** GitHub Actions on the session's last pushed commit, one line per workflow. */
+function CiStatus({ ci }: { ci: SessionCi }) {
+  // Passed without a run: no workflow is for this branch.
+  if (ci.state !== "waiting" && !ci.runs.length && !ci.error) return null;
+  return (
+    <div className="space-y-1 border-t pt-2 text-xs">
+      <p className="text-muted-foreground">
+        GitHub Actions on <code className="font-mono">{ci.sha.slice(0, 7)}</code>
+      </p>
+      {ci.runs.map((run) => (
+        <p className="flex items-center gap-2" key={run.url}>
+          <CiRunIcon status={run.status} />
+          <a
+            className="min-w-0 truncate underline-offset-4 hover:underline"
+            href={run.url}
+            rel="noreferrer"
+            target="_blank"
+          >
+            {run.name}
+          </a>
+          <span
+            className={cn(
+              "ml-auto shrink-0",
+              run.status === "failed" ? "text-destructive" : "text-muted-foreground"
+            )}
+          >
+            {run.status}
+          </span>
+        </p>
+      ))}
+      {!ci.runs.length && !ci.error && (
+        <p className="flex items-center gap-2 text-muted-foreground">
+          <CiRunIcon status="running" />
+          Waiting for the workflows to start
+        </p>
+      )}
+      {ci.error && <p className="text-destructive">{ci.error}</p>}
+    </div>
+  );
+}
+
+function CiRunIcon({ status }: { status: CiRun["status"] }) {
+  switch (status) {
+    case "passed":
+      return <CircleCheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />;
+    case "failed":
+      return <CircleXIcon className="size-3.5 shrink-0 text-destructive" />;
+    default:
+      return <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-muted-foreground" />;
+  }
+}
+
 function SubagentRow({
   subagent,
   now,
@@ -643,6 +833,9 @@ function SubagentRow({
 }) {
   const meta = subagentMeta[subagent.status];
   const active = isActive(subagent);
+  const usage = sumUsage(subagent.runs, now);
+  const context = currentContext(subagent.runs);
+  const percent = context && contextPercent(context);
   return (
     <li className="rounded-lg border bg-background p-2.5">
       <div className="flex items-center gap-2">
@@ -671,7 +864,7 @@ function SubagentRow({
             !active && "ml-auto"
           )}
         >
-          {elapsed(subagent, now)}
+          {formatDuration(usage.elapsedMs)}
         </span>
       </div>
       <p className="mt-1 flex items-center gap-1.5 pl-6 text-muted-foreground text-xs">
@@ -692,6 +885,16 @@ function SubagentRow({
               #{subagent.task.number}
             </Link>
           </>
+        )}
+        {context && (
+          <span
+            className="ml-auto shrink-0 text-[11px] tabular-nums"
+            title={`Context: ${context.tokens.toLocaleString()} tokens${
+              context.window ? ` of ${context.window.toLocaleString()}` : ""
+            }`}
+          >
+            Context {percent === undefined ? formatTokens(context.tokens) : `${percent}%`}
+          </span>
         )}
       </p>
       <p className="mt-1 line-clamp-2 pl-6 text-muted-foreground text-xs">
@@ -719,9 +922,9 @@ function SubagentRow({
             {subagent.runtime && ` · ${subagent.runtime}`}
           </span>
         )}
-        {subagent.stats && (
-          <span className="ml-auto shrink-0 text-[10px] text-muted-foreground tabular-nums">
-            {subagent.stats.tokens} · {subagent.stats.cost}
+        {usage.tokens !== undefined && (
+          <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums">
+            {formatTokens(totalTokens(usage.tokens))} · {formatCost(usage.costUsd)}
           </span>
         )}
       </div>
@@ -776,9 +979,5 @@ function Stat({ label, value }: { label: string; value: string }) {
       <dd className="font-medium text-sm tabular-nums">{value}</dd>
     </div>
   );
-}
-
-function elapsed(subagent: Subagent, now: number | null) {
-  return formatElapsed(subagent.startedAt ?? subagent.createdAt, subagent.finishedAt, now);
 }
 

@@ -8,6 +8,8 @@
 # apex.db-wal, so copying apex.db alone would lose them. The runs' working
 # directories (sandboxes/) are left out.
 set -eu
+# `exec` comes as root, who may not read the data without more capabilities.
+[ "$(id -u)" != 0 ] || exec sh /app/as-node.sh sh "$0"
 umask 077
 data=${APEX_DATA_DIR:-/data}
 # In the data directory, which agents can't read.

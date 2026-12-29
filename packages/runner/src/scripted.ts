@@ -16,8 +16,16 @@
 // `{"waitForFile": "/path"}` waits until the file exists: a test that must do
 // something during a run holds it there, instead of hoping a sleep is long enough.
 //
+// `{"shell": "command"}` runs a command in the working directory and replies with
+// its output: what an agent would find there, without a real agent's tools.
+// `{"environment": true}` replies with what the agent was told about it.
+//
+// `{"usage": {"costUsd": 0.5, "context": {"tokens": 1200}}}` reports what the run
+// used so far (`RunStats`).
+//
 // Loaded only when APEX_ENABLE_SCRIPTED_RUNTIME=1, so it never appears in a
 // normal run.
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { appendFile, readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -30,6 +38,7 @@ import type {
   CompletionRequest,
 } from "@apex/agent";
 import type { RuntimeModel } from "@apex/protocol/agents";
+import type { RunStats } from "@apex/protocol/sessions";
 
 type Step =
   | { reply: string }
@@ -40,6 +49,9 @@ type Step =
   | { resume: true }
   | { sleep: number }
   | { waitForFile: string }
+  | { shell: string }
+  | { environment: true }
+  | { usage: RunStats }
   | { title: string };
 
 export function createAgent(): Agent {
@@ -99,6 +111,10 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       continue;
     }
     if ("title" in step) continue;
+    if ("usage" in step) {
+      context.progress(step.usage);
+      continue;
+    }
     if ("sleep" in step) {
       await sleep(step.sleep, undefined, { signal: context.signal }).catch(() => {});
       if (context.signal.aborted) return { status: "aborted" };
@@ -109,6 +125,14 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         await sleep(50, undefined, { signal: context.signal }).catch(() => {});
       }
       if (context.signal.aborted) return { status: "aborted" };
+      continue;
+    }
+    if ("shell" in step || "environment" in step) {
+      const output = "shell" in step ? await shell(step.shell, context) : request.environment;
+      if (context.signal.aborted) return { status: "aborted" };
+      context.reply.beginText();
+      context.reply.text(output);
+      context.reply.endBlock?.();
       continue;
     }
     if ("thinking" in step) {
@@ -134,6 +158,18 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     context.reply.toolResult(id, result.text, result.isError);
   }
   return { status: "completed" };
+}
+
+/** What the command printed, and its exit code when that isn't 0. */
+function shell(command: string, { workdir, signal }: AgentContext): Promise<string> {
+  return new Promise((resolve) => {
+    let output = "";
+    const child = spawn(command, { shell: true, cwd: workdir, signal, stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout.on("data", (chunk) => (output += chunk));
+    child.stderr.on("data", (chunk) => (output += chunk));
+    child.once("error", (err) => resolve(`${output}${err.message}`));
+    child.once("close", (code) => resolve(code ? `${output}(exit code ${code})` : output.trimEnd()));
+  });
 }
 
 /** `null` when the prompt isn't a script (e.g. a wake report). */

@@ -1,0 +1,93 @@
+# What agents run in, against real engines: containers and BoxLite's micro-VMs.
+# The normal tests use fakes. Started by hand: Actions → Runtimes → Run
+# workflow. It needs no secrets. No job stops another. A failed test prints this
+# worker's containers with their logs, and "What the machine looks like" the rest.
+name: Runtimes
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  containers:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Docker, engine: docker }
+          - { name: Podman, engine: podman }
+          # As in ApexBuild's image, whose Docker client also drives Podman.
+          - { name: "Podman's Docker socket", engine: docker, socket: podman }
+          # A worker in a container reaches its runs another way.
+          - { name: Docker from a container, engine: docker, inside: true }
+          # BoxLite, in its helper container, on a machine with /dev/kvm.
+          - { name: Sandbox, engine: docker, kvm: true }
+          - { name: Sandbox from a container, engine: docker, kvm: true, inside: true }
+    env:
+      APEX_REAL_ENGINE: ${{ matrix.engine }}
+      APEX_REAL_KVM: ${{ matrix.kvm && '1' || '' }}
+      TEST: packages/${{ matrix.kvm && 'provider-boxlite' || 'provider-container' }}/tests/real.test.ts
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # The containers' tests also look after what sandboxes left, with this code.
+      - run: npm run build -w @apex/provider-boxlite
+      - name: KVM
+        if: matrix.kvm
+        run: ls -l /dev/kvm
+      - name: Podman
+        if: matrix.engine == 'podman' || matrix.socket == 'podman'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman catatonit dbus-user-session
+          # Podman without root sets memory and CPU limits through the user's own
+          # systemd, which a job doesn't have by itself.
+          sudo loginctl enable-linger "$USER"
+          runtime=/run/user/$(id -u)
+          timeout 60 sh -c "until [ -S $runtime/bus ]; do sleep 1; done"
+          echo "XDG_RUNTIME_DIR=$runtime" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime/bus" >> "$GITHUB_ENV"
+      - name: Podman's service
+        if: matrix.socket == 'podman'
+        run: |
+          nohup podman system service --time=0 "unix://$RUNNER_TEMP/podman.sock" > "$RUNNER_TEMP/podman.log" 2>&1 &
+          timeout 30 sh -c 'until [ -S "$RUNNER_TEMP/podman.sock" ]; do sleep 1; done'
+          echo "DOCKER_HOST=unix://$RUNNER_TEMP/podman.sock" >> "$GITHUB_ENV"
+      - name: Test
+        if: ${{ !matrix.inside }}
+        run: node --test "$TEST"
+      - name: Test in a container
+        if: matrix.inside
+        run: |
+          docker run --rm --env APEX_REAL_ENGINE --env APEX_REAL_KVM \
+            --volume "$PWD:/repo:ro" --workdir /repo \
+            --volume /var/run/docker.sock:/var/run/docker.sock \
+            --volume "$(command -v docker):/usr/local/bin/docker:ro" \
+            --volume /usr/libexec/docker/cli-plugins:/usr/libexec/docker/cli-plugins:ro \
+            node:24-trixie-slim node --test "$TEST"
+      - name: What the machine looks like
+        if: failure()
+        # Each command on its own: one that fails mustn't hide the next.
+        shell: bash {0}
+        run: |
+          show() { echo "::group::$*"; "$@" 2>&1; echo "::endgroup::"; }
+          show uname -a
+          show df -h
+          show free -m
+          show "$APEX_REAL_ENGINE" version
+          show "$APEX_REAL_ENGINE" info
+          show "$APEX_REAL_ENGINE" ps --all
+          show "$APEX_REAL_ENGINE" images
+          show "$APEX_REAL_ENGINE" volume ls
+          for id in $("$APEX_REAL_ENGINE" ps --all --quiet); do show "$APEX_REAL_ENGINE" logs --tail 200 "$id"; done
+          [ -f "$RUNNER_TEMP/podman.log" ] && show tail -200 "$RUNNER_TEMP/podman.log"
+          [ "$APEX_REAL_ENGINE" = docker ] && show sudo journalctl --unit docker --no-pager --lines 100
+          show sudo sh -c 'dmesg | tail -100'
+          exit 0

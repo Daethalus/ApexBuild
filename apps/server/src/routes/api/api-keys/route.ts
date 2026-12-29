@@ -1,5 +1,5 @@
 import { ApiKeyError, createApiKey, listApiKeys } from "../../../server/api-keys-store.ts";
-import { requireBrowserUser, withApi } from "../../../server/auth-guard.ts";
+import { requireBrowserUser, requireThisComputer, withApi } from "../../../server/auth-guard.ts";
 import type { ApiKeysResponse, CreateApiKeyRequest } from "../../../lib/api-keys/types.ts";
 
 /**
@@ -14,9 +14,12 @@ export const GET = withApi(async () => {
   return Response.json({ keys: await listApiKeys(user.id) } satisfies ApiKeysResponse);
 });
 
-/** Create a key. Body: `CreateApiKeyRequest`; returns it with `token`, once. */
+/**
+ * Create a key. Body: `CreateApiKeyRequest`; returns it with `token`, once. Not
+ * on a paired device: the key would still work when the device is removed.
+ */
 export const POST = withApi(async (request: Request) => {
-  const user = await requireBrowserUser();
+  const user = await requireThisComputer();
   let body: CreateApiKeyRequest = {};
   const raw = await request.text();
   if (raw) {

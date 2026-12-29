@@ -25,13 +25,12 @@ test("create, rename and switch workspaces", async ({ ada: { page, api } }) => {
   const { workspaces } = await api.get<{ workspaces: Team[] }>("/api/workspaces");
   await page.goto(`/${workspaces.find((workspace) => workspace.name === "Research")!.slug}/tasks`);
 
-  await page.getByRole("button", { name: /switch workspace/ }).click();
-  await page.getByRole("menuitem", { name: "Workspace settings" }).click();
+  await page.getByRole("link", { name: "General", exact: true }).click();
   await page.getByLabel("Name").fill("Research & papers");
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.locator("form").getByText("Changes saved").last()).toBeVisible();
   await expect(page.getByText("You have unsaved changes")).toHaveCount(0);
-  await expect(page).toHaveTitle("Settings · Research & papers · ApexBuild");
+  await expect(page).toHaveTitle("General · Research & papers · ApexBuild");
   await page.goto("/");
   await expect(page.getByText("Research & papers").first()).toBeVisible();
 
@@ -50,7 +49,7 @@ test("members: add, roles, what each may see, remove", async ({ ada, team, perso
   await grace.page.goto(`/${team.slug}/tasks`);
   await expect(grace.page.getByText("This page could not be found.")).toBeVisible();
 
-  await page.goto(`/${team.slug}/settings/members`);
+  await page.goto(`/${team.slug}/members`);
   await expect(page.getByText("This workspace belongs to Ada Lovelace")).toBeVisible();
   await page.getByLabel("Search accounts by name or email").fill(grace.email);
   await page.getByRole("button", { name: "Add Grace Hopper as member" }).click();
@@ -59,17 +58,17 @@ test("members: add, roles, what each may see, remove", async ({ ada, team, perso
   await grace.page.goto("/");
   await grace.page.getByRole("link", { name: new RegExp(team.name) }).first().click();
   await expect(grace.page).toHaveURL(new RegExp(`/${team.slug}/`));
-  // Members have no workspace settings of the admins.
-  await grace.page.goto(`/${team.slug}/settings/members`);
+  // Members don't have the workspace's pages that are the admins'.
+  await grace.page.goto(`/${team.slug}/members`);
   await expect(grace.page).toHaveURL(new RegExp(`/${team.slug}/agents$`));
-  await grace.page.goto(`/${team.slug}/settings/repositories`);
+  await grace.page.goto(`/${team.slug}/repositories`);
   await expect(grace.page.getByRole("link", { name: "Repositories" })).toBeVisible();
   await expect(grace.page.getByRole("link", { name: "Members" })).toHaveCount(0);
 
   await page.getByLabel("Role of Grace Hopper").click();
   await page.getByRole("option", { name: "Admin" }).click();
   await expect(page.getByText("Grace Hopper is now admin.")).toBeVisible();
-  await grace.page.goto(`/${team.slug}/settings/members`);
+  await grace.page.goto(`/${team.slug}/members`);
   await expect(grace.page.getByText("Members (2)")).toBeVisible();
 
   await page.getByRole("button", { name: "Remove Grace Hopper" }).click();
@@ -97,13 +96,13 @@ test("an organization: create, move a workspace into it, and who can still open 
   await page.getByRole("button", { name: "Add Linus Torvalds as member" }).click();
   await expect(page.getByText("Linus Torvalds was added to Acme Inc as member.")).toBeVisible();
 
-  await page.goto(`/${team.slug}/settings/general`);
+  await page.goto(`/${team.slug}/general`);
   await page.getByRole("button", { name: "Move…" }).click();
   await page.getByRole("combobox", { name: "Move to organization" }).click();
   await page.getByRole("option", { name: "Acme Inc" }).click();
   await page.getByRole("button", { name: "Move to Acme Inc" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.goto(`/${team.slug}/settings/members`);
+  await page.goto(`/${team.slug}/members`);
   await expect(page.getByText("This workspace belongs to Acme Inc")).toBeVisible();
   await expect(page.getByText("Members (2)")).toBeVisible();
   await expect(page.getByText("Grace Hopper")).toHaveCount(0);

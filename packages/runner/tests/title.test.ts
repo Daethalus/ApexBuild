@@ -85,6 +85,21 @@ test("generateTitle asks the runtimes in order until one gives a title", async (
   assert.deepEqual(asked, ["broken:broken-model", "good:good-model"]);
 });
 
+test("generateTitle signs in with the secret chosen for each runtime", async () => {
+  const asked: (string | undefined)[] = [];
+  const failing = agent(async ({ credential }) => {
+    asked.push(credential);
+    throw new Error("nope");
+  });
+  await generateTitle([runtime("a"), runtime("b")], "Hi", {
+    load: async () => failing,
+    signal: new AbortController().signal,
+    log: quiet,
+    credential: (index) => ["CLAUDE_CODE_OAUTH_TOKEN"][index],
+  });
+  assert.deepEqual(asked, ["CLAUDE_CODE_OAUTH_TOKEN", undefined]);
+});
+
 test("generateTitle gives up when no runtime can title", async () => {
   const title = await generateTitle([runtime("a")], "Hi", {
     load: async () => agent(async () => {

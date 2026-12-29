@@ -27,12 +27,23 @@ export async function isPortFree(port: number): Promise<boolean> {
   });
 }
 
-/** The remembered port if free, else the first free one from 47800. */
+/**
+ * The remembered port if it is free or becomes free within `waitMs`, else the
+ * first free one from 47800.
+ */
 export async function choosePort(
   remembered: number | null,
   isFree: (port: number) => Promise<boolean> = isPortFree,
+  waitMs = 0,
 ): Promise<number> {
-  if (remembered !== null && (await isFree(remembered))) return remembered;
+  if (remembered !== null) {
+    const end = Date.now() + waitMs;
+    for (;;) {
+      if (await isFree(remembered)) return remembered;
+      if (Date.now() >= end) break;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
   for (let port = DEFAULT_PORT; port < DEFAULT_PORT + 100; port++) {
     if (await isFree(port)) return port;
   }

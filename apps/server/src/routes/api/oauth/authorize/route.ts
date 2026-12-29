@@ -1,4 +1,4 @@
-import { requireBrowserUser, withApi } from "../../../../server/auth-guard.ts";
+import { requireThisComputer, withApi } from "../../../../server/auth-guard.ts";
 import { authorizationParams, authorizationResponse, McpOAuthError, redirectTarget } from "../../../../server/mcp-oauth-core.ts";
 import { authorizationRequest, createGrant } from "../../../../server/mcp-oauth-store.ts";
 import { appOrigin } from "../../../../server/oauth.ts";
@@ -32,10 +32,11 @@ export const GET = withApi(async (request: Request) => {
  * The answer of the consent page (`/oauth/authorize`): the same parameters,
  * checked again, and `decision`. Returns where to send the browser. Needs the
  * browser session, so neither an API key nor an app that is already connected
- * can connect another one; and the cross-site check refuses it from other sites.
+ * can connect another one, nor can a paired device, whose removal it would
+ * outlast; and the cross-site check refuses it from other sites.
  */
 export const POST = withApi(async (request: Request) => {
-  const user = await requireBrowserUser();
+  const user = await requireThisComputer();
   const body: unknown = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return Response.json({ error: "Invalid JSON body" }, { status: 400 });

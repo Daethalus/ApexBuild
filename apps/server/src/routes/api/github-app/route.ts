@@ -1,14 +1,18 @@
 import { ApiResponse } from "../../../http/response.ts";
 
 import type { GitHubAppResponse } from "@apex/protocol/git";
-import { requireServerAdmin, requireUser, withApi } from "../../../server/auth-guard.ts";
+import { ApiError, ONLY_AT_THE_COMPUTER, requireServerAdmin, requireUser, withApi } from "../../../server/auth-guard.ts";
 import { cookieAttributes } from "../../../server/auth-cookies.ts";
 import { GitStoreError } from "../../../server/git-store-error.ts";
 import {
   deleteGitHubApp,
   getGitHubApp,
+  GITHUB_APP_PATH,
   GITHUB_APP_STATE_COOKIE,
+  GITHUB_RETURN_COOKIE,
   GITHUB_STATE_TTL_SECONDS,
+  gitHubReturnCookieValue,
+  gitHubReturnPath,
   listGitHubAppInstallations,
   startGitHubApp,
   toGitHubAppSummary,
@@ -45,10 +49,12 @@ export const GET = withApi(async (request: Request) => {
 /**
  * Start creating the server's app: the manifest form
  * the browser posts to GitHub. The state, and whether the admin asked for a
- * public app, wait in a cookie only `/api/github-app/created` reads.
+ * public app, wait in a cookie only `/api/github-app/created` reads. Another
+ * says whether that lands on the welcome setup (`returnTo`) or the app's settings.
+ * Not on a paired device: GitHub would only ever lead back to the address it uses.
  */
 export const POST = withApi(async (request: Request) => {
-  await requireServerAdmin();
+  if ((await requireServerAdmin()).viaDevice) throw new ApiError(ONLY_AT_THE_COMPUTER, 403);
   let body: unknown;
   try {
     body = await request.json();
@@ -59,6 +65,11 @@ export const POST = withApi(async (request: Request) => {
     const { state, isPublic, form } = await startGitHubApp(body, appOrigin(request));
     const response = ApiResponse.json(form);
     response.setCookie(GITHUB_APP_STATE_COOKIE, `${state}.${isPublic ? "public" : "private"}`, {
+      ...cookieAttributes(),
+      maxAge: GITHUB_STATE_TTL_SECONDS,
+    });
+    const returnTo = gitHubReturnPath((body as { returnTo?: unknown }).returnTo, GITHUB_APP_PATH);
+    response.setCookie(GITHUB_RETURN_COOKIE, gitHubReturnCookieValue(returnTo), {
       ...cookieAttributes(),
       maxAge: GITHUB_STATE_TTL_SECONDS,
     });

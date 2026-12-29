@@ -136,81 +136,12 @@ test.describe("the desktop app", () => {
   });
 });
 
-test.describe("full access to the computer", () => {
-  const listPath = "/api/workspaces/acme/agents";
-  const agentPath = `${listPath}/${ids.agent}`;
-  const { agents } = fixtures[listPath] as { agents: { id: string; name: string }[] };
-  const name = agents.find((agent) => agent.id === ids.agent)!.name;
-  const label = "Full access to this computer";
-
-  /** Answers as a server whose agent `ids.agent` has it. */
-  const withFullAccess = async (page: Page) => {
-    await page.route(`**${listPath}`, (route) =>
-      route.fulfill({ json: { agents: agents.map((agent) => ({ ...agent, fullAccess: agent.id === ids.agent })) } })
-    );
-    await page.route(`**${agentPath}`, (route) =>
-      route.request().method() === "GET"
-        ? route.fulfill({ json: { agent: { ...agents.find((agent) => agent.id === ids.agent), fullAccess: true } } })
-        : route.fulfill({ json: {} })
-    );
-  };
-  const savedBody = (page: Page, method: string) =>
-    page
-      .waitForRequest((request) => request.method() === method && request.url().includes(listPath))
-      .then((request) => request.postDataJSON() as { fullAccess?: boolean });
-
-  test("the desktop app's switch says what it means and is saved", async ({ page, context }) => {
-    await setCookies(context, { "mock-mode": "local" });
-    await page.goto(`/acme/agents/${ids.agent}`);
-    await expect(page.getByRole("heading", { name: "Execution" })).toBeVisible();
-    const box = page.getByRole("checkbox", { name: label });
-    await expect(box).not.toBeChecked();
-    await expect(page.getByText(/works only in its own working folder/)).toBeVisible();
-    await expect(page.getByText(/the director, and ApexBuild when it fixes merge conflicts/)).toBeVisible();
-    await box.check();
-    await expect(page.getByText(/can read, change and delete anything you can/)).toBeVisible();
-    await expect(page.getByText(/other agents that may delegate to this one, the director, workflows/)).toBeVisible();
-    await expect(page.getByText(/ApexBuild when it fixes merge conflicts by itself.*your oldest worker/)).toBeVisible();
-    const saved = savedBody(page, "PATCH");
-    await page.getByRole("button", { name: "Save changes" }).click();
-    expect((await saved).fullAccess).toBe(true);
-  });
-
-  test("a new agent starts without it, and one that has it can lose it", async ({ page, context }) => {
-    await setCookies(context, { "mock-mode": "local" });
-    await withFullAccess(page);
-    await page.goto(`/acme/agents/${ids.agent}`);
-    const box = page.getByRole("checkbox", { name: label });
-    await expect(box).toBeChecked();
-    await box.uncheck();
-    const saved = savedBody(page, "PATCH");
-    await page.getByRole("button", { name: "Save changes" }).click();
-    expect((await saved).fullAccess).toBe(false);
-    await page.goto("/acme/agents/new");
-    await expect(page.getByRole("checkbox", { name: label })).not.toBeChecked();
-  });
-
-  test("only the card of an agent that has it shows the badge", async ({ page, context }) => {
-    await setCookies(context, { "mock-mode": "local" });
-    await withFullAccess(page);
-    await page.goto("/acme/agents");
-    await expect(page.getByRole("link", { name })).toContainText("Full access");
-    await expect(page.getByText("Full access", { exact: true })).toHaveCount(1);
-  });
-
-  test("a server shows and sends none of it", async ({ page }) => {
-    await withFullAccess(page);
-    await page.goto("/acme/agents");
-    await expect(page.getByRole("link", { name })).toBeVisible();
-    await expect(page.getByText("Full access", { exact: true })).toHaveCount(0);
-    await page.goto(`/acme/agents/${ids.agent}`);
-    await expect(page.getByRole("heading", { name: "Runtimes" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Execution" })).toHaveCount(0);
-    await expect(page.getByText(label)).toHaveCount(0);
-    const saved = savedBody(page, "PATCH");
-    await page.getByRole("button", { name: "Save changes" }).click();
-    expect("fullAccess" in (await saved)).toBe(false);
-  });
+test("an agent's page has no setting about the computer", async ({ page, context }) => {
+  await setCookies(context, { "mock-mode": "local" });
+  await page.goto(`/acme/agents/${ids.agent}`);
+  await expect(page.getByRole("heading", { name: "Runtimes" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Execution" })).toHaveCount(0);
+  await expect(page.getByText(/full access/i)).toHaveCount(0);
 });
 
 /**
@@ -318,6 +249,39 @@ for (const { name, start, path, away } of [
     await expect(page.getByText("After coming back.")).toBeVisible();
   });
 }
+
+test("a thought stays collapsed, also while it streams, until it is clicked", async ({ page }) => {
+  const events = await controlEvents(page);
+  const path = `/sessions/${ids.chat}/events`;
+  await page.goto(`/sessions/${ids.chat}`);
+  await events.following(path);
+  let seq = 1000;
+  const emit = (event: object) => events.emit(path, { seq: ++seq, at: new Date().toISOString(), messageId: "live", ...event });
+  await emit({ type: "message-added", message: { id: "live", role: "assistant", versions: [""], blocks: [], streaming: true } });
+  const thoughts = page.locator(".is-assistant").last().getByRole("button", { name: /^(Thinking|Thought for)/ });
+
+  await emit({ type: "reasoning-delta", delta: "First idea." });
+  await expect(thoughts).toHaveText("Thinking...");
+  await expect(thoughts).toHaveAttribute("aria-expanded", "false");
+  await emit({ type: "reasoning-delta", delta: " And more of it." });
+  await expect(page.getByText("First idea.")).toHaveCount(0);
+
+  await thoughts.click();
+  await expect(page.getByText("First idea. And more of it.")).toBeVisible();
+  await emit({ type: "reasoning-end", duration: 3 });
+  await expect(thoughts).toHaveText("Thought for 3 seconds");
+  // The next one starts collapsed, and the opened one stays open.
+  await emit({ type: "text-delta", delta: "An answer." });
+  await emit({ type: "reasoning-delta", delta: "Second idea." });
+  await expect(thoughts).toHaveCount(2);
+  await expect(thoughts.last()).toHaveAttribute("aria-expanded", "false");
+  await page.waitForTimeout(1500);
+  await expect(page.getByText("First idea. And more of it.")).toBeVisible();
+  await expect(page.getByText("Second idea.")).toHaveCount(0);
+
+  await thoughts.first().click();
+  await expect(page.getByText("First idea.")).toHaveCount(0);
+});
 
 /** The recorded task has no manager yet: give it one, in the chat's session. */
 async function withManager(page: Page) {

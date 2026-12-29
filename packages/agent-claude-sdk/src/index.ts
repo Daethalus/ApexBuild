@@ -4,6 +4,7 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import {
   createSdkMcpServer,
@@ -27,6 +28,7 @@ import type {
   Agent,
   AgentContext,
   AgentOutcome,
+  AgentProgress,
   AgentReply,
   AgentRequest,
   AgentTool,
@@ -44,14 +46,17 @@ import {
 // only what its transcript hasn't seen.
 import { buildPrompt, buildResumePrompt } from "@apex/agent/history";
 import type { RuntimeModel, RuntimeThinking } from "@apex/protocol/agents";
+import { addTokens, NO_TOKENS, type TokenCounts, tokensSince, totalTokens } from "@apex/protocol/sessions";
 
 import { claudeEnv, credentialStaysInEnv, spawnClaude, unsetCredentialsHooks } from "./credentials.ts";
-import { readTranscript, TranscriptStore } from "./transcript.ts";
+import { readTranscript, sessionUsage, TranscriptStore, type SessionUsage } from "./transcript.ts";
 
 /** Stderr kept per attempt to recognise a start that failed for want of a sandbox. */
 const STDERR_TAIL_CHARS = 4_096;
 /** How long model discovery may take before the backend falls back to the last report. */
 const MODEL_DISCOVERY_TIMEOUT_MS = 20_000;
+/** Claude Code needs some 50 ms to end. The SDK kills one that takes longer than 2 s. */
+const CLI_EXIT_TIMEOUT_MS = 3_000;
 /**
  * Tools of the Claude Code preset that need a host the worker doesn't have:
  * schedules and wakeups outlive a run that exits when the reply is done, and
@@ -83,9 +88,9 @@ const IN_PROCESS_SUBAGENT_TOOLS = ["Agent", "Task", "Workflow"];
  * environment can turn it back on. Of the model credentials it has only
  * Claude Code's own (`./credentials.ts`).
  */
-function cliEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+function cliEnv(extra: NodeJS.ProcessEnv = {}, credential?: string): NodeJS.ProcessEnv {
   return {
-    ...claudeEnv(),
+    ...claudeEnv(credential),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? "1",
     CLAUDE_AGENT_SDK_CLIENT_APP: "apex-runner/0.1.0",
     ...extra,
@@ -246,7 +251,7 @@ async function complete(request: CompletionRequest, context: CompletionContext):
         verbatimPrompts: true,
         maxTurns: 1,
         cwd,
-        env: cliEnv(),
+        env: cliEnv({}, request.credential),
         ...cliOptions(),
       },
     });
@@ -335,6 +340,9 @@ function sessionOptions(store: TranscriptStore | undefined) {
   };
 }
 
+/** No "Co-Authored-By: Claude" on the commits, nor "Generated with" on the pull requests, agents make. */
+const NO_ATTRIBUTION = { commit: "", pr: "" };
+
 /** The options that differ between guarded and sandbox runs. */
 function confinementOptions(
   request: AgentRequest,
@@ -344,7 +352,7 @@ function confinementOptions(
   if (!attempt.guarded) {
     return {
       // Every Claude Code tool (shell, files, web, subagents, …): the sandbox
-      // contains it, or the user gave the agent full access. Managers delegate to worker agents instead of Claude's
+      // contains it, or the user gave agents full access. Managers delegate to worker agents instead of Claude's
       // in-process subagents.
       tools: { type: "preset" as const, preset: "claude_code" as const },
       disallowedTools: [
@@ -358,6 +366,7 @@ function confinementOptions(
       // Commands must not be wrapped in Claude
       // Code's own (on Windows, a separate account with its own file rules).
       sandbox: { enabled: false },
+      settings: { attribution: NO_ATTRIBUTION },
       ...(credentialStaysInEnv(process.env) && { hooks: unsetCredentialsHooks }),
     };
   }
@@ -371,6 +380,7 @@ function confinementOptions(
     permissionMode: "acceptEdits" as const,
     allowedTools: ["WebSearch", "WebFetch", "TodoWrite", "mcp__apex", ...subagents],
     settings: {
+      attribution: NO_ATTRIBUTION,
       permissions: {
         // Claude Code's own confinement of its file tools (Read, Grep, Glob,
         // LSP, Write, Edit, NotebookEdit): no allow rule lifts it, and it
@@ -581,13 +591,20 @@ export async function planUsage(): Promise<ClaudePlanAnswer | null> {
   });
 }
 
-/** Ask Claude Code itself something, in a session that never gets a message, and end it. */
+/**
+ * Ask Claude Code itself something, in a session that never gets a message, and
+ * end it. Returns once it has ended: whoever asked may exit next, and what is
+ * left of its processes is then killed. Claude Code would leave the session's
+ * files in `~/.claude/sessions`, one of them a key.
+ */
 async function askClaudeCode<T>(env: NodeJS.ProcessEnv, ask: (run: Query) => Promise<T>): Promise<T> {
   let release = () => {};
   const closed = new Promise<void>((resolve) => (release = resolve));
   async function* noMessages(): AsyncGenerator<SDKUserMessage> {
     await closed;
   }
+  const { spawnClaudeCodeProcess: start, ...cli } = cliOptions();
+  let ended: Promise<void> | undefined;
   const run = query({
     prompt: noMessages(),
     options: {
@@ -603,7 +620,15 @@ async function askClaudeCode<T>(env: NodeJS.ProcessEnv, ask: (run: Query) => Pro
       verbatimPrompts: true,
       maxTurns: 1,
       env,
-      ...cliOptions(),
+      ...cli,
+      spawnClaudeCodeProcess: (options) => {
+        const child = start!(options);
+        ended = new Promise((resolve) => {
+          child.once("exit", () => resolve());
+          child.once("error", () => resolve());
+        });
+        return child;
+      },
     },
   });
   try {
@@ -611,6 +636,7 @@ async function askClaudeCode<T>(env: NodeJS.ProcessEnv, ask: (run: Query) => Pro
   } finally {
     release();
     run.close();
+    if (ended) await Promise.race([ended, delay(CLI_EXIT_TIMEOUT_MS, undefined, { ref: false })]);
   }
 }
 
@@ -721,11 +747,51 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
    */
   let background: BackgroundTask[] = [];
 
+  /** Tokens of the run so far: its responses added up, until a result has them all (subagents' too). */
+  let used = NO_TOKENS;
+  /** The response being streamed. */
+  let response = NO_TOKENS;
+  let contextTokens: number | undefined;
+  let contextWindow: number | undefined;
+  let compactions = 0;
+
+  /** Report what this run used: the totals of a resumed session include its earlier runs. */
+  const reportUsage = (total: SessionUsage) => {
+    // Lower totals didn't go on from the saved ones (a failed start reports zeros).
+    const saved = store?.before;
+    const before =
+      saved && totalTokens(total.tokens) >= totalTokens(saved.tokens) ? saved : { tokens: NO_TOKENS, costUsd: 0 };
+    used = tokensSince(total.tokens, before.tokens);
+    progress({ tokens: used, costUsd: Math.max(0, total.costUsd - before.costUsd) });
+  };
+
+  const contextUse = (): Pick<AgentProgress, "context"> =>
+    contextTokens === undefined
+      ? {}
+      : { context: { tokens: contextTokens, ...(contextWindow && { window: contextWindow }) } };
+
+  /** Before the result, only its hooks hear from Claude Code how much the model can hold. */
+  const readContextWindow = async (input: HookInput): Promise<HookJSONOutput> => {
+    // A subagent's model may be another one.
+    if (!input.agent_id && input.context_window) {
+      contextWindow = input.context_window.context_window_size;
+      progress(contextUse());
+    }
+    return NO_DECISION;
+  };
+
   const handle = (message: SDKMessage) => {
     switch (message.type) {
       case "system":
         // A level, not edges: each message replaces the whole set.
         if (message.subtype === "background_tasks_changed") background = message.tasks;
+        else if (message.subtype === "status" && message.status === "compacting") {
+          progress({ step: "Summarizing the conversation" });
+        } else if (message.subtype === "compact_boundary") {
+          compactions++;
+          contextTokens = message.compact_metadata.post_tokens ?? contextTokens;
+          progress({ compactions, ...contextUse() });
+        }
         return;
 
       case "stream_event": {
@@ -733,6 +799,13 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         const event = message.event;
         if (event.type === "message_start") {
           currentApiMessageId = event.message.id;
+          response = withUsage(NO_TOKENS, event.message.usage);
+        } else if (event.type === "message_delta") {
+          response = withUsage(response, event.usage);
+        } else if (event.type === "message_stop") {
+          used = addTokens(used, response);
+          contextTokens = totalTokens(response);
+          progress({ tokens: used, ...contextUse() });
         } else if (event.type === "content_block_start") {
           const block = event.content_block;
           if (block.type === "thinking") {
@@ -810,7 +883,9 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         ) {
           sandboxMissing = true;
         }
-        progress({ tokens: totalTokens(message), costUsd: message.total_cost_usd });
+        reportUsage(sessionUsage(message.modelUsage, message.total_cost_usd));
+        contextWindow = message.modelUsage[request.model.id]?.contextWindow ?? contextWindow;
+        progress(contextUse());
         return;
     }
   };
@@ -852,7 +927,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     };
 
     for (;;) {
-      const env = cliEnv({ CLAUDE_CODE_TMPDIR: claudeTmp });
+      const env = cliEnv({ CLAUDE_CODE_TMPDIR: claudeTmp }, request.credential);
       // Guarded mode doesn't bypass permissions. Without it, Claude Code
       // refuses to skip them as root (the usual user in a sandbox container)
       // unless it is told it runs in a sandbox. Only root needs that: with full
@@ -871,6 +946,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       const session = await openSession(request, context, dirs.workdir, attempt.fresh);
       store = session.store;
       if (store && !store.resumed) started.push({ id: store.sessionId, cwd: dirs.workdir });
+      const confinement = confinementOptions(request, attempt, dirs);
       try {
         run = query({
           prompt: session.prompt,
@@ -886,7 +962,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
             // Guides how deep adaptive thinking goes; unset, the model's default.
             ...(effort && { effort }),
             includePartialMessages: true,
-            ...confinementOptions(request, attempt, dirs),
+            ...confinement,
+            hooks: { ...confinement.hooks, PostToolUse: [{ hooks: [readContextWindow] }] },
             ...(server && { mcpServers: { apex: server } }),
             permissionPrompts: "none" as const,
             // Isolated from the host's Claude Code setup (settings, CLAUDE.md, MCP, sessions).
@@ -979,6 +1056,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     signal.removeEventListener("abort", onAbort);
     run?.close();
     const writeError = await store?.flush();
+    // A stopped run ends before its result, but what it used was saved.
+    if (!result && store?.usage) reportUsage(store.usage);
     if (writeError) context.log(`[claude] Writing the transcript failed: ${errorMessage(writeError)}`);
     // The transcript has the session; Claude Code's own copy must not pile up
     // in a host's ~/.claude.
@@ -993,6 +1072,24 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
 
   if (signal.aborted) return { status: "aborted" };
   return outcomeOf(result, apiError);
+}
+
+/** `counts` with what an API message says it used; a later event has only the numbers that changed. */
+function withUsage(
+  counts: TokenCounts,
+  usage: {
+    input_tokens?: number | null;
+    cache_read_input_tokens?: number | null;
+    cache_creation_input_tokens?: number | null;
+    output_tokens?: number | null;
+  }
+): TokenCounts {
+  return {
+    input: usage.input_tokens ?? counts.input,
+    cacheRead: usage.cache_read_input_tokens ?? counts.cacheRead,
+    cacheWrite: usage.cache_creation_input_tokens ?? counts.cacheWrite,
+    output: usage.output_tokens ?? counts.output,
+  };
 }
 
 function outcomeOf(result: SDKResultMessage | undefined, apiError?: string): AgentOutcome {
@@ -1020,14 +1117,6 @@ function describeApiError(kind: string, text: string) {
     return "Claude Code could not authenticate with Anthropic. Add an OAuth token or API key in Settings → Model secrets.";
   }
   return text || `The model request failed (${kind}).`;
-}
-
-function totalTokens(result: SDKResultMessage) {
-  let total = 0;
-  for (const u of Object.values(result.modelUsage)) {
-    total += u.inputTokens + u.outputTokens + u.cacheReadInputTokens + u.cacheCreationInputTokens;
-  }
-  return total;
 }
 
 function toRecord(value: unknown): Record<string, unknown> {

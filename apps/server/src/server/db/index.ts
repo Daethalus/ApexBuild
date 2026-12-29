@@ -1,5 +1,6 @@
 // The server's database: one SQLite file in the data directory, opened on
-// first use and created when new (`create.ts`). How it behaves is in `driver.ts`; in short:
+// first use, and created or brought up to date then (`create.ts`). How it behaves is in
+// `driver.ts`; in short:
 //
 // - Inside `db().transaction(async (tx) => …)`, write through `tx`. Writing
 //   through `db()` there throws instead of waiting forever.
@@ -8,14 +9,14 @@
 // - Write transactions run one at a time, so a row a transaction read can't
 //   change before it writes: there is no `FOR UPDATE`. Never wait for the
 //   network, a process or a timer inside one: nothing else can write meanwhile.
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 
 import { assetDirectory } from "../assets.ts";
 import { dataDirectory } from "../config.ts";
-import { createDatabase } from "./create.ts";
+import { prepareDatabase, readScripts } from "./create.ts";
 import { Database, type Transaction } from "./driver.ts";
 
 export { afterCommit } from "./driver.ts";
@@ -31,11 +32,11 @@ export function db(): Db {
   return (current ??= openDatabase(path.join(dataDirectory(), "apex.db")));
 }
 
-/** Open the database in `file`, creating it when there is none. */
+/** Open the database in `file`: created when there is none, migrated when it is an older version's. */
 export function openDatabase(file: string): Database {
   mkdirSync(path.dirname(file), { recursive: true });
-  const script = readFileSync(path.join(assetDirectory("database"), "schema.sql"), "utf8");
-  return new Database(file, (writer) => createDatabase(writer, file, script));
+  const scripts = readScripts(assetDirectory("database"));
+  return new Database(file, (writer) => prepareDatabase(writer, file, scripts));
 }
 
 /** Close the database, after the write in progress. A later `db()` opens it again. */

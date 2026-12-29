@@ -16,4 +16,4 @@ export function confinementFor(job: Partial<Pick<RunAssignment, "isolation" | "f
 
 /** Where the user can lift guarded mode, for the messages of a run that it stops. */
 export const GUARDED_ADVICE =
-  'Or turn on "Full access to this computer" for this agent, in Agents, if you trust it with your files.';
+  'Or turn on "Full access to this computer" in Settings → This computer, if you trust your agents with your files.';

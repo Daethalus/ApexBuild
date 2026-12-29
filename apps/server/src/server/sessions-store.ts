@@ -27,6 +27,7 @@ import {
   type SessionDetail,
   type SessionEvent,
   type SessionEventEnvelope,
+  type SessionRun,
   type SessionSummary,
   type Subagent,
 } from "@apex/protocol/sessions";
@@ -318,6 +319,7 @@ export async function getSession(
             .where(inArray(tasks.id, taskIds))
         : [];
       const taskNumbers = new Map(taskRows.map((row) => [row.id, row.number]));
+      const runsOf = await loadSessionRuns(tx, [id, ...subagentRows.map((row) => row.sessionId)]);
       // Archived sessions clear the status, like `lastRun`.
       const waiting =
         isManagerSessionKind(s.kind) && !s.archivedAt && !s.activeRun
@@ -328,8 +330,13 @@ export async function getSession(
         kind: s.kind,
         ...(parent && { parent }),
         ...(task && { task }),
+        runs: runsOf.get(id) ?? [],
         subagents: subagentRows.map((row) =>
-          toSubagent(row, row.taskId ? (taskNumbers.get(row.taskId) ?? null) : null)
+          toSubagent(
+            row,
+            runsOf.get(row.sessionId) ?? [],
+            row.taskId ? (taskNumbers.get(row.taskId) ?? null) : null
+          )
         ),
         messages: await loadMessages(tx, id),
         queued: isManagerSessionKind(s.kind) ? await loadQueuedMessages(tx, id) : [],
@@ -356,7 +363,50 @@ export async function loadSubagents(tx: Tx, parentSessionId: string): Promise<Su
     .orderBy(asc(subagents.createdAt), asc(subagents.id));
 }
 
-export function toSubagent(row: SubagentRow, taskNumber?: number | null): Subagent {
+/** Every run of these sessions with what it used, oldest first, by session. */
+export async function loadSessionRuns(tx: Tx, sessionIds: string[]): Promise<Map<string, SessionRun[]>> {
+  const bySession = new Map<string, SessionRun[]>();
+  if (!sessionIds.length) return bySession;
+  // Not the whole rows: their assignments are long.
+  const rows = await tx
+    .select({
+      sessionId: runs.sessionId,
+      id: runs.id,
+      status: runs.status,
+      trigger: runs.trigger,
+      agentName: runs.agentName,
+      model: runs.model,
+      runtime: runs.runtime,
+      stats: runs.stats,
+      createdAt: runs.createdAt,
+      startedAt: runs.startedAt,
+      finishedAt: runs.finishedAt,
+    })
+    .from(runs)
+    .where(inArray(runs.sessionId, sessionIds))
+    .orderBy(asc(runs.createdAt), asc(runs.id));
+  for (const row of rows) {
+    const run: SessionRun = {
+      id: row.id,
+      status: row.status,
+      trigger: row.trigger,
+      ...(row.agentName !== null && { agentName: row.agentName }),
+      ...(row.model !== null && { model: row.model }),
+      ...(row.runtime !== null && { runtime: row.runtime }),
+      ...row.stats,
+      createdAt: row.createdAt.toISOString(),
+      ...(row.startedAt && { startedAt: row.startedAt.toISOString() }),
+      ...(row.finishedAt && { finishedAt: row.finishedAt.toISOString() }),
+    };
+    const list = bySession.get(row.sessionId);
+    if (list) list.push(run);
+    else bySession.set(row.sessionId, [run]);
+  }
+  return bySession;
+}
+
+/** `itsRuns` are those of the subagent's own session. */
+export function toSubagent(row: SubagentRow, itsRuns: SessionRun[], taskNumber?: number | null): Subagent {
   return {
     id: row.id,
     sessionId: row.sessionId,
@@ -371,7 +421,7 @@ export function toSubagent(row: SubagentRow, taskNumber?: number | null): Subage
     ...(row.runtime && { runtime: row.runtime }),
     task: row.taskId && taskNumber != null ? { id: row.taskId, number: taskNumber } : null,
     ...(row.error && { error: row.error }),
-    ...(row.stats && { stats: row.stats }),
+    runs: itsRuns,
     createdAt: row.createdAt.toISOString(),
     ...(row.startedAt && { startedAt: row.startedAt.toISOString() }),
     ...(row.finishedAt && { finishedAt: row.finishedAt.toISOString() }),
@@ -1010,6 +1060,7 @@ export async function appendEvents(
 const upsertMessage = {
   position: sql`excluded.position`,
   role: sql`excluded.role`,
+  sentAt: sql`excluded.sent_at`,
   runId: sql`excluded.run_id`,
   versions: sql`excluded.versions`,
   blocks: sql`excluded.blocks`,
@@ -1019,6 +1070,7 @@ const upsertMessage = {
   streaming: sql`excluded.streaming`,
   kind: sql`excluded.kind`,
   report: sql`excluded.report`,
+  ci: sql`excluded.ci`,
   attachments: sql`excluded.attachments`,
 };
 
@@ -1026,6 +1078,7 @@ function toChatMessage(r: MessageRow): ChatMessage {
   return {
     id: r.id,
     role: r.role,
+    sentAt: r.sentAt.toISOString(),
     versions: r.versions,
     ...(r.blocks && { blocks: r.blocks }),
     ...(r.reasoning && { reasoning: r.reasoning }),
@@ -1034,6 +1087,7 @@ function toChatMessage(r: MessageRow): ChatMessage {
     ...(r.streaming && { streaming: true }),
     ...(r.kind && { kind: r.kind }),
     ...(r.report && { report: r.report }),
+    ...(r.ci && { ci: r.ci }),
     ...(r.attachments?.length && { attachments: r.attachments }),
   };
 }
@@ -1048,6 +1102,8 @@ function toMessageRow(
     id: m.id,
     position,
     role: m.role,
+    // The reducer gives every message one.
+    sentAt: new Date(m.sentAt!),
     runId,
     versions: m.versions,
     blocks: m.blocks ?? null,
@@ -1057,6 +1113,7 @@ function toMessageRow(
     streaming: m.streaming ?? false,
     kind: m.kind ?? null,
     report: m.report ?? null,
+    ci: m.ci ?? null,
     attachments: m.attachments?.length ? m.attachments : null,
   };
 }

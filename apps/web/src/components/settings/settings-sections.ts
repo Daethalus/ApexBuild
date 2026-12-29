@@ -16,26 +16,28 @@ import {
   UserPlusIcon,
   UsersIcon,
   VariableIcon,
+  ContainerIcon,
 } from "lucide-react";
 
 import type { AppMode } from "@/lib/app-mode";
+import { isWorkspaceAdmin, type WorkspaceRole } from "@/lib/workspaces/types";
 
 export const SETTINGS_GROUPS = ["Workspace", "Server", "Personal"] as const;
 
 /**
- * Where a section's page lives. A `workspace` section belongs to one workspace
- * and names it in the URL; a `global` one — an account's own settings, the
- * server's — is the same on every workspace, so its URL names none.
+ * Where a section's page lives. A `workspace` section belongs to one workspace:
+ * it is one of the workspace's own pages, listed in its sidebar. A `global` one
+ * — an account's own settings, the server's — is the same on every workspace, so
+ * its URL names none.
  */
 export type SettingsScope = "workspace" | "global";
 
 /**
- * Which settings screen lists a section: the workspace's own settings
- * (`/{workspace}/settings`), an account's personal settings at `/settings/...`,
- * or the server's own screen, Server settings, which server admins open from
- * the user menu.
+ * Which settings screen lists a `global` section: an account's personal
+ * settings, or the server's own screen, Server settings, which server admins
+ * open from the user menu.
  */
-export type SettingsArea = "workspace" | "personal" | "server";
+export type SettingsArea = "personal" | "server";
 
 type SettingsSectionDef = {
   slug: string;
@@ -44,6 +46,8 @@ type SettingsSectionDef = {
   scope: SettingsScope;
   icon: LucideIcon;
   description: string;
+  /** The label in the desktop app, where it differs. */
+  localLabel?: string;
   /** The description in the desktop app, where it differs. */
   localDescription?: string;
   /** Extra terms the settings search matches besides the label. */
@@ -80,7 +84,7 @@ export const settingsSections = [
     members: true,
     description:
       "The git repositories agents in this workspace work on, your own access to each, and whether finished work is merged into the default branch.",
-    keywords: ["git", "github", "gitlab", "clone", "repository", "branch", "access", "merge", "auto-merge"],
+    keywords: ["git", "github", "gitlab", "clone", "repository", "branch", "access", "merge", "auto-merge", "ci", "actions", "checks"],
   },
   {
     // Remote MCP servers every agent of the workspace gets (docs/connectors.md).
@@ -135,6 +139,31 @@ export const settingsSections = [
     ],
   },
   {
+    // The image the workspace's runs start from (docs/runtimes.md §4). Members
+    // see it and how far each worker is with it; admins choose it.
+    slug: "image",
+    scope: "workspace",
+    label: "Image",
+    group: "Workspace",
+    icon: ContainerIcon,
+    members: true,
+    description: "What this workspace's agents start from: the system and the tools installed in it.",
+    keywords: [
+      "image",
+      "container",
+      "docker",
+      "dockerfile",
+      "registry",
+      "build",
+      "rebuild",
+      "log",
+      "tools",
+      "packages",
+      "sandbox",
+      "environment",
+    ],
+  },
+  {
     slug: "members",
     scope: "workspace",
     serverModeOnly: true,
@@ -179,14 +208,46 @@ export const settingsSections = [
     keywords: ["github", "app", "installation", "manifest", "server", "admin"],
   },
   {
+    // Every worker, each with a page of its own; in the desktop app only the
+    // one of this computer (docs/runtimes.md §2).
     slug: "workers",
     scope: "global",
-    serverModeOnly: true,
     label: "Workers",
+    localLabel: "This computer",
     group: "Server",
     icon: ServerIcon,
     description: "The processes that run agents, on this server and on other machines.",
-    keywords: ["workers", "slots", "queue", "runs", "docker", "container", "token", "machine", "server", "admin"],
+    localDescription: "How agents run on this computer, and what they may use of it.",
+    keywords: [
+      "workers",
+      "slots",
+      "queue",
+      "runs",
+      "runtime",
+      "docker",
+      "podman",
+      "container",
+      "sandbox",
+      "boxlite",
+      "micro-vm",
+      "isolation",
+      "full access",
+      "gpu",
+      "nvidia",
+      "clone",
+      "repository copies",
+      "cpu",
+      "memory",
+      "image",
+      "session files",
+      "disk",
+      "space",
+      "token",
+      "computer",
+      "machine",
+      "server",
+      "admin",
+    ],
   },
   {
     slug: "account",
@@ -337,33 +398,40 @@ export const settingsSections = [
 
 export type SettingsSection = (typeof settingsSections)[number];
 export type SettingsSlug = SettingsSection["slug"];
+export type WorkspaceSection = Extract<SettingsSection, { scope: "workspace" }>;
+export type WorkspaceSlug = WorkspaceSection["slug"];
 
 /**
- * A settings section's page. A workspace section lives in the workspace the
- * URL names; an account or server section is the same whichever workspace the
- * visitor is in, so it lives at `/settings/...` with no workspace in the URL.
- * `workspace` is the URL's slug — empty outside a workspace, where only the
- * global sections are shown.
+ * The workspace's own sections `role` may open: members see the ones marked
+ * `members`, admins all of them.
  */
-export const settingsHref = (workspace: string, slug: SettingsSlug) =>
-  settingsSection(slug).scope === "workspace"
-    ? `/${encodeURIComponent(workspace)}/settings/${slug}`
-    : `/settings/${slug}`;
+export const workspaceSections = (role: WorkspaceRole | null, mode: AppMode): WorkspaceSection[] =>
+  settingsSections.filter(
+    (section): section is WorkspaceSection =>
+      section.scope === "workspace" &&
+      !("serverModeOnly" in section && mode === "local") &&
+      role !== null &&
+      (isWorkspaceAdmin(role) || "members" in section)
+  );
+
+/** The page of an account or server section: the same whichever workspace the visitor is in. */
+export const settingsHref = (slug: Exclude<SettingsSlug, WorkspaceSlug>) => `/settings/${slug}`;
 
 export function settingsSection(slug: SettingsSlug): SettingsSection {
   return settingsSections.find((section) => section.slug === slug)!;
 }
 
-export const settingsArea = (section: SettingsSection): SettingsArea =>
-  section.group === "Workspace"
-    ? "workspace"
-    : section.group === "Server"
-      ? "server"
-      : "personal";
+/** What a section is called in the app. */
+export const sectionLabel = (section: SettingsSection, mode: AppMode): string =>
+  mode === "local" && "localLabel" in section ? section.localLabel : section.label;
+
+/** What a section's page says it is for. */
+export const sectionDescription = (section: SettingsSection, mode: AppMode): string =>
+  mode === "local" && "localDescription" in section ? section.localDescription : section.description;
 
 /**
  * Where the user menu's "Server settings" item goes: the first server section.
  * Its URL names no workspace, so the link is the same in every workspace.
  */
 export const serverSettingsHref = (mode: AppMode) =>
-  settingsHref("", mode === "local" ? "github-app" : "registration");
+  settingsHref(mode === "local" ? "github-app" : "registration");

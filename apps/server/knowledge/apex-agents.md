@@ -11,8 +11,10 @@ summary: How to set up manager and worker agents, which model suits each role, w
 Agents belong to people: every member of a workspace has their own, created
 and edited on the **Agents** page, and nobody sees or changes another
 member's. An agent runs with its owner's model secrets (Settings → Model
-secrets, an account setting), and the runs of a person's sessions only ever
-use their agents: their chats, the tasks they start a manager on, the
+secrets, an account setting). They can have several for one provider, such as
+two Claude subscriptions: an agent names only the model, and each run gets the
+best secret for it, by the strategy chosen there. The runs of a person's
+sessions only ever use their agents: their chats, the tasks they start a manager on, the
 subagents their managers spawn and the workflows they execute. Agents can't
 create agents. When a user asks for one, suggest the fields below and they
 fill them in.
@@ -24,8 +26,15 @@ fill them in.
 | Role | **Manager**: talks to the user in sessions and coordinates the work. **Worker**: does the work managers hand it, and doesn't appear in the session picker. |
 | Instructions | The system prompt: who the agent is and how it works. |
 | Runtimes | Runtime, model and thinking (effort) level. The first is the primary. The others are fallbacks, tried in order when one can't start or fails before replying. |
-| Full access to this computer | Only in the desktop app, and off by default. Off: the agent works only in its own working folder, and some tools, such as the shell, may be missing. On: it can do anything the user can on their computer. Only the user can turn it on, and an agent that has it can be changed only by them, on the **Agents** page. |
 | Default manager | The manager the owner's new sessions start with. Exactly one of their managers has it. |
+
+In the desktop app, what agents may touch on the computer is no setting of an
+agent. It is under **Settings → This computer**: agents run in containers, or
+directly on the computer. Directly, they work only in their own working folders,
+and some tools, such as the shell, may be missing, unless the user turns on
+**Full access to this computer** there. That counts for every agent, and only the
+user can turn it on, at the computer itself. **Other devices** on the same page
+lets the user's phone or another computer use this ApexBuild.
 
 Each member needs at least one manager and one worker of their own. Merge
 conflicts in their sessions are fixed by their **oldest** worker that can run,
@@ -68,7 +77,7 @@ runtimes' catalog (the editor lists them). With Claude:
 ## When a manager should delegate
 
 Managers usually hand work to workers with `spawn_subagents`. That isn't
-free: every subagent starts a new sandbox, clones the repositories, and its
+free: every subagent starts in an empty directory, clones the repositories, and its
 branch has to be merged back. So:
 
 **Do it yourself** when the task is simple: a question, a lookup, a small fix
