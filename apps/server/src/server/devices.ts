@@ -98,9 +98,9 @@ export async function removeDevice(userId: string, id: string): Promise<void> {
 /** What to call a device, from its browser's `User-Agent`: "Pixel 8", "Safari on iPhone", "ApexBuild on macOS". */
 export function deviceName(userAgent: string | null): string {
   const agent = userAgent ?? "";
-  // A web view names the phone, as the mobile app's does; Chrome only says "K".
+  // A web view names the phone, as the mobile app's does; Chrome and newer web views only say "K".
   const model = /; wv\)/.test(agent) && /Android [^;)]+; ([^;)]+?)(?: Build\/[^;)]*)?;/.exec(agent)?.[1];
-  if (model) return model.slice(0, 60);
+  if (model && model !== "K") return model.slice(0, 60);
   const system = (
     [
       [/iPhone/, "iPhone"],

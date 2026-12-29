@@ -1,48 +1,14 @@
-// The web app inside the mobile app: at a phone's size, with the script the
-// Android app runs in the page (apps/android/src/main/assets/bridge.js) and a
-// stand-in for the app's own end of it.
-import { readFileSync } from "node:fs";
-
+// The web app inside the mobile app, at a phone's size (mobile-app.ts).
 import { devices, type Page } from "@playwright/test";
 
 import { expect, ids, pathOf, setCookies, test } from "./app.ts";
+import { back, inMobileApp, type Phone, sent, tell } from "./mobile-app.ts";
 
 const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices["Pixel 5"];
 test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
 
-const bridge = readFileSync(new URL("../../android/src/main/assets/bridge.js", import.meta.url), "utf8");
+test.beforeEach(({ page }) => inMobileApp(page));
 
-type Message = { type: string; [key: string]: unknown };
-type Phone = { sent: Message[]; answer: string; apexAndroid: { onmessage: (event: { data: string }) => void } };
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    const phone = window as unknown as Phone;
-    phone.sent = [];
-    phone.answer = "granted";
-    const tell = (message: Message) => phone.apexAndroid.onmessage({ data: JSON.stringify(message) });
-    Object.assign(window, {
-      apexAndroid: {
-        postMessage(text: string) {
-          const message = JSON.parse(text) as Message;
-          phone.sent.push(message);
-          if (message.type !== "ask") return;
-          tell({ type: "permission", value: phone.answer === "granted" ? "granted" : "default" });
-          tell({ type: "answer", value: phone.answer });
-        },
-      },
-    });
-  });
-  await page.addInitScript(bridge.replace('"PERMISSION"', '"default"'));
-});
-
-const sent = (page: Page, type: string) =>
-  page.evaluate((type) => (window as unknown as Phone).sent.filter((message) => message.type === type), type);
-const tell = (page: Page, message: Message) =>
-  page.evaluate((message) => (window as unknown as Phone).apexAndroid.onmessage({ data: JSON.stringify(message) }), message);
-/** As ServerPage.kt asks. True when the page took it. */
-const back = (page: Page) =>
-  page.evaluate(() => !window.dispatchEvent(new CustomEvent("apex-back", { cancelable: true })));
 const openSidebar = (page: Page) => page.getByRole("button", { name: "Open sidebar" }).click();
 const drawer = (page: Page) => page.locator('[data-slot="drawer"][data-open]');
 

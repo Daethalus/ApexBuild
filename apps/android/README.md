@@ -1,10 +1,10 @@
 # ApexBuild for Android
 
-The web app of an ApexBuild server, or of the desktop app on your computer, as an app on the phone. It is only a client: no
-server, database, worker or agent runs on the phone. What the app adds to the web app, and
-the contract between them, is in `docs/architecture.md` §7.1.
+The web app of an ApexBuild server, or of the desktop app on your computer, as an app on the
+phone. It is only a client: no server, database, worker or agent runs on the phone. What the app
+adds to the web app, and the contract between them, is in `docs/architecture.md` §7.1.
 
-It needs Android 10 or newer with a current Android System WebView (Google Play updates it).
+It needs Android 10 or newer with Android System WebView 120 or newer (Google Play updates it).
 
 ## Install it
 
