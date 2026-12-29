@@ -274,7 +274,8 @@ for (const runtime of Object.keys(RUNTIMES) as (keyof typeof RUNTIMES)[]) {
         "(cd web && bash sign-in.sh fetch)",
         "(cd web && bash sign-in.sh fill)",
         "ls web",
-        "env",
+        // Not all of it: a tool's output is cut at 4,000 characters, and npm's variables alone can be more.
+        "env | grep -E '^GIT_CONFIG_(COUNT|KEY|VALUE)|canary|extraHeader'",
       ]);
       assert.ok(status.includes(`## ${branch}`), status);
       assert.match(log, /from-the-agent by Tester \(ApexBuild\)\nfirst by Seed/);
