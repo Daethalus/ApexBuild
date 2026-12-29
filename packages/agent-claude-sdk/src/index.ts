@@ -340,6 +340,9 @@ function sessionOptions(store: TranscriptStore | undefined) {
   };
 }
 
+/** No "Co-Authored-By: Claude" on the commits, nor "Generated with" on the pull requests, agents make. */
+const NO_ATTRIBUTION = { commit: "", pr: "" };
+
 /** The options that differ between guarded and sandbox runs. */
 function confinementOptions(
   request: AgentRequest,
@@ -363,6 +366,7 @@ function confinementOptions(
       // Commands must not be wrapped in Claude
       // Code's own (on Windows, a separate account with its own file rules).
       sandbox: { enabled: false },
+      settings: { attribution: NO_ATTRIBUTION },
       ...(credentialStaysInEnv(process.env) && { hooks: unsetCredentialsHooks }),
     };
   }
@@ -376,6 +380,7 @@ function confinementOptions(
     permissionMode: "acceptEdits" as const,
     allowedTools: ["WebSearch", "WebFetch", "TodoWrite", "mcp__apex", ...subagents],
     settings: {
+      attribution: NO_ATTRIBUTION,
       permissions: {
         // Claude Code's own confinement of its file tools (Read, Grep, Glob,
         // LSP, Write, Edit, NotebookEdit): no allow rule lifts it, and it
