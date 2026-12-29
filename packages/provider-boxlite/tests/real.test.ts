@@ -182,6 +182,15 @@ test("a clone borrows from a copy, which the box can't change", { skip }, async 
   assert.equal((await store.list()).length, 4);
 });
 
+test("a box can use more files than a large project has", { skip }, async () => {
+  const sandbox = await provider.create(spec("", { ...session("s-many"), env: { TEST_MODE: "many-files", TEST_TARGETS: "80000" } }), never());
+  const info = await sandbox.exited;
+  assert.equal(info.ok, true, info.reason);
+  const found = JSON.parse(sandbox.output!().trim().split("\n").at(-1)!);
+  await sandbox.destroy();
+  assert.deepEqual(found, { used: 80_000, errors: {} });
+});
+
 test("a box ends at its deadline, when it is stopped and when its memory is gone", { skip }, async () => {
   const late = await provider.create(spec("", { timeoutMs: 3_000, env: { TEST_MODE: "sleep" } }), never());
   assert.match((await late.exited).reason!, /time limit/);

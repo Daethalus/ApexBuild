@@ -2,7 +2,7 @@
 // one line of JSON about what it found.
 import { execFileSync } from "node:child_process";
 import { lookup } from "node:dns/promises";
-import { appendFileSync, chownSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chownSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { release, totalmem } from "node:os";
 
 let token = "";
@@ -58,6 +58,20 @@ if (mode === "report") {
     commits: Number(git("-C", "clone", "rev-list", "--count", "HEAD")),
     writable: [`${copies}/${id}/x`, "/opt/apex/current/x", "/opt/apex/box/launch.mjs"].filter((file) => attempt(() => appendFileSync(file, "")) === true),
   });
+} else if (mode === "many-files") {
+  const errors = {};
+  let used = 0;
+  for (let folder = 0; folder < 100; folder++) {
+    const failed = attempt(() => mkdirSync(`many/${folder}`, { recursive: true }));
+    for (let file = 0; file < Number(targets) / 100; file++) {
+      const name = `many/${folder}/${file}`;
+      const result = attempt(() => (writeFileSync(name, "x"), readFileSync(name, "utf8") === "x"));
+      if (result === true) used++;
+      else errors[result] = (errors[result] ?? 0) + 1;
+    }
+    if (typeof failed === "string" && failed.startsWith("E")) errors[failed] = (errors[failed] ?? 0) + 1;
+  }
+  say({ used, errors });
 } else if (mode === "sleep") {
   say({ sleeping: true });
   setInterval(() => {}, 1_000);

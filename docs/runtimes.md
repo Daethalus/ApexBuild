@@ -443,6 +443,10 @@ in its [README](../packages/provider-boxlite/README.md).
   environment, a file or a log, of the helper or of BoxLite.
 - A box has whole or partial CPUs, its memory (nothing is swapped or shared) and a
   disk that grows to 64 GB. `/tmp` is in its memory; `TMPDIR` isn't.
+- **Open files.** For each file in the box's cache the VM's process on the machine keeps one open,
+  so its limit is how many files a box can use, whatever `ulimit` says in the box. It is a
+  million, or what a rootless engine has. With 65,536 a project with its packages and a
+  build failed with "Too many open files".
 - **Network.** A sandbox reaches the public internet over IPv4 and the relay, and
   nothing else: not the host, also not by its public address (unless the machine doesn't
   know that itself, behind NAT: then a sandbox reaches what everybody on the internet does), nor private,
