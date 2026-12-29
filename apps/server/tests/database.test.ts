@@ -1,52 +1,217 @@
-// The script that creates the database (docs/architecture.md §5.5): it matches
-// `schema.ts`, applies completely or not at all, and a database from another
-// version of it is refused and left as it is. A data directory the server can't
+// The scripts that make the database (docs/architecture.md §5.5): `schema.sql`
+// matches `schema.ts`, and the migrations lead to the same schema. A database is
+// created or updated completely or not at all, and one this version doesn't know is
+// refused and left as it is. A data directory the server can't
 // write to is named, with the user and what to do.
 import { dataDir } from "./helpers/env.ts";
 import { startOn } from "./helpers/process.ts";
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { databaseScript, SCHEMA_SCRIPT } from "../scripts/generate-database.ts";
+import { databaseScript } from "../scripts/generate-database.ts";
+import { assetDirectory } from "../src/server/assets.ts";
 import { Connection } from "../src/server/db/connection.ts";
-import { createDatabase } from "../src/server/db/create.ts";
+import { type DatabaseScripts, type Migration, prepareDatabase, readScripts } from "../src/server/db/create.ts";
 import { unwritableMessage } from "../src/server/data-directory.ts";
 
-const script = readFileSync(SCHEMA_SCRIPT, "utf8");
+const scripts = readScripts(assetDirectory("database"));
+const newest = scripts.migrations.length;
+
+/** `user_version` of the databases the baseline's script made before there were migrations. */
+const BASELINE_HASH = 973_225_947;
+
+let files = 0;
+const newFile = () => path.join(dataDir, `test-${++files}.db`);
 
 const contents = (connection: Connection) => ({
   version: connection.all("pragma user_version")[0].user_version,
   schema: connection.all("select * from sqlite_master order by name"),
 });
 
+/** `CHECK(…)` of a table's SQL, up to the matching parenthesis. */
+function checks(sql: string): string[] {
+  const found: string[] = [];
+  for (const match of sql.matchAll(/\bcheck\s*\(/gi)) {
+    let depth = 1;
+    let end = match.index + match[0].length;
+    for (const start = end; depth && end < sql.length; end++) {
+      if (sql[end] === "(") depth++;
+      else if (sql[end] === ")") depth--;
+      if (!depth) found.push(sql.slice(start, end).replace(/["`\s]/g, ""));
+    }
+  }
+  return found.sort();
+}
+
+/**
+ * What the database can hold, however it was made: a column that was added is the
+ * last one, and SQLite keeps the text of the statement that made each thing.
+ */
+function structure(connection: Connection) {
+  const plain = (sql: unknown) => String(sql).replace(/["`]/g, "").replace(/\s+/g, " ").trim();
+  const things = connection.all("select type, name, tbl_name, sql from sqlite_master where name not like 'sqlite_%'");
+  return Object.fromEntries(
+    things
+      .map(({ type, name, sql }): [string, unknown] => {
+        if (type !== "table" || /^create virtual/i.test(String(sql))) return [`${type} ${name}`, plain(sql)];
+        const columns = connection.all(`select name, type, "notnull", dflt_value, pk from pragma_table_xinfo('${name}')`);
+        const references = connection
+          .all(`select "from", "table", "to", on_update, on_delete from pragma_foreign_key_list('${name}')`)
+          .map((row) => JSON.stringify(row));
+        return [
+          `table ${name}`,
+          {
+            columns: Object.fromEntries(columns.map(({ name: column, ...rest }) => [column, rest])),
+            references: references.sort(),
+            checks: checks(String(sql)),
+          },
+        ];
+      })
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+  );
+}
+
 test("database/schema.sql matches schema.ts and database/search.sql", async () => {
-  assert.equal(script, await databaseScript(), "Run `npm run db:generate -w apps/server`.");
+  assert.equal(scripts.schema, await databaseScript(), "Run `npm run db:generate -w apps/server`.");
+});
+
+test("the migrations lead to the schema of schema.sql", () => {
+  const created = new Connection(newFile());
+  prepareDatabase(created, "-", scripts);
+  const migrated = new Connection(newFile());
+  prepareDatabase(migrated, "-", { schema: scripts.migrations[0].sql, migrations: scripts.migrations.slice(0, 1) });
+  prepareDatabase(migrated, "-", scripts);
+  assert.deepEqual(contents(migrated).version, newest);
+  assert.deepEqual(
+    structure(migrated),
+    structure(created),
+    "The schema changed: add database/migrations/<next number>_<name>.sql, which changes a database people already have " +
+      "(docs/architecture.md §5.5). Never edit a migration that is on main."
+  );
+  created.close();
+  migrated.close();
 });
 
 test("a new database is created completely or not at all", () => {
-  const file = path.join(dataDir, "new.db");
+  const file = newFile();
   const connection = new Connection(file);
-  assert.throws(() => createDatabase(connection, file, `${script}\nnot sql;`), /syntax error/);
+  assert.throws(
+    () => prepareDatabase(connection, file, { ...scripts, schema: `${scripts.schema}\nnot sql;` }),
+    /syntax error/
+  );
   assert.deepEqual(contents(connection), { version: 0, schema: [] });
 
-  createDatabase(connection, file, script);
+  prepareDatabase(connection, file, scripts);
   const created = contents(connection);
+  assert.equal(created.version, newest);
   assert.ok(created.schema.some((entry) => entry.name === "knowledge_search_insert"));
   // Opening it again changes nothing.
-  createDatabase(connection, file, script);
+  prepareDatabase(connection, file, scripts);
   assert.deepEqual(contents(connection), created);
   connection.close();
 });
 
-const others = {
-  "made by another script": (connection: Connection) => createDatabase(connection, "-", `${script}\n-- changed`),
-  "with tables but no version": (connection: Connection) => connection.exec("create table users (id text)"),
-};
+const PARENTS = "create table parents (id text primary key, name text);";
+const CHILDREN = "create table children (id text primary key, parent text not null references parents (id) on delete cascade);";
 
-for (const [name, make] of Object.entries(others)) {
+/** Scripts of a small schema: its baseline, then `steps`. */
+const small = (...steps: string[]): DatabaseScripts => ({
+  schema: "",
+  migrations: [`${PARENTS}\n${CHILDREN}`, ...steps].map(
+    (sql, index): Migration => ({ version: index + 1, name: `step_${index + 1}`, sql })
+  ),
+});
+
+/** A database of the small schema's first version, with a row in each table. */
+function filled(): Connection {
+  const connection = new Connection(newFile());
+  prepareDatabase(connection, "-", { schema: `${PARENTS}\n${CHILDREN}`, migrations: small().migrations });
+  connection.exec("insert into parents values ('p', 'Ada'); insert into children values ('c', 'p');");
+  return connection;
+}
+
+const REBUILD =
+  "create table new_parents (id text primary key, name text not null, age integer);" +
+  "insert into new_parents select id, name, null from parents;" +
+  "drop table parents;" +
+  "alter table new_parents rename to parents;";
+
+test("a database gets the migrations it lacks, in order, and keeps its rows", () => {
+  const connection = filled();
+  // The second step needs the first. A table that is made anew keeps the rows that refer to it.
+  prepareDatabase(connection, "-", small(REBUILD, "update parents set age = 36;"));
+  assert.equal(contents(connection).version, 3);
+  assert.deepEqual(connection.all("select * from parents"), [{ id: "p", name: "Ada", age: 36 }]);
+  assert.deepEqual(connection.all("select * from children"), [{ id: "c", parent: "p" }]);
+  // Foreign keys count again afterwards.
+  assert.throws(() => connection.exec("insert into children values ('d', 'nobody')"), /FOREIGN KEY/);
+  connection.exec("delete from parents");
+  assert.deepEqual(connection.all("select * from children"), []);
+  connection.close();
+});
+
+for (const [name, last, message] of [
+  ["fails", "not sql;", /updated to version 3 \(step_3\)\. Nothing in it was changed\. .*syntax error/],
+  ["leaves a row without what it refers to", "delete from parents;", /a row of children refers to one of parents that isn't there/],
+] as const) {
+  test(`a migration that ${name} changes nothing, nor do the ones before it`, () => {
+    const connection = filled();
+    const before = contents(connection);
+    assert.throws(() => prepareDatabase(connection, "-", small(REBUILD, last)), message);
+    assert.deepEqual(contents(connection), before);
+    assert.deepEqual(connection.all("select * from children"), [{ id: "c", parent: "p" }]);
+    assert.throws(() => connection.exec("insert into children values ('d', 'nobody')"), /FOREIGN KEY/);
+    connection.close();
+  });
+}
+
+test("a database from before there were migrations is one of the baseline's version", () => {
+  const connection = filled();
+  // `user_version` was a number from the hash of the script that made the database.
+  connection.exec("pragma user_version = 1476321297");
+  assert.throws(() => prepareDatabase(connection, "-", small(REBUILD)), /another development version/);
+
+  const real = new Connection(newFile());
+  prepareDatabase(real, "-", scripts);
+  real.exec(`pragma user_version = ${BASELINE_HASH}`);
+  // Only its number is looked at, and only the baseline's counts as version 1.
+  prepareDatabase(real, "-", { ...scripts, migrations: scripts.migrations.slice(0, 1) });
+  assert.equal(contents(real).version, 1);
+  connection.close();
+  real.close();
+});
+
+test("the migrations are numbered without a gap, each number once", () => {
+  for (const [names, wrong] of [
+    [["0001_baseline.sql", "0003_later.sql"], "0003_later.sql"],
+    [["0001_baseline.sql", "0002_one.sql", "0002_two.sql"], "0002_two.sql"],
+  ] as const) {
+    const folder = mkdtempSync(path.join(dataDir, "scripts-"));
+    mkdirSync(path.join(folder, "migrations"));
+    writeFileSync(path.join(folder, "schema.sql"), "");
+    for (const name of names) writeFileSync(path.join(folder, "migrations", name), "");
+    assert.throws(() => readScripts(folder), new RegExp(`${wrong} should be number`));
+  }
+});
+
+const DEVELOPMENT = (directory: string) =>
+  "This database was made by another development version of ApexBuild, " +
+  "so this one can't open it. Nothing in it was changed. To start fresh, quit ApexBuild and delete " +
+  `the folder ${directory} (all data in it is lost).`;
+const NEWER = () =>
+  "This database was last used by a newer version of ApexBuild, so this one can't open it. " +
+  "Nothing in it was changed. Update ApexBuild, or restore a backup made with this version.";
+
+const others = {
+  "made by another script": [(c: Connection) => c.exec("create table users (id text); pragma user_version = 1476321297"), DEVELOPMENT],
+  "with tables but no version": [(c: Connection) => c.exec("create table users (id text)"), DEVELOPMENT],
+  "of a newer version": [(c: Connection) => c.exec(`create table users (id text); pragma user_version = ${newest + 1}`), NEWER],
+} as const;
+
+for (const [name, [make, message]] of Object.entries(others)) {
   test(`a database ${name} stops the start, says why and stays as it was`, async () => {
     const directory = path.join(dataDir, name.replaceAll(" ", "-"));
     mkdirSync(directory);
@@ -58,12 +223,7 @@ for (const [name, make] of Object.entries(others)) {
 
     const server = await startOn(directory);
     assert.equal(await server.exited, 1);
-    assert.equal(
-      server.errors().trim(),
-      "ApexBuild couldn't start: This database was made by another development version of ApexBuild, " +
-        "so this one can't open it. Nothing in it was changed. To start fresh, quit ApexBuild and delete " +
-        `the folder ${directory} (all data in it is lost).`
-    );
+    assert.equal(server.errors().trim(), `ApexBuild couldn't start: ${message(directory)}`);
     const after = new Connection(file);
     assert.deepEqual(contents(after), before);
     after.close();

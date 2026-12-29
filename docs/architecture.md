@@ -336,21 +336,26 @@ timeout set.
 - A platform tool's handler runs inside one write transaction. One that opens
   its own transactions is marked `ownTransactions` in the registry.
 - Knowledge search uses FTS5.
-- **Until the first release there are no migrations**, because nobody has data
-  in ApexBuild yet: one script, `apps/server/database/schema.sql`, creates the
-  whole database. `npm run db:generate -w apps/server` writes it from
+- One script, `apps/server/database/schema.sql`, creates a new
+  database. `npm run db:generate -w apps/server` writes it from
   `schema.ts`, `database/search.sql`, the full-text index and its triggers,
   which drizzle-kit can't describe, and `database/installation.sql`, the random
   id of this installation. A test fails when it is out of date.
-- A new database is created at startup in one transaction, all of it or
-  nothing. Its `user_version` stands for the script, so every change to the
-  script, a comment in `search.sql` too, makes another version of it. A database
-  of another version is left as it is, and the server doesn't start and says
-  which folder to delete to start fresh, on stderr and on the desktop app's
-  error page. Nothing is ever deleted automatically.
-- **From the first release on, a change to the schema needs a migration that
-  keeps people's data**, applied at startup completely or not at all, and tested
-  on a filled database of every released version.
+- **A change to the schema needs a migration too**, because people have data in
+  ApexBuild: `database/migrations/<number>_<name>.sql`, plain SQL, numbered without a
+  gap. `0001_baseline.sql` is the schema they start from. A test applies them all and
+  fails when that doesn't lead to the schema of `schema.sql`. Never edit or renumber one
+  that is on `main`; when two branches took the same number, the later one changes its own.
+  One that converts data needs a test with rows in it.
+- To change what `ALTER TABLE` can't, a migration makes the table anew: create it
+  under another name, copy the rows, drop the old one, rename. Foreign keys are off
+  meanwhile, so dropping it deletes nothing else, and checked before the end. Indexes and
+  triggers go with the old table and have to be created again.
+- `user_version` is the number of the last migration a database has. At startup a new
+  one is created, an older one gets what it lacks, each in one transaction: all of it or
+  nothing. A database of a newer version, or of a development version from before
+  the baseline, is left as it is: the server doesn't start and says why and what to do, on
+  stderr and on the desktop app's error page. Nothing is ever deleted automatically.
 
 ### 5.6 Workers
 

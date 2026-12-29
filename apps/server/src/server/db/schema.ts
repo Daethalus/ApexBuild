@@ -1,6 +1,7 @@
 // Database schema (Drizzle, SQLite). After changing it, run
 // `npm run db:generate -w apps/server` to rewrite `database/schema.sql`, the
-// script that creates the database.
+// script that creates the database, and add a migration for the ones there are
+// (`database/migrations/`, docs/architecture.md §5.5).
 //
 // - Ids are UUIDs as text, timestamps integer milliseconds, JSON and lists
 //   text. Defaults for ids and times come from the

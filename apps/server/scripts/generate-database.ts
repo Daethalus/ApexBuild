@@ -2,7 +2,8 @@
 // tables and indexes of `schema.ts`, then what Drizzle can't describe
 // (`database/search.sql`) and the row a new database starts with
 // (`database/installation.sql`). Run it after changing any of them:
-// `npm run db:generate -w apps/server`.
+// `npm run db:generate -w apps/server`. A database people already have needs a
+// migration as well (`database/migrations/`, docs/architecture.md §5.5).
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";

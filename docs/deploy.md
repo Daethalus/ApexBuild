@@ -241,11 +241,11 @@ Update other workers at the same time: `docker pull ghcr.io/daethalus/apexbuild`
 `docker stop apexbuild-worker && docker rm apexbuild-worker`, then their command from above with the same
 token. Their runs get 25 seconds to finish. Restarting only the server doesn't stop them.
 
-Until ApexBuild's first release, a new version may not be able to use the database of
-an older one. The server then doesn't start, changes nothing and says so in
-`docker compose logs server`. Either go back to the version you had, or start again
-with an empty volume: `docker compose down -v` deletes **everything** in ApexBuild.
-A backup can only be restored to the version that made it.
+The first start of a new version brings the database up to date, completely or not at
+all: if it fails, nothing was changed, the server doesn't start and says why in
+`docker compose logs server`. An older version can't open the database afterwards. To go back,
+restore the backup you made before, with the version that made it. A backup can be restored
+to its own version and to newer ones.
 
 ## Uninstall
 
