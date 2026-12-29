@@ -31,7 +31,7 @@ test("waiting for GitHub Actions is a setting next to automatic merge", async ({
     workspaces = workspaces.map((workspace) => (workspace.slug === "acme" ? { ...workspace, ...patch } : workspace));
     return route.fulfill({ json: { workspace: workspaces.find(({ slug }) => slug === "acme") } });
   });
-  await page.goto("/acme/settings/repositories");
+  await page.goto("/acme/repositories");
   const merge = page.getByRole("checkbox", { name: /Merge finished work into the default branch/ });
   const wait = page.getByRole("checkbox", { name: /Wait for GitHub Actions before merging/ });
   await expect(wait).not.toBeChecked();

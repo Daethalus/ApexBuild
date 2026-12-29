@@ -1,4 +1,4 @@
-// Per-workspace environment variables (Settings → Environment variables):
+// Per-workspace environment variables (Workspace → Environment variables):
 // name/value pairs a workspace admin sets,
 // stored encrypted and injected into every agent run's sandbox environment.
 // Values are write-only: settings and the API return names (and whether a

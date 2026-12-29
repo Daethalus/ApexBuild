@@ -31,7 +31,7 @@ export const PLATFORM_TOOLS = [
   "update_knowledge_article",
   "delete_knowledge_article",
   // Workspace connectors: any tool of a remote MCP
-  // server the workspace added in Settings → Connectors. Offered only to the
+  // server the workspace added in Workspace → Connectors. Offered only to the
   // runs of a workspace with a usable connector, beside each connector tool
   // of its own (`<slug>__<tool>`, not listed here: the names are the
   // workspace's).

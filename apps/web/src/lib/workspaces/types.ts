@@ -30,7 +30,7 @@ export type Workspace = {
   description: string;
   /**
    * Merge a session's finished work into its repository's default branch
-   * (Settings → Repositories). Off by default.
+   * (Workspace → Repositories). Off by default.
    */
   autoMerge: boolean;
   /**

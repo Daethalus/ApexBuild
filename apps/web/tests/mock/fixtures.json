@@ -1681,7 +1681,7 @@
     "slug": "apex-connectors",
     "source": "apex",
     "title": "Connectors and environment variables: credentials for workspace agents",
-    "summary": "How admins add remote MCP servers in Settings → Connectors (bearer, API key, Basic, custom headers, OAuth, client credentials) and encrypted workspace environment variables every agent gets in its sandbox, the tools, limits, and what to do when a connector fails.",
+    "summary": "How admins add remote MCP servers in Workspace → Connectors (bearer, API key, Basic, custom headers, OAuth, client credentials) and encrypted workspace environment variables every agent gets in its sandbox, the tools, limits, and what to do when a connector fails.",
     "level": "workspace",
     "updatedAt": "2026-12-27T15:20:25.775Z",
     "updatedBy": null,
@@ -1716,7 +1716,7 @@
     "slug": "apex-connectors",
     "source": "apex",
     "title": "Connectors and environment variables: credentials for workspace agents",
-    "summary": "How admins add remote MCP servers in Settings → Connectors (bearer, API key, Basic, custom headers, OAuth, client credentials) and encrypted workspace environment variables every agent gets in its sandbox, the tools, limits, and what to do when a connector fails.",
+    "summary": "How admins add remote MCP servers in Workspace → Connectors (bearer, API key, Basic, custom headers, OAuth, client credentials) and encrypted workspace environment variables every agent gets in its sandbox, the tools, limits, and what to do when a connector fails.",
     "level": "workspace",
     "updatedAt": "2026-12-27T15:20:25.775Z",
     "updatedBy": null

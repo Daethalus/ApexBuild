@@ -43,7 +43,7 @@ export function registerEnvironmentTools(server: McpServer, ctx: ToolContext): v
         const info = await ctx.client.environmentVariables(workspace);
         if (!info.variables.length) {
           return ok(
-            `No environment variables in ${workspace}. A workspace admin adds them in Settings → Environment variables or with set_environment_variable.`
+            `No environment variables in ${workspace}. A workspace admin adds them in Workspace → Environment variables or with set_environment_variable.`
           );
         }
         return ok(

@@ -1,4 +1,4 @@
-// Waiting for GitHub Actions before a merge (Settings → Repositories,
+// Waiting for GitHub Actions before a merge (Workspace → Repositories,
 // `workspaces.wait_for_ci`).
 //
 // When a session's work is finished, its pushed commit gets a watch

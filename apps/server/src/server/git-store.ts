@@ -647,7 +647,7 @@ export async function touchRepositoryAccess(
 
 /** Why a person can't reach a repository, for a settings or API answer. */
 const noAccessMessage = (name: string) =>
-  `You have no git access to ${name}. Add a token or connect GitHub in ${GIT_ACCESS_SETTINGS}, then connect it from Settings → Repositories.`;
+  `You have no git access to ${name}. Add a token or connect GitHub in ${GIT_ACCESS_SETTINGS}, then connect it from Workspace → Repositories.`;
 
 /**
  * Credentials to read a repository with on a person's behalf: their access,
@@ -695,7 +695,7 @@ export async function repositoryApiToken(
   if (!credential) {
     throw new GitStoreError(
       userId
-        ? `The session's person has no git access of their own to ${repository.name}, so ApexBuild can't reach GitHub for it. They can connect it in Settings → Repositories, with a token or GitHub connection from ${GIT_ACCESS_SETTINGS}.`
+        ? `The session's person has no git access of their own to ${repository.name}, so ApexBuild can't reach GitHub for it. They can connect it in Workspace → Repositories, with a token or GitHub connection from ${GIT_ACCESS_SETTINGS}.`
         : `The session belongs to nobody any more, so ApexBuild has no git access to reach GitHub for ${repository.name} with.`,
       409
     );
@@ -963,7 +963,7 @@ export async function removeRepositoryAccess(
 }
 
 // ---------------------------------------------------------------------------
-// The workspace's repositories (Settings → Repositories)
+// The workspace's repositories (Workspace → Repositories)
 
 function repositoriesWithAccess(workspaceId: string, userId: string) {
   return db()
@@ -1183,7 +1183,7 @@ export async function deleteRepository(
     // Not turned into the default image by itself: agents may need what theirs has.
     if (image) {
       throw new GitStoreError(
-        "The workspace's image is built from this repository. Choose another image in Workspace settings → Image first.",
+        "The workspace's image is built from this repository. Choose another image in Workspace → Image first.",
         409
       );
     }
@@ -1579,20 +1579,20 @@ export async function gitAccessInWorkspace(
     return {
       ok: false,
       error: userId
-        ? `${row.name} is one of the workspace's repositories, but the person this session works for has no git access to it, so it can't be cloned or pushed here. They can add a token or connect GitHub in ${GIT_ACCESS_SETTINGS}, then connect it in Settings → Repositories.`
+        ? `${row.name} is one of the workspace's repositories, but the person this session works for has no git access to it, so it can't be cloned or pushed here. They can add a token or connect GitHub in ${GIT_ACCESS_SETTINGS}, then connect it in Workspace → Repositories.`
         : `${row.name} is one of the workspace's repositories, but this session belongs to nobody any more, so it has no git access to it.`,
     };
   }
   if (request.access === "write" && row.readOnly) {
     return {
       ok: false,
-      error: `${row.name} is read-only in this workspace, so it can't be pushed. A workspace admin can turn that off in Settings → Repositories.`,
+      error: `${row.name} is read-only in this workspace, so it can't be pushed. A workspace admin can turn that off in Workspace → Repositories.`,
     };
   }
   if (request.access === "write" && !credential) {
     return {
       ok: false,
-      error: `${row.name} is public, and the person this session works for has no git access of their own to it, so it can't be pushed. They can add a token or connect GitHub in ${GIT_ACCESS_SETTINGS}, then connect it in Settings → Repositories.`,
+      error: `${row.name} is public, and the person this session works for has no git access of their own to it, so it can't be pushed. They can add a token or connect GitHub in ${GIT_ACCESS_SETTINGS}, then connect it in Workspace → Repositories.`,
     };
   }
 

@@ -299,7 +299,7 @@ test("the image page: choose a Dockerfile, watch it build and read its log", asy
     const wait = `while [ ! -e ${(hold.step as { waitForFile: string }).waitForFile} ]; do sleep 0.1; done`;
     await host.commit({ "docker/Dockerfile": `FROM debian:trixie\nRUN echo Installing things && ${wait}\nRUN echo Almost there\n` });
     const { page } = m;
-    await page.goto(`/${team.slug}/settings/image`);
+    await page.goto(`/${team.slug}/image`);
     await page.getByRole("radio", { name: /^Dockerfile/ }).check({ force: true });
     await page.getByRole("textbox", { name: "Dockerfile" }).fill("docker/Dockerfile");
     await page.getByRole("button", { name: "Save changes" }).click();

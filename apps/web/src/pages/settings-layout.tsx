@@ -29,12 +29,3 @@ export function ServerSettingsLayout() {
     </SettingsShell>
   );
 }
-
-/** The workspace's own settings. Its nav lists only the workspace's sections. */
-export function WorkspaceSettingsLayout() {
-  return (
-    <SettingsShell area="workspace">
-      <KeepAliveOutlet depth={2} />
-    </SettingsShell>
-  );
-}

@@ -461,7 +461,7 @@ test("nothing is cut off on a narrow screen", async ({ page }) => {
     settings: { sandbox: true },
     status: { revision: 3, state: "problem", message: "A long message about /a/very/long/path/without/any/spaces/at/all/that/could/widen/the/page." },
   });
-  for (const path of ["/settings/workers", "/settings/workers/local", "/acme/settings/image"]) {
+  for (const path of ["/settings/workers", "/settings/workers/local", "/acme/image"]) {
     await page.goto(path);
     await expect(page.getByText(/Built-in worker/).first()).toBeVisible();
     // Neither the page nor what scrolls in it is wider than the screen; the strip of sections may be.

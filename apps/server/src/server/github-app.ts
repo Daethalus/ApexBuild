@@ -360,7 +360,7 @@ export async function createInstallationToken(
     }
     if (request.repositories?.length && (/repositor/i.test(message) || !message)) {
       throw new GitHubAppError(
-        `${request.repositories.join(", ")} isn't one of the repositories the GitHub App can access. Choose it on GitHub (Settings → Repositories → Manage on GitHub).`,
+        `${request.repositories.join(", ")} isn't one of the repositories the GitHub App can access. Choose it on GitHub (Workspace → Repositories → Manage on GitHub).`,
         422
       );
     }

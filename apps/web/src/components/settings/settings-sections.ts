@@ -20,23 +20,24 @@ import {
 } from "lucide-react";
 
 import type { AppMode } from "@/lib/app-mode";
+import { isWorkspaceAdmin, type WorkspaceRole } from "@/lib/workspaces/types";
 
 export const SETTINGS_GROUPS = ["Workspace", "Server", "Personal"] as const;
 
 /**
- * Where a section's page lives. A `workspace` section belongs to one workspace
- * and names it in the URL; a `global` one — an account's own settings, the
- * server's — is the same on every workspace, so its URL names none.
+ * Where a section's page lives. A `workspace` section belongs to one workspace:
+ * it is one of the workspace's own pages, listed in its sidebar. A `global` one
+ * — an account's own settings, the server's — is the same on every workspace, so
+ * its URL names none.
  */
 export type SettingsScope = "workspace" | "global";
 
 /**
- * Which settings screen lists a section: the workspace's own settings
- * (`/{workspace}/settings`), an account's personal settings at `/settings/...`,
- * or the server's own screen, Server settings, which server admins open from
- * the user menu.
+ * Which settings screen lists a `global` section: an account's personal
+ * settings, or the server's own screen, Server settings, which server admins
+ * open from the user menu.
  */
-export type SettingsArea = "workspace" | "personal" | "server";
+export type SettingsArea = "personal" | "server";
 
 type SettingsSectionDef = {
   slug: string;
@@ -397,18 +398,24 @@ export const settingsSections = [
 
 export type SettingsSection = (typeof settingsSections)[number];
 export type SettingsSlug = SettingsSection["slug"];
+export type WorkspaceSection = Extract<SettingsSection, { scope: "workspace" }>;
+export type WorkspaceSlug = WorkspaceSection["slug"];
 
 /**
- * A settings section's page. A workspace section lives in the workspace the
- * URL names; an account or server section is the same whichever workspace the
- * visitor is in, so it lives at `/settings/...` with no workspace in the URL.
- * `workspace` is the URL's slug — empty outside a workspace, where only the
- * global sections are shown.
+ * The workspace's own sections `role` may open: members see the ones marked
+ * `members`, admins all of them.
  */
-export const settingsHref = (workspace: string, slug: SettingsSlug) =>
-  settingsSection(slug).scope === "workspace"
-    ? `/${encodeURIComponent(workspace)}/settings/${slug}`
-    : `/settings/${slug}`;
+export const workspaceSections = (role: WorkspaceRole | null, mode: AppMode): WorkspaceSection[] =>
+  settingsSections.filter(
+    (section): section is WorkspaceSection =>
+      section.scope === "workspace" &&
+      !("serverModeOnly" in section && mode === "local") &&
+      role !== null &&
+      (isWorkspaceAdmin(role) || "members" in section)
+  );
+
+/** The page of an account or server section: the same whichever workspace the visitor is in. */
+export const settingsHref = (slug: Exclude<SettingsSlug, WorkspaceSlug>) => `/settings/${slug}`;
 
 export function settingsSection(slug: SettingsSlug): SettingsSection {
   return settingsSections.find((section) => section.slug === slug)!;
@@ -418,16 +425,13 @@ export function settingsSection(slug: SettingsSlug): SettingsSection {
 export const sectionLabel = (section: SettingsSection, mode: AppMode): string =>
   mode === "local" && "localLabel" in section ? section.localLabel : section.label;
 
-export const settingsArea = (section: SettingsSection): SettingsArea =>
-  section.group === "Workspace"
-    ? "workspace"
-    : section.group === "Server"
-      ? "server"
-      : "personal";
+/** What a section's page says it is for. */
+export const sectionDescription = (section: SettingsSection, mode: AppMode): string =>
+  mode === "local" && "localDescription" in section ? section.localDescription : section.description;
 
 /**
  * Where the user menu's "Server settings" item goes: the first server section.
  * Its URL names no workspace, so the link is the same in every workspace.
  */
 export const serverSettingsHref = (mode: AppMode) =>
-  settingsHref("", mode === "local" ? "github-app" : "registration");
+  settingsHref(mode === "local" ? "github-app" : "registration");

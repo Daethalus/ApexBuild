@@ -202,7 +202,7 @@ export function refusedTokenCall(
   if (method === "GET") return null;
   const name = `${target.owner}/${target.repo}`;
   if (options.readOnly) {
-    return `${name} is read-only in this workspace, so github_api only reads it. A workspace admin can turn that off in Settings → Repositories.`;
+    return `${name} is read-only in this workspace, so github_api only reads it. A workspace admin can turn that off in Workspace → Repositories.`;
   }
   const [area, id] = target.rest;
   if (area === "forks" || area === "generate") {

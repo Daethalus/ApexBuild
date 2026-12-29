@@ -1080,7 +1080,7 @@ test("list_repositories shows the caller's own git access to each repository", a
     "- web — https://github.com/acme/web (default branch main, your access: GitHub (acme)) · The front end"
   );
   assert.equal(lines[2], "- docs — https://github.com/acme/docs (default branch main, public: read-only for you)");
-  assert.match(lines[3], /^- secret — .*no access for you: connect it in Settings → Repositories\)$/);
+  assert.match(lines[3], /^- secret — .*no access for you: connect it in Workspace → Repositories\)$/);
   assert.equal(
     lines[4],
     "- handbook — https://github.com/acme/handbook (default branch main, read-only in this workspace: agents clone it and never push, your access: GitHub (acme)) · Team handbook"

@@ -11,24 +11,22 @@ import {
 } from "@/components/ui/input-group";
 import { type AppMode, useAppMode } from "@/lib/app-mode";
 import { cn } from "@/lib/utils";
-import { isWorkspaceAdmin, type WorkspaceRole } from "@/lib/workspaces/types";
-import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 
 import { useCurrentUser } from "../auth/current-user-provider";
-import { useWorkspaces } from "../workspaces/workspaces-provider";
 import {
   sectionLabel,
   SETTINGS_GROUPS,
   type SettingsArea,
   type SettingsSection,
-  settingsArea,
   settingsHref,
   settingsSections,
 } from "./settings-sections";
 
-const isActive = (workspace: string, pathname: string | null, section: SettingsSection) => {
+type GlobalSection = Extract<SettingsSection, { scope: "global" }>;
+
+const isActive = (pathname: string | null, section: GlobalSection) => {
   if (pathname === null) return false;
-  const href = settingsHref(workspace, section.slug);
+  const href = settingsHref(section.slug);
   return pathname === href || pathname.startsWith(`${href}/`);
 };
 
@@ -38,46 +36,24 @@ const matches = (section: SettingsSection, query: string, mode: AppMode) =>
   );
 
 /**
- * The sections `area` lists. Workspace settings list only the workspace's own
- * sections: members see the ones marked `members`, admins the rest. Account
- * settings list an account's personal sections, and server settings the
- * server's, for server admins only.
+ * The sections `area` lists: an account's personal ones, or the server's, for
+ * server admins only. A workspace's own are in its sidebar.
  */
-const visibleSections = (
-  area: SettingsArea,
-  role: WorkspaceRole | null,
-  serverAdmin: boolean,
-  mode: AppMode
-) =>
-  settingsSections.filter((section) => {
-    if (settingsArea(section) !== area) return false;
-    if ("serverModeOnly" in section && mode === "local") return false;
-    if (area === "workspace") {
-      return (
-        role !== null &&
-        (isWorkspaceAdmin(role) || ("members" in section && section.members === true))
-      );
-    }
-    if (area === "server") return serverAdmin;
-    return true;
-  });
-
-/** The URL's workspace, and the sections the signed-in user sees there. */
-function useVisibleSections(area: SettingsArea) {
-  const workspace = useWorkspaceSlug();
-  const { role } = useWorkspaces();
+function useVisibleSections(area: SettingsArea): GlobalSection[] {
   const { user } = useCurrentUser();
   const mode = useAppMode();
-  return {
-    workspace,
-    sections: visibleSections(area, role, user.serverAdmin, mode),
-  };
+  if (area === "server" && !user.serverAdmin) return [];
+  const group = area === "server" ? "Server" : "Personal";
+  return settingsSections.filter(
+    (section): section is GlobalSection =>
+      section.group === group && !("serverModeOnly" in section && mode === "local")
+  );
 }
 
 /** Searchable section list shown beside the settings content on wide screens. */
 export function SettingsSidebarNav({ area }: { area: SettingsArea }) {
   const router = useRouter();
-  const { workspace, sections } = useVisibleSections(area);
+  const sections = useVisibleSections(area);
   const mode = useAppMode();
   const [query, setQuery] = useState("");
   const normalized = query.trim().toLowerCase();
@@ -88,7 +64,7 @@ export function SettingsSidebarNav({ area }: { area: SettingsArea }) {
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter" && results[0]) {
       event.preventDefault();
-      router.push(settingsHref(workspace, results[0].slug));
+      router.push(settingsHref(results[0].slug));
     } else if (event.key === "Escape" && query) {
       event.preventDefault();
       setQuery("");
@@ -122,9 +98,9 @@ export function SettingsSidebarNav({ area }: { area: SettingsArea }) {
       </InputGroup>
       {/* URL reads live behind Suspense so the settings shell stays URL-independent. */}
       <Suspense
-        fallback={<SectionLinks pathname={null} sections={results} workspace={workspace} />}
+        fallback={<SectionLinks pathname={null} sections={results} />}
       >
-        <ActiveSectionLinks sections={results} workspace={workspace} />
+        <ActiveSectionLinks sections={results} />
       </Suspense>
     </div>
   );
@@ -132,22 +108,18 @@ export function SettingsSidebarNav({ area }: { area: SettingsArea }) {
 
 function ActiveSectionLinks({
   sections,
-  workspace,
 }: {
-  sections: readonly SettingsSection[];
-  workspace: string;
+  sections: readonly GlobalSection[];
 }) {
-  return <SectionLinks pathname={usePathname()} sections={sections} workspace={workspace} />;
+  return <SectionLinks pathname={usePathname()} sections={sections} />;
 }
 
 function SectionLinks({
   pathname,
   sections,
-  workspace,
 }: {
   pathname: string | null;
-  sections: readonly SettingsSection[];
-  workspace: string;
+  sections: readonly GlobalSection[];
 }) {
   const mode = useAppMode();
   if (sections.length === 0) {
@@ -163,7 +135,7 @@ function SectionLinks({
             <p className="px-2 pb-1.5 font-medium text-muted-foreground text-xs">{group}</p>
             <ul aria-label={group} className="space-y-0.5">
               {items.map((section) => {
-                const active = isActive(workspace, pathname, section);
+                const active = isActive(pathname, section);
                 const Icon = section.icon;
                 return (
                   <li key={section.slug}>
@@ -175,7 +147,7 @@ function SectionLinks({
                           ? "bg-muted font-medium text-foreground"
                           : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                       )}
-                      href={settingsHref(workspace, section.slug)}
+                      href={settingsHref(section.slug)}
                     >
                       <Icon className="size-4 shrink-0" />
                       {sectionLabel(section, mode)}
@@ -193,32 +165,28 @@ function SectionLinks({
 
 /** Horizontal section strip that replaces the sidebar nav on narrow screens. */
 export function SettingsMobileNav({ area }: { area: SettingsArea }) {
-  const { workspace, sections } = useVisibleSections(area);
+  const sections = useVisibleSections(area);
   return (
-    <Suspense fallback={<MobileLinks pathname={null} sections={sections} workspace={workspace} />}>
-      <ActiveMobileLinks sections={sections} workspace={workspace} />
+    <Suspense fallback={<MobileLinks pathname={null} sections={sections} />}>
+      <ActiveMobileLinks sections={sections} />
     </Suspense>
   );
 }
 
 function ActiveMobileLinks({
   sections,
-  workspace,
 }: {
-  sections: readonly SettingsSection[];
-  workspace: string;
+  sections: readonly GlobalSection[];
 }) {
-  return <MobileLinks pathname={usePathname()} sections={sections} workspace={workspace} />;
+  return <MobileLinks pathname={usePathname()} sections={sections} />;
 }
 
 function MobileLinks({
   pathname,
   sections,
-  workspace,
 }: {
   pathname: string | null;
-  sections: readonly SettingsSection[];
-  workspace: string;
+  sections: readonly GlobalSection[];
 }) {
   const mode = useAppMode();
   return (
@@ -227,7 +195,7 @@ function MobileLinks({
       className="flex shrink-0 gap-1 overflow-x-auto border-b px-4 py-2 [scrollbar-width:none] lg:hidden"
     >
       {sections.map((section) => {
-        const active = isActive(workspace, pathname, section);
+        const active = isActive(pathname, section);
         const Icon = section.icon;
         return (
           <Link
@@ -238,7 +206,7 @@ function MobileLinks({
                 ? "bg-muted font-medium text-foreground"
                 : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
             )}
-            href={settingsHref(workspace, section.slug)}
+            href={settingsHref(section.slug)}
             key={section.slug}
             ref={active ? (el) => el?.scrollIntoView({ block: "nearest", inline: "nearest" }) : undefined}
           >

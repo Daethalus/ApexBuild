@@ -106,6 +106,7 @@ const accountArticle = () => import("@/pages/account-article");
 const settingsLayouts = () => import("@/pages/settings-layout");
 const settings = () => import("@/pages/settings");
 const workspaceLayout = () => import("@/pages/workspace-layout");
+const workspace = () => import("@/pages/workspace");
 const inbox = () => import("@/pages/inbox");
 const sessions = () => import("@/pages/sessions");
 const tasks = () => import("@/pages/tasks");
@@ -243,37 +244,42 @@ export const routes: RouteObject[] = [
                 { path: "new", ...lazy(agents, "NewAgentPage") },
                 { path: ":id", ...lazy(agents, "AgentPage") },
               ]),
+              { path: "repositories", ...lazy(workspace, "RepositoriesSettings") },
+              { path: "environment-variables", ...lazy(workspace, "EnvironmentVariablesSettings") },
+              { path: "image", ...lazy(workspace, "WorkspaceImageSettings") },
               {
-                path: "settings",
-                ...lazy(settingsLayouts, "WorkspaceSettingsLayout"),
+                // Members get the pages above; the rest are the admins'.
+                loader: ({ params }) =>
+                  requireWorkspaceAdmin(
+                    params.workspace!,
+                    `/${encodeURIComponent(params.workspace!)}/agents`
+                  ),
+                shouldRevalidate: once,
                 children: [
-                  { index: true, loader: toWorkspace("/settings/general") },
-                  // Settings that once lived in a workspace: old links still work.
+                  { path: "general", ...lazy(workspace, "WorkspaceGeneralSettings") },
+                  {
+                    path: "members",
+                    loader: serverModeOnly("/:workspace/general"),
+                    ...lazy(workspace, "WorkspaceMembersSettings"),
+                  },
+                  { path: "connectors", ...lazy(workspace, "ConnectorsSettings") },
+                ],
+              },
+              {
+                // A workspace had a settings screen of its own: old links still work.
+                path: "settings",
+                children: [
+                  { index: true, loader: toWorkspace("/general") },
+                  { path: "general", loader: toWorkspace("/general") },
+                  { path: "repositories", loader: toWorkspace("/repositories") },
+                  { path: "connectors", loader: toWorkspace("/connectors") },
+                  { path: "environment-variables", loader: toWorkspace("/environment-variables") },
+                  { path: "image", loader: toWorkspace("/image") },
+                  { path: "members", loader: toWorkspace("/members") },
                   { path: "account", loader: to("/settings/account") },
                   { path: "model-secrets", loader: to("/settings/model-secrets") },
                   { path: "registration", loader: to("/settings/registration") },
                   { path: "github-app", loader: to("/settings/github-app") },
-                  { path: "repositories", ...lazy(settings, "RepositoriesSettings") },
-                  { path: "environment-variables", ...lazy(settings, "EnvironmentVariablesSettings") },
-                  { path: "image", ...lazy(settings, "WorkspaceImageSettings") },
-                  {
-                    // Members get the pages above; the rest are the admins'.
-                    loader: ({ params }) =>
-                      requireWorkspaceAdmin(
-                        params.workspace!,
-                        `/${encodeURIComponent(params.workspace!)}/agents`
-                      ),
-                    shouldRevalidate: once,
-                    children: [
-                      { path: "general", ...lazy(settings, "WorkspaceGeneralSettings") },
-                      {
-                        path: "members",
-                        loader: serverModeOnly("/:workspace/settings/general"),
-                        ...lazy(settings, "WorkspaceMembersSettings"),
-                      },
-                      { path: "connectors", ...lazy(settings, "ConnectorsSettings") },
-                    ],
-                  },
                 ],
               },
             ],

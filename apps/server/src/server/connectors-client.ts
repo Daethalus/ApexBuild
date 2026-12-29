@@ -250,7 +250,7 @@ export async function clientCredentialsToken(opts: {
     const code = typeof body?.error === "string" ? body.error : `HTTP ${res.status}`;
     const description = typeof body?.error_description === "string" ? ` (${body.error_description.slice(0, 200)})` : "";
     throw new ConnectorError(
-      `${opts.label}'s token endpoint refused the client credentials: ${code}${description}. A workspace admin can check them in Settings → Connectors.`,
+      `${opts.label}'s token endpoint refused the client credentials: ${code}${description}. A workspace admin can check them in Workspace → Connectors.`,
       res.ok ? 424 : 401
     );
   }
@@ -395,7 +395,7 @@ export async function withConnectorMcp<T>(
       await client.close().catch(() => {});
     }
   }
-  throw new ConnectorError(`${opts.label} kept refusing ApexBuild's token. A workspace admin must sign in again in Settings → Connectors.`, 401, true);
+  throw new ConnectorError(`${opts.label} kept refusing ApexBuild's token. A workspace admin must sign in again in Workspace → Connectors.`, 401, true);
 }
 
 /** One of the server's tools, as ApexBuild caches it (`connectors.tools`). */
@@ -476,9 +476,9 @@ function describe(err: unknown, signal: AbortSignal, opts: ConnectorCallOptions)
   const status = httpStatus(err);
   if (status === 401) {
     return opts.auth.token
-      ? new ConnectorError(`${label} refused ApexBuild's token. A workspace admin must sign in again in Settings → Connectors.`, 401, true)
+      ? new ConnectorError(`${label} refused ApexBuild's token. A workspace admin must sign in again in Workspace → Connectors.`, 401, true)
       : new ConnectorError(
-          `${label} refused the credentials ApexBuild sent (HTTP 401). A workspace admin can update them in Settings → Connectors.`,
+          `${label} refused the credentials ApexBuild sent (HTTP 401). A workspace admin can update them in Workspace → Connectors.`,
           401
         );
   }

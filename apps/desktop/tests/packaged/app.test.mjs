@@ -483,9 +483,9 @@ describe("packaged app", { timeout: 600_000 }, () => {
     const { workers } = (await api("GET", "/api/workers")).body;
     assert.equal(workers.find((worker) => worker.builtIn).settings.fullAccess, true);
 
-    for (const url of ["/settings/account", "/desk/settings/general"]) {
+    for (const [url, heading] of [["/settings/account", "Account"], ["/desk/general", "General"]]) {
       await go(url);
-      await page.getByRole("heading", { level: 2 }).first().waitFor();
+      await page.getByRole("heading", { name: heading, exact: true }).first().waitFor();
       assert.equal(await page.getByText(/organization/i).filter({ visible: true }).count(), 0, url);
     }
     await quit(session);

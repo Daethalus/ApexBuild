@@ -29,12 +29,12 @@ const pages: [path: string, text: string | RegExp, tab: string][] = [
   ["/acme/agents", "Reviewer", "Agents · Acme"],
   ["/acme/agents/new", "Add fallback", "New agent · Acme"],
   [`/acme/agents/${ids.agent}`, "Add fallback", "Lead · Acme"],
-  ["/acme/settings/general", "Payments platform team", "Settings · Acme"],
-  ["/acme/settings/repositories", /hello-world/i, "Settings · Acme"],
-  ["/acme/settings/connectors", "Docs search", "Settings · Acme"],
-  ["/acme/settings/environment-variables", "ELEVENLABS_API_KEY", "Settings · Acme"],
-  ["/acme/settings/image", "From a registry", "Settings · Acme"],
-  ["/acme/settings/members", "Grace Hopper", "Settings · Acme"],
+  ["/acme/general", "Payments platform team", "General · Acme"],
+  ["/acme/repositories", /hello-world/i, "Repositories · Acme"],
+  ["/acme/connectors", "Docs search", "Connectors · Acme"],
+  ["/acme/environment-variables", "ELEVENLABS_API_KEY", "Environment variables · Acme"],
+  ["/acme/image", "From a registry", "Image · Acme"],
+  ["/acme/members", "Grace Hopper", "Members · Acme"],
   ["/settings/account", "ada@example.com", "Settings"],
   ["/settings/organizations", "Acme Inc", "Settings"],
   [`/settings/organizations/${ids.organization}`, "Grace Hopper", "Settings"],
@@ -69,7 +69,13 @@ for (const [path, text, tab] of pages) {
 const redirects: [from: string, to: string][] = [
   ["/acme", "/acme/tasks"],
   ["/settings", "/settings/account"],
-  ["/acme/settings", "/acme/settings/general"],
+  ["/acme/settings", "/acme/general"],
+  ["/acme/settings/general", "/acme/general"],
+  ["/acme/settings/repositories", "/acme/repositories"],
+  ["/acme/settings/connectors", "/acme/connectors"],
+  ["/acme/settings/environment-variables", "/acme/environment-variables"],
+  ["/acme/settings/image", "/acme/image"],
+  ["/acme/settings/members", "/acme/members"],
   ["/acme/settings/account", "/settings/account"],
   ["/acme/settings/registration", "/settings/registration"],
   ["/acme/settings/github-app", "/settings/github-app"],
@@ -147,7 +153,7 @@ test.describe("signed out", () => {
     "/onboarding",
     "/acme",
     "/acme/tasks",
-    "/acme/settings/general",
+    "/acme/general",
     "/a/b/c/d",
   ]) {
     test(`${path} goes to sign in`, async ({ page }) => {
@@ -193,15 +199,15 @@ test.describe("a member who isn't an admin", () => {
   test.beforeEach(({ context }) => setCookies(context, { mock: "member" }));
 
   for (const [from, to] of [
-    ["/acme/settings/general", "/acme/agents"],
-    ["/acme/settings/members", "/acme/agents"],
-    ["/acme/settings/connectors", "/acme/agents"],
+    ["/acme/general", "/acme/agents"],
+    ["/acme/members", "/acme/agents"],
+    ["/acme/connectors", "/acme/agents"],
     ["/settings/registration", "/settings/account"],
     ["/settings/github-app", "/settings/account"],
     ["/settings/workers", "/settings/account"],
     ["/settings/workers/local", "/settings/account"],
-    ["/acme/settings/image", "/acme/settings/image"],
-    ["/acme/settings/repositories", "/acme/settings/repositories"],
+    ["/acme/image", "/acme/image"],
+    ["/acme/repositories", "/acme/repositories"],
   ]) {
     test(`${from} opens ${to}`, async ({ page }) => {
       await page.goto(from);
