@@ -177,7 +177,7 @@ export class SandboxWorker {
     const { current, config } = this.#runtimes;
     if (this.#stores?.runtime !== current) this.#useStores(current);
     const claim = this.#claim;
-    if (claim && (claim.runtime !== current || !config?.settings.enabled || claim.slots !== config.settings.slots)) {
+    if (claim && (claim.runtime !== this.#runtimes.forRuns || !config?.settings.enabled || claim.slots !== config.settings.slots)) {
       claim.abort.abort();
     }
     this.#wake();
@@ -352,7 +352,7 @@ export class SandboxWorker {
     const signal = AbortSignal.any([this.#stopping.signal, this.#draining.signal]);
     let delay = CLAIM_ERROR_MIN_MS;
     while (!signal.aborted) {
-      const { config, current: runtime } = this.#runtimes;
+      const { config, forRuns: runtime } = this.#runtimes;
       const slots = config?.settings.enabled ? config.settings.slots : 0;
       const free = slots - this.#tracked.size - this.#destroying.size;
       if (free <= 0 || !runtime) {
@@ -493,7 +493,7 @@ export class SandboxWorker {
     if (signal.aborted) return;
     const stopped = new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
     await Promise.race([this.#runtimes.check(runtime), stopped]);
-    if (this.#runtimes.current === runtime) return;
+    if (this.#runtimes.forRuns === runtime) return;
     // The one in flight was written before.
     await this.#heartbeat;
     await this.heartbeat();

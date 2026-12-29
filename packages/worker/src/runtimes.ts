@@ -15,7 +15,7 @@ import type { LeftStore } from "./left-behind.ts";
 import { providerKey, type WorkerConfig } from "./settings.ts";
 
 const DETECT_MS = 5 * 60_000;
-/** While there is no engine: somebody may be installing or starting one. A look then costs next to nothing. */
+/** While there is no engine (somebody may be installing or starting one), or it is too slow. */
 const DETECT_ENGINE_MS = 30_000;
 const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 60_000;
@@ -29,7 +29,12 @@ export type Detected = {
   engine: ContainerEngine | null;
   /** ApexBuild's own image. */
   apexImage: string;
+  /** What gave no answer in time: it may work, on a machine that is busy. */
+  slow?: readonly Part[];
 };
+
+/** What a worker's settings may need of its machine. */
+type Part = "docker" | "podman" | "sandbox" | "gpu";
 
 /** Where providers come from. `providers.ts` has the real ones, tests use fakes. */
 export type ProviderSource = {
@@ -129,6 +134,8 @@ export class Runtimes {
   /** Aborted when `#key` changes or the worker stops: whoever waits for the old one looks again. */
   #superseded = new AbortController();
   #current: Runtime | null = null;
+  /** The machine didn't answer in time when it was last looked at. `#current` stays, with all it is doing. */
+  #slow = false;
   readonly #retired = new Set<Runtime>();
   /** Providers being made, by key. Those with an engine are made one at a time. */
   readonly #making = new Map<string, { engine: boolean; done: Promise<void>; abort: AbortController }>();
@@ -148,9 +155,14 @@ export class Runtimes {
     return this.#config;
   }
 
-  /** The provider new runs get. Null while there is none that can take them. */
+  /** The provider, whose images and session files the worker looks after. Null while there is none that works. */
   get current(): Runtime | null {
     return this.#current;
+  }
+
+  /** The provider new runs get: the current one, unless its machine is too slow for them now. */
+  get forRuns(): Runtime | null {
+    return this.#slow ? null : this.#current;
   }
 
   get capabilities(): WorkerCapabilities | undefined {
@@ -174,20 +186,23 @@ export class Runtimes {
   /** Look at the machine, now and every few minutes. */
   start(): void {
     if (this.#timer || this.#stopping.signal.aborted) return;
-    const wait = () => {
-      const every = this.#options.detectMs ?? DETECT_MS;
-      this.#timer = setTimeout(look, this.#detected?.result.engine ? every : Math.min(every, DETECT_ENGINE_MS));
-    };
-    const look = () => {
+    void this.#look();
+    this.#lookLater();
+  }
+
+  #lookLater() {
+    if (this.#timer) clearTimeout(this.#timer);
+    const every = this.#options.detectMs ?? DETECT_MS;
+    const soon = !this.#detected?.result.engine || this.#slow;
+    this.#timer = setTimeout(() => {
       void this.#look();
-      wait();
-    };
-    look();
+      this.#lookLater();
+    }, soon ? Math.min(every, DETECT_ENGINE_MS) : every);
   }
 
   /**
    * A container couldn't be made: look whether the machine still can. When it
-   * can't, there is no `current` provider afterwards, and the status says why.
+   * can't, there is no provider `forRuns` afterwards, and the status says why.
    */
   async check(runtime: Runtime): Promise<void> {
     if (runtime.engine && this.#current === runtime) await this.#look();
@@ -251,6 +266,7 @@ export class Runtimes {
   #retireCurrent() {
     const runtime = this.#current;
     this.#current = null;
+    this.#slow = false;
     if (runtime) this.#dispose(runtime);
   }
 
@@ -325,7 +341,7 @@ export class Runtimes {
       const fresh = known?.engine === settings.engine && Date.now() - known.at < DETECTION_FRESH_MS;
       detected = fresh && !lookAgain ? known.result : await unlessAborted(this.#detect(settings.engine), superseded);
       const missing = whatIsMissing(config, detected);
-      if (missing) throw new Error(missing);
+      if (missing) throw new Error(missing.reason);
       // Changed quickly several times: the one in the making was told to stop,
       // and the next waits for that instead of starting beside it. Also one for
       // these settings, when they were changed there and back.
@@ -387,21 +403,38 @@ export class Runtimes {
 
   #found(engine: WorkerEngine, result: Detected) {
     if (this.#stopping.signal.aborted) return;
+    const { settings } = this.#config ?? {};
+    const used = settings?.runtime === "container" && settings.engine === engine ? this.#current?.engine : null;
+    // `auto` may find the other engine first now: no reason to leave this one.
+    const missing = used ? whatIsMissing(this.#config!, { ...result, engine: used }, result.engine?.name) : null;
+    if (missing && result.slow?.includes(missing.part)) {
+      // No answer isn't a no: a disk that is busy with an image makes every container slow. Giving
+      // the provider up would end that build, which starts again, and so on. What the machine
+      // can do stays what was last seen.
+      this.#slow = true;
+      this.#lookLater();
+      const name = (used!.server ?? used!.name) === "podman" ? "Podman" : "Docker";
+      const message =
+        `${name} is too slow for new runs now. The machine or its disk is very busy, or ${name} hangs and needs a restart. ` +
+        "What is under way goes on.";
+      if (this.#state.message !== message) this.#options.log(`Taking no new runs: ${message}`);
+      this.#set({ state: "problem", message });
+      return;
+    }
+    if (this.#slow && !missing) {
+      this.#slow = false;
+      this.#options.log("Taking runs again.");
+      this.#set({ state: "ready" });
+    }
     const before = JSON.stringify(this.capabilities);
     this.#detected = { engine, at: Date.now(), result };
     if (before === JSON.stringify(result.capabilities)) return;
     this.#retry?.();
-    const { settings } = this.#config ?? {};
-    if (this.#current && settings?.runtime === "container" && settings.engine === engine) {
-      const { engine: used } = this.#current;
-      // `auto` may find the other engine first now: no reason to leave this one.
-      const missing = used && whatIsMissing(this.#config!, { ...result, engine: used }, result.engine?.name);
-      if (missing) {
-        this.#options.log(`Taking no new runs: ${missing}`);
-        this.#retireCurrent();
-        this.#set({ state: "problem", message: missing });
-        this.#prepare();
-      }
+    if (missing) {
+      this.#options.log(`Taking no new runs: ${missing.reason}`);
+      this.#retireCurrent();
+      this.#set({ state: "problem", message: missing.reason });
+      this.#prepare();
     }
     this.#options.changed();
   }
@@ -423,31 +456,34 @@ function preparingMessage({ settings }: WorkerConfig): string {
 }
 
 /**
- * Why these settings can't work on this machine, for a person; null when they
- * can. `checked` is the engine the sandbox and GPU were looked at with, when
- * that may be another than `engine`.
+ * What these settings need and this machine hasn't got, with the reason for a
+ * person; null when nothing is missing. `checked` is the engine the sandbox and GPU
+ * were looked at with, when that may be another than `engine`.
  */
 function whatIsMissing(
   { settings }: WorkerConfig,
   { capabilities, engine }: Detected,
   checked: string | undefined = engine?.name
-): string | null {
+): { part: Part; reason: string } | null {
   if (!engine || !capabilities[engine.name].available) {
     const { docker, podman } = capabilities;
     const absent = ({ reason }: Availability) => /isn't installed/.test(reason ?? "");
-    if (!engine && settings.engine === "auto" && absent(docker) && absent(podman)) {
-      return "Neither Docker nor Podman is installed.";
-    }
     const asked = settings.engine !== "auto" ? settings.engine : (engine?.name ?? (absent(docker) ? "podman" : "docker"));
-    return capabilities[asked].reason ?? "Neither Docker nor Podman answers on this machine.";
+    const part = engine?.name ?? asked;
+    if (!engine && settings.engine === "auto" && absent(docker) && absent(podman)) {
+      return { part, reason: "Neither Docker nor Podman is installed." };
+    }
+    return { part, reason: capabilities[asked].reason ?? "Neither Docker nor Podman answers on this machine." };
   }
   if (checked !== engine.name) return null;
   // What nobody could look at yet the provider tries itself, and says what is wrong.
   const lacks = ({ available, unknown }: Availability) => !available && !unknown;
   if (settings.sandbox && lacks(capabilities.sandbox)) {
-    return capabilities.sandbox.reason ?? "Sandboxes don't work on this machine.";
+    return { part: "sandbox", reason: capabilities.sandbox.reason ?? "Sandboxes don't work on this machine." };
   }
-  if (settings.gpu && lacks(capabilities.gpu)) return capabilities.gpu.reason ?? "This machine has no GPU for containers.";
+  if (settings.gpu && lacks(capabilities.gpu)) {
+    return { part: "gpu", reason: capabilities.gpu.reason ?? "This machine has no GPU for containers." };
+  }
   return null;
 }
 

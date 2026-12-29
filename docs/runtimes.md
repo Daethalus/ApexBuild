@@ -73,6 +73,10 @@ page shows this computer alone). The worker gets them with every heartbeat.
   every 30 seconds while there is no engine, right after a provider was made, and
   when a run can't be created: then the server hears of a stopped engine before it
   gets the run back, so the run waits instead of failing.
+- **Slow isn't gone.** An engine that refuses is down, and its provider is given up. One that
+  gives no answer in time may only be busy: a slow disk that writes a large image makes every
+  container wait. Then the worker says that it is too slow and takes no new runs, but the
+  provider stays, with its runs and the image it builds, and the worker looks again every 30 seconds.
 - The worker reports `capabilities` (what its machine can do, each with a reason
   when it can't) and `status` (whether the settings are applied). The page offers
   a switch only where the capability is there, and shows the reason otherwise.

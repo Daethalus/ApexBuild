@@ -264,6 +264,95 @@ test("the engine stops before anybody looked: a run it can't make goes back once
   await other.worker.stop();
 });
 
+const slowMachine = (part: "docker" | "gpu") => ({
+  ...machine(part === "docker" ? { docker: no("Docker doesn't answer. Restart it.") } : { gpu: no("docker run didn't finish within 30 s.") }),
+  slow: [part],
+});
+
+for (const part of ["docker", "gpu"] as const) {
+  test(`a machine too slow to answer (${part}) gets no new runs, but its image goes on being built`, { timeout: 60_000 }, async (t) => {
+    const { backend, source, worker, ready, status, logs } = setup({ runtime: "container", gpu: true }, { times: { detectMs: 40 } });
+    t.after(() => worker.stop());
+    backend.answer = { images: [{ id: "img_1", source: { kind: "registry", image: "node:24" } }] };
+    const build = deferred<void>();
+    const builds: AbortSignal[] = [];
+    let built = false;
+    const create = source.create;
+    source.create = async (...args) => {
+      const provider = (await create(...args)) as FakeProvider;
+      provider.images = {
+        list: async () => (built ? [{ id: "img_1", sizeBytes: 1 }] : []),
+        prepare: async (_request, _hooks, signal) => {
+          builds.push(signal);
+          await build.promise;
+          built = true;
+          return { sizeBytes: 1 };
+        },
+        prune: async () => {},
+      };
+      return provider;
+    };
+    worker.start();
+    await waitFor("the build", () => builds.length === 1);
+    await ready();
+    backend.push([claimed()]);
+    await waitFor("a run", () => worker.tracked[0]?.state === "running");
+
+    source.machine = slowMachine(part);
+    await waitFor("the problem", () => /^Docker is too slow for new runs now\./.test(status()?.message ?? ""));
+    assert.equal(status()?.state, "problem");
+    const looks = source.detections.length;
+    await waitFor("more looks", () => source.detections.length > looks + 3);
+    const claims = backend.claimCalls;
+    backend.push([claimed()]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(backend.claimCalls, claims, "nothing is claimed");
+    assert.equal(builds[0].aborted, false, "the build goes on");
+    assert.equal(source.made[0].closed, 0);
+    assert.equal(worker.tracked.length, 1, "so does the run");
+    // What it can do is what was last seen, so the page doesn't take the switch for the GPU away.
+    assert.equal(backend.heartbeats.at(-1)?.capabilities?.gpu.available, true);
+    assert.equal(logs.filter((line) => line.includes("too slow")).length, 1, "said once");
+
+    build.resolve();
+    source.machine = machine();
+    await ready();
+    await waitFor("the second run", () => worker.tracked.length === 2);
+    assert.equal(builds.length, 1, "built once");
+    assert.equal(source.made.length, 1, "the same provider all the time");
+  });
+}
+
+test("an engine that was slow and then is gone: the provider is given up, and made again when it is back", { timeout: 60_000 }, async () => {
+  const { source, worker, ready, status } = setup(CONTAINER, { times: { detectMs: 40 } });
+  worker.start();
+  await ready();
+  source.machine = slowMachine("docker");
+  await waitFor("slow", () => /too slow/.test(status()?.message ?? ""));
+  source.machine = machine({ docker: no("Docker isn't running.") });
+  await waitFor("gone", () => status()?.message === "Docker isn't running.");
+  await waitFor("the provider to close", () => source.made[0].closed);
+  source.machine = machine();
+  await ready();
+  assert.equal(source.made.length, 2);
+  await worker.stop();
+});
+
+test("a run that a slow engine couldn't make goes back once the server knows", { timeout: 60_000 }, async () => {
+  const { backend, source, worker, ready, status } = setup(CONTAINER);
+  worker.start();
+  await ready();
+  source.machine = slowMachine("docker");
+  source.made[0].failWith = new Error("docker create didn't finish within 60 s.");
+  let told: unknown;
+  backend.onExit = () => (told = status()?.state);
+  backend.push([claimed()]);
+  await waitFor("the run back", () => backend.exits.length === 1);
+  assert.equal(told, "problem", "or it would be claimed here again");
+  assert.equal(source.made[0].closed, 0);
+  await worker.stop();
+});
+
 test("what only a container can tell: tried by the provider, then looked at again at once", { timeout: 60_000 }, async () => {
   const { backend, source, worker, ready } = setup({ runtime: "container", sandbox: true });
   const unknown = { available: false, unknown: true, reason: "Not known yet." } as const;
