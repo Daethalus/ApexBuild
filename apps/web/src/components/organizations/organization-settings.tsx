@@ -24,7 +24,7 @@ import {
   type OrganizationMembership,
 } from "@/lib/organizations/types";
 import { cn } from "@/lib/utils";
-import { workspaceHome } from "@/lib/workspaces/links";
+import { workspaceHome, workspaceHref } from "@/lib/workspaces/links";
 
 import { OrganizationMembers } from "./organization-members";
 import { roleLabel } from "./shared";
@@ -147,9 +147,9 @@ function Detail({
               {canManage && (
                 <Link
                   className="ml-auto shrink-0 text-muted-foreground text-xs underline-offset-4 hover:text-foreground hover:underline"
-                  href={`/${workspace.slug}/settings/general`}
+                  href={workspaceHref(workspace.slug, "/general")}
                 >
-                  Settings
+                  Manage
                 </Link>
               )}
             </div>

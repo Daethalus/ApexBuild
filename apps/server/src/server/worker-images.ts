@@ -269,7 +269,7 @@ export async function imageGitAccess(caller: WorkerCaller, imageId: string): Pro
     );
   if (!found) return refuse("The workspace has chosen another image since.");
   const { row, repository } = found;
-  const again = "A workspace admin who can read it has to save the image again in Workspace settings → Image.";
+  const again = "A workspace admin who can read it has to save the image again in Workspace → Image.";
   if (!row.savedBy) return refuse(`The account that saved this image was deleted, and with it the access to ${repository.name}. ${again}`);
   const person = (found.name ?? "").trim().slice(0, 50) || "The person who saved this image";
   if (!found.member) {

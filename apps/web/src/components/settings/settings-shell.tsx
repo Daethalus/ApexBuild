@@ -9,7 +9,6 @@ import { SettingsMobileNav, SettingsSidebarNav } from "./settings-nav";
 import type { SettingsArea } from "./settings-sections";
 
 const TITLES: Record<SettingsArea, string> = {
-  workspace: "Settings",
   personal: "Settings",
   server: "Server settings",
 };
@@ -17,11 +16,8 @@ const TITLES: Record<SettingsArea, string> = {
 /**
  * A settings screen's chrome: the section nav beside (or above, on narrow
  * screens) the content. `area` picks the screen, and the sections its nav
- * lists: the workspace's own sections, an account's personal ones, or the
- * server's. On a workspace's settings pages the app's sidebar is already
- * there; `back` adds a way out of the settings that have no workspace sidebar
- * (account and server settings), whose URL names no workspace to go back
- * into.
+ * lists: an account's personal ones, or the server's. These have no sidebar of
+ * the app, and their URL names no workspace; `back` is the way out.
  */
 export function SettingsShell({
   children,
@@ -30,17 +26,15 @@ export function SettingsShell({
 }: {
   children: ReactNode;
   area: SettingsArea;
-  back?: string;
+  back: string;
 }) {
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       <PageHeader title={TITLES[area]}>
-        {back && (
-          <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={back}>
-            <ArrowLeftIcon />
-            Back to app
-          </Link>
-        )}
+        <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={back}>
+          <ArrowLeftIcon />
+          Back to app
+        </Link>
       </PageHeader>
       <SettingsMobileNav area={area} />
       <div className="min-h-0 flex-1 overflow-y-auto">

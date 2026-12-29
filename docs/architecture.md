@@ -1075,18 +1075,23 @@ workspace itself still names it, because that is what the page is about.
 | `/knowledge`, `/settings/…` | as before, plus `/settings/archived-sessions` | as before |
 | `/:workspace` | opens `/:workspace/tasks` | – |
 | `/:workspace/tasks` | The workspace's board, with everyone's tasks | workspace |
-| `/:workspace/{workflows,knowledge,agents,settings}/…` | as before, without archived sessions | workspace |
+| `/:workspace/{workflows,knowledge,agents}/…` | as before | workspace |
+| `/:workspace/{general,repositories,connectors,environment-variables,image,members}` | The workspace's own settings, a page each. Members see Repositories, Environment variables and Image, admins all; `local` mode has no Members | workspace |
 
 - Gone: `/director/…`, `/:workspace/sessions/…`, `/:workspace/tasks/new`,
   `/:workspace/tasks/:id`, `/:workspace/inbox` and
   `/:workspace/settings/archived-sessions`. No redirects: nothing was released
   with them.
+- A workspace has no settings screen: what was at `/:workspace/settings/…` is in
+  its sidebar with its other pages, and the old addresses lead there.
 - The slugs `sessions`, `tasks`, `inbox` and every other first segment the app
   or the server uses are reserved.
 - Account sidebar: Overview, Inbox, Tasks, Knowledge. On every page the list of
   sessions follows (New session, Pinned, Recent, View all). New session, a
   session's row and View all are marked while their page is shown.
-- Workspace sidebar: Account home, Tasks, Workflows, Knowledge, Agents.
+- Workspace sidebar: Account home, Tasks, Workflows, Knowledge, Agents, and under
+  "Workspace" General, Repositories, Connectors, Environment variables, Image and
+  Members, those the user may open. The app's texts name these "Workspace → Image".
   New session is only on the account's pages.
 - The top of both is one menu, named after the place the user is in:
   "ApexBuild" on the account's pages, else the workspace. It is where the

@@ -1,5 +1,5 @@
 // Workspace connectors: remote MCP servers a workspace
-// admin adds in Settings → Connectors, kept in `connectors` with their
+// admin adds in Workspace → Connectors, kept in `connectors` with their
 // secrets and OAuth grants encrypted, and the calls agents make to them. The
 // network side is `connectors-client.ts`; this module validates what admins
 // write, decides which tools a run gets and under which names, keeps tokens
@@ -404,7 +404,7 @@ async function workspaceConnectors(tx: Tx | ReturnType<typeof db>, workspaceId: 
   return tx.select().from(connectors).where(eq(connectors.workspaceId, workspaceId)).orderBy(asc(connectors.createdAt), asc(connectors.id));
 }
 
-/** Every connector of the workspace, as Settings → Connectors shows them. */
+/** Every connector of the workspace, as Workspace → Connectors shows them. */
 export async function connectorsInfo(workspaceId: string, origin: string): Promise<ConnectorsInfo> {
   const rows = await workspaceConnectors(db(), workspaceId);
   const plan = planTools(rows);
@@ -424,7 +424,7 @@ export async function connectorsInfo(workspaceId: string, origin: string): Promi
   };
 }
 
-/** One connector, as Settings shows it (no secret, only whether it is set). */
+/** One connector, as its page shows it (no secret, only whether it is set). */
 export async function connectorInfo(workspaceId: string, connectorId: string, origin: string): Promise<ConnectorInfo> {
   const info = await connectorsInfo(workspaceId, origin);
   const found = info.connectors.find((connector) => connector.id === connectorId);
@@ -754,7 +754,7 @@ export async function completeConnectorSignIn(opts: {
     .where(eq(connectors.pendingStateHash, hashState(opts.state)))
     .returning();
   if (!row) {
-    return { workspaceSlug: null, connectorId: null, error: "This sign-in is unknown or was already used. Start again from Settings → Connectors." };
+    return { workspaceSlug: null, connectorId: null, error: "This sign-in is unknown or was already used. Start again from Workspace → Connectors." };
   }
   const [workspace] = await db().select({ slug: workspaces.slug }).from(workspaces).where(eq(workspaces.id, row.workspaceId));
   const outcome = { workspaceSlug: workspace?.slug ?? null, connectorId: row.id };
@@ -814,7 +814,7 @@ async function callTarget(row: ConnectorRow) {
     secrets = openSecrets(row);
   } catch {
     throw new ConnectorError(
-      `ApexBuild can't read ${row.name}'s credentials with the server's current key. A workspace admin must enter them again in Settings → Connectors.`,
+      `ApexBuild can't read ${row.name}'s credentials with the server's current key. A workspace admin must enter them again in Workspace → Connectors.`,
       422
     );
   }
@@ -879,11 +879,11 @@ async function readOAuthGrant(connectorId: string, tx: Tx | ReturnType<typeof db
   const [row] = await tx.select().from(connectors).where(eq(connectors.id, connectorId));
   if (!row) throw new ConnectorError("This connector was removed.", 404);
   if (row.expiredAt) {
-    throw new ConnectorError(`${row.name}'s sign-in has expired. A workspace admin must sign in again in Settings → Connectors.`, 401, true);
+    throw new ConnectorError(`${row.name}'s sign-in has expired. A workspace admin must sign in again in Workspace → Connectors.`, 401, true);
   }
   const stored = openGrant(row);
   if (!stored || !("oauth" in stored)) {
-    throw new ConnectorError(`Nobody signed ${row.name} in. A workspace admin can sign in in Settings → Connectors.`, 401, true);
+    throw new ConnectorError(`Nobody signed ${row.name} in. A workspace admin can sign in in Workspace → Connectors.`, 401, true);
   }
   return stored.oauth;
 }
@@ -1062,7 +1062,7 @@ async function findConnector(workspaceId: string, ref: string): Promise<Connecto
   if (!row) {
     const known = rows.filter((candidate) => candidate.enabled).map((candidate) => candidate.slug);
     throw new ConnectorError(
-      `This workspace has no connector "${ref}".${known.length ? ` Its connectors: ${known.join(", ")}.` : " An admin adds them in Settings → Connectors."}`,
+      `This workspace has no connector "${ref}".${known.length ? ` Its connectors: ${known.join(", ")}.` : " An admin adds them in Workspace → Connectors."}`,
       404
     );
   }
@@ -1075,11 +1075,11 @@ function unusable(row: ConnectorRow): string | null {
     case "disabled":
       return `A workspace admin turned the ${row.name} connector off.`;
     case "needs_sign_in":
-      return `Nobody signed the ${row.name} connector in yet. Tell the user: a workspace admin can sign in in Settings → Connectors.`;
+      return `Nobody signed the ${row.name} connector in yet. Tell the user: a workspace admin can sign in in Workspace → Connectors.`;
     case "expired":
-      return `${row.name}'s sign-in has expired. Tell the user: a workspace admin must sign in again in Settings → Connectors.`;
+      return `${row.name}'s sign-in has expired. Tell the user: a workspace admin must sign in again in Workspace → Connectors.`;
     case "error":
-      return `ApexBuild couldn't reach the ${row.name} connector${row.lastError ? ` (${row.lastError})` : ""}. Tell the user: a workspace admin can check it in Settings → Connectors.`;
+      return `ApexBuild couldn't reach the ${row.name} connector${row.lastError ? ` (${row.lastError})` : ""}. Tell the user: a workspace admin can check it in Workspace → Connectors.`;
     default:
       return null;
   }
@@ -1119,7 +1119,7 @@ export async function callConnector(
   }
   if (!(row.tools ?? []).some((known) => known.name === tool)) {
     throw new ConnectorError(
-      `${row.name} has no tool "${tool}" that ApexBuild knows of. list_connector_tools lists them; if the server added it since, a workspace admin can check the connector again in Settings → Connectors.`,
+      `${row.name} has no tool "${tool}" that ApexBuild knows of. list_connector_tools lists them; if the server added it since, a workspace admin can check the connector again in Workspace → Connectors.`,
       404
     );
   }

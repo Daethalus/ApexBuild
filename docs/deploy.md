@@ -101,7 +101,7 @@ Its settings are in the app too, each worker's on its own.
 
 Agents start with git, Node, Python, a compiler and the usual command line tools, as
 root in their container, so they can install more. What every run needs is better in
-an image: Workspace settings → Image takes one from a registry, or a Dockerfile
+an image: Workspace → Image takes one from a registry, or a Dockerfile
 in one of the workspace's repositories, which ApexBuild builds again after each commit.
 It has to be Linux with glibc (Debian, Ubuntu, Fedora; not Alpine) and have git.
 

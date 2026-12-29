@@ -58,7 +58,7 @@ When the workspace has repositories, the assignment carries a `git` block: the s
 
 After the final push every run reports what its working directory holds that exists nowhere else (`workspace` in `run-finished`, `src/workspace-state.ts`). The check has 30 seconds, never fails a run, and counts what it can't tell as something. The server decides by it how long the files are kept. With it goes from which of the worker's copies the clones there borrow, so that none of those is deleted.
 
-To create tokens, see the GitHub fine-grained token page and GitLab's project or group access token page; the app's Settings → Repositories shows the required scopes. The tests use real git and a stub backend:
+To create tokens, see the GitHub fine-grained token page and GitLab's project or group access token page; the app's Workspace → Repositories shows the required scopes. The tests use real git and a stub backend:
 
 ```sh
 npm test -w @apex/runner

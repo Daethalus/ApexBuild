@@ -435,7 +435,7 @@ export const workspaces = sqliteTable("workspaces", {
   nextTaskNumber: integer("next_task_number").notNull().default(1),
   /**
    * Merge a session's finished work into its repository's default branch
-   * (Settings → Repositories). Off unless an admin opts in.
+   * (Workspace → Repositories). Off unless an admin opts in.
    */
   autoMerge: boolean("auto_merge").notNull().default(false),
   /**
@@ -605,7 +605,7 @@ export const repositories = sqliteTable(
      * Read-only in this workspace: members may still clone it when they have
      * access (or it is public), but no run can push to it, and ApexBuild
      * won't open or merge pull requests, auto-merge or delete its branches.
-     * Admins set it in Settings → Repositories.
+     * Admins set it in Workspace → Repositories.
      */
     readOnly: boolean("read_only").notNull().default(false),
     /**
@@ -654,7 +654,7 @@ export const repositoryAccess = sqliteTable(
 );
 
 /**
- * A workspace's environment variables (Settings → Environment
+ * A workspace's environment variables (Workspace → Environment
  * variables): name/value pairs a workspace admin sets,
  * encrypted at rest and injected into every agent run's sandbox environment.
  * Values are write-only: the API and UI never return them, only names.
@@ -693,7 +693,7 @@ export type ConnectorCachedTool = {
 
 /**
  * A workspace's connectors: remote MCP servers a
- * workspace admin added in Settings → Connectors, whose tools every agent of
+ * workspace admin added in Workspace → Connectors, whose tools every agent of
  * the workspace gets. The URL, the transport and the non-secret part of the
  * authentication are kept in clear; secrets, custom header values and OAuth
  * grants encrypted, each bound to its row and column.

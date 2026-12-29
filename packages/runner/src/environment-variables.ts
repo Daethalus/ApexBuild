@@ -1,5 +1,5 @@
 // Puts a workspace's environment variables (`RunAssignment.environmentVariables`,
-// Settings → Environment variables) in the runner's environment, where the
+// Workspace → Environment variables) in the runner's environment, where the
 // agent's shell and scripts inherit them. Runs before any runtime starts and
 // before model secrets, so a personal model credential still wins where both
 // name a provider's variable (the backend refuses model credential names in

@@ -324,7 +324,7 @@ export async function createSessionPullRequest(
   const { owner, repo } = parseGitHubUrl(target.repository.url);
   if (target.repository.readOnly) {
     throw new PullRequestError(
-      `${target.repository.name} is read-only in this workspace, so ApexBuild won't open a pull request for it. A workspace admin can turn that off in Settings → Repositories.`,
+      `${target.repository.name} is read-only in this workspace, so ApexBuild won't open a pull request for it. A workspace admin can turn that off in Workspace → Repositories.`,
       409
     );
   }
@@ -403,7 +403,7 @@ async function mergeWithFallback(
 
 /**
  * Delete a branch whose work just merged, when the repository asks for it
- * (Settings → Repositories). Nothing is lost: the
+ * (Workspace → Repositories). Nothing is lost: the
  * commits are in the branch it merged into, and the session's next push
  * recreates the branch when it has new work.
  *
@@ -474,7 +474,7 @@ export async function mergeSessionPullRequest(
   const { owner, repo } = parseGitHubUrl(target.repository.url);
   if (target.repository.readOnly) {
     throw new PullRequestError(
-      `${target.repository.name} is read-only in this workspace, so ApexBuild won't merge changes into it. A workspace admin can turn that off in Settings → Repositories.`,
+      `${target.repository.name} is read-only in this workspace, so ApexBuild won't merge changes into it. A workspace admin can turn that off in Workspace → Repositories.`,
       409
     );
   }
@@ -711,7 +711,7 @@ async function startConflictFixForPerson(
 }
 
 // ---------------------------------------------------------------------------
-// Automatic merge (Settings → Repositories)
+// Automatic merge (Workspace → Repositories)
 
 /** How many conflict fixers one pushed commit may start before auto-merge gives up. */
 export const MAX_AUTO_MERGE_ATTEMPTS = 3;
@@ -1100,11 +1100,11 @@ async function autoMergeRepository(sessionId: string, repositoryId: string): Pro
     await finishAutoMerge(target, { state: null, pushedSha: data.pushedSha ?? undefined });
   };
 
-  // Read-only in the workspace (Settings → Repositories): nothing merges into it.
+  // Read-only in the workspace (Workspace → Repositories): nothing merges into it.
   if (repository.readOnly) {
     await finishAutoMerge(target, {
       state: "blocked",
-      error: `${repository.name} is read-only in this workspace, so ApexBuild won't merge into it. A workspace admin can turn that off in Settings → Repositories.`,
+      error: `${repository.name} is read-only in this workspace, so ApexBuild won't merge into it. A workspace admin can turn that off in Workspace → Repositories.`,
       pushedSha: data.pushedSha ?? undefined,
     });
     return;

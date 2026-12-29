@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { expect, ids, openWorkspace, pathOf, test } from "./app.ts";
+import { expect, ids, openWorkspace, pathOf, setCookies, test } from "./app.ts";
 import { fixtures } from "./mock/api.ts";
 
 const sidebar = (page: Page) =>
@@ -47,6 +47,46 @@ test("the session list is on every page of the account, and the page shown is ma
   expect(pathOf(page)).toBe(`/sessions/${ids.chat}`);
   await expect(current(page)).toHaveCount(1);
   await expect(current(page)).toContainText(chat);
+});
+
+const own = (page: Page) => page.getByRole("navigation", { name: "Workspace" }).filter({ visible: true });
+const settings = ["General", "Repositories", "Connectors", "Environment variables", "Image", "Members"];
+
+test("a workspace's settings are pages of its sidebar", async ({ page }) => {
+  await page.goto("/acme/tasks");
+  await expect(own(page).getByRole("link")).toHaveText(settings);
+  for (const name of settings) {
+    await own(page).getByRole("link", { name }).click();
+    await expect.poll(() => pathOf(page)).toBe(`/acme/${name.toLowerCase().replace(" ", "-")}`);
+    await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+    await expect(page.getByRole("complementary").filter({ visible: true }).locator('[aria-current="page"]')).toHaveText([name]);
+    // No second list of them beside the page.
+    await expect(page.getByRole("navigation").filter({ visible: true })).toHaveCount(2);
+  }
+  for (const menu of [/switch workspace/, /account menu/]) {
+    await page.getByRole("button", { name: menu }).click();
+    await expect(page.getByRole("menuitem").first()).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Workspace settings" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  }
+});
+
+test("a member's sidebar has only the settings they may open", async ({ page, context }) => {
+  await setCookies(context, { mock: "member" });
+  // The mock's list of workspaces is the admin's.
+  const { workspaces } = fixtures["/api/workspaces"] as { workspaces: object[] };
+  await page.route("**/api/workspaces", (route) =>
+    route.fulfill({ json: { workspaces: workspaces.map((workspace) => ({ ...workspace, role: "member" })) } })
+  );
+  await page.goto("/acme/tasks");
+  await expect(own(page).getByRole("link")).toHaveText(["Repositories", "Environment variables", "Image"]);
+});
+
+test("the desktop app's sidebar has no members", async ({ page, context }) => {
+  await setCookies(context, { "mock-mode": "local" });
+  await page.goto("/acme/tasks");
+  await expect(own(page).getByRole("link")).toHaveText(settings.filter((name) => name !== "Members"));
 });
 
 test("archiving leaves the session's own page only, and is said until the next page", async ({ page }) => {

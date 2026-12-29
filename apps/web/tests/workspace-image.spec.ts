@@ -40,7 +40,7 @@ const workers = (page: Page) => page.getByRole("list", { name: "The image on eac
 test("an image is chosen from a registry, or a repository's Dockerfile", async ({ page, allowed }) => {
   allowed.push(/400/);
   const state = await serve(page, { source: { kind: "default" }, id: null, updatedAt: null, workers: [] });
-  await page.goto("/acme/settings/image");
+  await page.goto("/acme/image");
   await expect(page.getByRole("radio", { name: /^Default/ })).toBeChecked();
   await expect(page.getByRole("button", { name: "Rebuild" })).toHaveCount(0);
 
@@ -76,7 +76,7 @@ test("an image is chosen from a registry, or a repository's Dockerfile", async (
 
 test("a rebuild is followed until it is ready, with its log", async ({ page }) => {
   const state = await serve(page);
-  await page.goto("/acme/settings/image");
+  await page.goto("/acme/image");
   const row = workers(page).getByRole("listitem");
   await expect(row).toContainText("Built-in worker");
   await expect(row).toContainText("Ready");
@@ -117,7 +117,7 @@ test("a rebuild is followed until it is ready, with its log", async ({ page }) =
 
 test("a build that fails says why", async ({ page }) => {
   const state = await serve(page, made("preparing"));
-  await page.goto("/acme/settings/image");
+  await page.goto("/acme/image");
   const row = workers(page).getByRole("listitem");
   await expect(row).toContainText("Building");
   state.log += "E: Unable to locate package nope\n";
@@ -135,7 +135,7 @@ test("a log is text: no colors, no overwritten progress, nothing hidden", async 
   const long = "x".repeat(200_000);
   state.log =
     "\x1b[31;1mred\x1b[0m\r\n10 %\r50 %\r100 %\n\x1b]0;a title\x07bell\x07 \u202eback\u202c <img src=x onerror=alert(1)>\n" + `${long}\n`;
-  await page.goto("/acme/settings/image");
+  await page.goto("/acme/image");
   // Runs still use the image before the one that failed.
   await expect(workers(page)).toContainText("The newest version couldn't be made, so runs go on with this one. The build ended with code 100.");
   await page.getByRole("button", { name: /Show the log/ }).click();
@@ -151,7 +151,7 @@ test("the log of a finished image is read once", async ({ page }) => {
   await serve(page);
   let reads = 0;
   await page.route(`**${path}/log?*`, (route) => (reads++, route.fulfill({ json: { log: "done\n" } })));
-  await page.goto("/acme/settings/image");
+  await page.goto("/acme/image");
   await page.getByRole("button", { name: /Show the log/ }).click();
   await expect(page.getByRole("log")).toContainText("done");
   await page.waitForTimeout(3_000);
@@ -160,13 +160,13 @@ test("the log of a finished image is read once", async ({ page }) => {
 
 test("no worker makes it: says that one has to run containers, not only be online", async ({ page }) => {
   await serve(page, { ...made("queued"), workers: [] });
-  await page.goto("/acme/settings/image");
+  await page.goto("/acme/image");
   await expect(page.getByText("No worker for this workspace is online and runs agents in containers.")).toBeVisible();
 });
 
 test("typing goes on while the page refreshes", async ({ page }) => {
   const state = await serve(page, made("preparing"));
-  await page.goto("/acme/settings/image");
+  await page.goto("/acme/image");
   await page.getByLabel("Branch").fill("rel");
   state.image = { ...made("failed"), source: { ...stored.source, context: "elsewhere" } as WorkspaceImage["source"] };
   await expect(page.getByLabel("Folder")).toHaveValue("elsewhere");
@@ -175,11 +175,11 @@ test("typing goes on while the page refreshes", async ({ page }) => {
 });
 
 test("a workspace without repositories is told to add one", async ({ page }) => {
-  await page.goto("/research-lab/settings/image");
+  await page.goto("/research-lab/image");
   await page.getByRole("radio", { name: /^Dockerfile/ }).check({ force: true });
   await expect(page.getByRole("combobox", { name: "Repository" })).toHaveCount(0);
   await page.getByRole("link", { name: "Add the one with your Dockerfile" }).click();
-  await expect.poll(() => pathOf(page)).toBe("/research-lab/settings/repositories");
+  await expect.poll(() => pathOf(page)).toBe("/research-lab/repositories");
 });
 
 test("a member sees it all and changes nothing", async ({ page, context }) => {
@@ -189,14 +189,14 @@ test("a member sees it all and changes nothing", async ({ page, context }) => {
   await page.route("**/api/workspaces", (route) =>
     route.fulfill({ json: { workspaces: list.workspaces.map((workspace) => ({ ...workspace, role: "member" })) } })
   );
-  await page.goto("/acme/settings/repositories");
+  await page.goto("/acme/repositories");
   await page.getByRole("link", { name: "Image" }).first().click();
   await expect(page.getByText("Only workspace admins can change it.")).toBeVisible();
   await expect(page.getByText("hello-world", { exact: true }).filter({ visible: true })).toHaveCount(1);
   await expect(page.getByText("The default branch", { exact: true })).toBeVisible();
   await expect(workers(page)).toContainText("Ready");
   await expect(page.getByRole("radio")).toHaveCount(0);
-  await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(1); // The settings search.
+  await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Rebuild" })).toHaveCount(0);
   await page.getByRole("button", { name: "Show the log of Built-in worker" }).click();
   await expect(page.getByRole("log")).toContainText("load build definition");
@@ -204,7 +204,7 @@ test("a member sees it all and changes nothing", async ({ page, context }) => {
 
 test("the desktop app says when no image is used", async ({ page, context }) => {
   await setCookies(context, { "mock-mode": "local" });
-  await page.goto("/acme/settings/image");
+  await page.goto("/acme/image");
   await expect(workers(page)).toContainText("This computer");
   await expect(page.getByText(/Agents run directly on this computer now, without an image/)).toBeVisible();
 });

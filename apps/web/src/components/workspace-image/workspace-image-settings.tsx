@@ -1,11 +1,11 @@
-// Workspace settings → Image (docs/runtimes.md §4): what the workspace's
+// Workspace → Image (docs/runtimes.md §4): what the workspace's
 // agents start from, and how far each worker is with it. Members see it,
 // admins change it.
 import { FileCode2Icon, PackageIcon, RefreshCwIcon, ServerIcon, SparklesIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
 
 import { SaveBar, type SaveStatus, submitOnSave } from "@/components/settings/save-bar";
-import { SettingsGroup, SettingsPageHeader, SettingsRow } from "@/components/settings/settings-page";
+import { SettingsGroup, SettingsRow } from "@/components/settings/settings-page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -31,6 +31,7 @@ import type { Repository } from "@apex/protocol/git";
 import { IMAGE_REFERENCE } from "@apex/protocol/worker-settings";
 import type { ImageSource, WorkerImage, WorkspaceImage } from "@apex/protocol/workspace-image";
 
+import { WorkspacePage } from "../workspaces/workspace-page";
 import { useWorkspaces } from "../workspaces/workspaces-provider";
 import { ImageLogDialog } from "./image-log-dialog";
 import { ImageStateBadge, isGoing } from "./image-state";
@@ -42,8 +43,7 @@ const pause = (image: WorkspaceImage | null) =>
 export function WorkspaceImageSettings() {
   const { workspace, role } = useWorkspaces();
   return (
-    <>
-      <SettingsPageHeader slug="image" />
+    <WorkspacePage slug="image">
       {workspace && (
         <ImageSettings
           admin={role !== null && isWorkspaceAdmin(role)}
@@ -51,7 +51,7 @@ export function WorkspaceImageSettings() {
           workspace={workspace.slug}
         />
       )}
-    </>
+    </WorkspacePage>
   );
 }
 
@@ -317,7 +317,7 @@ function SourceForm({
           ) : repositories.length === 0 && !stored.repository ? (
             <p className="py-5 text-sm">
               This workspace has no repositories yet.{" "}
-              <Link className="underline underline-offset-2" href={workspaceHref(workspace, "/settings/repositories")}>
+              <Link className="underline underline-offset-2" href={workspaceHref(workspace, "/repositories")}>
                 Add the one with your Dockerfile
               </Link>{" "}
               first.

@@ -32,7 +32,6 @@ test("the menu at the top leads from the account to a workspace and back", async
   await expect(mark(page)).toHaveText(["Account home"]);
   await expect(page.getByRole("group", { name: "Acme Inc" }).getByRole("menuitem")).toHaveText([/Acme/]);
   await expect(page.getByRole("group", { name: "Ada Lovelace" }).getByRole("menuitem")).toHaveText([/Research lab/]);
-  await expect(item(page, "Workspace settings")).toHaveCount(0);
   await item(page, /^Acme/).click();
   await expect.poll(() => pathOf(page)).toBe("/acme/tasks");
 
@@ -41,7 +40,6 @@ test("the menu at the top leads from the account to a workspace and back", async
   await expect.poll(() => pathOf(page)).toBe("/acme/agents");
   await placeButton(page).click();
   await expect(mark(page)).toHaveAccessibleName(/^Acme/);
-  await expect(item(page, "Workspace settings")).toBeVisible();
   await item(page, /^Acme/).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
   expect(pathOf(page)).toBe("/acme/agents");

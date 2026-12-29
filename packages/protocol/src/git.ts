@@ -329,7 +329,7 @@ export type SessionPullRequest = {
 /**
  * The state of an automatic merge of a session's work:
  * a chat session's branch into the default branch, when the workspace has
- * it on (Settings → Repositories), or a subagent's branch into its manager's
+ * it on (Workspace → Repositories), or a subagent's branch into its manager's
  * branch, always. Both are done with the session's user's git access.
  *
  * `pending` and `merging` are the platform's own steps; `merged` and `blocked`
@@ -383,7 +383,7 @@ export type CiRun = {
 
 /**
  * What GitHub Actions says about the commit a session pushed, when the
- * workspace waits for it (Settings → Repositories). `passed` with no runs: no
+ * workspace waits for it (Workspace → Repositories). `passed` with no runs: no
  * workflow runs on that branch.
  */
 export type SessionCi = {

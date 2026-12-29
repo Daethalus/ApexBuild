@@ -1673,7 +1673,7 @@ export async function finishRun(
     await notifyRunFailedInTx(tx, run, error);
   }
   // A finished chat (or task) turn's pushed branches can land on the default
-  // branch by themselves (Settings → Repositories).
+  // branch by themselves (Workspace → Repositories).
   if (
     status === "completed" &&
     sessionRow &&

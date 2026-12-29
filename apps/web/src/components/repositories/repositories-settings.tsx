@@ -14,7 +14,7 @@ import {
 import Link from "@/lib/link";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
-import { SettingsGroup, SettingsPageHeader } from "@/components/settings/settings-page";
+import { SettingsGroup } from "@/components/settings/settings-page";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -46,6 +46,7 @@ import {
   type Repository,
 } from "@apex/protocol/git";
 
+import { WorkspacePage } from "../workspaces/workspace-page";
 import { useWorkspaces } from "../workspaces/workspaces-provider";
 
 /** Where people keep their own tokens and GitHub connections. */
@@ -78,7 +79,7 @@ function accessLabel(repository: Repository): { text: string; tone: "ok" | "read
 }
 
 /**
- * Settings → Repositories: the workspace's git repositories
+ * Workspace → Repositories: the workspace's git repositories
  * (docs/user-git-access.md). Repositories belong to the workspace — admins
  * add, edit and remove them and decide whether finished work is merged into
  * the default branch — but reaching them is each member's own: every row
@@ -209,8 +210,7 @@ export function RepositoriesSettings() {
   const withoutAccess = repositories.filter((repository) => !repository.access).length;
 
   return (
-    <>
-      <SettingsPageHeader slug="repositories" />
+    <WorkspacePage slug="repositories">
       {error && (
         <div className="mb-6 flex items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
           <p className="min-w-0 flex-1 text-destructive" role="alert">
@@ -433,7 +433,7 @@ export function RepositoriesSettings() {
           </DialogContent>
         )}
       </Dialog>
-    </>
+    </WorkspacePage>
   );
 }
 

@@ -11,7 +11,7 @@ export const repositoryTools = {
     if (!repositories.length) {
       return input.query
         ? `No repository you can use in this workspace matches "${input.query}".`
-        : "There are no repositories you can use: the workspace has none, or the user this session works for has no git access to them. They add a token or connect GitHub in Settings → Git access, then connect the repositories in Settings → Repositories.";
+        : "There are no repositories you can use: the workspace has none, or the user this session works for has no git access to them. They add a token or connect GitHub in Settings → Git access, then connect the repositories in Workspace → Repositories.";
     }
     return JSON.stringify(repositories);
   },

@@ -497,7 +497,7 @@ export const directorTools = {
   // -------------------------------------------------------------------------
 
   async listWorkspaceMembers(ctx: ToolContext, input: ListWorkspaceMembersInput) {
-    // The Members settings page is admin-only, and so is the member list: a
+    // The workspace's Members page is admin-only, and so is the member list: a
     // plain member can't read every teammate's email.
     const { workspace } = await adminAccessTo(ctx, input.workspace);
     return json({ members: await listWorkspaceMembers(workspace.id) });

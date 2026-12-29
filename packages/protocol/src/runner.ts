@@ -132,7 +132,7 @@ export type RunAssignment = {
    */
   secretChoices?: ModelSecretChoice[][];
   /**
-   * The workspace's environment variables (Settings → Environment variables),
+   * The workspace's environment variables (Workspace → Environment variables),
    * by name, decrypted for the runner. The
    * runner sets them in its own process environment before any runtime loads,
    * for managers, subagents, task sessions and workflow nodes alike. Read

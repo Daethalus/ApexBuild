@@ -1,4 +1,4 @@
-// Workspace environment variables (Settings → Environment variables):
+// Workspace environment variables (Workspace → Environment variables):
 // name/value pairs a workspace admin sets,
 // encrypted at rest with the same encryption as connector credentials and
 // model secrets, and injected into every agent run's sandbox environment.
@@ -82,7 +82,7 @@ export async function listWorkspaceEnvVars(
   return rows.map(toVariable);
 }
 
-/** What Settings → Environment variables lists: names, metadata, no values. */
+/** What Workspace → Environment variables lists: names, metadata, no values. */
 export async function environmentVariablesInfo(workspaceId: string): Promise<EnvironmentVariablesInfo> {
   return {
     variables: await listWorkspaceEnvVars(workspaceId),

@@ -1,4 +1,4 @@
-import { Building2Icon, CheckIcon, ChevronDownIcon, HouseIcon, PlusIcon, SettingsIcon, SparklesIcon } from "lucide-react";
+import { Building2Icon, CheckIcon, ChevronDownIcon, HouseIcon, PlusIcon, SparklesIcon } from "lucide-react";
 import Link from "@/lib/link";
 import { useRouter } from "@/lib/navigation";
 import { useState } from "react";
@@ -12,7 +12,6 @@ import {
 import { useAppMode } from "@/lib/app-mode";
 import { workspaceGroups } from "@/lib/workspaces/groups";
 import { sessionsHref, workspaceHome } from "@/lib/workspaces/links";
-import { isWorkspaceAdmin } from "@/lib/workspaces/types";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 import { selectWorkspace } from "@/lib/workspaces/workspace-choice";
 
@@ -27,7 +26,7 @@ export function WorkspaceSwitcher() {
   const router = useRouter();
   const home = useWorkspaceSlug() === "";
   const { closeSidebar } = useAppSidebar();
-  const { workspace, workspaces, role, error, refresh } = useWorkspaces();
+  const { workspace, workspaces, error, refresh } = useWorkspaces();
   const [creating, setCreating] = useState(false);
   const mode = useAppMode();
   const name = home ? "ApexBuild" : workspace?.name;
@@ -79,11 +78,6 @@ export function WorkspaceSwitcher() {
             <HouseIcon />Account home
             {home && <CheckIcon aria-label="You are here" className="ml-auto size-4" />}
           </DropdownMenuItem>
-          {role && isWorkspaceAdmin(role) && (
-            <DropdownMenuItem className="py-2" disabled={!workspace} render={<Link href={`/${workspace?.slug}/settings/general`} />}>
-              <SettingsIcon />Workspace settings
-            </DropdownMenuItem>
-          )}
           {mode !== "local" && (
             <DropdownMenuItem className="py-2" render={<Link href="/settings/organizations" />}>
               <Building2Icon />Organizations

@@ -148,7 +148,7 @@ test("a run waits for its workspace's image and goes to a worker that has it", a
   await b.beat({ status: ready(), images: [{ id, state: "failed", error: "manifest unknown." }] });
   assert.equal(
     await notice(workspace, run, /couldn't/),
-    "The workspace's image couldn't be pulled: manifest unknown. This run is queued and starts once the image is ready. A workspace admin can change or rebuild it in Workspace settings → Image."
+    "The workspace's image couldn't be pulled: manifest unknown. This run is queued and starts once the image is ready. A workspace admin can change or rebuild it in Workspace → Image."
   );
   assert.equal((await imageOf(workspace)).workers.find((w) => w.workerId === a.name).error, "manifest unknown");
 
@@ -271,7 +271,7 @@ test("a build reads its repository on behalf of the person who saved it", async 
   assert.equal((await wantedBy(worker))[0].source.repository, "web");
   assert.equal((await git()).repository.name, "web");
 
-  const again = "A workspace admin who can read it has to save the image again in Workspace settings → Image.";
+  const again = "A workspace admin who can read it has to save the image again in Workspace → Image.";
   await sql`delete from git_credentials where id = ${credentialId}`;
   assert.deepEqual(await git(), { ok: false, error: `Grace saved this image but has no git access to web any more. ${again}` });
   await call(`/organizations/${workspace.organizationId}/members/${second.id}`, { method: "DELETE", headers: owner.headers });
@@ -297,7 +297,7 @@ test("a repository in use can't be removed, and a workspace goes with its image"
     call(`${workspace.base}/repositories/${repository.id}`, { method: "DELETE", headers: workspace.user.headers, status });
   assert.equal(
     (await remove(409)).data.error,
-    "The workspace's image is built from this repository. Choose another image in Workspace settings → Image first."
+    "The workspace's image is built from this repository. Choose another image in Workspace → Image first."
   );
   await save(workspace, node);
   await remove(204);

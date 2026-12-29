@@ -59,7 +59,7 @@ function noImage(kind: string, states: (WorkerImageRow | undefined)[]): string {
   const failed = states.find((image) => image?.state === "failed");
   if (failed && states.every((image) => image?.state === "failed")) {
     const why = failed.error ? `: ${sentence(failed.error)}` : ".";
-    return `The workspace's image couldn't be ${built ? "built" : "pulled"}${why} This run is queued and starts once the image is ready. A workspace admin can change or rebuild it in Workspace settings → Image.`;
+    return `The workspace's image couldn't be ${built ? "built" : "pulled"}${why} This run is queued and starts once the image is ready. A workspace admin can change or rebuild it in Workspace → Image.`;
   }
   return `The workspace's image is waiting to be ${built ? "built" : "pulled"}. ${starts}`;
 }

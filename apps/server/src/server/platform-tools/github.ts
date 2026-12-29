@@ -224,7 +224,7 @@ function chooseConnection(
       `You have no GitHub App connection. Connect one in Settings → Git access → Connect GitHub. Without one, github_api only calls paths under /repos/{owner}/{repo}, for the repositories of workspace ${slug} you reach with an access token of your own: ${
         reached.length
           ? `${fullNames(reached)}.`
-          : "there are none. Add a token in Settings → Git access, and the repository in Settings → Repositories."
+          : "there are none. Add a token in Settings → Git access, and the repository in Workspace → Repositories."
       }`
     );
   }
@@ -267,7 +267,7 @@ function tokenRepositories(
     if (!match) {
       const names = mine.map((r) => `${r.owner}/${r.repo}`).join(", ") || `none on ${connection.account}`;
       throw new ToolError(
-        `${target.owner}/${target.repo} isn't one of workspace ${slug}'s repositories you reach through your GitHub connection for ${connection.account} (${names}). Without the workspace admin role, github_api reaches only those; an admin can add it in Settings → Repositories, and you connect your access to it there.`
+        `${target.owner}/${target.repo} isn't one of workspace ${slug}'s repositories you reach through your GitHub connection for ${connection.account} (${names}). Without the workspace admin role, github_api reaches only those; an admin can add it in Workspace → Repositories, and you connect your access to it there.`
       );
     }
     return [match.repo];

@@ -104,7 +104,7 @@ export function credentialEnvNames(
       CREDENTIAL_NAME.test(name)
   );
   const hidden = new Set(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", ...listed, ...present]);
-  // The workspace's own environment variables (Settings → Environment
+  // The workspace's own environment variables (Workspace → Environment
   // variables) are meant for the agent's scripts: the runner records their
   // names here so guarded-mode shell commands can read them.
   const workspace = new Set((env.APEX_WORKSPACE_ENV_NAMES ?? "").split(",").map((name) => name.trim()));

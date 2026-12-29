@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
-import { SettingsGroup, SettingsPageHeader } from "@/components/settings/settings-page";
+import { SettingsGroup } from "@/components/settings/settings-page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,6 +30,7 @@ import {
   type EnvironmentVariablesInfo,
 } from "@apex/protocol/env-vars";
 
+import { WorkspacePage } from "../workspaces/workspace-page";
 import { useWorkspaces } from "../workspaces/workspaces-provider";
 
 const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
@@ -40,7 +41,7 @@ const when = (iso: string) => {
 };
 
 /**
- * Workspace settings → Environment variables (docs/environment-variables.md):
+ * Workspace → Environment variables (docs/environment-variables.md):
  * the encrypted name/value pairs injected into every agent run's sandbox
  * environment. Values are write-only: once saved only the name is shown.
  * Admins add, change and remove them; members see the names read-only.
@@ -108,16 +109,17 @@ export function EnvironmentVariablesSettings() {
   };
 
   return (
-    <>
-      <SettingsPageHeader slug="environment-variables">
-        {admin && (
+    <WorkspacePage
+      actions={
+        admin && (
           <Button disabled={!info} onClick={() => setEditing("new")} size="sm">
             <PlusIcon />
             Add variable
           </Button>
-        )}
-      </SettingsPageHeader>
-
+        )
+      }
+      slug="environment-variables"
+    >
       {info?.developmentKey && (
         <div className="mb-6 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -258,7 +260,7 @@ export function EnvironmentVariablesSettings() {
           </DialogContent>
         )}
       </Dialog>
-    </>
+    </WorkspacePage>
   );
 }
 

@@ -138,7 +138,7 @@ async function repositoryNamed(tx: Tx, ctx: ToolContext, name: string) {
     throw new ToolError(
       names.length
         ? `This workspace has no repository named "${clean}". It has: ${names.map((r) => r.name).join(", ")}.`
-        : "This workspace has no repositories. A person adds them in Settings → Repositories."
+        : "This workspace has no repositories. A person adds them in Workspace → Repositories."
     );
   }
   return row;
@@ -195,7 +195,7 @@ function blockedReason(row: MergeRow, ctx: ToolContext): string | null {
     return `Nothing is queued for ${row.source} in ${row.repository}. list_merges shows what is queued.`;
   }
   if (row.readOnly) {
-    return `${row.repository} is read-only in this workspace, so ${row.source} → ${targetOf(row)} can't be merged. A workspace admin can turn that off in Settings → Repositories.`;
+    return `${row.repository} is read-only in this workspace, so ${row.source} → ${targetOf(row)} can't be merged. A workspace admin can turn that off in Workspace → Repositories.`;
   }
   return null;
 }
@@ -435,7 +435,7 @@ export async function finishMerge(tx: Tx, ctx: ToolContext, input: FinishMergeIn
   }
   if (repository.readOnly && input.state !== "blocked") {
     throw new ToolError(
-      `${repository.name} is read-only in this workspace, so its merges can't finish as "${input.state}". A workspace admin can turn that off in Settings → Repositories, or finish_merge with state "blocked".`
+      `${repository.name} is read-only in this workspace, so its merges can't finish as "${input.state}". A workspace admin can turn that off in Workspace → Repositories, or finish_merge with state "blocked".`
     );
   }
   const owner = await lockSession(tx, found.sessionId);

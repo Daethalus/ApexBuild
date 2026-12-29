@@ -133,7 +133,7 @@ function mergesText(merges: BranchMergeContext | null, git: GitAssignment): stri
       ? merges.waitForCi
         ? "When your turn finishes, this workspace waits for the GitHub Actions workflows on your branch, then merges it into the default branch by itself."
         : "When your turn finishes, this workspace merges your branch into the default branch by itself."
-      : "Your branch reaches the default branch only when the user merges it (the session panel's pull request), or when they turn on automatic merge in Settings → Repositories.";
+      : "Your branch reaches the default branch only when the user merges it (the session panel's pull request), or when they turn on automatic merge in Workspace → Repositories.";
     const ci = merges.waitForCi
       ? " ApexBuild watches those workflows after your turn: don't wait for them or poll them. When one fails, you are woken with its error; fix it and push again."
       : "";
@@ -268,7 +268,7 @@ export function connectorsEnvironment(opts: {
           : connector.status === "expired"
             ? "its sign-in expired"
             : `ApexBuild can't reach it${connector.problem ? ` (${singleLine(connector.problem).slice(0, 200)})` : ""}`;
-      return `${head}: unavailable now, ${why}. A workspace admin can fix it in Settings → Connectors.`;
+      return `${head}: unavailable now, ${why}. A workspace admin can fix it in Workspace → Connectors.`;
     }
     const listed = connector.ownTools.slice(0, LISTED_CONNECTOR_TOOLS).join(", ");
     const more = connector.ownTools.length > LISTED_CONNECTOR_TOOLS ? ", …" : "";
@@ -284,7 +284,7 @@ export function connectorsEnvironment(opts: {
       ? "If a connector you need is unavailable or refuses a call, say so in your reply."
       : opts.role === "worker"
         ? "If a connector you need is unavailable or refuses a call for lack of access, say so in your final report."
-        : "If a connector you need is unavailable or refuses a call for lack of access, tell the user: a workspace admin fixes it in Settings → Connectors.";
+        : "If a connector you need is unavailable or refuses a call for lack of access, tell the user: a workspace admin fixes it in Workspace → Connectors.";
   const instructions = opts.connectors
     .filter((connector) => connector.status === "ready" && connector.instructions?.trim())
     .map(
@@ -294,7 +294,7 @@ export function connectorsEnvironment(opts: {
   const article = opts.workflow ? "" : "\n- The apex-connectors article has the rest.";
   return `# Connectors
 
-This workspace's admins connected these MCP servers in Settings → Connectors. You call their tools through ApexBuild, with the workspace's credentials; you never see or need them.
+This workspace's admins connected these MCP servers in Workspace → Connectors. You call their tools through ApexBuild, with the workspace's credentials; you never see or need them.
 
 ${lines.join("\n")}
 

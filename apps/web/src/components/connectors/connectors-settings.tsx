@@ -14,7 +14,6 @@ import {
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
 import { takeSearchParams } from "@/components/github-app/github-redirects";
-import { SettingsPageHeader } from "@/components/settings/settings-page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -47,6 +46,7 @@ import {
   type ConnectorUpdateRequest,
 } from "@apex/protocol/connectors";
 
+import { WorkspacePage } from "../workspaces/workspace-page";
 import { useWorkspaces } from "../workspaces/workspaces-provider";
 
 const AUTH_ITEMS = CONNECTOR_AUTH_TYPES.map((type) => ({ value: type, label: CONNECTOR_AUTH_LABELS[type] }));
@@ -72,7 +72,7 @@ const STATUS: Record<ConnectorInfo["status"], { label: string; variant: "seconda
 const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
 /**
- * Settings → Connectors (docs/connectors.md §8): remote MCP servers an admin
+ * Workspace → Connectors (docs/connectors.md §8): remote MCP servers an admin
  * adds with their credentials (a bearer token, an API key in a header or the
  * query, Basic auth, custom headers, OAuth), like custom connectors in
  * Claude. Every agent of the workspace gets their tools. OAuth sign-ins
@@ -204,14 +204,15 @@ export function ConnectorsSettings() {
   const directTotal = info?.connectors.reduce((sum, connector) => sum + connector.tools.filter((tool) => tool.toolName).length, 0) ?? 0;
 
   return (
-    <>
-      <SettingsPageHeader slug="connectors">
+    <WorkspacePage
+      actions={
         <Button disabled={!info} onClick={() => setEditing("new")} size="sm">
           <PlusIcon />
           Add connector
         </Button>
-      </SettingsPageHeader>
-
+      }
+      slug="connectors"
+    >
       {error && (
         <div className="mb-6 flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
@@ -321,7 +322,7 @@ export function ConnectorsSettings() {
           </DialogContent>
         )}
       </Dialog>
-    </>
+    </WorkspacePage>
   );
 }
 

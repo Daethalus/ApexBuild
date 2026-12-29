@@ -9,7 +9,7 @@ workspace's **Automatic merge** setting is on. Your own branch reaches the
 default branch when a person merges its pull request, or by itself when that
 setting is on. A merge conflict is handed to a subagent — a *merger*.
 
-With **Wait for GitHub Actions before merging** on (Settings → Repositories),
+With **Wait for GitHub Actions before merging** on (Workspace → Repositories),
 your branch's merge into the default branch waits until every workflow on the
 pushed commit has passed: see "Waiting for GitHub Actions" at the end.
 
@@ -109,7 +109,7 @@ resolved it, and the merge commit.
 
 ## Waiting for GitHub Actions
 
-A workspace admin turns it on in Settings → Repositories, next to Automatic
+A workspace admin turns it on in Workspace → Repositories, next to Automatic
 merge. From then on, ApexBuild watches the workflows on what a session pushed
 once the manager's turn ends:
 

@@ -115,7 +115,7 @@ export function registerWorkspaceTools(server: McpServer, ctx: ToolContext): voi
         const repositories = await ctx.client.repositories(workspace);
         if (!repositories.length) {
           return ok(
-            `No repositories in ${workspace}. An admin adds them with add_repository or under Settings → Repositories.`
+            `No repositories in ${workspace}. An admin adds them with add_repository or under Workspace → Repositories.`
           );
         }
         return ok(
@@ -126,7 +126,7 @@ export function registerWorkspaceTools(server: McpServer, ctx: ToolContext): voi
                 ? `your access: ${repo.access.credentialName}`
                 : repo.public
                   ? "public: read-only for you"
-                  : "no access for you: connect it in Settings → Repositories";
+                  : "no access for you: connect it in Workspace → Repositories";
               const readOnly = repo.readOnly
                 ? ", read-only in this workspace: agents clone it and never push"
                 : "";

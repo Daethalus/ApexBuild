@@ -19,7 +19,7 @@ export function WaitingNotice({ children: text }: { children: string }) {
   const pages: [name: string, href: string | null][] = [
     ["Server settings → Workers", workers],
     ["Settings → This computer", workers],
-    ["Workspace settings → Image", workspace && workspaceHref(workspace, "/settings/image")],
+    ["Workspace → Image", workspace && workspaceHref(workspace, "/image")],
   ];
   const [name, href] = pages.find(([name]) => text.includes(name)) ?? [null, null];
   let content: ReactNode = text;

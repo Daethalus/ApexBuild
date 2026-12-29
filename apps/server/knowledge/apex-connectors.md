@@ -1,12 +1,12 @@
 ---
 title: Connectors and environment variables: credentials for workspace agents
-summary: How admins add remote MCP servers in Settings → Connectors (bearer, API key, Basic, custom headers, OAuth, client credentials) and encrypted workspace environment variables every agent gets in its sandbox, the tools, limits, and what to do when a connector fails.
+summary: How admins add remote MCP servers in Workspace → Connectors (bearer, API key, Basic, custom headers, OAuth, client credentials) and encrypted workspace environment variables every agent gets in its sandbox, the tools, limits, and what to do when a connector fails.
 ---
 
 # Connectors on a workspace
 
 A **connector** is a remote MCP server a workspace admin added in
-**Settings → Connectors**, like a custom connector in Claude: Linear, Notion,
+**Workspace → Connectors**, like a custom connector in Claude: Linear, Notion,
 Sentry, Stripe, a company's own API, any server that speaks MCP over
 Streamable HTTP or the older HTTP+SSE transport. Its tools go to **every agent
 of the workspace**:
@@ -21,12 +21,12 @@ Agents never see a token, a key or a password, and no credential reaches a
 sandbox.
 
 For a credential that a script inside the sandbox must read from its
-environment, use **Settings → Environment variables** instead (see
+environment, use **Workspace → Environment variables** instead (see
 [Environment variables, without a connector](#environment-variables-without-a-connector)).
 
 ## Adding a connector
 
-A workspace admin opens **Settings → Connectors → Add connector** and gives:
+A workspace admin opens **Workspace → Connectors → Add connector** and gives:
 
 - **Name** and **Server URL**: the server's MCP endpoint, for example
   `https://mcp.example.com/mcp` or `…/sse`. It must be `https://` and public
@@ -40,7 +40,7 @@ A workspace admin opens **Settings → Connectors → Add connector** and gives:
 | API key in a header | `<Header>: <key>`, for example `X-API-Key`. |
 | Basic auth | `Authorization: Basic …` from a user name and an optional password. |
 | API key in the URL's query | `?<parameter>=<key>` on every request. |
-| OAuth (sign in) | The admin signs in on the server's own page. ApexBuild registers itself where the server allows it; otherwise the admin registers an OAuth app with the callback URL Settings shows and enters its client ID (and secret). Tokens renew by themselves. |
+| OAuth (sign in) | The admin signs in on the server's own page. ApexBuild registers itself where the server allows it; otherwise the admin registers an OAuth app with the callback URL that page shows and enters its client ID (and secret). Tokens renew by themselves. |
 | OAuth client credentials | A client ID and secret; ApexBuild fetches tokens from the server's token endpoint (discovered, or given). |
 
 - **Custom headers** (any type): more headers sent with every request, values
@@ -80,10 +80,10 @@ with the admins' notes and the servers' own instructions.
 Some scripts in a repository read an API key straight from the environment,
 for example `scripts/voice.ts` reading `ELEVENLABS_API_KEY` (and
 optionally `ELEVENLABS_VOICE_ID`). A workspace admin can keep those in
-**Settings → Environment variables** as name/value pairs:
+**Workspace → Environment variables** as name/value pairs:
 
 - Values are encrypted at rest with the same encryption as connector
-  credentials and are **write-only**: after saving, Settings, the API and the
+  credentials and are **write-only**: after saving, the page, the API and the
   MCP tools show only the names (and when each was saved), never the value.
 - **Every run queued in the workspace** gets them in its sandbox environment:
   managers, subagents, task sessions and workflow nodes, on every runtime.
@@ -127,7 +127,7 @@ From Claude, the MCP tools are `list_environment_variables` (names only),
 | What the tool says | What it means |
 | --- | --- |
 | "turned … off" | An admin turned the connector or the tool off. |
-| "sign-in has expired", "sign in again" | The OAuth grant was revoked or couldn't be renewed. An admin signs in again in Settings → Connectors. |
+| "sign-in has expired", "sign in again" | The OAuth grant was revoked or couldn't be renewed. An admin signs in again in Workspace → Connectors. |
 | "refused the credentials (HTTP 401)" | The key or token is wrong or revoked. An admin updates it. |
 | "HTTP 403" | The credentials don't give access to that call. |
 | "has no tool …" | The server doesn't offer it, or added it after the last check: an admin checks the connector again. |
@@ -135,4 +135,4 @@ From Claude, the MCP tools are `list_environment_variables` (names only),
 | An error from the tool | The server's own answer: read it, fix the input, try again. |
 
 Tell the user when a connector they need is unavailable: only a workspace
-admin can fix it, in Settings → Connectors.
+admin can fix it, in Workspace → Connectors.

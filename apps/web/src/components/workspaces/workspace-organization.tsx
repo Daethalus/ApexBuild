@@ -27,7 +27,7 @@ import type { WorkspaceMembership } from "@/lib/workspaces/types";
 import { useWorkspaces } from "./workspaces-provider";
 
 /**
- * Settings → General: the organization that owns the workspace, and moving it
+ * Workspace → General: the organization that owns the workspace, and moving it
  * to another one the admin administers too. Moving changes who can open the
  * workspace, so it asks first instead of being saved with the form.
  */

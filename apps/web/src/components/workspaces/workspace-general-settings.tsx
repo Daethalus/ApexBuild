@@ -2,7 +2,7 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import { SaveBar, type SaveStatus, submitOnSave } from "@/components/settings/save-bar";
-import { SettingsGroup, SettingsPageHeader, SettingsRow } from "@/components/settings/settings-page";
+import { SettingsGroup, SettingsRow } from "@/components/settings/settings-page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -11,20 +11,20 @@ import { useAppMode } from "@/lib/app-mode";
 import { WORKSPACE_DESCRIPTION_LIMIT, WORKSPACE_NAME_LIMIT, type WorkspaceMembership } from "@/lib/workspaces/types";
 
 import { WorkspaceOrganization } from "./workspace-organization";
+import { WorkspacePage } from "./workspace-page";
 import { useWorkspaces } from "./workspaces-provider";
 
 export function WorkspaceGeneralSettings() {
   const { workspace, error, refresh } = useWorkspaces();
   return (
-    <>
-      <SettingsPageHeader slug="general" />
+    <WorkspacePage slug="general">
       {workspace ? <GeneralForm key={workspace.id} workspace={workspace} /> : error ? (
         <div className="flex items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
           <p className="text-destructive" role="alert">{error}</p>
           <Button className="ml-auto" onClick={() => void refresh()} size="sm" variant="outline">Try again</Button>
         </div>
       ) : <p className="flex items-center gap-2 text-muted-foreground text-sm"><Spinner />Loading workspace settings…</p>}
-    </>
+    </WorkspacePage>
   );
 }
 

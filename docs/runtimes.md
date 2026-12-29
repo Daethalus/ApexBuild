@@ -211,7 +211,7 @@ left to the admin.
 
 ## 4. Images
 
-`packages/protocol/src/workspace-image.ts`. Workspace settings → Image:
+`packages/protocol/src/workspace-image.ts`. Workspace → Image:
 
 - **Default**: the worker's default image, ApexBuild's own unless an admin set
   another. It has git, Node, Python, a compiler and the usual command line tools.
