@@ -24,24 +24,10 @@ function UnreadCount({ count }: { count: number }) {
 }
 
 /** A sidebar's links to its sections, with the one being shown marked. */
-export function SidebarNav({
-  label,
-  heading = false,
-  items,
-}: {
-  label: string;
-  /** Show the label above the links. */
-  heading?: boolean;
-  items: SidebarNavItem[];
-}) {
+export function SidebarNav({ label, items }: { label: string; items: SidebarNavItem[] }) {
   const pathname = usePathname();
   return (
     <nav aria-label={label} className="space-y-0.5 p-3">
-      {heading && (
-        <p aria-hidden className="px-2 pb-1 font-medium text-muted-foreground text-xs">
-          {label}
-        </p>
-      )}
       {items.map(({ href, label, icon: Icon, count = 0 }) => {
         const active =
           pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));
