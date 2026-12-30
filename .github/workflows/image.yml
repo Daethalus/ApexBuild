@@ -91,9 +91,10 @@ jobs:
           load: true
           tags: apexbuild:test
           # What didn't change keeps its layers, so a machine that has the last image downloads
-          # only what is new.
+          # only what is new. Without the steps on the way there (`mode=max`): they are
+          # gigabytes, which take longer to store than to make.
           cache-from: type=gha,scope=image-${{ matrix.arch }}
-          cache-to: type=gha,scope=image-${{ matrix.arch }},mode=max
+          cache-to: type=gha,scope=image-${{ matrix.arch }}
           labels: ${{ steps.about.outputs.labels }}
           build-args: |
             APEX_BUILD=${{ needs.about.outputs.build }}
