@@ -75,7 +75,7 @@ import type { CiRun, SessionAutoMerge, SessionCi, SessionPullRequest } from "@ap
 import type { RuntimeChoice, RuntimeModel } from "@apex/protocol/agents";
 import type { TaskActor, TaskActivityKind, TaskLabelColor } from "@apex/protocol/tasks";
 import type { PlatformToolResult, RunAssignment, RunWorkspaceState } from "@apex/protocol/runner";
-import type { Build, ServerUpdate, UpdateSettings, WorkerUpdate, WorkerVersion } from "@apex/protocol/updates";
+import type { KnownVersion, UpdateSettings, WorkerUpdate } from "@apex/protocol/updates";
 import type { RemoteAccessSettings } from "@apex/protocol/remote-access";
 import type { RunIssueSource, RunnerHealth } from "@apex/protocol/run-issues";
 import type { WantedImage } from "@apex/protocol/dispatch";
@@ -456,6 +456,12 @@ export const workspaces = sqliteTable("workspaces", {
    * default branch wait for it. Off unless an admin opts in.
    */
   waitForCi: boolean("wait_for_ci").notNull().default(false),
+  /**
+   * The names of the only workers that take its work (`worker-organizations.ts`).
+   * Null: every worker of its organization and every public one. A name stays
+   * when its worker is removed: without it the others would take the work.
+   */
+  workers: jsonb("workers").$type<string[]>(),
   createdAt: timestamptz("created_at").notNull().$defaultFn(now),
   updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
 }, (t) => [index("workspaces_organization_idx").on(t.organizationId)]);
@@ -1480,7 +1486,7 @@ export const workers = sqliteTable("workers", {
   /** The session files it keeps, in sum. Null until it said. */
   sessionData: jsonb("session_data").$type<NonNullable<WorkerInfo["sessionData"]>>(),
   /** Its own build, as of its last heartbeat. Null for one that doesn't say. */
-  version: jsonb("version").$type<WorkerVersion>(),
+  version: jsonb("version").$type<KnownVersion>(),
   /** How far it is with this server's build (`worker-updates.ts`). Outlives the process: the next one is the new build, or isn't. */
   update: jsonb("update").$type<WorkerUpdate>(),
 });
@@ -1961,6 +1967,11 @@ export const subagents = sqliteTable(
     prompt: text("prompt").notNull(),
     taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
     /**
+     * The worker its manager chose: no other takes its runs (`servesRun`). Null:
+     * any. Not a FK: a worker can be removed.
+     */
+    worker: text("worker"),
+    /**
      * The subagent's current run (on `sessionId`). `retry_subagent` replaces
      * it with a new run on the same session.
      */
@@ -2010,30 +2021,20 @@ export const serverSettings = sqliteTable(
   (t) => [check("server_settings_single_row", sql`${t.id} = 1`)]
 );
 
-/** What is known about updates, besides what the workers say themselves. Times are ISO 8601. */
+/** What is known about updates, besides what the workers say themselves. */
 export type UpdateState = {
-  /** The newest published build, and why the last look for it failed. */
-  newest?: Build | null;
-  checkedAt?: string;
-  checkError?: string | null;
-  server?: ServerUpdate;
-  /** The day's automatic update up to this time is done, or was before it was turned on. */
-  doneUntil?: string;
-  /** Somebody asked for the workers to follow, which counts for this build of the server. */
+  /** Somebody asked for the workers to follow now, which counts for this build of the server. ISO 8601. */
   workers?: { build: string; at: string };
-  /** The workers the admins were told about, as `worker build state`. */
+  /** What the admins were told about, as `worker build state`. */
   told?: string[];
 };
 
-/** Updates of this server and its workers (docs/architecture.md §5.10), one row. No row: nothing was set or looked for. */
+/** Updates (docs/architecture.md §5.10), one row. No row: nothing was set. */
 export const serverUpdates = sqliteTable(
   "server_updates",
   {
     id: integer("id").primaryKey().default(1),
     settings: jsonb("settings").$type<UpdateSettings>(),
-    /** `restartToken`, encrypted (`secrets.ts`), and its end. */
-    restartTokenCiphertext: text("restart_token_ciphertext"),
-    restartTokenHint: text("restart_token_hint"),
     state: jsonb("state").$type<UpdateState>(),
   },
   (t) => [check("server_updates_single_row", sql`${t.id} = 1`)]

@@ -54,7 +54,7 @@ const startCommand = (engine: Engine, serverUrl: string, token: string) =>
 
 function removedNotice(name: string, { failed, requeued }: RemoveWorkerResponse) {
   const parts = [`${name} was removed.`];
-  if (failed) parts.push(`${runs(failed)} it was working on failed.`);
+  if (failed) parts.push(`${failed} of its runs failed.`);
   if (requeued) parts.push(`${runs(requeued)} went back in the queue.`);
   return parts.join(" ");
 }
@@ -370,6 +370,9 @@ function WorkerRow({
         )}
       </div>
       <div className="flex h-7 shrink-0 items-center gap-x-3 text-muted-foreground text-xs tabular-nums">
+        {!!worker.settings?.priority && (
+          <span title="The worker with the highest priority goes first">priority {worker.settings.priority}</span>
+        )}
         {slots !== null && (
           <span title="Runs in progress, then the most it takes at once">
             <span className="text-foreground">{worker.active}</span> / {slots} runs

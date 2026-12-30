@@ -16,6 +16,7 @@ import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 
 import { assetDirectory } from "../assets.ts";
 import { dataDirectory } from "../config.ts";
+import { keepCopy } from "./copy.ts";
 import { prepareDatabase, readScripts } from "./create.ts";
 import { Database, type Transaction } from "./driver.ts";
 
@@ -36,7 +37,7 @@ export function db(): Db {
 export function openDatabase(file: string): Database {
   mkdirSync(path.dirname(file), { recursive: true });
   const scripts = readScripts(assetDirectory("database"));
-  return new Database(file, (writer) => prepareDatabase(writer, file, scripts));
+  return new Database(file, (writer) => prepareDatabase(writer, file, scripts, (version) => keepCopy(writer, file, version)));
 }
 
 /** Close the database, after the write in progress. A later `db()` opens it again. */

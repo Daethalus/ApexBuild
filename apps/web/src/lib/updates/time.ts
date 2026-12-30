@@ -1,4 +1,4 @@
-// The daily update's time is stored in UTC and shown in this browser's own.
+// The time from which busy workers stop for an update is stored in UTC and shown in this browser's own.
 const DAY = 24 * 60;
 
 /** Minutes after midnight, UTC, as "HH:MM" here. `offset`: `Date.getTimezoneOffset()`. */

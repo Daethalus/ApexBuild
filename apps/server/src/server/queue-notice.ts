@@ -10,16 +10,19 @@ import {
   type RunRow,
   runs,
   sessions,
+  subagents,
   type WorkerImageRow,
   workerImages,
   workers,
   workerSettings,
   workspaceImages,
+  workspaces,
 } from "./db/schema.ts";
 import { hasOwnImage } from "./worker-images.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
-import { directorNeedsPublicWorker, servesRun } from "./worker-organizations.ts";
+import { directorNeedsPublicWorker, joinedWorker, servesRun } from "./worker-organizations.ts";
 import { readinessOf, toSettings, type WorkerReadiness } from "./worker-settings-store.ts";
+import { BUILT_IN_WORKER } from "./worker-token.ts";
 
 /** A message from a worker as part of a sentence: no full stop, and none added after a "?" or "!". */
 const clause = (message: string) => message.trim().replace(/[.\s]+$/, "");
@@ -64,6 +67,36 @@ function noImage(kind: string, states: (WorkerImageRow | undefined)[]): string {
   return `The workspace's image is waiting to be ${built ? "built" : "pulled"}. ${starts}`;
 }
 
+/** The only workers the run's workspace lets take its work, or null when it didn't choose. A director's run is no single workspace's. */
+async function chosenWorkers(tx: Tx, run: RunRow): Promise<string[] | null> {
+  if (run.assignment.role === "director") return null;
+  const [row] = await tx
+    .select({ workers: workspaces.workers })
+    .from(sessions)
+    .innerJoin(workspaces, eq(workspaces.id, sessions.workspaceId))
+    .where(eq(sessions.id, run.sessionId));
+  return row?.workers ?? null;
+}
+
+const nameOf = (id: string) => (id === BUILT_IN_WORKER ? "the built-in worker" : `"${id}"`);
+
+/** The only worker the run's manager lets take it, or null: it is no subagent's, or any may. */
+async function placeOf(tx: Tx, run: RunRow): Promise<string | null> {
+  if (isLocalMode()) return null;
+  const [row] = await tx.select({ worker: subagents.worker }).from(subagents).where(eq(subagents.sessionId, run.sessionId));
+  return row?.worker ?? null;
+}
+
+/** None of them is online, or there any more for the workspace. */
+function chosenAway(chosen: string[]): string {
+  const names = chosen.map(nameOf);
+  const one = names.length === 1;
+  const which = one
+    ? `${names[0]}, which isn't available`
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}, and none of them is available`;
+  return `This workspace runs only on ${which}. This run is queued and starts as soon as ${one ? "it" : "one"} is. A workspace admin can choose other workers in Workspace → General.`;
+}
+
 export async function queueNotice(tx: Tx, run: RunRow, userId: string | null): Promise<string> {
   const everyone = await tx
     .select({
@@ -73,7 +106,7 @@ export async function queueNotice(tx: Tx, run: RunRow, userId: string | null): P
       status: workers.status,
       settings: workerSettings,
       organizationId: externalWorkers.organizationId,
-      serves: sql<number>`${servesRun(externalWorkers.organizationId)}`,
+      serves: sql<number>`${servesRun(joinedWorker)}`,
     })
     .from(workers)
     .leftJoin(externalWorkers, eq(externalWorkers.id, workers.id))
@@ -83,14 +116,20 @@ export async function queueNotice(tx: Tx, run: RunRow, userId: string | null): P
     .where(gt(workers.lastSeenAt, ago(WORKER_LEASE_MS)))
     .orderBy(workers.id);
   if (!everyone.length) return "No worker is running. This run is queued and starts as soon as one is up.";
-  // A worker given to an organization takes only its runs (§5.7).
+  // A worker given to an organization takes only its runs, and a workspace can choose its workers (§5.7).
   const online = everyone
     .filter((worker) => worker.serves)
     .map((worker) => {
       const settings = toSettings(worker.settings);
       return { ...worker, runtime: settings.value.runtime, readiness: readinessOf(settings, worker.status) };
     });
+  const place = await placeOf(tx, run);
   if (!online.length) {
+    if (place) {
+      return `The manager chose ${nameOf(place)} for this subagent, which isn't available. This run is queued and starts as soon as it is. To run it elsewhere, stop it and ask the manager to start it on another worker.`;
+    }
+    const chosen = await chosenWorkers(tx, run);
+    if (chosen) return chosenAway(chosen);
     return run.assignment.role === "director" && userId && (await directorNeedsPublicWorker(tx, userId))
       ? "Your director works across more than one organization, so only a public worker can run it, and none is online. This run is queued and starts as soon as one connects."
       : "The workers online belong to other organizations. This run is queued and starts as soon as one of yours, or a public one, connects.";
@@ -122,7 +161,6 @@ export async function queueNotice(tx: Tx, run: RunRow, userId: string | null): P
     }
   }
 
-  const organizations = able.map((worker) => worker.organizationId);
   const [{ ahead } = { ahead: 0 }] = await tx
     .select({ ahead: sql<number>`count(*)` })
     .from(runs)
@@ -134,14 +172,15 @@ export async function queueNotice(tx: Tx, run: RunRow, userId: string | null): P
         eq(runs.cancelRequested, false),
         lt(runs.createdAt, run.createdAt),
         // Only what waits for the same workers is ahead of it.
-        organizations.includes(null) ? undefined : or(...[...new Set(organizations)].map(servesRun))
+        or(...able.map(({ id, organizationId }) => servesRun({ id, organizationId })))
       )
     );
   const slots = able.reduce((sum, worker) => sum + worker.slots, 0);
   const active = able.reduce((sum, worker) => sum + worker.active, 0);
   const queue = ahead ? `, ${ahead} ${ahead === 1 ? "run is" : "runs are"} ahead of it` : "";
   if (active >= slots) {
-    return `All ${slots} worker ${slots === 1 ? "slot is" : "slots are"} in use${queue}. This run is queued and starts as soon as one frees up.`;
+    const which = place ? `${slots === 1 ? "slot" : "slots"} of ${nameOf(place)}, which the manager chose for this subagent,` : `worker ${slots === 1 ? "slot" : "slots"}`;
+    return `All ${slots} ${which} ${slots === 1 ? "is" : "are"} in use${queue}. This run is queued and starts as soon as one frees up.`;
   }
   return ahead
     ? `Waiting for a free worker slot: ${ahead} ${ahead === 1 ? "run is" : "runs are"} ahead of it.`

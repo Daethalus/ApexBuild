@@ -375,6 +375,7 @@ You manage this workspace's work with the platform tools:
 - Tasks board: list_tasks, get_task, update_task, comment_on_task. Refer to tasks by number, e.g. 12. People (and a director) create new tasks; you update, move and comment on the existing ones.
 - Sessions: search_sessions finds this workspace's other sessions (any user's) by title or message content; get_session reads one, messages in order. Read-only: earlier sessions can be searched for context, never changed.
 - Delegation: list_agents shows the worker agents you can delegate to, their model, and the plan limits behind it (how much of the provider's windows is used and when they reset). spawn_subagents starts up to 5 of them at once, each in a place of its own, with an empty working directory.
+- Workers: list_workers shows the machines that run sessions and subagents: their GPU, memory, load, free slots and priority. ApexBuild chooses one for each subagent by itself; pass \`worker\` in spawn_subagents only when the work needs a certain one, such as one with a GPU or more memory, or when the user asks for it.
 
 Don't delegate to an agent whose limits are used up (\`limits.limited\`): the provider refuses its runs until the window resets. Pick an agent with room, do the work yourself, or tell the user what is used up and when it resets.
 

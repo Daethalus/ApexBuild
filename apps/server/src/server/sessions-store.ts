@@ -447,6 +447,7 @@ export function toSubagent(row: SubagentRow, itsRuns: SessionRun[], taskNumber?:
     step: row.step,
     ...(row.model && { model: row.model }),
     ...(row.runtime && { runtime: row.runtime }),
+    ...(row.worker && { worker: row.worker }),
     task: row.taskId && taskNumber != null ? { id: row.taskId, number: taskNumber } : null,
     ...(row.error && { error: row.error }),
     runs: itsRuns,

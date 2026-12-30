@@ -14,4 +14,11 @@ for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"]) d
 const home = mkdtempSync(path.join(tmpdir(), "apex-test-home-"));
 process.env.HOME = home;
 process.env.USERPROFILE = home;
-process.on("exit", () => rmSync(home, { recursive: true, force: true }));
+process.on("exit", () => {
+  try {
+    rmSync(home, { recursive: true, force: true });
+  } catch {
+    // An engine that a test asked may still be at work in it: Podman makes folders there that
+    // can't be opened. What stays in the temp folder is no reason to fail tests that passed.
+  }
+});

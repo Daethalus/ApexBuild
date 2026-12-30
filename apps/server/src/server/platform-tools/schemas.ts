@@ -85,6 +85,7 @@ export const toolSchemas = {
     limit: z.number().int().min(1).max(200).optional(),
   }),
   list_agents: z.object({}),
+  list_workers: z.object({}),
   spawn_subagents: z.object({
     subagents: z
       .array(
@@ -95,6 +96,8 @@ export const toolSchemas = {
           task: taskRef.optional(),
           // Paths ("attachments/report.pdf") or ids of this run's files.
           files: z.array(z.string().min(1).max(300)).max(10).optional(),
+          // A worker's name from list_workers. Left out or "any": any.
+          worker: z.string().min(1).max(64).optional(),
         })
       )
       .min(1)
@@ -107,6 +110,8 @@ export const toolSchemas = {
     id: z.string().min(1).max(64),
     note: z.string().max(4_000).optional(),
     agent: z.string().min(1).max(200).optional(),
+    // "any" drops the choice: a nullable field would need a type union.
+    worker: z.string().min(1).max(64).optional(),
   }),
   list_repositories: z.object({ query: z.string().max(200).optional() }),
   // A branch is identified by its repository's name and its own; an unknown

@@ -67,6 +67,7 @@ import {
 } from "./tasks-store.ts";
 import type { ToolContext } from "./platform-tools/types.ts";
 import { cancelRun, cancelRunInTx, queueRun } from "./runs.ts";
+import { chooseWorkers, type WorkerChoice } from "./workspace-workers.ts";
 
 export const MAX_BATCH_SIZE = 5;
 export const MAX_ACTIVE_SUBAGENTS_PER_SESSION = 8;
@@ -137,6 +138,8 @@ type SpawnInput = {
     task?: number | string;
     /** Paths or ids of the calling run's files (`assignment.files`). */
     files?: string[];
+    /** The worker to run it on, by name. */
+    worker?: string;
   }[];
 };
 
@@ -167,24 +170,32 @@ export async function spawnSubagents(
     input.subagents.map((entry) => entry.agent),
     { workspaceId: ctx.workspaceId, userId: parent.userId }
   );
+  const places = await chooseWorkers(
+    tx,
+    ctx.workspaceId,
+    input.subagents.map((entry) => entry.worker)
+  );
   const planned: {
     entry: SpawnInput["subagents"][number];
     agent: AssignedAgent;
     taskId: string | null;
     files: FileAttachment[];
+    place: Extract<WorkerChoice, { ok: true }>;
   }[] = [];
   for (const [i, entry] of input.subagents.entries()) {
     const worker = resolved[i];
     if (!worker.ok) throw new SubagentError(worker.error, 400);
+    const place = places[i];
+    if (!place.ok) throw new SubagentError(place.error, 400);
     const task = entry.task === undefined ? null : await resolveTaskRef(tx, entry.task, ctx.workspaceId);
     const files = resolveSubagentFiles(ctx.run.assignment.files ?? [], entry.files ?? []);
-    planned.push({ entry, agent: worker.agent, taskId: task?.id ?? null, files });
+    planned.push({ entry, agent: worker.agent, taskId: task?.id ?? null, files, place });
   }
 
   const batchId = randomUUID();
   const created: SubagentRow[] = [];
 
-  for (const { entry, agent, taskId, files } of planned) {
+  for (const { entry, agent, taskId, files, place } of planned) {
     // Starting work locks the task and returns it as it now is (in progress).
     // Its assignee stays: agents never own tasks.
     let task: TaskRow | null = null;
@@ -254,6 +265,7 @@ export async function spawnSubagents(
         title: entry.title,
         prompt: entry.prompt,
         taskId: task?.id ?? null,
+        worker: place.worker,
         runId: run.id,
         status: "queued",
         step: "Queued",
@@ -289,17 +301,22 @@ export async function spawnSubagents(
   return {
     content: JSON.stringify({
       batchId,
-      subagents: created.map((row) => ({
+      subagents: created.map((row, i) => ({
         id: row.id,
         sessionId: row.sessionId,
         agent: row.agentName,
         title: row.title,
         task: views.find((v) => v.id === row.id)?.task ?? null,
+        ...placed(planned[i].place),
       })),
       next: "End your turn now. You will be woken when every subagent of this batch has finished.",
     }),
   };
 }
+
+/** Where a subagent runs, for the manager that chose it. Nothing when it didn't. */
+const placed = ({ worker, waits }: Extract<WorkerChoice, { ok: true }>) =>
+  worker === null ? {} : { worker, ...(waits && { waits }) };
 
 /**
  * Lock the calling manager's session, and check its run may still start
@@ -370,7 +387,7 @@ export function retryBlocker(row: SubagentRow): string | null {
   return null;
 }
 
-type RetryInput = { id: string; note?: string; agent?: string };
+type RetryInput = { id: string; note?: string; agent?: string; worker?: string };
 
 /**
  * Run a failed subagent again, as its manager decided once the failure was
@@ -412,6 +429,14 @@ export async function retrySubagent(tx: Tx, ctx: ToolContext, input: RetryInput)
     );
   }
   const agent = worker.agent;
+  // It stays on the worker chosen for it, unless that one can't run it any more.
+  const [place] = await chooseWorkers(tx, ctx.workspaceId, [input.worker ?? row.worker ?? undefined]);
+  if (!place.ok) {
+    throw new SubagentError(
+      input.worker ? place.error : `It was to run on a worker you chose. ${place.error} Pass that as \`worker\`.`,
+      400
+    );
+  }
 
   let task: TaskRow | null = null;
   if (row.taskId) {
@@ -454,6 +479,7 @@ export async function retrySubagent(tx: Tx, ctx: ToolContext, input: RetryInput)
       step: "Queued",
       agentId: agent.id,
       agentName: agent.name,
+      worker: place.worker,
       model: null,
       runtime: null,
       result: null,
@@ -492,6 +518,7 @@ export async function retrySubagent(tx: Tx, ctx: ToolContext, input: RetryInput)
     title: next.title,
     attempt,
     maxAttempts: MAX_SUBAGENT_ATTEMPTS,
+    ...placed(place),
     next: "Tell the user in a sentence what you are retrying and why, then end your turn. You are woken when its batch has finished.",
   });
 }
@@ -1213,7 +1240,7 @@ export async function listSubagentsFor(
   tx: Tx,
   sessionId: string,
   filter: "active" | "finished" | "all" = "all"
-): Promise<{ row: SubagentRow; taskNumber: number | null }[]> {
+): Promise<{ row: SubagentRow; taskNumber: number | null; place: SubagentPlace }[]> {
   const rows = await loadSubagents(tx, sessionId);
   const filtered = rows.filter((row) => {
     if (filter === "all") return true;
@@ -1224,10 +1251,37 @@ export async function listSubagentsFor(
     tx,
     filtered.map((r) => r.taskId)
   );
+  const places = await subagentPlaces(tx, filtered);
   return filtered.map((row) => ({
     row,
     taskNumber: row.taskId ? (numbers.get(row.taskId) ?? null) : null,
+    place: places.get(row.id)!,
   }));
+}
+
+/** Where a subagent's last run is, for its manager. */
+export type SubagentPlace = {
+  /** The worker that has or had it. Until one takes it, the one chosen for it; null when any may. */
+  worker: string | null;
+  /** Why no worker has taken it yet, once that is known. */
+  waiting?: string;
+};
+
+/** By the subagent's id. */
+export async function subagentPlaces(tx: Tx, rows: SubagentRow[]): Promise<Map<string, SubagentPlace>> {
+  if (!rows.length) return new Map();
+  const found = await tx
+    .select({ id: runs.id, workerId: runs.workerId, activeRun: sessions.activeRun })
+    .from(runs)
+    .innerJoin(sessions, eq(sessions.id, runs.sessionId))
+    .where(inArray(runs.id, rows.map((row) => row.runId)));
+  return new Map(
+    rows.map((row) => {
+      const run = found.find(({ id }) => id === row.runId);
+      const waiting = run?.activeRun?.id === row.runId ? run.activeRun.waiting : undefined;
+      return [row.id, { worker: run?.workerId ?? row.worker, ...(waiting && { waiting }) }];
+    })
+  );
 }
 
 /**

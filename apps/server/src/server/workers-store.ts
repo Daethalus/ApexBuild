@@ -1,7 +1,7 @@
 // The workers of this server, for Server settings → Workers and the overview:
 // list them, add an external one, change its settings, give it to an
 // organization and remove it (docs/architecture.md §5.6, §5.7).
-import { and, eq, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
 
 import {
   type CreateWorkerResponse,
@@ -10,17 +10,18 @@ import {
   type WorkerInfo,
   type WorkerOrganization,
   type WorkersResponse,
+  type WorkspaceWorker,
 } from "@apex/protocol/workers";
 
 import { isLocalMode, publicUrl } from "./config.ts";
 import { db, isUniqueViolation, type Tx } from "./db/index.ts";
-import { externalWorkers, organizations, runs, type WorkerRow, workers, workerSettings } from "./db/schema.ts";
+import { externalWorkers, organizations, runs, subagents, type WorkerRow, workers, workerSettings, workspaces } from "./db/schema.ts";
 import { listServerOrganizations } from "./organizations-store.ts";
-import { settleWorkerInTx } from "./runs.ts";
+import { finishRun, lockRun, settleWorkerInTx } from "./runs.ts";
 import { signal } from "./signals.ts";
 import { forgetWorkerImages } from "./worker-images.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
-import { servesUser } from "./worker-organizations.ts";
+import { joinedWorker, servesUser } from "./worker-organizations.ts";
 import { loadWorkerSettings, patchWorkerSettings, type StoredSettings, toSettings } from "./worker-settings-store.ts";
 import { BUILT_IN_WORKER, hashWorkerToken, newWorkerToken, WorkerError } from "./worker-token.ts";
 
@@ -84,7 +85,19 @@ export async function listWorkers(): Promise<WorkersResponse> {
 
 /** The workers there for the user: public ones and their organizations'. */
 export const listWorkersFor = (userId: string): Promise<WorkerInfo[]> =>
-  workerInfos(servesUser(externalWorkers.organizationId, userId));
+  workerInfos(servesUser(joinedWorker, userId));
+
+/** The workers there for a workspace, which it can choose from: public ones and its organization's. */
+export async function listWorkspaceWorkers(workspaceId: string): Promise<WorkspaceWorker[]> {
+  const organization = db()
+    .select({ id: workspaces.organizationId })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId));
+  const all = await workerInfos(
+    or(isNull(externalWorkers.organizationId), inArray(externalWorkers.organizationId, organization))
+  );
+  return all.map(({ id, builtIn, online, settings }) => ({ id, builtIn, online, enabled: settings.enabled }));
+}
 
 /** The built-in worker, then the external ones that `which` picks, by name. */
 export async function workerInfos(which?: SQL): Promise<WorkerInfo[]> {
@@ -165,7 +178,7 @@ export async function setWorkerOrganization(id: string, organizationId: string |
 
 /**
  * Remove an external worker: from this commit on its token is refused, and its
- * runs are settled as lost. The process hears so on its next request and ends
+ * runs are settled as lost, also those that only wait for it. The process hears so on its next request and ends
  * what it still runs; the runners hear that their runs are over.
  */
 export async function removeWorker(id: string): Promise<RemoveWorkerResponse> {
@@ -173,6 +186,7 @@ export async function removeWorker(id: string): Promise<RemoveWorkerResponse> {
   return db().transaction(async (tx) => {
     const removed = await tx.delete(externalWorkers).where(eq(externalWorkers.id, id)).returning();
     if (!removed.length) throw new WorkerError("Worker not found", 404);
+    const unstarted = await failRunsPlacedOn(tx, id);
     const settled = await settleWorkerInTx(tx, id, {
       failed: `The worker "${id}" was removed while this run was working.`,
       requeued: "The worker was removed before the run started.",
@@ -186,6 +200,27 @@ export async function removeWorker(id: string): Promise<RemoveWorkerResponse> {
     await tx.update(runs).set({ engine: null }).where(eq(runs.workerId, id));
     // Ends the claim it may be waiting in.
     await signal(tx, { topic: "dispatch", type: "queued" });
-    return settled;
+    return { ...settled, failed: settled.failed + unstarted };
   });
+}
+
+/**
+ * End the runs that wait for this worker alone, because a manager chose it for
+ * a subagent. They would wait forever; so their managers are woken, and can
+ * choose another. Returns how many failed.
+ */
+async function failRunsPlacedOn(tx: Tx, id: string): Promise<number> {
+  const waiting = await tx
+    .select({ id: runs.id })
+    .from(subagents)
+    .innerJoin(runs, eq(runs.id, subagents.runId))
+    .where(and(eq(subagents.worker, id), eq(runs.status, "queued"), eq(runs.attached, false), eq(runs.cancelRequested, false)));
+  for (const { id: runId } of waiting) {
+    const run = await lockRun(tx, runId);
+    if (!run) continue;
+    await finishRun(tx, run, "failed", `The worker "${id}", which was chosen for this subagent, was removed before it started.`, {
+      kind: "worker_removed",
+    });
+  }
+  return waiting.length;
 }

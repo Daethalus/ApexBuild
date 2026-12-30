@@ -55,7 +55,8 @@ export async function hasFullAccess(q: Reader): Promise<boolean> {
 }
 
 /** What decides how a run is made: everything but what counts at once in the worker or here. */
-function runtimeOf({ enabled: _, slots: __, repositoryCopies: ___, sessionData: ____, fullAccess: _____, ...runtime }: WorkerSettings) {
+function runtimeOf(settings: WorkerSettings) {
+  const { enabled: _, slots: __, priority: ___, repositoryCopies: ____, sessionData: _____, fullAccess: ______, ...runtime } = settings;
   return runtime;
 }
 

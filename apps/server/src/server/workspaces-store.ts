@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 
 import {
   isWorkspaceAdmin,
@@ -14,13 +14,14 @@ import {
 } from "../lib/workspaces/types.ts";
 
 import { db, isUniqueViolation, isUuid, type Tx } from "./db/index.ts";
-import { organizations, users, workspaceMembers, workspaces } from "./db/schema.ts";
+import { externalWorkers, organizations, users, workspaceMembers, workspaces } from "./db/schema.ts";
 import {
   defaultOrganization,
   organizationRole,
   syncWorkspaceAccess,
 } from "./organizations-store.ts";
 import { signal } from "./signals.ts";
+import { BUILT_IN_WORKER } from "./worker-token.ts";
 
 export class WorkspaceError extends Error {
   readonly status: number;
@@ -239,6 +240,16 @@ function parseOrganizationId(value: unknown): string {
   return value;
 }
 
+/** The only workers that take the workspace's work; null for any. Whether they exist, `assertWorkers` checks. */
+function parseWorkers(value: unknown): string[] | null {
+  if (value === null) return null;
+  if (!Array.isArray(value) || !value.every((name) => typeof name === "string")) {
+    throw new WorkspaceError("Workers must be a list of names, or null for any worker.", 400);
+  }
+  if (!value.length) throw new WorkspaceError("Choose at least one worker, or let any worker take the work.", 400);
+  return [...new Set(value as string[])].sort();
+}
+
 export function parseWorkspaceInput(body: unknown): WorkspaceInput {
   const { name, description = "", organizationId } = bodyObject(body);
   return {
@@ -266,6 +277,7 @@ export function parseWorkspacePatch(body: unknown): WorkspacePatch {
     }
     patch.waitForCi = raw.waitForCi;
   }
+  if (raw.workers !== undefined) patch.workers = parseWorkers(raw.workers);
   if (raw.organizationId !== undefined) {
     patch.organizationId = parseOrganizationId(raw.organizationId);
   }
@@ -323,12 +335,42 @@ export async function updateWorkspace(
   const { organizationId, ...patch } = parseWorkspacePatch(body);
   return db().transaction(async (tx) => {
     if (organizationId) await moveWorkspace(tx, userId, id, organizationId);
+    if (patch.workers) await assertWorkers(tx, id, patch.workers);
+    // What it has queued may be another worker's to take now.
+    if (patch.workers !== undefined) await signal(tx, { topic: "dispatch", type: "workers" });
     await tx
       .update(workspaces)
       .set({ ...patch, updatedAt: new Date() })
       .where(eq(workspaces.id, id));
     return readMembership(tx, userId, id);
   });
+}
+
+/**
+ * Refuse a worker that isn't there for the workspace. One it chose before may
+ * stay: it can have been removed or given to another organization since.
+ */
+async function assertWorkers(tx: Tx, workspaceId: string, chosen: string[]) {
+  const [workspace] = await tx
+    .select({ organizationId: workspaces.organizationId, workers: workspaces.workers })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId));
+  // Deleted a moment ago: there is nothing left to save.
+  if (!workspace) return;
+  const found = await tx
+    .select({ id: externalWorkers.id })
+    .from(externalWorkers)
+    .where(
+      and(
+        inArray(externalWorkers.id, chosen),
+        or(isNull(externalWorkers.organizationId), eq(externalWorkers.organizationId, workspace.organizationId))
+      )
+    );
+  const known = new Set([BUILT_IN_WORKER, ...found.map(({ id }) => id), ...(workspace.workers ?? [])]);
+  const unknown = chosen.find((name) => !known.has(name));
+  if (unknown !== undefined) {
+    throw new WorkspaceError(`There is no worker "${unknown.slice(0, 64)}" for this workspace.`, 400);
+  }
 }
 
 /**

@@ -1,9 +1,10 @@
-# Builds ApexBuild's image, tests it, and publishes it as
-# ghcr.io/<owner>/<repository>. Each night when the default branch has something new,
-# after all tests (tests.yml), and by hand: Actions → Image → Run workflow.
+# Builds ApexBuild's image, tests it, publishes it as ghcr.io/<owner>/<repository>, and
+# has it go live: for each push to the default branch, after all tests (tests.yml). By hand
+# with Actions → Image → Run workflow, also for another branch.
 #
-# Servers that update by themselves take what is `latest` (docs/architecture.md §5.10).
-# They compare the time in the image, so it is one for all processors.
+# Live is the branch `live`: a Dockerfile that names the newest image, and nothing else. Whatever
+# runs a server online watches it, e.g. Coolify, which then starts the server from that image. The
+# server's workers follow by themselves (docs/architecture.md §5.10).
 #
 # The tags come from the version in apps/server/package.json, which is what a
 # released app or worker asks for. From the default branch the version, `latest`
@@ -12,9 +13,8 @@
 name: Image
 
 on:
-  schedule:
-    # GitHub may start it an hour late or more: well before 08:00 UTC.
-    - cron: "17 5 * * *"
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       publish:
@@ -25,43 +25,26 @@ on:
 permissions: {}
 
 concurrency:
+  # The one under way ends; of the pushes meanwhile only the newest is built next.
   group: image
 
 jobs:
   about:
-    name: Is there something new?
+    name: Name it
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      contents: read
     outputs:
       build: ${{ steps.about.outputs.build }}
       built-at: ${{ steps.about.outputs.built-at }}
-      needed: ${{ steps.about.outputs.needed }}
-      publish: ${{ github.event_name == 'schedule' || inputs.publish }}
+      publish: ${{ github.event_name == 'push' || inputs.publish }}
     steps:
+      # Once, so that it is the same for both processors.
       - id: about
         run: |
-          image=ghcr.io/${GITHUB_REPOSITORY,,}
-          build=sha-${GITHUB_SHA::12}
-          digest() { docker buildx imagetools inspect "$image:$1" --format '{{.Manifest.Digest}}' 2> /dev/null || true; }
-          needed=true
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            published=$(digest "$build")
-            if [ -n "$published" ] && [ "$published" = "$(digest latest)" ]; then
-              needed=false
-              echo "$build is the newest image already." >> "$GITHUB_STEP_SUMMARY"
-            fi
-          fi
-          {
-            echo "build=$build"
-            echo "built-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            echo "needed=$needed"
-          } >> "$GITHUB_OUTPUT"
+          echo "build=sha-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+          echo "built-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
   tests:
-    needs: about
-    if: needs.about.outputs.needed == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/tests.yml
@@ -69,7 +52,6 @@ jobs:
   build:
     name: ${{ matrix.arch }}
     needs: about
-    if: needs.about.outputs.needed == 'true'
     strategy:
       matrix:
         include:
@@ -108,6 +90,11 @@ jobs:
           context: .
           load: true
           tags: apexbuild:test
+          # What didn't change keeps its layers, so a machine that has the last image downloads
+          # only what is new. Without the steps on the way there (`mode=max`): they are
+          # gigabytes, which take longer to store than to make.
+          cache-from: type=gha,scope=image-${{ matrix.arch }}
+          cache-to: type=gha,scope=image-${{ matrix.arch }}
           labels: ${{ steps.about.outputs.labels }}
           build-args: |
             APEX_BUILD=${{ needs.about.outputs.build }}
@@ -175,8 +162,7 @@ jobs:
       - name: Give it its tags
         env:
           BUILD: ${{ needs.about.outputs.build }}
-          # A scheduled run may not know it.
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           image=ghcr.io/${GITHUB_REPOSITORY,,}
           version=$(node scripts/version.mjs)
@@ -201,3 +187,34 @@ jobs:
             [ "$digest" = "${first:=$digest}" ] || { echo "::error::$image:$tag is another image than the other tags."; exit 1; }
             echo "- \`$image:$tag\`" >> "$GITHUB_STEP_SUMMARY"
           done
+
+  live:
+    name: Go live
+    needs: [about, publish]
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      BUILD: ${{ needs.about.outputs.build }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Name the image in the branch `live`
+        run: |
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          git init --quiet live && cd live
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          # The first time there is none.
+          if git fetch --quiet --depth=1 origin live; then git checkout --quiet -B live FETCH_HEAD; else git checkout --quiet --orphan live; fi
+          cat > Dockerfile <<END
+          # Written by .github/workflows/image.yml once an image passed all tests. Not by hand.
+          # What runs the server online builds this branch, and so starts the server anew.
+          FROM $image:$BUILD
+          END
+          git add Dockerfile
+          git diff --cached --quiet || git commit --quiet --message "$BUILD"
+          git push --quiet origin live
+          echo "\`live\` is $image:$BUILD" >> "$GITHUB_STEP_SUMMARY"

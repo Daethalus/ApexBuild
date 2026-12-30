@@ -227,6 +227,8 @@ export type Subagent = {
   step: string;
   model?: string;
   runtime?: string;
+  /** The worker its manager chose for it (`WorkerInfo.id`). Absent: any takes it. */
+  worker?: string;
   task: { id: string; number: number } | null;
   error?: string;
   /** Its runs, one per attempt, oldest first. */

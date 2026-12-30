@@ -275,6 +275,7 @@
     "nextTaskNumber": 7,
     "autoMerge": false,
     "waitForCi": false,
+    "workers": null,
     "createdAt": "2026-12-27T15:24:49.506Z",
     "updatedAt": "2026-12-27T15:24:49.506Z",
     "role": "admin",
@@ -292,6 +293,7 @@
     "nextTaskNumber": 1,
     "autoMerge": false,
     "waitForCi": false,
+    "workers": null,
     "createdAt": "2026-12-27T15:24:49.514Z",
     "updatedAt": "2026-12-27T15:24:49.514Z",
     "role": "admin",
@@ -1401,6 +1403,7 @@
      "settings": {
       "enabled": true,
       "slots": 4,
+      "priority": 0,
       "runtime": "container",
       "fullAccess": false,
       "engine": "auto",
@@ -1439,6 +1442,7 @@
      "settings": {
       "enabled": true,
       "slots": 4,
+      "priority": 0,
       "runtime": "container",
       "fullAccess": false,
       "engine": "auto",
@@ -1968,12 +1972,7 @@
  },
  "/api/updates": {
   "current": { "id": "sha-74986e5a8cbb", "builtAt": "2026-12-29T20:11:00.000Z" },
-  "newest": { "id": "sha-74986e5a8cbb", "builtAt": "2026-12-29T20:11:00.000Z" },
-  "checkedAt": "2026-12-30T08:00:00.000Z",
-  "checkError": null,
-  "settings": { "automatic": false, "minute": 180, "restartUrl": null, "restartTokenHint": null },
-  "coolifyResource": null,
-  "server": null,
+  "settings": { "minute": 480 },
   "workers": [
    {
     "id": "build-box",
@@ -1982,8 +1981,7 @@
     "version": { "build": "sha-74986e5a8cbb", "updatable": true },
     "update": null
    }
-  ],
-  "workersFollow": false
+  ]
  },
  "/api/workers": {
   "workers": [
@@ -1998,6 +1996,7 @@
     "settings": {
      "enabled": true,
      "slots": 4,
+     "priority": 0,
      "runtime": "container",
      "fullAccess": false,
      "engine": "auto",
@@ -2069,6 +2068,7 @@
     "settings": {
      "enabled": true,
      "slots": 4,
+     "priority": 0,
      "runtime": "container",
      "fullAccess": false,
      "engine": "auto",

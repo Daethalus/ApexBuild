@@ -12,7 +12,6 @@ import type { GitAccessResponse } from "@apex/protocol/git";
 
 import { db, type Tx } from "./db/index.ts";
 import {
-  externalWorkers,
   repositories,
   sessions,
   users,
@@ -25,20 +24,11 @@ import {
 } from "./db/schema.ts";
 import { canReadRepository, gitAccessInWorkspace } from "./git-store.ts";
 import { signal } from "./signals.ts";
-import { isDirectorRun, servesWorkspace } from "./worker-organizations.ts";
+import { isDirectorRun, type ServingWorker, servesWorkspace, servingWorker } from "./worker-organizations.ts";
 import { logTail } from "./worker-report.ts";
 import { assertCurrentWorker, type WorkerCaller } from "./worker-token.ts";
 
 type Reader = Tx | ReturnType<typeof db>;
-
-/** The organization a worker is given to; null for a public one, like the built-in worker. */
-export async function organizationOfWorker(q: Reader, workerId: string): Promise<string | null> {
-  const [worker] = await q
-    .select({ organizationId: externalWorkers.organizationId })
-    .from(externalWorkers)
-    .where(eq(externalWorkers.id, workerId));
-  return worker?.organizationId ?? null;
-}
 
 /** What to pull or build; null for the default image. */
 export function wantedSource(
@@ -62,7 +52,7 @@ type Current = { id: string; workspaceId: string; chosenAt: Date; source: Wanted
 type Values = Omit<typeof workerImages.$inferInsert, "updatedAt">;
 
 /** The current images of the workspaces the worker serves, or of the one image `only`. */
-async function currentImages(q: Reader, organizationId: string | null, only?: string): Promise<Current[]> {
+async function currentImages(q: Reader, worker: ServingWorker, only?: string): Promise<Current[]> {
   const rows = await q
     .select({ row: workspaceImages, repository: repositories.name })
     .from(workspaceImages)
@@ -71,7 +61,7 @@ async function currentImages(q: Reader, organizationId: string | null, only?: st
       and(
         isNotNull(workspaceImages.imageId),
         only === undefined ? undefined : eq(workspaceImages.imageId, only),
-        servesWorkspace(organizationId, workspaceImages.workspaceId)
+        servesWorkspace(worker, workspaceImages.workspaceId)
       )
     );
   return rows.flatMap(({ row, repository }) => {
@@ -154,7 +144,7 @@ export async function syncWorkerImages(
 ): Promise<WantedImage[]> {
   const { workerId } = caller;
   const plan = async (q: Reader) => {
-    const current = await currentImages(q, await organizationOfWorker(q, workerId));
+    const current = await currentImages(q, await servingWorker(q, workerId));
     const rows = await q.select().from(workerImages).where(eq(workerImages.workerId, workerId));
     return planWorkerImages(current, rows, report);
   };
@@ -211,7 +201,7 @@ export async function appendImageLog(caller: WorkerCaller, imageId: string, seq:
   await db().transaction(async (tx) => {
     await assertCurrentWorker(tx, caller);
     const { workerId } = caller;
-    const [image] = await currentImages(tx, await organizationOfWorker(tx, workerId), imageId);
+    const [image] = await currentImages(tx, await servingWorker(tx, workerId), imageId);
     if (!image) return;
     // The log can be here before the heartbeat that says the build began.
     await tx
@@ -244,9 +234,9 @@ const refuse = (error: string): GitAccessResponse => ({ ok: false, error });
  * the build's: it says who has to do what, in at most 300 characters.
  */
 export async function imageGitAccess(caller: WorkerCaller, imageId: string): Promise<GitAccessResponse> {
-  const organizationId = await db().transaction(async (tx) => {
+  const worker = await db().transaction(async (tx) => {
     await assertCurrentWorker(tx, caller);
-    return organizationOfWorker(tx, caller.workerId);
+    return servingWorker(tx, caller.workerId);
   });
   const [found] = await db()
     .select({ row: workspaceImages, repository: repositories, name: users.name, member: workspaceMembers.role })
@@ -264,7 +254,7 @@ export async function imageGitAccess(caller: WorkerCaller, imageId: string): Pro
       and(
         eq(workspaceImages.imageId, imageId),
         eq(workspaceImages.kind, "dockerfile"),
-        servesWorkspace(organizationId, workspaceImages.workspaceId)
+        servesWorkspace(worker, workspaceImages.workspaceId)
       )
     );
   if (!found) return refuse("The workspace has chosen another image since.");

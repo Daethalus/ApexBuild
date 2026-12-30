@@ -96,6 +96,11 @@ Tips:
   in `limits`. An agent whose provider's window is used up (`limits.limited`)
   has its runs refused until the window resets: pick a worker with room, do
   the work yourself, or tell the user when the agent can run again.
+- ApexBuild chooses the worker (the machine) each subagent runs on, by
+  priority and free slots. When the work needs a certain one, such as one with
+  a GPU or more free memory, call `list_workers` and pass its name as `worker`.
+  The subagent then runs only there, and waits when it is full, so leave
+  `worker` out otherwise.
 - Give parts that don't touch the same files to different workers, or their
   branches will conflict when they're merged.
 - When the work builds on your pushed branch, tell the subagent to start
@@ -112,7 +117,8 @@ of its batch. ApexBuild never retries it by itself: the manager decides.
 
 - **Retry** with `retry_subagent` when the error looks temporary or fixable.
   It runs again in its own session and carries on from where it stopped.
-  `note` tells it what to change, and `agent` hands it to another worker. A
+  `note` tells it what to change, `agent` hands it to another worker agent,
+  and `worker` moves it to another machine (`any`: whichever is free). A
   subagent gets at most 3 runs.
 - **Give up** when a retry can't succeed: the same error again, something
   only a person can provide, or work that is no longer needed. Don't retry,
