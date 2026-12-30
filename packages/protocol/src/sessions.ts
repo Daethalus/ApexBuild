@@ -668,6 +668,37 @@ export type AccountSession = SessionSummary & {
   autonomy: SessionAutonomy;
 };
 
+/**
+ * What a session is doing or how its last run ended, as the icon beside its
+ * title says it. `working`: a run is queued or running, or it waits for its
+ * subagents.
+ */
+export const SESSION_STATUSES = ["working", "completed", "failed", "cancelled"] as const;
+export type SessionStatus = (typeof SESSION_STATUSES)[number];
+
+/** `null` for a session that never ran. The server's `hasStatus` is the same in SQL. */
+export function sessionStatus(
+  session: Pick<SessionSummary, "activeRun" | "lastRun" | "waitingForSubagents">
+): SessionStatus | null {
+  if (session.activeRun || session.waitingForSubagents) return "working";
+  const ended = session.lastRun?.status;
+  return SESSION_STATUSES.find((status) => status === ended) ?? null;
+}
+
+/** The time a list takes the newest sessions by: the last change, or when they were started. */
+export const RECENT_SESSION_ORDERS = ["updated", "created"] as const;
+
+/** `GET /api/sessions?recent=`: which sessions are the recent ones. Pinned ones are listed whatever it says. */
+export type RecentSessionsQuery = {
+  /** Only a workspace's, by its slug or id, or the `director`'s. */
+  workspace?: string;
+  status?: SessionStatus;
+  /** Only the ones changed in the last so many times 24 hours. */
+  days?: number;
+  /** `updated` when left out. */
+  sort?: (typeof RECENT_SESSION_ORDERS)[number];
+};
+
 export type AccountSessionsResponse = {
   sessions: AccountSession[];
   /** With `?limit=`: how many there are, the ones left out included. */

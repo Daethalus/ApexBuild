@@ -11,6 +11,7 @@ import {
 
 import { createDrafts, type Drafts } from "@/components/chat/drafts";
 import { sessionsApi } from "@/lib/sessions/client";
+import { recentQuery, recentSessions, type RecentView, useRecentView } from "@/lib/sessions/recent-view";
 import { useLatestRead } from "@/lib/sessions/use-latest-read";
 import { sessionOfPath } from "@/lib/workspaces/links";
 import type { FileUIPart } from "ai";
@@ -48,10 +49,13 @@ const NO_OPTIONS: WorkspaceChatOptions = { options: null, error: null };
 type SessionsContextValue = {
   /**
    * What the sidebar shows of the user's sessions, of every workspace and the
-   * director: the pinned ones, the last others, and the one whose page is
-   * open. `null` until the first load completes.
+   * director: the pinned ones, the last others that pass the filters of its
+   * Recent group, and the one whose page is open. `null` until the first load
+   * completes.
    */
   sessions: AccountSession[] | null;
+  /** The filters changed, and `sessions` are still the ones read for the last ones. */
+  outdated: boolean;
   error: string | null;
   refresh: () => Promise<void>;
   /** By workspace slug: agents of one are never offered for another. */
@@ -100,24 +104,42 @@ export function useChatOptions(workspace: string | null): WorkspaceChatOptions {
   return (workspace && options[workspace]) || NO_OPTIONS;
 }
 
-/** The open page's session is read too, however old: its header shows the list's copy. */
-const readSidebar = () =>
-  sessionsApi.listSidebar(RECENT_SESSIONS_LIMIT, sessionOfPath(window.location.pathname));
+/** The sidebar's sessions, and the `recentQuery` they were read for, as JSON. */
+type SidebarRead = { query: string; sessions: AccountSession[] };
 
 /** The user's sessions, for the account's pages and every workspace's. */
 export function SessionsProvider({ children }: { children: ReactNode }) {
-  const { data: sessions, error, refresh, change } = useLatestRead<AccountSession[]>(
-    readSidebar,
+  const { view } = useRecentView();
+  const query = JSON.stringify(recentQuery(view));
+  const { data, error, refresh, change: changeRead } = useLatestRead<SidebarRead>(
+    async () => ({
+      query,
+      sessions: await sessionsApi.listSidebar(
+        RECENT_SESSIONS_LIMIT,
+        // The open page's session is read too, however old: its header shows the list's copy.
+        sessionOfPath(window.location.pathname),
+        recentQuery(view)
+      ),
+    }),
     "Failed to load sessions"
+  );
+  const sessions = data?.sessions ?? null;
+  const outdated = data !== null && data.query !== query;
+  const change = useCallback(
+    (next: (prev: AccountSession[] | null) => AccountSession[] | null) =>
+      changeRead((prev) => {
+        const changed = next(prev?.sessions ?? null);
+        return changed && { query: prev?.query ?? "", sessions: changed };
+      }),
+    [changeRead]
   );
   const [options, setOptions] = useState<Record<string, WorkspaceChatOptions>>({});
   const pending = useRef(new Map<string, PendingPrompt>());
   const [drafts] = useState(createDrafts);
 
-
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+  }, [refresh, query]);
 
   const refreshOptions = useCallback(
     (workspace: string) =>
@@ -214,6 +236,7 @@ export function SessionsProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       sessions,
+      outdated,
       error,
       refresh,
       options,
@@ -231,6 +254,7 @@ export function SessionsProvider({ children }: { children: ReactNode }) {
     }),
     [
       sessions,
+      outdated,
       error,
       refresh,
       options,
@@ -272,13 +296,13 @@ export const RECENT_SESSIONS_LIMIT = 20;
 /**
  * The sidebar's two lists, in display order: every pinned session under
  * "Pinned", then the last `RECENT_SESSIONS_LIMIT` unpinned ones under
- * "Recent". Everything else — and the pinned sessions' place in the full
- * order — is on the all-sessions screen (`/sessions/all`).
+ * "Recent", of those its filters leave and in its order. Everything else — and
+ * the pinned sessions' place in the full order — is on the all-sessions screen
+ * (`/sessions/all`).
  */
-export function sidebarSessions(list: AccountSession[]) {
-  const ordered = sortSessions(list);
+export function sidebarSessions(list: AccountSession[], view: RecentView) {
   return {
-    pinned: ordered.filter((s) => s.pinnedAt),
-    recent: ordered.filter((s) => !s.pinnedAt).slice(0, RECENT_SESSIONS_LIMIT),
+    pinned: sortSessions(list).filter((s) => s.pinnedAt),
+    recent: recentSessions(list, view, RECENT_SESSIONS_LIMIT),
   };
 }

@@ -123,7 +123,7 @@ test.describe("the user's tasks", () => {
 
   test("are filtered by workspace, and by a label of one of them", async ({ page }) => {
     await page.goto("/tasks");
-    await page.getByRole("button", { name: "Filter" }).click();
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
     const menu = page.getByRole("menu");
     await expect(menu.getByText("Assignee")).toHaveCount(0);
     // Both have a "bug", each under its workspace.
@@ -133,7 +133,7 @@ test.describe("the user's tasks", () => {
     await expect(page.getByText("1 task", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Clear" }).click();
 
-    await page.getByRole("button", { name: "Filter" }).click();
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
     await menu.getByRole("menuitemcheckbox", { name: "Acme" }).click();
     await closeMenus(page);
     await expect(card(page, webhooks)).toBeVisible();

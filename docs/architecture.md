@@ -1160,6 +1160,12 @@ workspace itself still names it, because that is what the page is about.
   sessions follows (New session, which stays in place while the rest scrolls,
   then Pinned, Recent, View all). New session, a
   session's row and View all are marked while their page is shown.
+- The menu beside Recent narrows it to a workspace or the director, to a status
+  and to the last days, groups it (by workspace, date or status) and sorts it
+  (by last activity, date started or title). This browser remembers it, and the
+  button stays marked while a filter is set. The filters are the server's, so
+  the list has the last 20 that pass them, not what they leave of the last 20.
+  Pinned sessions stay whatever is chosen.
 - Workspace sidebar, one list: General, Tasks, Workflows, Agents, Knowledge,
   Repositories, Connectors, Environment variables, Image, Members, Account home.
   Settings the user may not open are left out. The app's texts name a page
@@ -1241,7 +1247,8 @@ Where this is in `apps/web/src`:
   the tasks shown, the list is read again every few seconds.
 - `components/sessions/sessions-provider.tsx`: what the sidebar shows of the
   sessions, not all of them: the pinned ones, the last 20 others and, for its
-  header, the one whose page is open. `/sessions/all` reads its own list, 50
+  header, the one whose page is open. `lib/sessions/recent-view.ts` has the
+  choices of Recent's menu and applies them to what is loaded too. `/sessions/all` reads its own list, 50
   more with each "Show more"; "Select all" ticks the ones shown, and says so.
 - `components/chat/drafts.ts`: what is written in a session and not sent, text
   and files, in memory. It outlives the page, of which only the last few are
@@ -1294,6 +1301,7 @@ issues or escalations: they count in the totals of its owner's overview.
 | `GET /api/sessions?workspace=&archived=` | `AccountSessionsResponse`: the caller's chats and director sessions, by last change. `workspace`: a slug or id, or `director`. `archived=true`: only the archived ones, last archived first |
 | `GET /api/sessions?limit=&workspace=&archived=` | the first `limit` of the same, and `total`: how many there are |
 | `GET /api/sessions?recent=&open=` | what the sidebar shows, by last change: every pinned session, the last `recent` others, and the session `open` when it is in the caller's list |
+| `GET /api/sessions?recent=&open=&workspace=&status=&days=&sort=` | the same, with the last `recent` of those that `RecentSessionsQuery` leaves. `status`: `working`, `completed`, `failed` or `cancelled`. `days`: changed in the last so many times 24 hours. `sort=created`: the last ones started, instead of changed. The pinned ones and `open` are there regardless |
 | `POST /api/sessions` | `CreateAccountSessionRequest` → 201 `{ session: AccountSession }` |
 | `POST /api/sessions/bulk` | `BulkSessionsRequest` → `BulkSessionsResponse`, across workspaces |
 | `GET /api/sessions/:id` | `{ session: AccountSessionDetail }` |
@@ -1325,7 +1333,7 @@ issues or escalations: they count in the totals of its owner's overview.
 - Archiving stops the session's run, a director's too. Pinned sessions are not
   first in the list: `pinnedAt` says which they are.
 - `workspace` naming one the caller can't open is a 404; an unknown value of
-  `archived` is a 400. `GET /api/tasks` is ordered by last change.
+  `archived`, `status` or `sort` is a 400. `GET /api/tasks` is ordered by last change.
 - These stay under `/api/workspaces/:workspace`: `chat/options`, `tasks` (list
   and create), `tasks/archive`, `tasks/labels/…`, and everything else.
   `/api/director` keeps the director's settings.
