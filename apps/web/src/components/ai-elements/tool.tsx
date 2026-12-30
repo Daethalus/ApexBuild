@@ -5,6 +5,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
+import { formatToolDuration } from "@apex/protocol/sessions";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import {
   CheckCircleIcon,
@@ -109,6 +110,12 @@ export const ToolContent = ({ className, ...props }: ToolContentProps) => (
     {...props}
   />
 );
+
+/** How long the call ran, for the expanded card. Nothing until it ended, or when that isn't known. */
+export const ToolDuration = ({ durationMs }: { durationMs?: number }) =>
+  durationMs === undefined ? null : (
+    <p className="text-muted-foreground text-xs">Took {formatToolDuration(durationMs)}</p>
+  );
 
 export type ToolInputProps = ComponentProps<"div"> & {
   input: ToolPart["input"];

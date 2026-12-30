@@ -23,7 +23,7 @@ test("tool progress counts calls, pushed commits, the latest test and truncates 
   const calls = [
     call("m1", tool("t1", "bash", "output-available", { command: "npm test" }, { output: "Tests: 3 passed" })),
     call("m1", tool("t2", "push_repository", "output-available", { repository: "app" }, { output: "Pushed 2 commits to feat (abc1234)." })),
-    call("m2", tool("t3", "bash", "output-available", { command: "sleep 10" }, { output: "x".repeat(1_000) })),
+    call("m2", tool("t3", "bash", "output-available", { command: "sleep 10" }, { output: "x".repeat(1_000), durationMs: 10_012 })),
     call("m2", tool("t4", "read_knowledge", "output-available", { article: "apex-mcp" }, { output: { body: "hello" } })),
   ];
   const summary = summarizeProgressTools(calls, { limit: 2 });
@@ -33,6 +33,8 @@ test("tool progress counts calls, pushed commits, the latest test and truncates 
   assert.equal(summary.recentTools.length, 2);
   assert.deepEqual(summary.recentTools.map((item) => item.id), ["t3", "t4"]);
   assert.equal(summary.recentTools[0].output.length, 400);
+  assert.equal(summary.recentTools[0].durationMs, 10_012);
+  assert.ok(!("durationMs" in summary.recentTools[1]), "an untimed call has no duration");
   assert.equal(summary.recentTools[1].output, '{"body":"hello"}');
 
   // A push without a "Pushed N commits" line still counts as one commit.
@@ -105,7 +107,7 @@ test("since events collapse streamed deltas and keep tool and message changes", 
       event: {
         type: "tool-updated",
         messageId: "a1",
-        tool: tool("t1", "bash", "output-available", { command: "npm test" }, { output: "Tests: 3 passed" }),
+        tool: tool("t1", "bash", "output-available", { command: "npm test" }, { output: "Tests: 3 passed", durationMs: 2_400 }),
       },
     },
     { seq: 7, at: at(7), event: { type: "agent-updated", agent: { manager: { step: "Reading the results" } } } },
@@ -124,7 +126,7 @@ test("since events collapse streamed deltas and keep tool and message changes", 
   ]);
   assert.equal(summary.events[1].seq, 3, "consecutive deltas keep the newest seq");
   assert.equal(summary.events[1].summary, "Thinking");
-  assert.match(summary.events[4].summary, /Tool bash \(output-available\): npm test/);
+  assert.match(summary.events[4].summary, /Tool bash \(output-available, 2\.4s\): npm test/);
   assert.deepEqual([...summary.changedToolIds], ["t1"]);
 });
 

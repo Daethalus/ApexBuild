@@ -283,6 +283,41 @@ test("a thought stays collapsed, also while it streams, until it is clicked", as
   await expect(page.getByText("First idea.")).toHaveCount(0);
 });
 
+test("a tool call says how long it took only when it is expanded", async ({ page }) => {
+  const events = await controlEvents(page);
+  const path = `/sessions/${ids.chat}/events`;
+  await page.goto(`/sessions/${ids.chat}`);
+  await events.following(path);
+  let seq = 1000;
+  const emit = (event: object) => events.emit(path, { seq: ++seq, at: new Date().toISOString(), messageId: "live", ...event });
+  await emit({ type: "message-added", message: { id: "live", role: "assistant", versions: [""], blocks: [], streaming: true } });
+  const reply = page.locator(".is-assistant").last();
+
+  // The plain card, and the ones with a summary of their own.
+  for (const [name, title, durationMs, took] of [
+    ["Bash", "Bash", 2_449, "Took 2.4s"],
+    ["update_task", "Updating a task", 340, "Took 340ms"],
+    ["send_file", "Sent report.pdf", 187_000, "Took 3m 07s"],
+  ] as const) {
+    const tool = { id: name, name, input: { path: "report.pdf" } };
+    await emit({ type: "tool-updated", tool: { ...tool, state: "input-available" } });
+    await emit({ type: "tool-updated", tool: { ...tool, state: "output-available", output: "ok", durationMs } });
+    const card = reply.getByRole("button", { name: title });
+    await expect(card).toBeVisible();
+    await expect(reply.getByText(/^Took/)).toHaveCount(0);
+    await card.click();
+    await expect(reply.getByText(took, { exact: true })).toBeVisible();
+    await card.click();
+    await expect(reply.getByText(/^Took/)).toHaveCount(0);
+  }
+
+  // From before calls were timed.
+  await emit({ type: "tool-updated", tool: { id: "old", name: "Grep", state: "output-available", input: {}, output: "ok" } });
+  await reply.getByRole("button", { name: "Grep" }).click();
+  await expect(reply.getByText("Result")).toBeVisible();
+  await expect(reply.getByText(/^Took/)).toHaveCount(0);
+});
+
 /** The recorded task has no manager yet: give it one, in the chat's session. */
 async function withManager(page: Page) {
   const detail = fixtures[`/api/tasks/${ids.task}`] as { task: { assigneeId: string } };

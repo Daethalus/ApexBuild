@@ -123,6 +123,21 @@ test("stats that aren't well-formed are left out, like an older runner's", async
   assert.deepEqual(statsOf(whole), whole);
 });
 
+test("a tool call's duration is a number of milliseconds or absent", async () => {
+  const { parseRunnerEvent } = await import("../src/server/runner-protocol.ts");
+  const parse = (extra) =>
+    parseRunnerEvent({
+      seq: 1,
+      type: "tool-updated",
+      messageId: "m",
+      tool: { id: "t", name: "Bash", state: "output-available", input: {}, ...extra },
+    });
+  assert.equal(parse({ durationMs: 0 }).tool.durationMs, 0);
+  assert.equal(parse({ durationMs: 2_400 }).tool.durationMs, 2_400);
+  assert.ok(parse({}), "an older runner's call");
+  for (const durationMs of [-1, "2.4s", null, Infinity]) assert.equal(parse({ durationMs }), null);
+});
+
 test("a session has its subagents' runs, every attempt of them", { timeout: 60_000 }, async () => {
   const id = await createSession();
   const spawn = (title, ...steps) => ({ agent: "W", title, prompt: JSON.stringify(steps) });

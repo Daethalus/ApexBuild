@@ -265,6 +265,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
           progress({ step: "Reading the results" });
         } else {
           announceTool({ id: item.id, name: "shell", input: { command: item.command } });
+          reply.toolStarted?.(item.id);
         }
         return;
       case "file_change": {
@@ -281,6 +282,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
             )
             .join("\n");
           reply.toolResult(item.id, text || "Patch applied.", item.status === "failed");
+        } else {
+          reply.toolStarted?.(item.id);
         }
         return;
       }
@@ -293,6 +296,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
           const text = item.error?.message ?? (failed ? "The tool call failed." : mcpResultText(item.result));
           reply.toolResult(item.id, text, failed || Boolean(item.error));
           progress({ step: "Reading the results" });
+        } else {
+          reply.toolStarted?.(item.id);
         }
         return;
       }
@@ -300,6 +305,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         announceTool({ id: item.id, name: "web_search", input: { query: item.query } });
         if (phase === "item.completed") {
           reply.toolResult(item.id, `Searched the web for "${item.query}".`, false);
+        } else {
+          reply.toolStarted?.(item.id);
         }
         return;
       case "todo_list":
@@ -322,6 +329,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     }
   };
 
+  // Not `toolStarted`: Codex may report a call only once it is over, and a plan
+  // never gets a result.
   const announceTool = (tool: { id: string; name: string; input: Record<string, unknown> }) => {
     reply.tool({ ...tool, state: "input-available" });
     // A repeated call is an update: the writer replaces the block by id, and

@@ -210,7 +210,7 @@ export type AgentProgress = RunStats & {
 /**
  * The run's assistant message, written as it streams. Reasoning, text and
  * tool calls may come in any order; the writer separates text blocks and
- * times the reasoning.
+ * times the reasoning and the tool calls.
  */
 export interface AgentReply {
   /** Reasoning started. Its duration counts from here, even if no reasoning text is shown. */
@@ -229,6 +229,11 @@ export interface AgentReply {
   endBlock?(): void;
   /** Add a tool call, or replace the one with the same `id`. */
   tool(tool: ChatTool): void;
+  /**
+   * Tool call `id` runs now; its duration counts from the first time this is
+   * called. Leave it out when the start isn't known: the call then has none.
+   */
+  toolStarted?(id: string): void;
   /** Record the result of tool call `id`. Long output is shortened for display. */
   toolResult(id: string, output: string, isError: boolean): void;
 }

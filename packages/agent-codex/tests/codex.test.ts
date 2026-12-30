@@ -20,6 +20,8 @@ type Captured = {
   writer: AgentReply;
   reply(): string;
   tools: { id: string; name: string; input: Record<string, unknown> }[];
+  /** Calls reported as running before their result. */
+  started: string[];
   results: { id: string; output: string; isError: boolean }[];
   progress: AgentProgress[];
 };
@@ -35,6 +37,7 @@ function capture(): Captured {
     writer: undefined as unknown as AgentReply,
     reply: () => parts.join(""),
     tools: [],
+    started: [],
     results: [],
     progress: [],
   };
@@ -45,6 +48,7 @@ function capture(): Captured {
     text: (delta) => parts.push(delta),
     endBlock: () => parts.push("[end]"),
     tool: (tool) => captured.tools.push({ id: tool.id, name: tool.name, input: tool.input }),
+    toolStarted: (id) => captured.results.some((result) => result.id === id) || captured.started.push(id),
     toolResult: (id, output, isError) => captured.results.push({ id, output, isError }),
   };
   return captured;
@@ -158,6 +162,7 @@ test("reports a shell command as a tool call and its output", { skip: !available
     assert.match(String(shell?.input.command), /echo hello-from-tool/);
     assert.equal(captured.results[0]?.isError, false);
     assert.match(captured.results[0]?.output ?? "", /hello-from-tool/);
+    assert.ok(captured.started.includes(shell.id), "its start is known, so it can be timed");
     assert.match(captured.reply(), /It printed hello\./);
   } finally {
     await fake.close();
@@ -198,6 +203,7 @@ test("runs platform tools over MCP and reports their result", { skip: !available
     assert.ok(call, "the platform tool is reported by its own name");
     assert.deepEqual(call?.input, { status: "todo" });
     assert.deepEqual(captured.results.at(-1), { id: call?.id, output: "TODO: 2 tasks", isError: false });
+    assert.ok(captured.started.includes(call.id), "its start is known, so it can be timed");
     assert.match(captured.reply(), /There are two tasks\./);
   } finally {
     await fake.close();

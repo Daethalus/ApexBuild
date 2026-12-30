@@ -328,6 +328,7 @@ async function runTurn(
             input: toRecord(event.args),
           });
         }
+        reply.toolStarted?.(event.toolCallId);
         progress({ step: `Running ${event.toolName}` });
         return;
 

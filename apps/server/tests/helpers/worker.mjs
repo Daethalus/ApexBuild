@@ -205,14 +205,16 @@ class Runner {
       if (step.tool) {
         const tool = { id: `scripted-${randomUUID()}`, name: step.tool, input: step.input ?? {} };
         await this.write({ type: "tool-updated", tool: { ...tool, state: "input-available" } });
+        const since = Date.now();
         const result = await this.tool(step.tool, tool.input);
+        const durationMs = Date.now() - since;
         if (this.stop.signal.aborted) return { status: "cancelled" };
         const output = result.content.slice(0, 4_000);
         await this.write({
           type: "tool-updated",
           tool: result.isError
-            ? { ...tool, state: "output-error", errorText: output }
-            : { ...tool, state: "output-available", output },
+            ? { ...tool, state: "output-error", errorText: output, durationMs }
+            : { ...tool, state: "output-available", output, durationMs },
         });
       }
     }

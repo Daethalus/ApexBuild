@@ -1,13 +1,14 @@
 // Pure helpers behind a session's lightweight progress view: tool-call
 // summaries, commit and test heuristics, and `since` event summaries. No
 // database access, so they can be unit-tested on their own.
-import type {
-  ChatMessage,
-  ChatTool,
-  SessionEvent,
-  SessionProgressEvent,
-  SessionProgressTool,
-  SessionTestOutcome,
+import {
+  type ChatMessage,
+  type ChatTool,
+  formatToolDuration,
+  type SessionEvent,
+  type SessionProgressEvent,
+  type SessionProgressTool,
+  type SessionTestOutcome,
 } from "@apex/protocol/sessions";
 
 /** Longest input summary one tool call contributes. */
@@ -125,6 +126,7 @@ function progressTool(call: ProgressToolCall): SessionProgressTool {
     state: tool.state,
     input: oneLine(inputText(tool), TOOL_INPUT_CHARS),
     ...(output && { output: oneLine(output, TOOL_OUTPUT_CHARS) }),
+    ...(tool.durationMs !== undefined && { durationMs: tool.durationMs }),
   };
 }
 
@@ -208,7 +210,8 @@ function summarizeEvent(event: SessionEvent): string | null {
     case "tool-updated": {
       const tool = event.tool;
       const input = oneLine(inputText(tool), 120);
-      return `Tool ${tool.name} (${tool.state})${input ? `: ${input}` : ""}`;
+      const took = tool.durationMs === undefined ? "" : `, ${formatToolDuration(tool.durationMs)}`;
+      return `Tool ${tool.name} (${tool.state}${took})${input ? `: ${input}` : ""}`;
     }
     case "message-finished":
       return "Reply finished";

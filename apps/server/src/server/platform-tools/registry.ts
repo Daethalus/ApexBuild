@@ -134,7 +134,7 @@ const SESSION_TOOLS: PlatformTool[] = [
   {
     name: "get_session",
     description:
-      "Read one session of this workspace, read-only: its messages in order (role and text, tool calls by name), one `limit` page from `offset`. The first page also lists the session's latest run issues (`runIssues`: failed runs, runners that stopped responding, requeues, sandbox exits with their console), to investigate a reply that was cut off. Refer to sessions by id; search_sessions lists them. Subagent transcripts are readable too. Sessions can never be changed through this tool.",
+      "Read one session of this workspace, read-only: its messages in order (role and text, tool calls by name, and in `toolTimes` how long each tool ran: timed calls, their total and the longest, in milliseconds; calls can run side by side), one `limit` page from `offset`. The first page also lists the session's latest run issues (`runIssues`: failed runs, runners that stopped responding, requeues, sandbox exits with their console), to investigate a reply that was cut off. Refer to sessions by id; search_sessions lists them. Subagent transcripts are readable too. Sessions can never be changed through this tool.",
     roles: ["manager", "worker"],
     level: "workspace",
     input: toolSchemas.get_session,
