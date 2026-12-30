@@ -19,6 +19,8 @@ test("each service's own names for a model's name and sizes are understood", () 
         { id: "groq", context_window: 131_072, max_completion_tokens: 8_192 },
         { id: "vllm", max_model_len: 32_768 },
         { id: "mistral", max_context_length: 256_000 },
+        { id: "deepinfra", metadata: { context_length: 163_840, max_tokens: 163_840 } },
+        { id: "bare", metadata: null },
         { id: "odd", name: 5, context_length: "many", max_completion_tokens: null },
         { id: "plain", name: "Twice" },
         { id: "" },
@@ -31,6 +33,8 @@ test("each service's own names for a model's name and sizes are understood", () 
       { id: "groq", name: "groq", contextWindow: 131_072, maxOutputTokens: 8_192 },
       { id: "vllm", name: "vllm", contextWindow: 32_768 },
       { id: "mistral", name: "mistral", contextWindow: 256_000 },
+      { id: "deepinfra", name: "deepinfra", contextWindow: 163_840 },
+      { id: "bare", name: "bare" },
       { id: "odd", name: "odd" },
     ]
   );

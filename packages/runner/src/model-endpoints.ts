@@ -41,7 +41,8 @@ const canChat = (item: Json): boolean => {
  * The models of a `GET /models` answer, or null when it isn't a list of models.
  * OpenAI's own has nothing but ids. Services add a name and sizes under names of
  * their own: OpenRouter's and Together's `context_length`, Groq's
- * `context_window`, vLLM's `max_model_len`, Mistral's `max_context_length`.
+ * `context_window`, vLLM's `max_model_len`, Mistral's `max_context_length`,
+ * DeepInfra's `metadata.context_length`.
  */
 export function parseEndpointModels(body: unknown): EndpointModel[] | null {
   // Together answers with the list itself.
@@ -54,7 +55,13 @@ export function parseEndpointModels(body: unknown): EndpointModel[] | null {
     if (typeof id !== "string" || !id || id.length > ENDPOINT_LIMITS.modelId || models.has(id) || !canChat(item)) continue;
     const name = [item.name, item.display_name].find((value): value is string => typeof value === "string" && !!value.trim());
     const best = record(item.top_provider);
-    const contextWindow = tokens(item.context_length, item.context_window, item.max_model_len, item.max_context_length);
+    const contextWindow = tokens(
+      item.context_length,
+      item.context_window,
+      item.max_model_len,
+      item.max_context_length,
+      record(item.metadata).context_length
+    );
     const maxOutputTokens = tokens(best.max_completion_tokens, item.max_completion_tokens, item.max_output_tokens);
     models.set(id, {
       id,

@@ -17,7 +17,7 @@ const { baseUrl } = await startTestServer();
 
 const KEY = "sk-own-service-key-0001";
 const requests = [];
-/** Speaks Chat Completions at `/v1`, for `KEY`; at `/open/v1` it wants none. */
+/** Speaks both APIs at `/v1`, for `KEY`; at `/open/v1` it wants none. */
 const service = createServer((req, res) => {
   let raw = "";
   req.on("data", (chunk) => (raw += chunk));
@@ -32,6 +32,25 @@ const service = createServer((req, res) => {
       return json(200, {
         data: [{ id: "org/small", name: "Small", context_length: 32_000 }, { id: "org/large" }, { id: "embed", type: "embedding" }],
       });
+    }
+    if (req.url.endsWith("/v1/responses")) {
+      const text = `Response from ${body.model}. ${KEY}`;
+      const item = { id: "m", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] };
+      const usage = { input_tokens: 10, input_tokens_details: { cached_tokens: 0 }, output_tokens: 5, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 15 };
+      const response = { id: "r", object: "response", status: "completed", model: body.model, output: [item], usage };
+      const at = { item_id: "m", output_index: 0, content_index: 0 };
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (const event of [
+        { type: "response.created", response: { ...response, status: "in_progress", output: [], usage: null } },
+        { type: "response.output_item.added", output_index: 0, item: { ...item, status: "in_progress", content: [] } },
+        { type: "response.content_part.added", ...at, part: { type: "output_text", text: "", annotations: [] } },
+        { type: "response.output_text.delta", ...at, delta: text },
+        { type: "response.output_item.done", output_index: 0, item },
+        { type: "response.completed", response },
+      ]) {
+        res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+      }
+      return res.end();
     }
     if (!req.url.endsWith("/v1/chat/completions")) return json(404, { error: { message: "No such API" } });
     const chunk = (delta, finish_reason = null) => ({ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] });
@@ -98,6 +117,23 @@ const endpointWhen = (label, { secrets }, id, done) =>
     return done(endpoint) && endpoint;
   });
 
+/** The ended run of an agent of `ada`'s on `runtime` and `model`, and its session as JSON. */
+async function runAgent(ada, workspace, runtime, model) {
+  const { agent } = await ada.api(`/workspaces/${workspace.slug}/agents`, {
+    method: "POST",
+    body: { name: `Own ${runtime}`, role: "manager", isDefault: true, instructions: "Be brief.", runtimes: [{ runtime, model }] },
+    status: 201,
+  });
+  assert.deepEqual(agent.issues, []);
+  const { session } = await ada.api("/sessions", { method: "POST", body: { workspace: workspace.slug, title: "Own" }, status: 201 });
+  await ada.api(`/sessions/${session.id}/runs`, { method: "POST", body: { message: "Hello" }, status: 202 });
+  const run = await waitFor("the reply", async () => {
+    const [run] = await sql`select status, error, model_secret_id, assignment from runs where session_id = ${session.id}`;
+    return ["completed", "failed"].includes(run?.status) && run;
+  });
+  return { run, reply: JSON.stringify((await ada.api(`/sessions/${session.id}`)).session) };
+}
+
 test("an endpoint's models are read, offered to its owner and run by Pi", { timeout: 180_000 }, async () => {
   const ada = await signUp();
   const { secret } = await ada.add(`${origin}/v1/`);
@@ -114,22 +150,10 @@ test("an endpoint's models are read, offered to its owner and run by Pi", { time
   assert.deepEqual((await bob.offered())["pi-coding-agent"], [], "nobody else sees them");
 
   const { workspace } = await ada.api("/workspaces", { method: "POST", body: { name: "Endpoints" }, status: 201 });
-  const { agent } = await ada.api(`/workspaces/${workspace.slug}/agents`, {
-    method: "POST",
-    body: { name: "Own", role: "manager", instructions: "Be brief.", runtimes: [{ runtime: "pi-coding-agent", model: ids[0] }] },
-    status: 201,
-  });
-  assert.deepEqual(agent.issues, []);
-  const { session } = await ada.api("/sessions", { method: "POST", body: { workspace: workspace.slug, title: "Own" }, status: 201 });
-  await ada.api(`/sessions/${session.id}/runs`, { method: "POST", body: { message: "Hello" }, status: 202 });
-  const ended = await waitFor("the reply", async () => {
-    const [run] = await sql`select status, error, model_secret_id, assignment from runs where session_id = ${session.id}`;
-    return ["completed", "failed"].includes(run?.status) && run;
-  });
+  const { run: ended, reply } = await runAgent(ada, workspace, "pi-coding-agent", ids[0]);
   assert.equal(ended.status, "completed", ended.error);
   assert.equal(ended.model_secret_id, secret.id);
   assert.ok(!JSON.stringify(ended.assignment).includes(KEY));
-  const reply = JSON.stringify((await ada.api(`/sessions/${session.id}`)).session);
   assert.match(reply, /Hello from org\/small\. \*\*\*/);
   const sent = requests.find(({ url, body }) => url === "/v1/chat/completions" && body.messages.some(({ role }) => role === "system"));
   assert.equal(sent.authorization, `Bearer ${KEY}`);
@@ -139,6 +163,28 @@ test("an endpoint's models are read, offered to its owner and run by Pi", { time
   assert.deepEqual((await ada.offered())["pi-coding-agent"], []);
   const [{ issues }] = (await ada.api(`/workspaces/${workspace.slug}/agents`)).agents;
   assert.match(issues[0].message, /no longer offers model/);
+});
+
+test("Codex and Pi run on an endpoint with the Responses API", { timeout: 180_000 }, async (t) => {
+  const ada = await signUp();
+  const { secret } = await ada.add(`${origin}/v1`, { api: "responses" });
+  await endpointWhen("the models", ada, secret.id, ({ models }) => models === 2);
+  const { workspace } = await ada.api("/workspaces", { method: "POST", body: { name: "Responses" }, status: 201 });
+  for (const runtime of ["codex-sdk", "pi-coding-agent"]) {
+    const before = requests.length;
+    const { run, reply } = await runAgent(ada, workspace, runtime, `${origin}/v1#org/large`);
+    // Directly on this machine Codex needs its own sandbox, which not every machine allows.
+    if (runtime === "codex-sdk" && run.status === "failed" && /sandbox/.test(run.error)) {
+      t.diagnostic(`Codex wasn't tried: ${run.error}`);
+      continue;
+    }
+    assert.equal(run.status, "completed", `${runtime}: ${run.error}`);
+    assert.equal(run.model_secret_id, secret.id);
+    assert.match(reply, /Response from org\/large\. \*\*\*/);
+    assert.ok(!reply.includes(KEY));
+    const asked = requests.slice(before).filter(({ url }) => url === "/v1/responses");
+    assert.ok(asked.length > 0 && asked.every(({ authorization }) => authorization === `Bearer ${KEY}`), runtime);
+  }
 });
 
 test("why models can't be read is told, and changing the endpoint reads them anew", { timeout: 180_000 }, async () => {
