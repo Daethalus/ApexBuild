@@ -302,11 +302,12 @@ describe("desktop app", { timeout: 180_000 }, () => {
     const user = profile();
     let app = await launch(user);
     const first = (await serverPage(app)).url();
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 700));
+    // Low enough for GitHub's Mac: macOS makes a new window fit the screen.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 600));
     await quit(app);
     app = await launch(user);
     assert.equal((await serverPage(app)).url(), first);
-    assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize()), [1000, 700]);
+    assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize()), [1000, 600]);
     await quit(app);
   });
 
