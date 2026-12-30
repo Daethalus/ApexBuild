@@ -645,8 +645,6 @@ CREATE TABLE `server_settings` (
 CREATE TABLE `server_updates` (
 	`id` integer PRIMARY KEY DEFAULT 1 NOT NULL,
 	`settings` text,
-	`restart_token_ciphertext` text,
-	`restart_token_hint` text,
 	`state` text,
 	CONSTRAINT "server_updates_single_row" CHECK("server_updates"."id" = 1)
 );

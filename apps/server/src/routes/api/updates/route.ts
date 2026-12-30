@@ -5,7 +5,7 @@ import { isLocalMode } from "../../../server/config.ts";
 import { changeUpdateSettings } from "../../../server/updates-store.ts";
 import { getUpdates } from "../../../server/updates.ts";
 
-/** This server's and its workers' builds, and the updates to newer ones (docs/architecture.md §5.10). */
+/** This server's and its workers' builds (docs/architecture.md §5.10). */
 export const GET = withApi(async () => {
   // The desktop app comes with installers.
   if (isLocalMode()) throw new ApiError("Not found", 404);
@@ -13,10 +13,7 @@ export const GET = withApi(async () => {
   return Response.json((await getUpdates()) satisfies Updates);
 });
 
-/**
- * Change the settings: an `UpdateSettingsPatch`. Only from the browser: they say
- * where a token is sent and what restarts the server.
- */
+/** Change when busy workers stop for an update. Only from the browser, like the workers' own settings. */
 export const PATCH = withApi(async (request: Request) => {
   if (isLocalMode()) throw new ApiError("Not found", 404);
   const user = await requireBrowserUser();

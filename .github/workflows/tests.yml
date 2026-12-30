@@ -1,23 +1,17 @@
-# Everything in ApexBuild's image, tested from source: after each push to the default
-# branch, and before an image is published (image.yml). It needs no secrets.
+# Everything in ApexBuild's image, tested from source: before an image is published
+# (image.yml), which is for each push to the default branch, and by hand for others. It
+# needs no secrets.
 #
 # The desktop app's tests are in desktop.yml, those with real container engines in
 # runtimes.yml.
 name: Tests
 
 on:
-  push:
-    branches: [main]
   workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  # `github.workflow` is the caller's name: a push doesn't stop an image's tests.
-  group: tests-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   test:

@@ -672,43 +672,45 @@ without a code or a key.
 
 ### 5.10 Updates
 
-A server and its external workers become newer builds from the app: Server settings →
-Updates, `/api/updates` (`@apex/protocol/updates`). `server` mode only: the desktop app has
-installers. The steps for a person are in [deploy.md](deploy.md#update).
+A server online is started anew from each new image by whatever runs it, e.g. Coolify, and its
+external workers then follow by themselves. The steps for a person are in
+[deploy.md](deploy.md#update). `server` mode only: the desktop app has installers.
 
 **A build** is a published image. Its name is the tag of its commit, `sha-` and 12 digits,
-and it says itself which it is and when it was made (`APEX_BUILD`, `APEX_BUILT_AT`, from the
-workflow "Image"). The newest is what the registry has as `latest`; the server reads that
-without signing in and without downloading the image (`registry.ts`). Newer means made
-later, so nothing ever goes back by itself. An image that somebody built has no name, and
-then none of this happens.
+and it says itself which it is and when it was made (`APEX_BUILD`, `APEX_BUILT_AT`). An
+image that somebody built has no name, and then no worker follows it.
 
-**The server first.** It serves workers of its own protocol version and the one before, but
-refuses a newer one. So it goes first, and not again while an online worker still has to
-follow.
+**Each push to `main` goes live**, by the workflow "Image": all tests, the image for both
+processors, tests of the image, and only then the tags. Last it writes the image's name into the
+Dockerfile of the branch `live`. Coolify watches that branch and hears of a push to it from GitHub, so
+nothing here needs a token of Coolify's, and nothing that failed a test gets there. The
+server can't restart itself: online it should have no engine's socket. A restart doesn't end
+the runs of external workers (§5.6). Only one server may use the data at a time, so the old
+one has to stop before the new one starts.
 
-1. It copies the database to `before-update/` in the data directory, because an older version
-   can't open what a newer one changed (§5.5). Two copies stay. They are for going back, not
-   a backup.
-2. It sends a POST to the address an admin entered, with the stored token. Whatever runs the
-   server pulls `latest` and starts it again. The server can't do that itself: online it should have no
-   engine's socket, and Coolify wouldn't know of it.
-3. That ends the process, so the state is in the database (`server_updates`). The next
-   process sees whether it is the new build. If it is the old one again, the update failed.
+**The database is copied before a new version changes it** (`db/copy.ts`), to `before-update/`
+in the data directory, because an older version can't open it afterwards (§5.5). Two copies stay. They are for
+going back, not a backup. Without room for one the server starts all the same.
 
-With "Update automatically" this happens once a day at a chosen time, up to 3 hours late.
-Off by default. When it is off, the server asks the registry only when somebody clicks. Failures, and a
-worker that waits for more than 3 hours, land in the inbox of every server admin.
+**The workers follow one at a time** (`worker-updates.ts`). The server goes first: it serves
+workers of its own protocol version and the one before, but refuses a newer one. A worker says
+its build, and whether it can replace itself, with every heartbeat; the answer names the build
+it should become.
 
-**Then the workers**, one at a time, the one with the fewest runs first, so the others take
-new runs meanwhile (`worker-updates.ts`). They follow when updates are automatic, or when an admin
-asks for it. A worker says its build and whether it can replace itself with every
-heartbeat, and the answer names the build it should become:
+- **One without runs does it at once.**
+- **A busy one goes on as always.** Replacing it takes that it stops claiming until its last run
+  is over, and with every push that would be all day. So that only begins at a time of day, 08:00
+  UTC unless an admin chose another in Server settings → Updates, when the worker has been behind
+  since before then. "Update now" there begins it at once.
+- **An update never cuts a run off on an external worker.** There is no time limit; after 3 hours of waiting
+  the server admins get a message, as they do of a failure.
+
+What the worker then does:
 
 1. `downloading`: it pulls the image while its runs go on.
-2. `waiting`: it claims nothing until its last run and image build are over. There is no time
-   limit: **an update never cuts a run off on an external worker.** Its status is
-   `preparing`, so a queued run says why it waits.
+2. `waiting`: it claims nothing until its last run and image build are over. Its status is
+   `preparing`, so a queued run says why it waits. When a run came during the download and it
+   isn't the time for busy ones yet, the server takes the update back, and the worker goes on.
 3. `replacing`: after the server heard that, it starts a helper container from the new image,
    `<its name>-updater`, with the engine's socket and no network. A process can't replace its own container.
 4. The helper (`apexbuild replace-worker`, `packages/provider-container/src/self-update.ts`)

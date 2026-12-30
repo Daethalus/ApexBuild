@@ -364,8 +364,6 @@ class Import {
       "connectors.pending_ciphertext": (row) => `connectors:${row.id}:pending`,
       "workspace_environment_variables.value_ciphertext": (row) =>
         `workspace_environment_variables:${row.workspace_id}:${row.name}`,
-      // ApexAgent has none.
-      "server_updates.restart_token_ciphertext": () => "server_updates:restart_token",
       // Emptied above.
       "runs.environment_variables_ciphertext": (row) => `runs:${row.id}:environment_variables`,
     };

@@ -88,10 +88,20 @@ function currentVersion(connection: Connection, file: string, { migrations }: Da
  * Create the database if the file is new, or bring it up to date: all of it in
  * one transaction, or nothing. Refuses one it doesn't know.
  */
-export function prepareDatabase(connection: Connection, file: string, scripts: DatabaseScripts): void {
+export function prepareDatabase(
+  connection: Connection,
+  file: string,
+  scripts: DatabaseScripts,
+  /** Called before an older database is changed, with its version. */
+  beforeUpdate?: (version: number) => void
+): void {
   const { schema, migrations } = scripts;
   const newest = migrations.length;
   if (userVersion(connection) === newest) return;
+  if (beforeUpdate) {
+    const version = currentVersion(connection, file, scripts);
+    if (version) beforeUpdate(version);
+  }
 
   // A migration that changes a table makes it anew: create, copy, drop, rename.
   // With foreign keys on, dropping it would delete the rows that refer to it.

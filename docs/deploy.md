@@ -225,35 +225,31 @@ docker compose up -d
 
 ## Update
 
-### From the app
+### By itself
 
-Server settings → Updates says which version the server and its workers are, and updates
-them. It needs something that can restart the server with the newest image, because the
-server can't do that itself:
+The branch [`live`](https://github.com/Daethalus/ApexBuild/tree/live) of this repository is a Dockerfile
+that names the newest image which passed all tests, a new one after each push to `main`. Something
+that builds a server from a Git branch therefore keeps yours up to date. In
+[Coolify](https://coolify.io), make an application from this repository, or from a fork of yours for its webhook:
 
-1. Run the server from `ghcr.io/daethalus/apexbuild:latest`, without a fixed version.
-2. Enter the restart address: a POST to it has to pull the image and start the server again.
-   For a service in [Coolify](https://coolify.io) it is
-   `https://<your Coolify>/api/v1/services/<its id>/restart?latest=true`. The page shows the id.
-   Coolify's API is off at first: turn it on there under Settings → Advanced. The server asks from inside
-   its container, where `localhost` is itself; without a domain for Coolify, use an
-   address of the machine, such as `http://<its Tailscale address>:8000`.
-3. Enter the token for it. In Coolify, create one under Keys & Tokens with the permission `deploy`
-   alone.
+- branch `live`, build pack Dockerfile, port 3000, health check `/api/health`;
+- a volume at `/data`, and `APEX_PUBLIC_URL`;
+- **"Consistent container names" on** (Advanced). Coolify then stops the old server before it
+  starts the new one. Two can't use the same data, so without it no update would succeed.
 
-Then "Update now" works, and "Update automatically" does it each day at the time you choose. Choose
-one after your daily backup: before an update, the server copies its database into its own
-data directory, which helps to go back but not when the disk breaks.
+The server is away for some seconds each time, and runs on other workers go on. Its built-in worker's end,
+so for this turn that one off and [add a worker](#a-worker-on-another-machine), also on the same machine.
 
-The workers follow by themselves, one after the other. Each first lets its runs finish, however long
-they take, and goes back to its old version if the new one doesn't connect. A worker that
-was started before there were updates (a version without `APEX_BUILD`) has to be updated by hand once. On its
-machine a stopped container `apexbuild-worker-updater` stays behind, whose log says how the last update went.
+**Workers follow by themselves**, one after the other: one without runs at once, a busy one from
+08:00 UTC on, which Server settings → Updates changes. It then lets its runs finish, however long they take, and
+goes back to its old version if the new one doesn't connect. A worker that was started from an image without
+`APEX_BUILD` has to be updated by hand once. On its machine a stopped container
+`apexbuild-worker-updater` stays behind, whose log says how the last update went.
 
-**If the server doesn't start after an update**, `docker compose logs server` (in Coolify: Logs)
-says why. To go back, run the old version, `ghcr.io/daethalus/apexbuild:sha-…`, whose name is in the name of the
-newest file in the data directory's `before-update` folder. If that says that a newer version used the database, stop the server and put
-this copy in place of `apex.db`, without `apex.db-wal` and `apex.db-shm`. What happened since the update is lost.
+**If the server doesn't start after an update**, its log says why. To go back, run the version from before,
+`ghcr.io/daethalus/apexbuild:sha-…`. If that says that a newer version used the database, stop the
+server and put the newest file of the data directory's `before-update` folder in place of `apex.db`, without `apex.db-wal`
+and `apex.db-shm`. What happened since the update is lost.
 
 ### By hand
 
@@ -342,10 +338,9 @@ The app reads `APEX_IMAGE` from your login shell (`~/.zshrc`, `~/.bash_profile`)
 
 For the repository's owner:
 
-1. The workflow "Image" runs each night when the default branch has something new, and by hand with Actions →
-   Image → Run workflow. It runs all tests, builds the image for both
-   processors, tests it, and publishes it under the version in `apps/server/package.json`, `latest`
-   and the commit. **Servers that update automatically take each `latest`.**
+1. The workflow "Image" runs for each push to the default branch. It runs all tests, builds the image for both
+   processors, tests it, publishes it under the version in `apps/server/package.json`, `latest`
+   and the commit, and names it in the branch `live`. **Servers that watch that branch are updated then.**
 2. **Once**: a new package is private. Open it on GitHub (your profile or organization →
    Packages → `apexbuild`), then Package settings → Change visibility → Public. Until then only
    machines with `docker login ghcr.io` get it.

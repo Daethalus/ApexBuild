@@ -7,13 +7,14 @@ import { dataDir } from "./helpers/env.ts";
 import { startOn } from "./helpers/process.ts";
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
 import { databaseScript } from "../scripts/generate-database.ts";
 import { assetDirectory } from "../src/server/assets.ts";
 import { Connection } from "../src/server/db/connection.ts";
+import { copiesFolder, keepCopy } from "../src/server/db/copy.ts";
 import { type DatabaseScripts, type Migration, prepareDatabase, readScripts } from "../src/server/db/create.ts";
 import { unwritableMessage } from "../src/server/data-directory.ts";
 
@@ -150,6 +151,44 @@ test("a database gets the migrations it lacks, in order, and keeps its rows", ()
   assert.throws(() => connection.exec("insert into children values ('d', 'nobody')"), /FOREIGN KEY/);
   connection.exec("delete from parents");
   assert.deepEqual(connection.all("select * from children"), []);
+  connection.close();
+});
+
+test("before an older database is changed it is copied, and only then", () => {
+  const file = path.join(mkdtempSync(path.join(dataDir, "copy-")), "apex.db");
+  const folder = copiesFolder(file);
+  const open = (steps: string[], now: string) => {
+    const connection = new Connection(file);
+    prepareDatabase(connection, file, { ...small(...steps), schema: `${PARENTS}\n${CHILDREN}` }, (version) => keepCopy(connection, file, version, new Date(now)));
+    return connection;
+  };
+  const first = open([], "2030-01-01T00:00:00.000Z");
+  // Still in the WAL: SQLite has to make the copy.
+  first.exec("insert into parents values ('p', 'Ada'); insert into children values ('c', 'p');");
+  first.close();
+  open([], "2030-01-02T00:00:00.000Z").close();
+  assert.ok(!existsSync(folder), "a new one and one that is up to date aren't copied");
+
+  mkdirSync(folder);
+  for (const name of ["apex-20290101T000000Z-v1.db", "apex-20290102T000000Z-sha-0.db", "mine.db", "apex-x.db.part"]) writeFileSync(path.join(folder, name), "");
+  const changed = open([REBUILD], "2030-01-03T00:00:00.000Z");
+  assert.equal(contents(changed).version, 2);
+  changed.close();
+  assert.deepEqual(readdirSync(folder).sort(), ["apex-20290102T000000Z-sha-0.db", "apex-20300103T000000Z-v1.db", "mine.db"]);
+  const copy = new Connection(path.join(folder, "apex-20300103T000000Z-v1.db"), { readOnly: true });
+  assert.equal(contents(copy).version, 1);
+  assert.deepEqual(copy.all("select * from parents"), [{ id: "p", name: "Ada" }]);
+  copy.close();
+});
+
+test("a copy that can't be made doesn't keep the server from starting", () => {
+  const file = path.join(mkdtempSync(path.join(dataDir, "copy-")), "apex.db");
+  const connection = new Connection(file);
+  prepareDatabase(connection, file, { ...small(), schema: `${PARENTS}\n${CHILDREN}` });
+  // A file where the folder should be.
+  writeFileSync(copiesFolder(file), "");
+  prepareDatabase(connection, file, small(REBUILD), (version) => keepCopy(connection, file, version));
+  assert.equal(contents(connection).version, 2);
   connection.close();
 });
 
