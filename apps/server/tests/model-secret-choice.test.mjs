@@ -158,7 +158,7 @@ test("a session goes on with the secret its transcript was written with", async 
 test("a run without a user, or without secrets, chooses nothing", async () => {
   const userId = await user();
   const run = await queue(userId);
-  const nothing = { modelSecrets: {}, secretChoices: [[]], resumeSecretId: null };
+  const nothing = { modelSecrets: {}, secretChoices: [[]], modelEndpoints: [], resumeSecretId: null };
   assert.deepEqual(await choose(run, userId, new Map()), nothing);
   assert.deepEqual(await choose(run, null, new Map()), nothing);
 });

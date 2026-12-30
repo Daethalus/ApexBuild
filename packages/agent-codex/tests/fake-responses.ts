@@ -8,6 +8,8 @@ export type RecordedRequest = {
   body: Record<string, unknown>;
   /** The `input` items, as the model saw them. */
   input: Record<string, unknown>[];
+  /** The `Authorization` header, if there was one. */
+  authorization?: string;
 };
 
 export type FakeResponses = {
@@ -136,7 +138,7 @@ export async function fakeResponses(scenario: Scenario): Promise<FakeResponses> 
       }
       const body = JSON.parse(raw) as Record<string, unknown>;
       const input = Array.isArray(body.input) ? (body.input as Record<string, unknown>[]) : [];
-      requests.push({ body, input });
+      requests.push({ body, input, authorization: req.headers.authorization });
       const next = callsOf(scenario)[requests.length - 1];
       const id = `resp_${requests.length}`;
       const base = responseOf(id, String(body.model), "in_progress", []);

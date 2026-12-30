@@ -65,13 +65,16 @@ export async function restoreTranscript(opts: {
   }
 }
 
+/** The providers whose transcripts are the account's: an endpoint may pass on to OpenAI. */
+const BOUND_TO_SECRET = new Set(["openai", "openai-compatible"]);
+
 /**
  * Whether an attempt with `secret` can continue `resume`. OpenAI's transcripts
  * hold reasoning only the account that wrote it can read, and every request
  * with another account's is refused.
  */
 export const canContinueWith = (resume: AssignedResume, secret: ModelSecretChoice | undefined): boolean =>
-  !secret || providerOfSecret(secret.name) !== "openai" || resume.secretId === secret.id;
+  !secret || !BOUND_TO_SECRET.has(providerOfSecret(secret.name)) || resume.secretId === secret.id;
 
 /** Redact each transcript line (JSONL) before it is compressed, keeping line boundaries. */
 function redactingLines(redact: (text: string) => string): Transform {

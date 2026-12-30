@@ -110,7 +110,14 @@ class Import {
       },
     },
     account_model_secrets: {
-      added: { id: () => null, label: () => null, last_used_at: () => null },
+      added: {
+        id: () => null,
+        label: () => null,
+        last_used_at: () => null,
+        base_url: () => null,
+        api: () => null,
+        endpoint_catalog: () => null,
+      },
       change: (row) => this.modelSecret(row),
     },
     git_credentials: { gone: ["workspace_id"] },

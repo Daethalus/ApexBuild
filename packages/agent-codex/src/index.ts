@@ -25,6 +25,7 @@ import type {
   AgentRequest,
   CompletionContext,
   CompletionRequest,
+  RequestEndpoint,
 } from "@apex/agent";
 import { buildPrompt, buildResumePrompt } from "@apex/agent/history";
 
@@ -68,6 +69,16 @@ export function createAgent(): Agent {
   return { confinements: ["sandbox", "workdir"], listModels, run: runTurn, complete };
 }
 
+/** The provider of a run's model: the endpoint it came with, else the one the catalog has it at. */
+async function providerFor({ endpoint, model }: Pick<AgentRequest, "endpoint" | "model">): Promise<ProviderChoice | undefined> {
+  if (!endpoint) return selectProvider(model.id);
+  const { contextWindow } = endpoint;
+  return { id: "openai-compatible", ...(contextWindow !== undefined && { context: contextWindow }) };
+}
+
+/** The model's id at its provider. */
+const modelId = ({ endpoint, model }: Pick<AgentRequest, "endpoint" | "model">) => endpoint?.model ?? model.id;
+
 /** What a run needs from the model catalog and the auth mode. */
 type Plan = {
   provider: ProviderChoice;
@@ -77,7 +88,7 @@ type Plan = {
 
 /** Resolve the run's provider and effort, or explain why it can't run. */
 async function planFor(request: AgentRequest, context: Pick<AgentContext, "log">): Promise<Plan | string> {
-  const provider = await selectProvider(request.model.id);
+  const provider = await providerFor(request);
   if (!provider) {
     return `No ${request.model.name} credentials on this worker. Add an OpenAI key or a ChatGPT sign-in (or an OpenCode Go key) in Settings → Model secrets.`;
   }
@@ -107,7 +118,7 @@ async function planFor(request: AgentRequest, context: Pick<AgentContext, "log">
 
 function threadOptions(request: AgentRequest, plan: Plan, workdir: string): ThreadOptions {
   return {
-    model: request.model.id,
+    model: modelId(request),
     // A guarded run's sandbox is the permission profile in its config.toml,
     // which Codex ignores when it is given a mode.
     ...(request.confinement === "sandbox" && { sandboxMode: "danger-full-access" as const }),
@@ -343,7 +354,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
   try {
     home = await createCodexHome({
       provider: plan.provider.id,
-      model: request.model.id,
+      ...(request.endpoint && { endpoint: request.endpoint }),
+      model: modelId(request),
       instructions: [request.instructions.trim(), request.environment].filter(Boolean).join("\n\n"),
       builtinSubagents: request.builtinSubagents,
       tools: request.tools,
@@ -416,7 +428,9 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     }
   } catch (err) {
     if (!signal.aborted) {
-      failure = errorMessage(err);
+      // After `turn.failed` Codex exits with an error too, which only has its
+      // stderr to say why.
+      failure ??= errorMessage(err);
       log("[codex]", `The Codex run failed: ${failure}`);
     }
   } finally {
@@ -430,11 +444,11 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
   }
 
   if (signal.aborted) return { status: "aborted" };
-  if (failure) return { status: "failed", error: describeError(failure) };
+  if (failure) return { status: "failed", error: describeError(failure, request.endpoint) };
   if (!completed) {
     return {
       status: "failed",
-      error: describeError(lastError ?? "Codex stopped before finishing its turn."),
+      error: describeError(lastError ?? "Codex stopped before finishing its turn.", request.endpoint),
     };
   }
   return { status: "completed" };
@@ -450,7 +464,7 @@ async function complete(request: CompletionRequest, context: CompletionContext):
   const { signal, log } = context;
   if (signal.aborted) throw new Error("Aborted.");
   if (!codexInstalled()) throw new Error("Codex isn't installed in this runner.");
-  const provider = await selectProvider(request.model.id);
+  const provider = await providerFor(request);
   if (!provider) throw new Error(`The worker has no credentials for ${request.model.name}.`);
   let home: CodexHome | undefined;
   const workdir = await mkdtemp(path.join(tmpdir(), ONCE_WORKDIR_PREFIX));
@@ -462,7 +476,8 @@ async function complete(request: CompletionRequest, context: CompletionContext):
   try {
     home = await createCodexHome({
       provider: provider.id,
-      model: request.model.id,
+      ...(request.endpoint && { endpoint: request.endpoint }),
+      model: modelId(request),
       instructions: request.instructions,
       builtinSubagents: false,
       once: true,
@@ -471,7 +486,7 @@ async function complete(request: CompletionRequest, context: CompletionContext):
     });
     const codex = codexFor(home, { provider });
     const thread = codex.startThread({
-      model: request.model.id,
+      model: modelId(request),
       sandboxMode: "read-only",
       workingDirectory: workdir,
       skipGitRepoCheck: true,
@@ -492,6 +507,9 @@ async function complete(request: CompletionRequest, context: CompletionContext):
         streamError ??= event.message;
       }
     }
+  } catch (err) {
+    // As in a run: the exit says less than the failure before it.
+    if (!signal.aborted) failure ??= errorMessage(err);
   } finally {
     if (home) {
       await keepRefreshedSignIn(home, context);
@@ -500,8 +518,8 @@ async function complete(request: CompletionRequest, context: CompletionContext):
     await rm(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
   }
   if (signal.aborted) throw new Error("Aborted.");
-  if (failure) throw new Error(describeError(failure));
-  if (!completed) throw new Error(describeError(streamError ?? "Codex stopped before answering."));
+  if (failure) throw new Error(describeError(failure, request.endpoint));
+  if (!completed) throw new Error(describeError(streamError ?? "Codex stopped before answering.", request.endpoint));
   const answer = text.trim();
   if (!answer) throw new Error("Codex gave no answer.");
   return answer;
@@ -528,8 +546,16 @@ function mcpResultText(value: McpResult): string {
 }
 
 /** A missing or rejected credential points at the settings page. */
-export function describeError(message: string): string {
+export function describeError(message: string, endpoint?: RequestEndpoint): string {
   const first = message.split("\n")[0].trim().replace(/\.$/, "");
+  if (endpoint) {
+    if (/\b40[13]\b|unauthorized|forbidden|api key/i.test(message)) {
+      return `${first}. Check the key for ${endpoint.baseUrl} in Settings → Model secrets.`;
+    }
+    if (/\b40[45]\b/.test(message)) {
+      return `${first}. Either ${endpoint.baseUrl} has no model "${endpoint.model}", or it doesn't speak the Responses API, which Codex needs. In that case choose Chat Completions for it in Settings → Model secrets and run its models with Pi.`;
+    }
+  }
   if (/not logged in|run [`']?codex login|missing.*api key|no api key|401 unauthorized|invalid api key|could not be refreshed|log in again/i.test(message)) {
     return `${first}. Add the OpenAI API key or a ChatGPT sign-in in Settings → Model secrets.`;
   }

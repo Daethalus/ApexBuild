@@ -28,6 +28,7 @@ import type { SandboxIsolation } from "./dispatch.ts";
 import type { AssignedFile } from "./files.ts";
 import type { GitAuth } from "./git.ts";
 import type { AgentRole, RuntimeModel } from "./agents.ts";
+import type { AssignedEndpoint, EndpointReport } from "./model-endpoints.ts";
 import type { ModelSecretChoice, ModelSecretValues } from "./model-secrets.ts";
 import type { RunnerHealth } from "./run-issues.ts";
 import type { AgentSession, ChatMessage, ChatSource, ChatTool } from "./sessions.ts";
@@ -40,6 +41,12 @@ import type { AgentSession, ChatMessage, ChatSource, ChatTool } from "./sessions
  */
 export type RuntimeModelsReport = {
   runtimes: RuntimeModelsEntry[];
+  /**
+   * The models of the user's own endpoints (`modelEndpoints`), or why they
+   * couldn't be read. They aren't in `runtimes`: the backend offers them to
+   * the endpoint's owner only. Absent from an older runner.
+   */
+  endpoints?: EndpointReport[];
 };
 
 export type RuntimeModelsEntry = {
@@ -65,6 +72,8 @@ export type DiscoveryAssignment = {
   discoveryId: string;
   /** The workspace's model credentials, as in `RunAssignment.modelSecrets`. */
   modelSecrets: ModelSecretValues;
+  /** As in `RunAssignment.modelEndpoints`. */
+  modelEndpoints?: AssignedEndpoint[];
 };
 
 /** What a runner fetches when it starts. */
@@ -131,6 +140,12 @@ export type RunAssignment = {
    * Absent from an older backend: `modelSecrets` is all there is.
    */
   secretChoices?: ModelSecretChoice[][];
+  /**
+   * All of the user's OpenAI-compatible endpoints, for the model report. The
+   * one the run's model is at comes with its secret in `secretChoices`. Absent
+   * when there are none.
+   */
+  modelEndpoints?: AssignedEndpoint[];
   /**
    * The workspace's environment variables (Workspace → Environment variables),
    * by name, decrypted for the runner. The

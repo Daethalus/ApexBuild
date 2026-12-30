@@ -9,6 +9,10 @@
 // what fills the catalog before the first run. Until a runner reports a
 // runtime, its built-in model list is used.
 //
+// The models at a user's own OpenAI-compatible endpoints aren't in those lists,
+// which everyone sees. They are kept with the user's model secret and added to
+// the runtimes that can call the endpoint, for that user only (`getRuntimes`).
+//
 // Agents are checked against the current catalog when saved. Entries removed
 // from it later make agents' saved choices stale: `resolveChain` skips those,
 // falling back along the agent's chain, and reports them as issues.
@@ -21,11 +25,17 @@ import type {
   RuntimeModel,
   RuntimeThinking,
 } from "@apex/protocol/agents";
+import {
+  endpointModelId,
+  parseEndpointModelId,
+  runtimeTakesEndpoint,
+} from "@apex/protocol/model-endpoints";
 import type { AssignedRuntime, RuntimeModelsReport } from "@apex/protocol/runner";
 import type { RuntimeAvailability } from "@apex/protocol/workers";
 
 import { db, type Tx } from "./db/index.ts";
 import { runtimeModels } from "./db/schema.ts";
+import { userEndpointCatalogs } from "./model-secrets-store.ts";
 
 /**
  * A Codex model with its reasoning (effort) levels. Codex's catalog also has
@@ -111,6 +121,8 @@ const codexOpenAiIds = new Set(
  */
 export function reportedProvider(runtimeId: string, model: RuntimeModel): string | undefined {
   if (model.provider) return model.provider;
+  const endpoint = parseEndpointModelId(model.id);
+  if (endpoint) return endpoint.baseUrl;
   const id = model.id.toLowerCase();
   switch (runtimeId) {
     case "claude-agent-sdk":
@@ -161,13 +173,24 @@ const isRuntimeModel = (value: unknown): value is RuntimeModel =>
   ((value as RuntimeModel).thinking === undefined || isRuntimeThinking((value as RuntimeModel).thinking));
 
 /**
- * The current catalog: the built-in runtime metadata, with the models workers
- * report. Fresh reports from all workers are combined, so a model is offered
+ * The current catalog for `userId`: the built-in runtime metadata, with the
+ * models workers report and those at the user's own endpoints. Without a user
+ * only what everyone has. Fresh reports from all workers are combined, so a model is offered
  * when any active worker can run it. A runtime without a fresh report keeps
  * its last reported models, or the built-in list if it was never reported.
  */
-export async function getRuntimes(tx?: Tx): Promise<RuntimeInfo[]> {
-  return (await loadCatalog(tx)).map(({ id, name, description, models }) => ({ id, name, description, models }));
+export async function getRuntimes(userId: string | null, tx?: Tx): Promise<RuntimeInfo[]> {
+  const catalog = await loadCatalog(tx);
+  const endpoints = userId ? await userEndpointCatalogs(userId, tx) : [];
+  return catalog.map(({ id, name, description, models }) => {
+    const own = endpoints
+      .filter(({ api }) => runtimeTakesEndpoint(id, api))
+      .flatMap(({ baseUrl, models }) =>
+        models.map((model): RuntimeModel => ({ id: endpointModelId(baseUrl, model.id), name: model.name, provider: baseUrl }))
+      );
+    // Two keys for one endpoint list the same models.
+    return { id, name, description, models: [...models, ...new Map(own.map((model) => [model.id, model])).values()] };
+  });
 }
 
 /** The catalog of `getRuntimes`, saying where each runtime's model list comes from. */

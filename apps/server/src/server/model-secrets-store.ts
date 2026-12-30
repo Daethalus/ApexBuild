@@ -6,9 +6,18 @@
 // they reach the database and are never returned to a browser.
 import { randomUUID } from "node:crypto";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 
 import {
+  type AssignedEndpoint,
+  type EndpointCatalog,
+  type EndpointReport,
+  isModelEndpointApi,
+  type ModelEndpoint,
+  parseBaseUrl,
+} from "@apex/protocol/model-endpoints";
+import {
+  isEndpointSecret,
   isModelSecretName,
   isModelSecretStrategy,
   MODEL_PROVIDERS,
@@ -97,9 +106,11 @@ function bodyOf(body: unknown): Record<string, unknown> {
 
 /** The value to store, or a 400 with a message for the user. */
 function parseSecretValue(value: unknown, name: ModelSecretName): string {
+  // Some endpoints take no key.
+  const optional = isEndpointSecret(name);
   if (typeof value !== "string") throw new ModelSecretsError("Enter the value.", 400);
   const trimmed = value.trim();
-  if (!trimmed) throw new ModelSecretsError("Enter the value.", 400);
+  if (!trimmed && !optional) throw new ModelSecretsError("Enter the value.", 400);
   if (trimmed.length > MODEL_SECRET_VALUE_LIMIT) {
     throw new ModelSecretsError("The value is too long.", 400);
   }
@@ -112,6 +123,17 @@ function parseSecretValue(value: unknown, name: ModelSecretName): string {
   }
   if (name === "CODEX_AUTH_JSON") assertCodexAuthJson(trimmed);
   return trimmed;
+}
+
+/** Where an endpoint's secret is for. Null when the body doesn't say. */
+function parseEndpoint(endpoint: unknown, name: ModelSecretName): ModelEndpoint | null {
+  if (endpoint === undefined) return null;
+  if (!isEndpointSecret(name)) throw new ModelSecretsError("Only an OpenAI-compatible API has a base URL.", 400);
+  const { baseUrl, api } = bodyOf(endpoint);
+  const parsed = parseBaseUrl(baseUrl);
+  if ("problem" in parsed) throw new ModelSecretsError(parsed.problem, 400);
+  if (!isModelEndpointApi(api)) throw new ModelSecretsError("Choose which API the service speaks.", 400);
+  return { baseUrl: parsed.baseUrl, api };
 }
 
 /** The label the user gave, or null for none. */
@@ -128,9 +150,14 @@ function parseLabel(label: unknown): string | null {
   return trimmed || null;
 }
 
-/** What kind of secret it is, numbered when `taken` has it already: "API key", "API key 2". */
-function defaultLabel(name: ModelSecretName, taken: ReadonlySet<string>): string {
-  const kind = MODEL_PROVIDERS.flatMap((provider) => [...provider.secrets]).find((secret) => secret.name === name)!.label;
+/**
+ * What kind of secret it is, or the host of an endpoint, numbered when `taken`
+ * has it already: "API key", "API key 2", "openrouter.ai".
+ */
+function defaultLabel(name: ModelSecretName, endpoint: ModelEndpoint | null, taken: ReadonlySet<string>): string {
+  // Room for a number.
+  const host = endpoint && new URL(endpoint.baseUrl).host.slice(0, MODEL_SECRET_LABEL_LIMIT - 3);
+  const kind = host || MODEL_PROVIDERS.flatMap((provider) => [...provider.secrets]).find((secret) => secret.name === name)!.label;
   for (let n = 1; ; n++) {
     const label = n === 1 ? kind : `${kind} ${n}`;
     if (!taken.has(label)) return label;
@@ -173,6 +200,10 @@ function sealed(row: Pick<AccountModelSecretRow, "id" | "userId" | "name">, valu
   }
 }
 
+/** Where the row's secret is for, when it is an endpoint's. */
+const endpointOf = ({ baseUrl, api }: Pick<AccountModelSecretRow, "baseUrl" | "api">): ModelEndpoint | null =>
+  baseUrl && api ? { baseUrl, api } : null;
+
 const toSecret = (row: AccountModelSecretRow): ModelSecret => ({
   id: row.id,
   name: row.name as ModelSecretName,
@@ -180,11 +211,20 @@ const toSecret = (row: AccountModelSecretRow): ModelSecret => ({
   hint: row.valueHint,
   readable: valueOf(row) !== null,
   updatedAt: row.updatedAt.toISOString(),
+  ...(row.baseUrl &&
+    row.api && {
+      endpoint: {
+        baseUrl: row.baseUrl,
+        api: row.api,
+        models: row.endpointCatalog?.models.length ?? null,
+        error: row.endpointCatalog?.error ?? null,
+      },
+    }),
 });
 
-/** Refuse a value the user already has: twice the same plan isn't twice the usage. */
-function assertNew(rows: AccountModelSecretRow[], name: ModelSecretName, value: string) {
-  const same = rows.find((row) => row.name === name && valueOf(row) === value);
+/** Refuse a value the user already has: twice the same plan isn't twice the usage. A key may be for two endpoints. */
+function assertNew(rows: AccountModelSecretRow[], name: ModelSecretName, value: string, baseUrl: string | null) {
+  const same = rows.find((row) => row.name === name && row.baseUrl === baseUrl && valueOf(row) === value);
   if (same) throw new ModelSecretsError(`You already added this one, as "${same.label}".`, 409);
 }
 
@@ -200,6 +240,8 @@ export async function addUserModelSecret(userId: string, body: unknown): Promise
   if (!isModelSecretName(name)) throw new ModelSecretsError("Unknown model secret", 400);
   const value = parseSecretValue(input.value, name);
   const label = parseLabel(input.label);
+  const endpoint = parseEndpoint(input.endpoint, name);
+  if (isEndpointSecret(name) && !endpoint) throw new ModelSecretsError("Enter the service's base URL.", 400);
   return db().transaction(async (tx) => {
     const siblings = (await rowsOf(tx, userId)).filter(
       (row) => providerOfSecret(row.name as ModelSecretName) === providerOfSecret(name)
@@ -207,21 +249,22 @@ export async function addUserModelSecret(userId: string, body: unknown): Promise
     if (siblings.length >= MAX_SECRETS_PER_PROVIDER) {
       throw new ModelSecretsError(`You can have at most ${MAX_SECRETS_PER_PROVIDER} secrets per provider.`, 400);
     }
-    assertNew(siblings, name, value);
+    assertNew(siblings, name, value, endpoint?.baseUrl ?? null);
     const key = { id: randomUUID(), userId, name };
     const [row] = await tx
       .insert(accountModelSecrets)
       .values({
         ...key,
         ...sealed(key, value),
-        label: label ?? defaultLabel(name, new Set(siblings.map((sibling) => sibling.label))),
+        ...endpoint,
+        label: label ?? defaultLabel(name, endpoint, new Set(siblings.map((sibling) => sibling.label))),
       })
       .returning();
     return toSecret(row);
   });
 }
 
-/** Change a secret's value, its label or both. Null when the user has no such secret. */
+/** Change a secret's value, its label or its endpoint. Null when the user has no such secret. */
 export async function updateUserModelSecret(userId: string, id: string, body: unknown): Promise<ModelSecret | null> {
   const input = bodyOf(body);
   return db().transaction(async (tx) => {
@@ -231,11 +274,28 @@ export async function updateUserModelSecret(userId: string, id: string, body: un
     const name = row.name as ModelSecretName;
     const label = parseLabel(input.label);
     const value = input.value === undefined ? null : parseSecretValue(input.value, name);
-    if (value !== null) assertNew(rows.filter((other) => other.id !== id), name, value);
-    if (value === null && label === null) return toSecret(row);
+    const endpoint = parseEndpoint(input.endpoint, name);
+    const moved = endpoint !== null && endpoint.baseUrl !== row.baseUrl;
+    // The value can't be read back from settings; sending it to another
+    // address would be a way around that.
+    if (moved && value === null && valueOf(row) !== "") {
+      throw new ModelSecretsError("Enter the key again: it is only sent to the base URL it was entered for.", 400);
+    }
+    if (value !== null || moved) {
+      const others = rows.filter((other) => other.id !== id);
+      assertNew(others, name, value ?? "", endpoint?.baseUrl ?? row.baseUrl);
+    }
+    if (value === null && label === null && endpoint === null) return toSecret(row);
     const [updated] = await tx
       .update(accountModelSecrets)
-      .set({ ...(label !== null && { label }), ...(value !== null && { ...sealed(row, value), updatedAt: new Date() }) })
+      .set({
+        ...(label !== null && { label }),
+        ...endpoint,
+        ...(value !== null && sealed(row, value)),
+        ...((value !== null || endpoint !== null) && { updatedAt: new Date() }),
+        // Another service, or another account at it: its models are read anew.
+        ...((value !== null || moved) && { endpointCatalog: null }),
+      })
       .where(eq(accountModelSecrets.id, id))
       .returning();
     return toSecret(updated);
@@ -293,8 +353,55 @@ export async function setModelSecretStrategy(userId: string, body: unknown): Pro
   return strategy;
 }
 
+/**
+ * Keep what a run or a model check read from the user's endpoints. A failed
+ * read keeps the models of the last good one: the service may be down for a
+ * minute. Not kept when the secret was removed, or is for another URL by now.
+ */
+export async function saveEndpointReports(userId: string | null, reports: readonly EndpointReport[]): Promise<void> {
+  if (!userId || !reports.length) return;
+  await db().transaction(async (tx) => {
+    const rows = await rowsOf(tx, userId);
+    for (const report of reports) {
+      const row = rows.find(({ id, baseUrl }) => id === report.id && baseUrl === report.baseUrl);
+      if (!row) continue;
+      const catalog: EndpointCatalog =
+        "error" in report
+          ? { models: row.endpointCatalog?.models ?? [], error: report.error }
+          : { models: report.models };
+      // Every run reports every minute, nearly always the same.
+      if (JSON.stringify(catalog) === JSON.stringify(row.endpointCatalog)) continue;
+      await tx.update(accountModelSecrets).set({ endpointCatalog: catalog }).where(eq(accountModelSecrets.id, row.id));
+    }
+  });
+}
+
+/** The models of the user's endpoints, as last read, in the order the endpoints were added. */
+export async function userEndpointCatalogs(
+  userId: string,
+  tx: Tx | ReturnType<typeof db> = db()
+): Promise<(ModelEndpoint & EndpointCatalog)[]> {
+  const rows = await tx
+    .select({
+      baseUrl: accountModelSecrets.baseUrl,
+      api: accountModelSecrets.api,
+      catalog: accountModelSecrets.endpointCatalog,
+    })
+    .from(accountModelSecrets)
+    .where(and(eq(accountModelSecrets.userId, userId), isNotNull(accountModelSecrets.baseUrl)))
+    .orderBy(accountModelSecrets.createdAt, accountModelSecrets.id);
+  return rows.flatMap(({ catalog, ...row }) => {
+    const endpoint = endpointOf(row);
+    return endpoint && catalog ? [{ ...endpoint, ...catalog }] : [];
+  });
+}
+
 /** A user's secret, decrypted. */
-export type UserModelSecret = ModelSecretChoice & { lastUsedAt: Date | null };
+export type UserModelSecret = Omit<ModelSecretChoice, "endpoint"> & {
+  lastUsedAt: Date | null;
+  /** For an endpoint's secret: where it is, and its models as last read. */
+  endpoint: (ModelEndpoint & EndpointCatalog) | null;
+};
 
 /**
  * The decrypted secrets of a user, in `ModelSecretList` order. `null` (a
@@ -310,13 +417,27 @@ export async function loadUserModelSecrets(tx: Tx, userId: string | null): Promi
       console.warn(`Model secret ${row.id} (${row.name}) of user ${userId} can't be decrypted; skipped.`);
       return [];
     }
-    return [{ id: row.id, name: row.name as ModelSecretName, label: row.label, value, lastUsedAt: row.lastUsedAt }];
+    const endpoint = endpointOf(row);
+    return [
+      {
+        id: row.id,
+        name: row.name as ModelSecretName,
+        label: row.label,
+        value,
+        lastUsedAt: row.lastUsedAt,
+        endpoint: endpoint && { ...endpoint, ...(row.endpointCatalog ?? { models: [] }) },
+      },
+    ];
   });
 }
 
-/** The first of `secrets` for each variable. */
-export function modelSecretValues(secrets: readonly ModelSecretChoice[]): ModelSecretValues {
+/** The first of `secrets` for each variable. An endpoint's key alone says nothing, so it isn't one. */
+export function modelSecretValues(secrets: readonly Pick<ModelSecretChoice, "name" | "value">[]): ModelSecretValues {
   const values: ModelSecretValues = {};
-  for (const { name, value } of secrets) values[name] ??= value;
+  for (const { name, value } of secrets) if (!isEndpointSecret(name)) values[name] ??= value;
   return values;
 }
+
+/** The endpoints among `secrets`, for the runner to read their models. */
+export const assignedEndpoints = (secrets: readonly UserModelSecret[]): AssignedEndpoint[] =>
+  secrets.flatMap(({ id, value, endpoint }) => (endpoint ? [{ id, baseUrl: endpoint.baseUrl, apiKey: value }] : []));

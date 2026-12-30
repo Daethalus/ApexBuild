@@ -10,6 +10,7 @@
 // failure that happens up front (bad credentials, unknown model) as
 // `{ status: "failed" }` without touching `context.reply`.
 import type { RuntimeModel } from "@apex/protocol/agents";
+import type { EndpointModelLimits, ModelEndpoint } from "@apex/protocol/model-endpoints";
 import type { ChatTool, RunStats } from "@apex/protocol/sessions";
 import type { RunAssignment } from "@apex/protocol/runner";
 
@@ -65,6 +66,15 @@ export interface Agent {
   complete?(request: CompletionRequest, context: CompletionContext): Promise<string>;
 }
 
+/** The service of the user's choice that serves a run's model, for a runtime that can call it. */
+export type RequestEndpoint = ModelEndpoint &
+  EndpointModelLimits & {
+    /** Empty when the service takes no key. */
+    apiKey: string;
+    /** The service's own id for the model. */
+    model: string;
+  };
+
 export type CompletionRequest = {
   /** The system prompt: what to produce and how. */
   instructions: string;
@@ -75,6 +85,8 @@ export type CompletionRequest = {
   maxTokens: number;
   /** As in `AgentRequest`. */
   credential?: string;
+  /** As in `AgentRequest`. */
+  endpoint?: RequestEndpoint;
 };
 
 export type CompletionContext = Pick<AgentContext, "signal" | "log" | "saveSecret">;
@@ -100,6 +112,12 @@ export type AgentRequest = Pick<RunAssignment, "prompt" | "history"> & {
    * runtime's own order.
    */
   credential?: string;
+  /**
+   * The OpenAI-compatible endpoint that serves the model, for one of the
+   * user's own. `model.id` is then the catalog's id, not the endpoint's. Its
+   * key is only here, not in the environment.
+   */
+  endpoint?: RequestEndpoint;
   /** Platform tools to offer next to the runtime's own tools. */
   tools: AgentTool[];
   /**

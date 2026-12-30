@@ -20,6 +20,7 @@
     "./tools": "./src/tools.ts",
     "./git": "./src/git.ts",
     "./model-secrets": "./src/model-secrets.ts",
+    "./model-endpoints": "./src/model-endpoints.ts",
     "./model-usage": "./src/model-usage.ts",
     "./files": "./src/files.ts",
     "./workflows": "./src/workflows.ts",

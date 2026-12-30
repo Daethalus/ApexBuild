@@ -5,10 +5,12 @@
 // a nicety: when every runtime fails or takes too long, the session keeps
 // the placeholder cut from the message.
 import type { Agent, AgentContext } from "@apex/agent";
+import type { ModelSecretChoice } from "@apex/protocol/model-secrets";
 import { type AssignedRuntime, MAX_SESSION_TITLE_CHARS } from "@apex/protocol/runner";
 
 import { errorMessage } from "./backend.ts";
 import { runtimeLabel } from "./chain.ts";
+import { requestEndpoint } from "./model-endpoints.ts";
 import { redactText } from "./redact.ts";
 import type { LoadedRuntime } from "./runtimes.ts";
 
@@ -29,8 +31,8 @@ export type TitleOptions = {
   log(...args: unknown[]): void;
   /** Gives a runtime the run's way to write back a refreshed model secret. */
   saveSecret?: AgentContext["saveSecret"];
-  /** `CompletionRequest.credential` for the runtime at `index`. */
-  credential?(index: number): string | undefined;
+  /** The secret the runtime at `index` signs in with first. */
+  secret?(index: number): ModelSecretChoice | undefined;
 };
 
 /**
@@ -40,11 +42,13 @@ export type TitleOptions = {
 export async function generateTitle(
   runtimes: AssignedRuntime[],
   prompt: string,
-  { load, signal, log, saveSecret, credential }: TitleOptions
+  { load, signal, log, saveSecret, secret }: TitleOptions
 ): Promise<string | undefined> {
   for (const [index, runtime] of runtimes.entries()) {
     if (signal.aborted) return undefined;
-    const signIn = credential?.(index);
+    const signIn = secret?.(index);
+    const endpoint = requestEndpoint(runtime, signIn);
+    if (endpoint && "error" in endpoint) continue;
     const loaded = await load(runtime.id);
     const agent: Agent | undefined = loaded.status === "ok" ? loaded.agent : undefined;
     // No tools run, so any runtime will do, whatever the run's confinement.
@@ -56,7 +60,8 @@ export async function generateTitle(
           prompt: titlePrompt(prompt),
           model: runtime.model,
           maxTokens: MAX_TITLE_TOKENS,
-          ...(signIn && { credential: signIn }),
+          ...(signIn && { credential: signIn.name }),
+          ...(endpoint && { endpoint }),
         },
         { signal, log, ...(saveSecret && { saveSecret }) }
       );

@@ -3,13 +3,24 @@
 // workers page use it, so a model is only offered when a worker in this
 // environment actually reports it. A run's runner reports at startup and then
 // once a minute; a model check's runner reports once and exits.
-import type { DiscoveryAssignment } from "@apex/protocol/runner";
+import type { AssignedEndpoint } from "@apex/protocol/model-endpoints";
+import type { DiscoveryAssignment, RuntimeModelsReport } from "@apex/protocol/runner";
 
 import type { Backend } from "./backend.ts";
 import { errorMessage } from "./backend.ts";
 import { log } from "./log.ts";
+import { endpointReader } from "./model-endpoints.ts";
 import { applyModelSecrets } from "./model-secrets.ts";
 import { listRuntimeModels } from "./runtimes.ts";
+
+/** What the runtimes offer here, and what the user's own endpoints do. */
+function catalogReader(endpoints: readonly AssignedEndpoint[]): () => Promise<RuntimeModelsReport> {
+  const readEndpoints = endpointReader(endpoints);
+  return async () => {
+    const [report, own] = await Promise.all([listRuntimeModels(), readEndpoints()]);
+    return own.length ? { ...report, endpoints: own } : report;
+  };
+}
 
 /**
  * A model check: discover every runtime's models with the workspace's model
@@ -21,7 +32,10 @@ export async function runModelCheck(backend: Backend, job: DiscoveryAssignment):
   log(
     `Model check ${job.discoveryId}${secrets.length ? ` with the workspace's ${secrets.join(", ")}` : ""}.`
   );
-  const catalog = await listRuntimeModels();
+  const catalog = await catalogReader(job.modelEndpoints ?? [])();
+  for (const endpoint of catalog.endpoints ?? []) {
+    log(`${endpoint.baseUrl}: ${"error" in endpoint ? endpoint.error : `${endpoint.models.length} models`}`);
+  }
   const summary = catalog.runtimes.map((r) => `${r.id} (${r.models.length})`).join(", ");
   log(summary ? `Reporting ${summary}.` : "No runtime reported its models.");
   if (!(await backend.reportRuntimeModels(catalog, true))) {
@@ -36,7 +50,8 @@ export const MODEL_REPORT_INTERVAL_MS = 60_000;
  * Start reporting. Returns a function that stops the timer; an in-flight
  * report finishes, but its result is still safe to send.
  */
-export function startModelReporter(backend: Backend): () => void {
+export function startModelReporter(backend: Backend, endpoints: readonly AssignedEndpoint[] = []): () => void {
+  const readCatalog = catalogReader(endpoints);
   let stopped = false;
   let reporting = false;
 
@@ -44,8 +59,8 @@ export function startModelReporter(backend: Backend): () => void {
     if (stopped || reporting) return;
     reporting = true;
     try {
-      const catalog = await listRuntimeModels();
-      if (!catalog.runtimes.length) return;
+      const catalog = await readCatalog();
+      if (!catalog.runtimes.length && !catalog.endpoints) return;
       if (!(await backend.reportRuntimeModels(catalog))) stopped = true;
     } catch (err) {
       // A transient failure is retried on the next tick; the last report

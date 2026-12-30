@@ -31,7 +31,7 @@ import {
   stillCreating,
   WORKER_LEASE_MS,
 } from "./dispatch.ts";
-import { loadUserModelSecrets, modelSecretValues } from "./model-secrets-store.ts";
+import { assignedEndpoints, loadUserModelSecrets, modelSecretValues, saveEndpointReports } from "./model-secrets-store.ts";
 import { isActive, leaseFor, type RunnerAccess } from "./runs.ts";
 import { catalogNeedsDiscovery, saveRuntimeModels } from "./runtimes.ts";
 import { signal } from "./signals.ts";
@@ -420,11 +420,17 @@ export async function getDiscoveryAssignment(
       .update(modelDiscoveries)
       .set({ attached: true, status: "running", leaseExpiresAt: leaseFor(CHECK_LEASE_MS) })
       .where(eq(modelDiscoveries.id, check.id));
+    // A check queued before model secrets belonged to users has no user:
+    // it runs with the worker's own credentials.
+    const secrets = await loadUserModelSecrets(tx, check.userId);
+    const modelEndpoints = assignedEndpoints(secrets);
     return {
       status: "ok",
-      // A check queued before model secrets belonged to users has no user:
-      // it runs with the worker's own credentials.
-      value: { discoveryId: check.id, modelSecrets: modelSecretValues(await loadUserModelSecrets(tx, check.userId)) },
+      value: {
+        discoveryId: check.id,
+        modelSecrets: modelSecretValues(secrets),
+        ...(modelEndpoints.length && { modelEndpoints }),
+      },
     };
   });
 }
@@ -443,6 +449,7 @@ export async function reportDiscoveryModels(
   if (!check) return { status: "not-found" };
   if (!isActive(check.status)) return { status: "closed" };
   const saved = await saveRuntimeModels(id, report);
+  if (report.endpoints) await saveEndpointReports(check.userId, report.endpoints);
   await db().transaction(async (tx) => {
     const locked = await lockDiscovery(tx, id);
     if (!locked || !isActive(locked.status)) return;

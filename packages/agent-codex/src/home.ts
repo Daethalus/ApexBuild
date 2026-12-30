@@ -10,11 +10,11 @@ import { chmod, mkdtemp, open, readFile, realpath, rename, rm, writeFile } from 
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
-import type { AgentContext, AgentTool } from "@apex/agent";
+import type { AgentContext, AgentTool, RequestEndpoint } from "@apex/agent";
 import { modelCredentialNames, withoutModelCredentials } from "@apex/agent/credentials";
 import { nodeEnv } from "@apex/agent/node";
 
-import { codexBinary, codexPath, goBaseUrl } from "./catalog.ts";
+import { codexBinary, codexPath, goBaseUrl, type ProviderChoice } from "./catalog.ts";
 import { guardedConfig, type Guard } from "./guarded.ts";
 import { platformBridge, type PlatformBridge } from "./mcp.ts";
 
@@ -26,7 +26,10 @@ const toml = (value: string) => JSON.stringify(value);
 
 export type CodexHomeOptions = {
   /** The provider that serves the run's model. */
-  provider: "openai" | "opencode-go";
+  provider: ProviderChoice["id"];
+  /** Where the model is, for the provider "openai-compatible". */
+  endpoint?: RequestEndpoint;
+  /** By the provider's own id. */
   model: string;
   /** The agent's instructions plus the environment text. */
   instructions: string;
@@ -55,6 +58,8 @@ export type CodexHome = {
   signIn?: ChatGptSignIn;
   /** What a guarded run is confined to. */
   guard?: Guard;
+  /** `CodexHomeOptions.endpoint`. */
+  endpoint?: RequestEndpoint;
   /** The platform tools' MCP listener and server, when the run has tools. */
   bridge?: PlatformBridge;
 };
@@ -93,7 +98,15 @@ export async function createCodexHome(options: CodexHomeOptions): Promise<CodexH
       options.signal ?? new AbortController().signal,
       dir
     );
-    const home = { dir, configFile, instructionsFile, authFile, ...(signIn && { signIn }), ...(bridge && { bridge }) };
+    const home = {
+      dir,
+      configFile,
+      instructionsFile,
+      authFile,
+      ...(signIn && { signIn }),
+      ...(options.endpoint && { endpoint: options.endpoint }),
+      ...(bridge && { bridge }),
+    };
     if ("guardedWorkdir" in options) {
       // The sandbox compares real paths (macOS's temp folder is behind a link).
       guard = {
@@ -173,6 +186,17 @@ function configToml(
           `wire_api = "responses"`,
         ]
       : []),
+    ...(options.endpoint
+      ? [
+          "",
+          "[model_providers.openai-compatible]",
+          `name = "OpenAI-compatible API"`,
+          `base_url = ${toml(options.endpoint.baseUrl)}`,
+          // Codex refuses to start when the variable is named but not set.
+          ...(options.endpoint.apiKey ? [`env_key = ${toml(ENDPOINT_KEY)}`] : []),
+          `wire_api = "responses"`,
+        ]
+      : []),
     ...(bridge
       ? [
           "",
@@ -242,12 +266,17 @@ export async function chatGptSignIn(): Promise<ChatGptSignIn | undefined> {
   return json ? { json, file } : undefined;
 }
 
+/** The variable Codex reads an endpoint's key from. It is only in Codex's own environment. */
+const ENDPOINT_KEY = "OPENAI_COMPATIBLE_API_KEY";
+
 /** The credentials Codex reads from its environment, by the provider that serves the run. */
 const CODEX_CREDENTIALS: Record<CodexHomeOptions["provider"], readonly string[]> = {
   // `OPENAI_API_KEY` reaches it as `CODEX_API_KEY`, from the SDK, and a
   // ChatGPT sign-in as auth.json.
   openai: ["CODEX_API_KEY", "CODEX_ACCESS_TOKEN"],
   "opencode-go": ["OPENCODE_API_KEY"],
+  // From the run's endpoint, below.
+  "openai-compatible": [],
 };
 
 /**
@@ -256,11 +285,12 @@ const CODEX_CREDENTIALS: Record<CodexHomeOptions["provider"], readonly string[]>
  * (`shell_environment_policy` in config.toml).
  */
 export function codexEnv(
-  home: Pick<CodexHome, "dir">,
+  home: Pick<CodexHome, "dir" | "endpoint">,
   provider: CodexHomeOptions["provider"]
 ): Record<string, string> {
   const env = withoutModelCredentials(process.env, CODEX_CREDENTIALS[provider]);
   env.CODEX_HOME = home.dir;
+  if (home.endpoint?.apiKey) env[ENDPOINT_KEY] = home.endpoint.apiKey;
   // Codex's package keeps the `rg` it searches with beside its binary. The
   // SDK puts it on the PATH only for a binary it found itself.
   const file = codexPath();

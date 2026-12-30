@@ -9,6 +9,10 @@
 // them in its environment before any runtime loads. Values are accepted but
 // never returned to a browser: `ModelSecret` only carries the last four
 // characters.
+//
+// One provider is a kind of service rather than a service: an OpenAI-compatible
+// API, which each of its secrets gives the address of (`model-endpoints.ts`).
+import type { EndpointModelLimits, ModelEndpoint } from "./model-endpoints.ts";
 
 /** The runtimes model secrets serve, by `RuntimeInfo.id`, with the names settings use. */
 export const MODEL_SECRET_RUNTIMES = {
@@ -34,6 +38,13 @@ export type ModelSecretDefinition = {
    * settings shows a text area and the value may span lines.
    */
   multiline?: boolean;
+  /**
+   * The secret is for a service of the user's choice: it comes with a base URL
+   * and an API (`ModelEndpoint`), and the value may be empty, for a service
+   * without keys. The runner hands it to the runtime with the request instead
+   * of setting the variable.
+   */
+  endpoint?: boolean;
 };
 
 /**
@@ -115,6 +126,24 @@ export const MODEL_PROVIDERS = [
     replaces: ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_AUTH_JSON", "CODEX_ACCESS_TOKEN"],
   },
   {
+    id: "openai-compatible",
+    name: "OpenAI-compatible API",
+    runtimes: ["codex-sdk", "pi-coding-agent"],
+    description:
+      "Any service with OpenAI's API at its own URL: OpenRouter, Groq, vLLM, Ollama, a gateway and more.",
+    secrets: [
+      {
+        name: "OPENAI_COMPATIBLE_API_KEY",
+        label: "API key",
+        runtimes: ["codex-sdk", "pi-coding-agent"],
+        description: "The service's own key. Leave it blank if the service doesn't ask for one.",
+        placeholder: "sk-…",
+        endpoint: true,
+      },
+    ],
+    replaces: ["OPENAI_COMPATIBLE_API_KEY"],
+  },
+  {
     id: "opencode-go",
     name: "OpenCode Go",
     runtimes: ["codex-sdk", "pi-coding-agent"],
@@ -140,6 +169,12 @@ export const MODEL_SECRET_NAMES: readonly ModelSecretName[] = MODEL_PROVIDERS.fl
 
 export const isModelSecretName = (value: unknown): value is ModelSecretName =>
   typeof value === "string" && (MODEL_SECRET_NAMES as readonly string[]).includes(value);
+
+/** Whether the secret is for a service at a URL of its own (`ModelSecretDefinition.endpoint`). */
+export const isEndpointSecret = (name: string): boolean =>
+  MODEL_PROVIDERS.some((provider) =>
+    provider.secrets.some((secret) => secret.name === name && "endpoint" in secret && secret.endpoint)
+  );
 
 /** The provider a secret belongs to, by `ModelProviderDefinition.id`. */
 export const providerOfSecret = (name: ModelSecretName): string =>
@@ -206,11 +241,18 @@ export type ModelSecret = {
   name: ModelSecretName;
   /** Tells the provider's secrets apart: the user's own, or one like "API key 2". */
   label: string;
-  /** The value's last 4 characters. */
+  /** The value's last 4 characters. Empty for an endpoint without a key. */
   hint: string;
   /** False when the value can't be decrypted with the current key. */
   readable: boolean;
   updatedAt: string;
+  /** For an endpoint's secret: where it is, and what reading its models led to. */
+  endpoint?: ModelEndpoint & {
+    /** How many models it offered when they were last read. Null: they weren't yet. */
+    models: number | null;
+    /** Why they couldn't be read the last time. */
+    error: string | null;
+  };
 };
 
 /** Response of `GET /api/account/model-secrets`: the signed-in user's secrets. */
@@ -222,11 +264,15 @@ export type ModelSecretList = {
   developmentKey: boolean;
 };
 
-/** Body of `POST /api/account/model-secrets`. Without a label it gets one. */
-export type AddModelSecretInput = { name: ModelSecretName; value: string; label?: string };
+/** Body of `POST /api/account/model-secrets`. Without a label it gets one. `endpoint` is for an endpoint's secret. */
+export type AddModelSecretInput = { name: ModelSecretName; value: string; label?: string; endpoint?: ModelEndpoint };
 
-/** Body of `PATCH /api/account/model-secrets/:id`: what to change. */
-export type UpdateModelSecretInput = { value?: string; label?: string };
+/**
+ * Body of `PATCH /api/account/model-secrets/:id`: what to change. Another base
+ * URL needs the value again, so a stored key only ever goes where it was
+ * entered for.
+ */
+export type UpdateModelSecretInput = { value?: string; label?: string; endpoint?: ModelEndpoint };
 
 /** Body of `PATCH /api/account/model-secrets`. */
 export type ModelSecretSettingsInput = { strategy: ModelSecretStrategy };
@@ -241,4 +287,6 @@ export type ModelSecretChoice = {
   name: ModelSecretName;
   label: string;
   value: string;
+  /** For an endpoint's secret: where the run's model is, and what the endpoint said about its size. */
+  endpoint?: ModelEndpoint & EndpointModelLimits;
 };
