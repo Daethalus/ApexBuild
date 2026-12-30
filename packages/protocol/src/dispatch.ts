@@ -16,6 +16,7 @@
 // the worker: the server generates one for its built-in worker each time it
 // starts, and a server admin creates one for each external worker.
 import type { SessionKind } from "./sessions.ts";
+import type { WorkerUpdateReport, WorkerVersion } from "./updates.ts";
 import type { WorkerCapabilities, WorkerLoad, WorkerSettings, WorkerStatus } from "./worker-settings.ts";
 import type { ImageSource, ImageState } from "./workspace-image.ts";
 
@@ -103,6 +104,10 @@ export type Heartbeat = WorkerIdentity & {
   images?: ImageReport[];
   /** The session files it keeps. At most once a minute, and after a change. */
   sessionData?: SessionDataReport;
+  /** Its own build. Absent for one that wasn't published. */
+  version?: WorkerVersion;
+  /** Only while it works on `HeartbeatResponse.update`, and after that failed. */
+  update?: WorkerUpdateReport;
 };
 
 export type SandboxReport = {
@@ -135,6 +140,11 @@ export type HeartbeatResponse = {
    * worker skips one that a run got since it made the report.
    */
   deleteCopies?: string[];
+  /**
+   * The published build this worker should become (docs/architecture.md §5.10).
+   * In every answer until it did. Gone before that: it goes on as it is.
+   */
+  update?: { build: string };
 };
 
 /** A workspace's image for the worker to pull or build, and then to keep. */

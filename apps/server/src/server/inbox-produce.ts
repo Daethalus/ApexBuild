@@ -12,6 +12,7 @@
 //   failure  a run of the user's chat session failed      (runs)
 //   mention  a task comment `@`-names a workspace member (tasks-store)
 //   workflow a workflow's notification output node ran   (workflow-runs)
+//   failure  also: an update of the server or a worker failed (updates)
 //   approval nothing yet: the backend has no approval flow to report
 //
 // Who hears about an event follows the session: the owner of the session the
@@ -59,6 +60,28 @@ async function sessionOwner(
     .from(sessions)
     .where(eq(sessions.id, sessionId));
   return row?.userId ? { userId: row.userId, title: row.title } : null;
+}
+
+/** Something about the server itself, for every server admin: in the first workspace they are in, because an inbox item has one. */
+export async function notifyServerAdminsInTx(tx: Tx, { title, body }: { title: string; body: string }): Promise<void> {
+  const admins = await tx
+    .select({ userId: users.id, workspaceId: workspaceMembers.workspaceId })
+    .from(users)
+    .innerJoin(workspaceMembers, eq(workspaceMembers.userId, users.id))
+    .where(eq(users.serverAdmin, true))
+    .orderBy(users.id, workspaceMembers.createdAt);
+  const told = new Set<string>();
+  for (const { userId, workspaceId } of admins) {
+    if (told.has(userId)) continue;
+    told.add(userId);
+    await createInboxItemInTx(tx, workspaceId, userId, {
+      kind: "failure",
+      title: clip(title, 80),
+      sender: "ApexBuild",
+      preview: firstLine(body),
+      body: clip(body, MAX_BODY_CHARS),
+    });
+  }
 }
 
 /** An agent moved a task to `in_review` or `done`. Only agents notify: a

@@ -45,6 +45,8 @@ const toInfo = (
     status: row?.status ?? null,
     load: (online && row.load) || null,
     ...((!row || row.sessionData) && { sessionData: row?.sessionData?.sessions || row?.sessionData?.copies ? row.sessionData : null }),
+    version: row?.version ?? null,
+    update: row?.update ?? null,
   };
 };
 

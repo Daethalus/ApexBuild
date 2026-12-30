@@ -46,8 +46,9 @@ import { SERVER_STOPPED_ISSUE } from "./watchdog-kinds.ts";
 import { hasImageForRun, hasOwnImage, organizationOfWorker, readyImageFor, syncWorkerImages } from "./worker-images.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
 import { servesRun } from "./worker-organizations.ts";
-import { ENGINE, parseCapabilities, parseImages, parseLoad, parseSessionData, parseStatus } from "./worker-report.ts";
+import { ENGINE, parseCapabilities, parseImages, parseLoad, parseSessionData, parseStatus, parseUpdate, parseVersion } from "./worker-report.ts";
 import { installId, loadWorkerSettings, readinessOf } from "./worker-settings-store.ts";
+import { syncWorkerUpdate } from "./worker-updates.ts";
 import {
   assertCurrentWorker,
   assertNotRevoked,
@@ -152,6 +153,8 @@ export function parseHeartbeat(raw: unknown): Heartbeat | null {
   const load = parseLoad(raw.load);
   const images = parseImages(raw.images);
   const sessionData = parseSessionData(raw.sessionData);
+  const version = parseVersion(raw.version);
+  const update = parseUpdate(raw.update);
   return {
     ...identity,
     provider: raw.provider,
@@ -163,6 +166,8 @@ export function parseHeartbeat(raw: unknown): Heartbeat | null {
     ...(load && { load }),
     ...(images && { images }),
     ...(sessionData && { sessionData }),
+    ...(version && { version }),
+    ...(update && { update }),
   };
 }
 
@@ -568,6 +573,8 @@ export async function heartbeat(
   // Without images there is nothing to report. A container worker that doesn't
   // either is still starting: what is known of it stays.
   const noImages = settings.value.runtime === "local" && report.status?.state === "ready" ? [] : null;
+  // The built-in worker is a part of the server.
+  const update = workerId === BUILT_IN_WORKER ? undefined : await syncWorkerUpdate(workerId, report);
   const deleteCopies = report.sessionData && (await copiesToDelete(workerId, report.isolation, report.sessionData, settings.value));
   return {
     destroy,
@@ -579,6 +586,7 @@ export async function heartbeat(
       sessionData: await answerSessionData(workerId, report.isolation, report.sessionData, settings.value.sessionData),
     }),
     ...(deleteCopies?.length && { deleteCopies }),
+    ...(update && { update }),
   };
 }
 

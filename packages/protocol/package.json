@@ -27,6 +27,7 @@
     "./run-issues": "./src/run-issues.ts",
     "./knowledge": "./src/knowledge.ts",
     "./version": "./src/version.ts",
+    "./updates": "./src/updates.ts",
     "./env-vars": "./src/env-vars.ts",
     "./mcp-oauth": "./src/mcp-oauth.ts"
   },

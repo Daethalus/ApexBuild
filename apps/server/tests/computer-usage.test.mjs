@@ -145,8 +145,9 @@ test("signed in: each provider's limits, without a message to a model or a sessi
   assert.deepEqual([asked(CODEX_USAGE)[0].auth, asked(CODEX_USAGE)[0].account], ["Bearer canary-codex-access", "made-up-account"]);
   assert.equal(asked(GO_USAGE)[0].auth, "Bearer canary-pi-key");
   assert.deepEqual(asked("").filter(({ name }) => /messages|responses|completions|event_logging/.test(name)), []);
-  // Projects hold the transcripts, sessions a file per running Claude Code.
-  assert.equal(existsSync(path.join(home, ".claude/projects")), false);
+  // Projects hold the transcripts, sessions a file per running Claude Code, which makes both folders.
+  const projects = path.join(home, ".claude/projects");
+  assert.deepEqual(existsSync(projects) ? readdirSync(projects) : [], []);
   const sessions = path.join(home, ".claude/sessions");
   assert.deepEqual(existsSync(sessions) ? readdirSync(sessions) : [], []);
   assert.deepEqual([folders(), processes()], [[], []]);

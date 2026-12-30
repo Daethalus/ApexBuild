@@ -49,6 +49,7 @@ const pages: [path: string, text: string | RegExp, tab: string][] = [
   ["/settings/workers", "build-box", "Server settings"],
   ["/settings/workers/local", "12 sessions, 4.2 GB", "Server settings"],
   ["/settings/workers/build-box", /hasn.t connected yet/, "Server settings"],
+  ["/settings/updates", "Same version as the server", "Server settings"],
 ];
 
 for (const [path, text, tab] of pages) {

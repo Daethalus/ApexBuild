@@ -217,6 +217,11 @@ export const routes: RouteObject[] = [
                       ...lazy(settings, "WorkerPage"),
                     },
                   ]),
+                  {
+                    path: "updates",
+                    loader: serverModeOnly("/settings/github-app"),
+                    ...lazy(settings, "UpdatesSettings"),
+                  },
                 ],
               },
             ],

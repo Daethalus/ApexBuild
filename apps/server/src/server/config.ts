@@ -2,6 +2,7 @@
 // is optional. Read on each call, so tests can set them; nothing here is hot.
 import path from "node:path";
 
+import { type Build, buildFrom } from "@apex/protocol/updates";
 import { IMAGE_REFERENCE } from "@apex/protocol/worker-settings";
 
 export type Mode = "local" | "server";
@@ -44,6 +45,9 @@ export function apexImage(): string | null {
   }
   return image ?? null;
 }
+
+/** The published build this process is; null in a checkout, in the desktop app and in an image somebody built. */
+export const currentBuild = (): Build | null => (isLocalMode() ? null : buildFrom(process.env));
 
 /** What the `worker` command reads. Throws when it can't work. */
 export function externalWorkerConfig() {

@@ -12,6 +12,7 @@ import {
   type SessionDataReport,
   type WorkerIdentity,
 } from "@apex/protocol/dispatch";
+import { BUILD_ID, type WorkerUpdateReport, type WorkerVersion } from "@apex/protocol/updates";
 import type { Availability, WorkerCapabilities, WorkerLoad, WorkerStatus } from "@apex/protocol/worker-settings";
 import { type ImageState, MAX_IMAGE_LOG_CHARS } from "@apex/protocol/workspace-image";
 
@@ -77,6 +78,20 @@ export function parseLoad(raw: unknown): WorkerLoad | undefined {
     load.memory = { usedBytes: memory.usedBytes, totalBytes: memory.totalBytes };
   }
   return load;
+}
+
+export function parseVersion(raw: unknown): WorkerVersion | undefined {
+  if (!isObject(raw) || typeof raw.build !== "string" || !BUILD_ID.test(raw.build)) return undefined;
+  const reason = line(raw.reason, MAX_MESSAGE_CHARS);
+  return { build: raw.build, updatable: raw.updatable === true, ...(reason && { reason }) };
+}
+
+const UPDATE_STATES: readonly unknown[] = ["downloading", "waiting", "replacing", "failed"] satisfies WorkerUpdateReport["state"][];
+
+export function parseUpdate(raw: unknown): WorkerUpdateReport | undefined {
+  if (!isObject(raw) || typeof raw.build !== "string" || !BUILD_ID.test(raw.build) || !UPDATE_STATES.includes(raw.state)) return undefined;
+  const message = line(raw.message, MAX_MESSAGE_CHARS);
+  return { build: raw.build, state: raw.state as WorkerUpdateReport["state"], ...(message && { message }) };
 }
 
 /** The images in the report that can be read; undefined when it isn't a list. */

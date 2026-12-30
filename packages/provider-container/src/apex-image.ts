@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 
+import { RELEASED_IMAGE } from "@apex/protocol/updates";
 import { IMAGE_REFERENCE } from "@apex/protocol/worker-settings";
 import type { ContainerEngine } from "@apex/provider/engine";
 
@@ -11,7 +12,6 @@ import type { Log } from "./names.ts";
 
 /** The variable that marks ApexBuild's image, from the root `Dockerfile`. */
 const RUNNER_ENTRY = "APEX_RUNNER_ENTRY";
-export const RELEASED_IMAGE = "ghcr.io/daethalus/apexbuild";
 export const CHECKOUT_IMAGE = "apexbuild:dev";
 /** Several GB over a slow line. */
 export const PULL_TIMEOUT_MS = 60 * 60_000;

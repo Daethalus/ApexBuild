@@ -485,10 +485,10 @@ docker run -d --name apexbuild --stop-timeout 60 -p 127.0.0.1:3000:3000 \
   Debian with Node (240 MB), the compiler (270 MB), the other tools (190 MB), BoxLite (120 MB), Docker's client
   with buildx (90 MB), and ApexBuild itself (55 MB). The client is Debian's 26.1, which the
   engines of today accept (API 1.45; Docker 29 takes 1.40 and newer).
-- **Its version** is `apps/server`'s. A worker that isn't in a container asks the registry for
+- **Its version** is `apps/server`'s; its build is its commit (architecture.md §5.10). A worker that isn't in a container asks the registry for
   the tag of its own version, so the workflow "Image" publishes the version, `latest` and
-  the commit's tag as one image, from the default branch alone, and only after testing it on
-  both processors (`scripts/test-image.mjs`).
+  the commit's tag as one image, from the default branch alone, and only after all tests and after testing it on
+  both processors (`scripts/test-image.mjs`), which includes a worker that updates itself.
 - **The desktop app** uses the computer's Docker or Podman and pulls ApexBuild's image the first
   time containers are turned on. It passes on what the user's shell says about the engine (architecture.md §7).
   BoxLite's native part is only in the image.

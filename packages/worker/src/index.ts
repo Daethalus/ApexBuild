@@ -10,9 +10,10 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { Backend } from "./backend.ts";
-import { realProviders } from "./providers.ts";
+import { realProviders, realSelfUpdate } from "./providers.ts";
 import { SandboxWorker } from "./worker.ts";
 
+export { replaceWorkerContainer } from "./providers.ts";
 export { WorkerAuthError, WorkerForbiddenError, WorkerProtocolError, WorkerTakenOverError } from "./backend.ts";
 
 export type StartWorkerOptions = {
@@ -33,6 +34,11 @@ export type StartWorkerOptions = {
   apexImage: string | null;
   /** The version of a released build, whose image is used. Null in a checkout. */
   release: string | null;
+  /**
+   * The published build this process is, when it is a worker of its own: the server
+   * may then update it (docs/architecture.md §5.10). Absent for the server's.
+   */
+  build?: string;
   /** Diagnostics, including every line the runners print. */
   log(...args: unknown[]): void;
   /**
@@ -70,8 +76,10 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
   const { backendUrl, token, log } = options;
   const runnerEntry = path.resolve(options.runnerEntry);
   if (!existsSync(runnerEntry)) throw new Error(`No runner found at ${runnerEntry}.`);
+  const env = options.env ?? process.env;
   const worker = new SandboxWorker({
-    ...realProviders({ ...options, runnerEntry, env: options.env ?? process.env }),
+    ...realProviders({ ...options, runnerEntry, env }),
+    ...(options.build && { selfUpdate: realSelfUpdate(options.build, env) }),
     instanceId: randomUUID(),
     backendUrl,
     backend: new Backend(backendUrl, token, { log }),

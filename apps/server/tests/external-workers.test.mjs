@@ -110,6 +110,8 @@ test("only a server admin's browser adds a worker, and its token is stored as a 
     status: null,
     load: null,
     sessionData: null,
+    version: null,
+    update: null,
   });
   assert.ok(!JSON.stringify(listed).includes(token));
 
