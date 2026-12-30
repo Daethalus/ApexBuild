@@ -22,6 +22,7 @@ const MAX_MESSAGE_CHARS = 300;
 const MAX_DETAIL_CHARS = 200;
 const MAX_IMAGES = 2_000;
 const MAX_COPIES = 2_000;
+const MAX_GPUS = 64;
 const IMAGE_STATES: readonly unknown[] = ["queued", "preparing", "ready", "failed"] satisfies ImageState[];
 
 /** `WantedImage.id`. */
@@ -33,6 +34,7 @@ export const ENGINE = /^[a-z0-9-]{1,32}$/;
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+const isPercent = (value: unknown): value is number => typeof value === "number" && value >= 0 && value <= 100;
 
 /** Text for people on one line, cut to `max`. Undefined for anything else, also for none. */
 function line(value: unknown, max: number): string | undefined {
@@ -71,14 +73,17 @@ export function parseStatus(raw: unknown): WorkerStatus | undefined {
 
 export function parseLoad(raw: unknown): WorkerLoad | undefined {
   if (!isObject(raw)) return undefined;
-  const { cpuPercent, memory, disk } = raw;
+  const { cpuPercent, memory, disk, gpuPercents } = raw;
   const load: WorkerLoad = {};
-  if (typeof cpuPercent === "number" && cpuPercent >= 0 && cpuPercent <= 100) load.cpuPercent = cpuPercent;
+  if (isPercent(cpuPercent)) load.cpuPercent = cpuPercent;
   if (isObject(memory) && isCount(memory.usedBytes) && isCount(memory.totalBytes) && memory.usedBytes <= memory.totalBytes) {
     load.memory = { usedBytes: memory.usedBytes, totalBytes: memory.totalBytes };
   }
   if (isObject(disk) && isCount(disk.readBytesPerSecond) && isCount(disk.writtenBytesPerSecond)) {
     load.disk = { readBytesPerSecond: disk.readBytesPerSecond, writtenBytesPerSecond: disk.writtenBytesPerSecond };
+  }
+  if (Array.isArray(gpuPercents) && gpuPercents.length > 0 && gpuPercents.length <= MAX_GPUS && gpuPercents.every(isPercent)) {
+    load.gpuPercents = gpuPercents;
   }
   return load;
 }

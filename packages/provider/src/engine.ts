@@ -81,6 +81,8 @@ export type EngineRole =
   | "helper"
   /** The container that brings runs to the worker, and its socket's volume. */
   | "relay"
+  /** The container that tells how busy the GPUs are. */
+  | "gpu"
   /** The volume with Node, the runner and the agent runtimes. */
   | "runtime"
   /** A worker's copies of repositories. */

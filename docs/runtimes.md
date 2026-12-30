@@ -198,6 +198,12 @@ labels off, as NVIDIA's instructions say). The
 capability is checked by starting a container with it. When the GPU stops
 working the worker has a problem (rule 3), it doesn't go on without.
 
+How busy the GPUs are, for the overview, is what one `nvidia-smi --loop` prints
+(`packages/provider/src/gpu-load.ts`): it goes on for as long as the worker, because each start
+of it can take seconds. A machine that has the command is asked directly, whatever the
+settings are. A worker in a container has none itself, so with the GPU on its provider keeps a helper
+container with it (role `gpu`: no network, no log), which ends with the worker.
+
 **The build cache.** Dockerfile builds fill the engine's own cache, which everybody on
 that engine shares. Docker can't tell whose an entry is, so ApexBuild never prunes it: it
 would delete other people's. Docker does it itself, from Engine 28.2 on without being

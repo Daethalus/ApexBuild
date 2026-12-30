@@ -122,8 +122,13 @@ function keeps({ sessionData }: OverviewWorker): string | null {
 function Usage({ worker }: { worker: OverviewWorker }) {
   const { active, load, settings } = worker;
   const memory = load?.memory;
+  const gpus = load?.gpuPercents;
+  // All together, like the CPU's cores.
+  const gpuPercent = gpus && Math.round(gpus.reduce((sum, percent) => sum + percent, 0) / gpus.length);
+  // A machine without one has nothing to say. Where runs get it, a number that is missing is worth showing.
+  const hasGpu = gpus !== undefined || settings.gpu;
   return (
-    <div className="grid grid-cols-3 gap-x-4 gap-y-3 px-4 pb-4">
+    <div className={cn("grid gap-x-4 gap-y-3 px-4 pb-4", hasGpu ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3")}>
       {/* Full is what the slots are for, so they are never a warning. */}
       <Use fill={FILL.normal} label="Runs" percent={(100 * active) / settings.slots}>
         {active} / {settings.slots}
@@ -138,6 +143,15 @@ function Usage({ worker }: { worker: OverviewWorker }) {
       >
         {memory && `${Math.round((100 * memory.usedBytes) / memory.totalBytes)}%`}
       </Use>
+      {hasGpu && (
+        <Use
+          label="GPU"
+          percent={gpuPercent}
+          title={gpus && gpus.length > 1 ? `${gpus.length} GPUs: ${gpus.map((percent) => `${percent}%`).join(", ")}` : undefined}
+        >
+          {gpuPercent}%
+        </Use>
+      )}
       <DiskUse disk={load?.disk} />
     </div>
   );

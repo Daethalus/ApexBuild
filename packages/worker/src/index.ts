@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { Backend } from "./backend.ts";
+import { localGpuLoad } from "./local-gpu.ts";
 import { realProviders, realSelfUpdate } from "./providers.ts";
 import { SandboxWorker } from "./worker.ts";
 
@@ -80,6 +81,7 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
   const worker = new SandboxWorker({
     ...realProviders({ ...options, runnerEntry, env }),
     ...(options.build && { selfUpdate: realSelfUpdate(options.build, env) }),
+    gpuLoad: localGpuLoad({ env, log }),
     instanceId: randomUUID(),
     backendUrl,
     backend: new Backend(backendUrl, token, { log }),
