@@ -468,13 +468,13 @@ why not, its priority, sessions and free slots, whether agents there get the GPU
 machine's memory and CPU use and the limits per session. That is more than the overview
 says, to every member: the GPU's name and the limits, which an agent there could see
 itself. `spawn_subagents` takes one of them as a subagent's `worker`
-(`subagents.worker`). Then no other takes its runs, whatever the priorities, which it is
-part of the conditions above for; a retry stays there unless the manager names another,
-or `any`. A choice that can't work (unknown, offline, turned off, a problem, no
-containers for the workspace's image) is refused, so the manager can make another. One
-that is full, or getting ready, is taken, and the answer says that the subagent waits.
-When the worker goes away later the subagent waits too, and its session says for what;
-when it is removed, the subagent fails, which wakes its manager.
+(`subagents.worker`). Then no other takes its runs, whatever the priorities; a retry
+stays there unless the manager names another, or `any`. A choice that can't work
+(unknown, offline, turned off, a problem, no containers for the workspace's image) is
+refused, so the manager can make another. One that is full, or getting ready, is taken,
+and the answer says that the subagent waits. When the worker goes away later the
+subagent waits too, and its session says for what; when it is removed, the subagent
+fails, which wakes its manager.
 
 A claimed run has 2 minutes until its runner starts. While heartbeats list it as
 `creating` that is extended, up to 15 minutes after the claim: unpacking session
