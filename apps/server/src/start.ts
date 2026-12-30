@@ -28,7 +28,7 @@ import { beginDrain, endDrain, serverCrashedReason, serverStoppedReason } from "
 import { settleRuns, shiftLeasesForGap, startRunSweeper, stopRunSweeper } from "./server/runs.ts";
 import { startRemoteAccess, stopRemoteAccess } from "./server/remote-access.ts";
 import { ensureSecretsKey } from "./server/secrets.ts";
-import { settleServerUpdate, startUpdates, stopUpdates } from "./server/updates.ts";
+import { startUpdates, stopUpdates } from "./server/updates.ts";
 import { startWatchdog, stopWatchdog } from "./server/watchdog.ts";
 import { workerToken } from "./server/worker-token.ts";
 import { findRunner, type RunningWorker, startWorker } from "./worker.ts";
@@ -197,8 +197,6 @@ export async function startServer(): Promise<RunningServer> {
     if (isLocalMode()) await startRemoteAccess({ createServer: () => createServer(true), port: () => port });
     startRunSweeper();
     startWatchdog();
-    // The server is of use without knowing how its update went.
-    await settleServerUpdate().catch((err) => console.error("[updates] Looking at the last update failed:", err));
     startUpdates();
     // Turning it off is one of its settings (docs/runtimes.md §2).
     const runner = runnerEntry() ?? findRunner();

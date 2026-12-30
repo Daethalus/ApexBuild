@@ -15,8 +15,7 @@ import { ago, db, isUuid, type Tx } from "./db/index.ts";
 import { repositories, runs, sessionRepositories, sessions } from "./db/schema.ts";
 import { gitAccessInWorkspace, reachableRepositories } from "./git-store.ts";
 import { isActive } from "./runs.ts";
-import { organizationOfWorker } from "./worker-images.ts";
-import { servesWorkspace } from "./worker-organizations.ts";
+import { servesWorkspace, servingWorker } from "./worker-organizations.ts";
 import { assertCurrentWorker, type WorkerCaller } from "./worker-token.ts";
 
 /** A repository that no session worked on for this long gets no copy, and loses it. */
@@ -96,7 +95,7 @@ export async function copiesToDelete(
           and(
             inArray(repositories.id, ids),
             gt(sessionRepositories.updatedAt, ago(USED_MS)),
-            servesWorkspace(await organizationOfWorker(db(), workerId), repositories.workspaceId)
+            servesWorkspace(await servingWorker(db(), workerId), repositories.workspaceId)
           )
         )
     : [];

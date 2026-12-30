@@ -25,7 +25,7 @@ import { nextRebuildAt, parseRebuildSchedule } from "./rebuild-schedule.ts";
 import { signal } from "./signals.ts";
 import { imageStates, wantedSource } from "./worker-images.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
-import { servesWorkspace } from "./worker-organizations.ts";
+import { joinedWorker, servesWorkspace } from "./worker-organizations.ts";
 import { toSettings } from "./worker-settings-store.ts";
 import { WorkspaceImageError } from "./workspace-image-error.ts";
 
@@ -94,7 +94,7 @@ async function workersWith(workspaceId: string, image: WorkspaceImageRow): Promi
     .leftJoin(externalWorkers, eq(externalWorkers.id, workers.id))
     .leftJoin(workerSettings, eq(workerSettings.workerId, workers.id))
     .where(
-      and(gt(workers.lastSeenAt, ago(WORKER_LEASE_MS)), servesWorkspace(externalWorkers.organizationId, workspaceId))
+      and(gt(workers.lastSeenAt, ago(WORKER_LEASE_MS)), servesWorkspace(joinedWorker, workspaceId))
     )
     .orderBy(workers.id);
   const states = await imageStates(db(), image.imageId);

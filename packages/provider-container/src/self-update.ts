@@ -174,6 +174,9 @@ export async function replaceContainer(
   }
   log("It is connected. Deleting the old container and its image.");
   await engine.run(["rm", old.Id]).catch((error) => log(`Couldn't delete ${before}: ${errorText(error)}`));
+  // The same image under two names, e.g. `latest` too: that one is somebody else's to use.
+  const image = await inspectImage(engine, reference).catch(() => null);
+  if (!image || image.id === oldImage.Id) return;
   for (const tag of oldImage.RepoTags ?? []) {
     // Not by force: a server on this machine may still use it.
     if (tag.startsWith(`${RELEASED_IMAGE}:`) && tag !== reference) await engine.run(["image", "rm", tag]).catch(() => {});

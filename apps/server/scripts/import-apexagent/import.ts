@@ -102,7 +102,7 @@ class Import {
     },
     workspaces: {
       gone: ["git_author_name", "git_author_email"],
-      added: { wait_for_ci: () => 0 },
+      added: { wait_for_ci: () => 0, workers: () => null },
       change: (row) => {
         if (row.organization_id !== null) return row;
         this.notes.push(`Left out the workspace "${row.slug}": it is in no organization, so nobody could open it.`);
@@ -371,8 +371,6 @@ class Import {
       "connectors.pending_ciphertext": (row) => `connectors:${row.id}:pending`,
       "workspace_environment_variables.value_ciphertext": (row) =>
         `workspace_environment_variables:${row.workspace_id}:${row.name}`,
-      // ApexAgent has none.
-      "server_updates.restart_token_ciphertext": () => "server_updates:restart_token",
       // Emptied above.
       "runs.environment_variables_ciphertext": (row) => `runs:${row.id}:environment_variables`,
     };

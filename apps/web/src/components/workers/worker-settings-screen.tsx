@@ -30,7 +30,9 @@ import {
   applyWorkerSettings,
   defaultWorkerSettings,
   type Availability,
+  MAX_WORKER_PRIORITY,
   MAX_WORKER_SLOTS,
+  MIN_WORKER_PRIORITY,
   SANDBOX_DEFAULT_CPUS,
   SANDBOX_DEFAULT_MEMORY_MIB,
   type WorkerCapabilities,
@@ -202,6 +204,17 @@ function SettingsForm({
           onChange={(slots) => edit({ slots })}
           value={draft.slots}
         />
+        {!local && (
+          <NumberRow
+            description={`Of the workers waiting for work, the one with the highest number goes first. The others get what it has no room for, and everything while it is off. From ${MIN_WORKER_PRIORITY} to ${MAX_WORKER_PRIORITY}; equal numbers share the work.`}
+            disabled={saving}
+            id="worker-priority"
+            label="Priority"
+            onChange={(priority) => edit({ priority })}
+            signed
+            value={draft.priority}
+          />
+        )}
       </SettingsGroup>
 
       <SettingsGroup title="Where agents run">
@@ -504,6 +517,7 @@ function NumberRow({
   onChange,
   placeholder,
   unit,
+  signed = false,
   disabled,
 }: {
   id: string;
@@ -513,6 +527,8 @@ function NumberRow({
   onChange: (value: string) => void;
   placeholder?: string;
   unit?: string;
+  /** It can be below zero: a phone's keypad for numbers has no minus sign. */
+  signed?: boolean;
   disabled: boolean;
 }) {
   return (
@@ -525,7 +541,7 @@ function NumberRow({
           className="w-28 tabular-nums"
           disabled={disabled}
           id={id}
-          inputMode="decimal"
+          inputMode={signed ? "text" : "decimal"}
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}
           value={value}

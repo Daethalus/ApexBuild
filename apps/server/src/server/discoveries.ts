@@ -14,7 +14,7 @@
 // the providers can't tell a check from a run.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
-import { and, asc, desc, eq, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, not, notInArray, sql } from "drizzle-orm";
 
 import type { ClaimedRun, SandboxExit, SandboxReport } from "@apex/protocol/dispatch";
 import type { ModelDiscovery } from "@apex/protocol/agents";
@@ -36,7 +36,7 @@ import { isActive, leaseFor, type RunnerAccess } from "./runs.ts";
 import { catalogNeedsDiscovery, saveRuntimeModels } from "./runtimes.ts";
 import { signal } from "./signals.ts";
 import { workerIsReady } from "./worker-settings-store.ts";
-import { servesCheck, servesOwner } from "./worker-organizations.ts";
+import { joinedWorker, servesCheck, servesOwner, type ServingWorker } from "./worker-organizations.ts";
 
 // No imports are used at module level: `dispatch.ts` imports this module.
 const envMs = (name: string, fallback: number) => {
@@ -169,7 +169,7 @@ const onlineFor = (owner: DiscoveryOwner) =>
   and(
     sql`${workers.lastSeenAt} > ${ago(WORKER_LEASE_MS)}`,
     workerIsReady,
-    servesOwner(externalWorkers.organizationId, owner)
+    servesOwner(joinedWorker, owner)
   );
 
 /** When the newest online worker process that could run the check started, or null when none is online. */
@@ -193,15 +193,15 @@ async function workerOnline(tx: Tx, owner: DiscoveryOwner): Promise<boolean> {
 }
 
 /**
- * Claim up to `slots` queued checks for `workerId`, in the claim's
+ * Claim up to `slots` queued checks for `worker`, in the claim's
  * transaction. Returned as runs: the worker starts a sandbox for each.
  */
 export async function claimDiscoveries(
   tx: Tx,
-  workerId: string,
+  worker: ServingWorker & { id: string },
   slots: number,
-  /** The worker's, whose checks alone it takes; null for a public one. */
-  organizationId: string | null
+  /** Workers that go first (`worker-claims.ts`): what they would take is theirs. */
+  before: ServingWorker[]
 ): Promise<ClaimedRun[]> {
   if (slots <= 0) return [];
   const candidates = await tx
@@ -212,7 +212,8 @@ export async function claimDiscoveries(
         eq(modelDiscoveries.status, "queued"),
         isNull(modelDiscoveries.workerId),
         lt(modelDiscoveries.dispatchAttempts, MAX_DISPATCH_ATTEMPTS),
-        servesCheck(organizationId)
+        servesCheck(worker),
+        ...before.map((other) => not(servesCheck(other)))
       )
     )
     .orderBy(asc(modelDiscoveries.createdAt))
@@ -225,7 +226,7 @@ export async function claimDiscoveries(
     await tx
       .update(modelDiscoveries)
       .set({
-        workerId,
+        workerId: worker.id,
         claimedAt: sql`now()`,
         dispatchAttempts: attempt,
         tokenHash: hashToken(token).toString("hex"),

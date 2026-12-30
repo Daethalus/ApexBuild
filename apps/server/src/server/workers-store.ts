@@ -1,7 +1,7 @@
 // The workers of this server, for Server settings → Workers and the overview:
 // list them, add an external one, change its settings, give it to an
 // organization and remove it (docs/architecture.md §5.6, §5.7).
-import { and, eq, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
 
 import {
   type CreateWorkerResponse,
@@ -10,17 +10,18 @@ import {
   type WorkerInfo,
   type WorkerOrganization,
   type WorkersResponse,
+  type WorkspaceWorker,
 } from "@apex/protocol/workers";
 
 import { isLocalMode, publicUrl } from "./config.ts";
 import { db, isUniqueViolation, type Tx } from "./db/index.ts";
-import { externalWorkers, organizations, runs, type WorkerRow, workers, workerSettings } from "./db/schema.ts";
+import { externalWorkers, organizations, runs, type WorkerRow, workers, workerSettings, workspaces } from "./db/schema.ts";
 import { listServerOrganizations } from "./organizations-store.ts";
 import { settleWorkerInTx } from "./runs.ts";
 import { signal } from "./signals.ts";
 import { forgetWorkerImages } from "./worker-images.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
-import { servesUser } from "./worker-organizations.ts";
+import { joinedWorker, servesUser } from "./worker-organizations.ts";
 import { loadWorkerSettings, patchWorkerSettings, type StoredSettings, toSettings } from "./worker-settings-store.ts";
 import { BUILT_IN_WORKER, hashWorkerToken, newWorkerToken, WorkerError } from "./worker-token.ts";
 
@@ -84,7 +85,19 @@ export async function listWorkers(): Promise<WorkersResponse> {
 
 /** The workers there for the user: public ones and their organizations'. */
 export const listWorkersFor = (userId: string): Promise<WorkerInfo[]> =>
-  workerInfos(servesUser(externalWorkers.organizationId, userId));
+  workerInfos(servesUser(joinedWorker, userId));
+
+/** The workers there for a workspace, which it can choose from: public ones and its organization's. */
+export async function listWorkspaceWorkers(workspaceId: string): Promise<WorkspaceWorker[]> {
+  const organization = db()
+    .select({ id: workspaces.organizationId })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId));
+  const all = await workerInfos(
+    or(isNull(externalWorkers.organizationId), inArray(externalWorkers.organizationId, organization))
+  );
+  return all.map(({ id, builtIn, online, settings }) => ({ id, builtIn, online, enabled: settings.enabled }));
+}
 
 /** The built-in worker, then the external ones that `which` picks, by name. */
 export async function workerInfos(which?: SQL): Promise<WorkerInfo[]> {

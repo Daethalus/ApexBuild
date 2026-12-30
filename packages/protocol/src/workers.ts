@@ -11,7 +11,7 @@
 // For server admins. `local` mode has the built-in worker alone: there only GET
 // and PATCH work, the rest answers 404.
 import type { RuntimeInfo } from "./agents.ts";
-import type { WorkerUpdate, WorkerVersion } from "./updates.ts";
+import type { KnownVersion, WorkerUpdate } from "./updates.ts";
 import type { WorkerCapabilities, WorkerLoad, WorkerSettings, WorkerStatus } from "./worker-settings.ts";
 
 /** What an external worker's name may look like. It is the worker's id too. */
@@ -54,7 +54,7 @@ export type WorkerInfo = {
     copies?: { count: number; bytes: number };
   } | null;
   /** Its own build. Null for one that never said. */
-  version: WorkerVersion | null;
+  version: KnownVersion | null;
   /** While it takes the server's build, and after that failed. */
   update: WorkerUpdate | null;
 };
@@ -67,6 +67,14 @@ export type WorkersResponse = {
   /** Where workers reach this server, when `APEX_PUBLIC_URL` says so. */
   serverUrl: string | null;
 };
+
+/** A worker that is there for a workspace: what its admin chooses from. */
+export type WorkspaceWorker = Pick<WorkerInfo, "id" | "builtIn" | "online"> & {
+  /** Off: a server admin lets it take no runs. */
+  enabled: boolean;
+};
+
+export type WorkspaceWorkersResponse = { workers: WorkspaceWorker[] };
 
 export type CreateWorkerRequest = {
   name: string;

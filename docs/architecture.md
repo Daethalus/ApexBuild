@@ -446,10 +446,21 @@ change isn't written again.
 - it is turned on, and its last status is `ready` for its settings. A status from
   before the last change to how runs are made doesn't count. A worker that never
   sent a status counts as ready;
-- it takes that organization's work (§5.7);
+- it takes that workspace's work (§5.7);
 - the run's workspace uses the default image, or this process of the worker has
   reported an image of the workspace ready; the run gets the newest such one. A
   director's run always has the default image.
+
+Of several workers that wait, the one with the highest `priority` in its settings
+goes first (−100 to 100, 0 unless changed; equal ones share the work): a claim
+leaves alone what a waiting worker with a higher number could take, by the same
+conditions. Waiting means a claim that is open now, with free slots. So the next
+worker gets the run at once when the first is full, turned off or has stopped
+asking, and within 30 seconds when its machine vanished. Model checks go the same way.
+The open claims are in memory (`worker-claims.ts`): right after the server's own
+restart, whoever is back first takes what is queued. A run that has started
+stays where it is. A session whose worker is full or off goes on with another, which
+clones its repositories again.
 
 A claimed run has 2 minutes until its runner starts. While heartbeats list it as
 `creating` that is extended, up to 15 minutes after the claim: unpacking session
@@ -537,6 +548,8 @@ As in ApexAgent: an organization owns workspaces, people and workers.
 | `GET /api/organizations/:id/users?query=` | accounts to add, for its admins |
 | `POST /api/organizations/:id/members`, `PATCH`, `DELETE …/members/:userId` | add, change the role, remove or leave |
 | `DELETE /api/workspaces/:workspace` | 204: deletes the workspace for good. Its admins only |
+| `GET /api/workspaces/:workspace/workers` | the workers it can choose from. Its admins only |
+| `PATCH /api/workspaces/:workspace` | `{ workers }`, among its other settings: the names of the chosen ones, null for any |
 
 They replace `POST /api/workspaces/:workspace/members`, its `/members/:userId`
 and its `/users`; `GET /api/workspaces/:workspace/members` stays.
@@ -557,6 +570,14 @@ built-in worker always is; its settings can turn it off. A change
 applies to the next claim, and wakes the waiting ones; what a worker already
 runs goes on. An organization with workers can't be deleted. A run that waits
 while only others' workers are online says so.
+
+A workspace's admins can choose among the workers that are there for it (Workspace →
+General, `workspaces.workers`). Then only those take its runs and model checks and
+make its image, whatever their priority, and work waits when none of them is
+available; the session says for which. A chosen worker that is removed, or given to
+another organization, stays chosen until somebody changes it: otherwise the others
+would take the work unasked. A director's run belongs to no single workspace, so
+what one chose doesn't count for it.
 
 In `local` mode the owner's organization exists, and the web app shows no sign
 of it: no Organizations settings, no Members page, no choice of organization.
@@ -701,43 +722,45 @@ without a code or a key.
 
 ### 5.10 Updates
 
-A server and its external workers become newer builds from the app: Server settings →
-Updates, `/api/updates` (`@apex/protocol/updates`). `server` mode only: the desktop app has
-installers. The steps for a person are in [deploy.md](deploy.md#update).
+A server online is started anew from each new image by whatever runs it, e.g. Coolify, and its
+external workers then follow by themselves. The steps for a person are in
+[deploy.md](deploy.md#update). `server` mode only: the desktop app has installers.
 
 **A build** is a published image. Its name is the tag of its commit, `sha-` and 12 digits,
-and it says itself which it is and when it was made (`APEX_BUILD`, `APEX_BUILT_AT`, from the
-workflow "Image"). The newest is what the registry has as `latest`; the server reads that
-without signing in and without downloading the image (`registry.ts`). Newer means made
-later, so nothing ever goes back by itself. An image that somebody built has no name, and
-then none of this happens.
+and it says itself which it is and when it was made (`APEX_BUILD`, `APEX_BUILT_AT`). An
+image that somebody built has no name, and then no worker follows it.
 
-**The server first.** It serves workers of its own protocol version and the one before, but
-refuses a newer one. So it goes first, and not again while an online worker still has to
-follow.
+**Each push to `main` goes live**, by the workflow "Image": all tests, the image for both
+processors, tests of the image, and only then the tags. Last it writes the image's name into the
+Dockerfile of the branch `live`. Coolify watches that branch and hears of a push to it from GitHub, so
+nothing here needs a token of Coolify's, and nothing that failed a test gets there. The
+server can't restart itself: online it should have no engine's socket. A restart doesn't end
+the runs of external workers (§5.6). Only one server may use the data at a time, so the old
+one has to stop before the new one starts.
 
-1. It copies the database to `before-update/` in the data directory, because an older version
-   can't open what a newer one changed (§5.5). Two copies stay. They are for going back, not
-   a backup.
-2. It sends a POST to the address an admin entered, with the stored token. Whatever runs the
-   server pulls `latest` and starts it again. The server can't do that itself: online it should have no
-   engine's socket, and Coolify wouldn't know of it.
-3. That ends the process, so the state is in the database (`server_updates`). The next
-   process sees whether it is the new build. If it is the old one again, the update failed.
+**The database is copied before a new version changes it** (`db/copy.ts`), to `before-update/`
+in the data directory, because an older version can't open it afterwards (§5.5). Two copies stay. They are for
+going back, not a backup. Without room for one the server starts all the same.
 
-With "Update automatically" this happens once a day at a chosen time, up to 3 hours late.
-Off by default. When it is off, the server asks the registry only when somebody clicks. Failures, and a
-worker that waits for more than 3 hours, land in the inbox of every server admin.
+**The workers follow one at a time** (`worker-updates.ts`). The server goes first: it serves
+workers of its own protocol version and the one before, but refuses a newer one. A worker says
+its build, and whether it can replace itself, with every heartbeat; the answer names the build
+it should become.
 
-**Then the workers**, one at a time, the one with the fewest runs first, so the others take
-new runs meanwhile (`worker-updates.ts`). They follow when updates are automatic, or when an admin
-asks for it. A worker says its build and whether it can replace itself with every
-heartbeat, and the answer names the build it should become:
+- **One without runs does it at once.**
+- **A busy one goes on as always.** Replacing it takes that it stops claiming until its last run
+  is over, and with every push that would be all day. So that only begins at a time of day, 08:00
+  UTC unless an admin chose another in Server settings → Updates, when the worker has been behind
+  since before then. "Update now" there begins it at once.
+- **An update never cuts a run off on an external worker.** There is no time limit; after 3 hours of waiting
+  the server admins get a message, as they do of a failure.
+
+What the worker then does:
 
 1. `downloading`: it pulls the image while its runs go on.
-2. `waiting`: it claims nothing until its last run and image build are over. There is no time
-   limit: **an update never cuts a run off on an external worker.** Its status is
-   `preparing`, so a queued run says why it waits.
+2. `waiting`: it claims nothing until its last run and image build are over. Its status is
+   `preparing`, so a queued run says why it waits. When a run came during the download and it
+   isn't the time for busy ones yet, the server takes the update back, and the worker goes on.
 3. `replacing`: after the server heard that, it starts a helper container from the new image,
    `<its name>-updater`, with the engine's socket and no network. A process can't replace its own container.
 4. The helper (`apexbuild replace-worker`, `packages/provider-container/src/self-update.ts`)

@@ -132,6 +132,35 @@ test("a save sends only what changed, and the page follows the worker", async ({
   await expect(page.getByLabel("CPUs")).toHaveAttribute("placeholder", "2");
 });
 
+test("a worker's priority is a whole number, also below zero, and shows in the list", async ({ page }) => {
+  const state = await serve(page);
+  await page.goto("/settings/workers/local");
+  const priority = page.getByLabel("Priority");
+  await expect(priority).toHaveValue("0");
+  for (const wrong of ["", "high", "1.5", "101", "--1"]) {
+    await priority.fill(wrong);
+    await save(page).click();
+    await expect(page.getByText("Priority must be a whole number from -100 to 100.").last()).toBeVisible();
+  }
+  expect(state.sent).toEqual([]);
+  // The minus sign that a phone's keyboard or a copied text may have.
+  await priority.fill("\u22125");
+  await save(page).click();
+  await expect(page.getByText("Changes saved").last()).toBeVisible();
+  expect(state.sent).toEqual([{ priority: -5 }]);
+  await page.goto("/settings/workers");
+  await expect(page.getByRole("listitem").filter({ hasText: "Built-in worker" })).toContainText("priority -5");
+  await expect(page.getByRole("listitem").filter({ hasText: "build-box" })).not.toContainText("priority");
+});
+
+test("the desktop app's one worker has no priority", async ({ page, context }) => {
+  await setCookies(context, { "mock-mode": "local" });
+  await serve(page, {}, "local");
+  await page.goto("/settings/workers");
+  await expect(page.getByLabel("Runs at once")).toBeVisible();
+  await expect(page.getByLabel("Priority")).toHaveCount(0);
+});
+
 test("a refresh changes the other fields, never the one being typed in", async ({ page }) => {
   const state = await serve(page);
   await page.goto("/settings/workers/local");

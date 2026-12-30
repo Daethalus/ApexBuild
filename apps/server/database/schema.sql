@@ -648,8 +648,6 @@ CREATE TABLE `server_settings` (
 CREATE TABLE `server_updates` (
 	`id` integer PRIMARY KEY DEFAULT 1 NOT NULL,
 	`settings` text,
-	`restart_token_ciphertext` text,
-	`restart_token_hint` text,
 	`state` text,
 	CONSTRAINT "server_updates_single_row" CHECK("server_updates"."id" = 1)
 );
@@ -1060,6 +1058,7 @@ CREATE TABLE `workspaces` (
 	`next_task_number` integer DEFAULT 1 NOT NULL,
 	`auto_merge` integer DEFAULT false NOT NULL,
 	`wait_for_ci` integer DEFAULT false NOT NULL,
+	`workers` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`organization_id`) REFERENCES `organizations`(`id`) ON UPDATE no action ON DELETE no action

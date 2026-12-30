@@ -22,6 +22,12 @@ export type WorkerSettings = {
   enabled: boolean;
   /** Runs at once, 1 to `MAX_WORKER_SLOTS`. */
   slots: number;
+  /**
+   * Who goes first, from `MIN_WORKER_PRIORITY` to `MAX_WORKER_PRIORITY`: a
+   * worker takes only what no worker with a higher number is waiting for
+   * (architecture.md §5.6). Only the server reads it.
+   */
+  priority: number;
   runtime: WorkerRuntime;
   /**
    * Runs aren't guarded: agents can do anything the user can on their computer
@@ -67,6 +73,8 @@ export type SessionDataSettings = {
 };
 
 export const MAX_WORKER_SLOTS = 32;
+export const MIN_WORKER_PRIORITY = -100;
+export const MAX_WORKER_PRIORITY = 100;
 /** A VM's size is fixed when it starts, so "no limit" needs a number there. */
 export const SANDBOX_DEFAULT_CPUS = 2;
 export const SANDBOX_DEFAULT_MEMORY_MIB = 4096;
@@ -74,6 +82,7 @@ export const SANDBOX_DEFAULT_MEMORY_MIB = 4096;
 const DEFAULTS: WorkerSettings = {
   enabled: true,
   slots: 4,
+  priority: 0,
   runtime: "container",
   fullAccess: false,
   engine: "auto",
@@ -130,6 +139,9 @@ export function applyWorkerSettings(current: WorkerSettings, patch: unknown): Wo
   }
   if (!Number.isInteger(next.slots) || !inRange(next.slots, 1, MAX_WORKER_SLOTS)) {
     return `Runs at once must be a whole number from 1 to ${MAX_WORKER_SLOTS}.`;
+  }
+  if (!Number.isInteger(next.priority) || !inRange(next.priority, MIN_WORKER_PRIORITY, MAX_WORKER_PRIORITY)) {
+    return `Priority must be a whole number from ${MIN_WORKER_PRIORITY} to ${MAX_WORKER_PRIORITY}.`;
   }
   if (next.runtime !== "container" && next.runtime !== "local") return "runtime must be container or local.";
   if (next.engine !== "auto" && next.engine !== "docker" && next.engine !== "podman") {
