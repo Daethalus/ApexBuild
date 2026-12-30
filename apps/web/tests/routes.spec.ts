@@ -67,6 +67,20 @@ for (const [path, text, tab] of pages) {
   });
 }
 
+/** Pages in the app's frame with hidden labels or inputs far down. The window is short, so that they are below it. */
+for (const path of ["/sessions/all", "/acme/general", "/acme/image", `/acme/agents/${ids.agent}`]) {
+  test(`only the content of ${path} scrolls, not the document`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 420 });
+    await page.goto(path);
+    await page.waitForLoadState("networkidle");
+    const heights = await page.evaluate(() => ({
+      document: document.documentElement.scrollHeight - document.documentElement.clientHeight,
+      content: [...document.querySelectorAll("main .overflow-y-auto")].some((e) => e.scrollHeight > e.clientHeight),
+    }));
+    expect(heights).toEqual({ document: 0, content: true });
+  });
+}
+
 const redirects: [from: string, to: string][] = [
   ["/acme", "/acme/tasks"],
   ["/settings", "/settings/account"],

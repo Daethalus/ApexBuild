@@ -120,6 +120,28 @@ test("all sessions come in pages, and what is ticked on several is archived toge
   await expect(main(page).getByText("28 total")).toBeVisible();
 });
 
+test("only the list scrolls, however many sessions are shown", async ({ page }) => {
+  await withMany(page, 294);
+  await page.goto("/sessions/all");
+  const overflow = () =>
+    page.evaluate(() => document.documentElement.scrollHeight - document.documentElement.clientHeight);
+  for (let shown = 50; shown < 300; shown += 50) {
+    await expect(rows(page)).toHaveCount(shown);
+    expect(await overflow()).toBe(0);
+    await main(page).getByRole("button", { name: "Show more" }).click();
+  }
+  await expect(rows(page)).toHaveCount(300);
+  expect(await overflow()).toBe(0);
+  // Past the end of the list the wheel has nothing else to scroll: the page's header stays.
+  const scroller = main(page).locator(".overflow-y-auto");
+  await scroller.evaluate((element) => (element.scrollTop = element.scrollHeight));
+  await scroller.hover();
+  await page.mouse.wheel(0, 5_000);
+  await page.waitForTimeout(300);
+  await expect(rows(page).last()).toBeInViewport();
+  await expect(main(page).getByRole("heading", { name: "All sessions" })).toBeInViewport();
+});
+
 test("a workspace's sessions are found however old, and have pages of their own", async ({ page }) => {
   await withMany(page, 300);
   await page.goto("/sessions/all");

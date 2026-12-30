@@ -311,7 +311,8 @@ export function AgentEditor({ agentId }: { agentId: string | null }) {
         )}
       </PageHeader>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      {/* `relative` keeps absolute `sr-only` content in here, not in the document. */}
+      <div className="relative min-h-0 flex-1 overflow-y-auto">
         {!draft ? (
           <p className="mx-auto max-w-5xl px-4 py-6 text-muted-foreground text-sm">
             {catalogError ? `Couldn't load the runtimes: ${catalogError}` : "Loading…"}
