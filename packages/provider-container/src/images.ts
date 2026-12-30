@@ -20,6 +20,11 @@ const BUILD_TIMEOUT_MS = 6 * 60 * 60_000;
 const LAYER_LABEL = "build.apex.layer";
 /** A step this old that no image stands on any more is deleted, and made again if a build needs it. */
 const LAYER_KEEP = "336h";
+/**
+ * The newest base image and no step from the cache. Podman's bare `--pull` means
+ * another thing in each version, and its `newer` was ignored up to 5.4.
+ */
+const FRESH = { docker: ["--pull", "--no-cache"], podman: ["--pull=always", "--no-cache"] } as const;
 const IMAGE_ID = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
 
 export type CheckOptions = {
@@ -238,10 +243,12 @@ export class ContainerImages implements ImageStore {
   ): Promise<void> {
     const { engine, owner } = this.#context;
     const command = await this.#buildCommand();
+    const started = Date.now();
     try {
       await engine.run(
         [
           ...command,
+          ...(request.fresh ? FRESH[engine.name] : []),
           ...ownerLabels(owner, { [COMMIT_LABEL]: request.commit }),
           "--tag",
           making,
@@ -255,6 +262,9 @@ export class ContainerImages implements ImageStore {
       // BuildKit's own words for it come before the reason.
       throw new Error(`The build failed: ${errorText(error).replace(/^(ERROR: )?(failed to build: )?(failed to solve: )?/, "")}`);
     }
+    // Podman takes any step that matches, not the newest: the next build could
+    // go back to what this one replaced.
+    if (request.fresh) await this.#pruneLayers(`${Math.ceil((Date.now() - started) / 1000)}s`);
   }
 
   async #buildCommand(): Promise<string[]> {
@@ -272,14 +282,15 @@ export class ContainerImages implements ImageStore {
   }
 
   /**
-   * What Podman kept of builds, once it is old. Docker's BuildKit has one cache
-   * for everybody on the engine and doesn't say whose a record is, so nothing of
-   * it is deleted here: the engine limits it itself (docs/runtimes.md §3).
+   * What Podman kept of builds that no image stands on, once it is `age` old.
+   * Docker's BuildKit has one cache for everybody on the engine and doesn't say
+   * whose a record is, so nothing of it is deleted here: the engine limits it
+   * itself (docs/runtimes.md §3).
    */
-  async #pruneLayers(): Promise<void> {
+  async #pruneLayers(age = LAYER_KEEP): Promise<void> {
     const { engine, owner } = this.#context;
     if (engine.name !== "podman") return;
-    const filters = ["--filter", `label=${LAYER_LABEL}=${prefixOf(owner)}`, "--filter", `until=${LAYER_KEEP}`];
+    const filters = ["--filter", `label=${LAYER_LABEL}=${prefixOf(owner)}`, "--filter", `until=${age}`];
     await engine.run(["image", "prune", "--force", ...filters], { timeoutMs: 5 * 60_000 }).catch(() => {});
   }
 

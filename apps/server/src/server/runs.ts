@@ -1489,6 +1489,8 @@ export function startRunSweeper() {
       await sweepWorkflowRuns();
       const { sweepScheduledWorkflows } = await import("./workflow-triggers.ts");
       await sweepScheduledWorkflows();
+      const { sweepScheduledRebuilds } = await import("./workspace-images-store.ts");
+      await sweepScheduledRebuilds();
       // Not awaited: a slow GitHub call must not hold up the lease checks.
       const { sweepCiWatches } = await import("./ci-watch.ts");
       void sweepCiWatches().catch((err) =>

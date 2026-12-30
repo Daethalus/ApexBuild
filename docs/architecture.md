@@ -286,6 +286,7 @@ these instead (new routes marked *new*):
 | `GET /api/workspaces/:workspace/image` *new* | `WorkspaceImage`: what the workspace's runs start from, and where each worker is with it (runtimes.md §4). Members. |
 | `PUT /api/workspaces/:workspace/image` *new* | `ImageSource` → `WorkspaceImage`. Workspace admins, like the next. |
 | `POST /api/workspaces/:workspace/image/rebuild` *new* | → `WorkspaceImage`; 409 for the default image |
+| `PUT /api/workspaces/:workspace/image/schedule` *new* | `{ schedule }`, a `RebuildSchedule` or null → `WorkspaceImage`; 409 for the default image. Workspace admins. Starts nothing by itself. |
 | `GET /api/workspaces/:workspace/image/log?worker=<id>` *new* | `{ log }`: the end of its latest pull or build on that worker. Members. |
 
 `DELETE` of a repository answers 409 while the workspace's image is built from it.

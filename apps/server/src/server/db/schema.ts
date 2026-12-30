@@ -78,6 +78,7 @@ import type { RunIssueSource, RunnerHealth } from "@apex/protocol/run-issues";
 import type { WantedImage } from "@apex/protocol/dispatch";
 import type { WorkerCapabilities, WorkerLoad, WorkerSettings, WorkerStatus } from "@apex/protocol/worker-settings";
 import type { WorkerInfo } from "@apex/protocol/workers";
+import type { RebuildSchedule } from "@apex/protocol/workspace-image";
 import type {
   WorkflowGraph,
   WorkflowNodeKind,
@@ -1530,8 +1531,15 @@ export const workspaceImages = sqliteTable(
     savedBy: uuid("saved_by").references(() => users.id, { onDelete: "set null" }),
     /** When `image_id` was made. */
     updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
+    /** This version was started by the schedule: workers make it without their build cache. */
+    fresh: boolean("fresh").notNull().default(false),
+    /** Stays while the image is the default one, for when it no longer is. */
+    schedule: jsonb("schedule").$type<RebuildSchedule>(),
+    /** When the sweeper makes the next version. Null without a schedule, and for the default. */
+    nextRebuildAt: timestamptz("next_rebuild_at"),
   },
   (t) => [
+    index("workspace_images_next_rebuild_idx").on(t.nextRebuildAt),
     index("workspace_images_repository_idx").on(t.repositoryId),
     index("workspace_images_saved_by_idx").on(t.savedBy),
   ]

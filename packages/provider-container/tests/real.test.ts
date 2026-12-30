@@ -18,7 +18,8 @@ import type { SandboxProvider, SandboxSpec } from "@apex/provider";
 import type { ContainerEngine, EngineProviderOptions } from "@apex/provider/engine";
 import { defaultWorkerSettings, type WorkerSettings } from "@apex/protocol/worker-settings";
 
-import { createVolume, listVolumes, ownerFilters, removeVolume, volumeLabels } from "../src/names.ts";
+import { isPodman } from "../src/engine.ts";
+import { createVolume, listVolumes, ownerFilters, prefixOf, removeVolume, volumeLabels } from "../src/names.ts";
 import { createContainerProvider, detect, inspectImage, sandboxVolumes } from "../src/index.ts";
 import { never, TOKEN } from "./helpers.ts";
 import { printEngine, printState } from "./real-help.ts";
@@ -216,6 +217,34 @@ ENV APEX_RUNNER_ENTRY=/app/runner/index.js
     await images.prune(new Set());
     assert.deepEqual(await images.list(), []);
     assert.ok(await inspectImage(engine, STAND_IN), "only its own images are deleted");
+  });
+
+  test("images: from scratch repeats every step, and later builds go on from there", async () => {
+    const checkout = path.join(folder, "scheduled");
+    mkdirSync(checkout);
+    // The step in a stage of its own is one that no image stands on.
+    writeFileSync(
+      path.join(checkout, "Dockerfile"),
+      `FROM ${BASE} AS ahead\nRUN date +%s%N > /ahead\nFROM ${BASE}\nRUN apt-get update && apt-get install -y git && date +%s%N > /own\nCOPY --from=ahead /ahead /ahead\n`
+    );
+    const images = provider.images!;
+    const build = async (id: string, fresh: boolean) => {
+      await images.prepare(
+        { id, kind: "dockerfile", directory: checkout, dockerfile: "Dockerfile", context: ".", commit: "c1", fresh },
+        { log: () => {} },
+        never
+      );
+      const { stdout } = await engine.run(["run", "--rm", "--entrypoint", "cat", `localhost/${prefixOf(owner)}:${id}`, "/ahead", "/own"]);
+      return stdout.trim().split(/\s+/);
+    };
+    const first = await build("img_first", false);
+    assert.deepEqual(await build("img_first", false), first, "the cache has every step");
+    const fresh = await build("img_fresh", true);
+    assert.ok(fresh.every((stamp, index) => stamp !== first[index]), "none is from the cache");
+    await images.prune(new Set(["img_fresh"]));
+    // Podman's older steps can't be told apart through Docker's client (docs/runtimes.md §3).
+    if (!isPodman(engine) || engine.name === "podman") assert.deepEqual(await build("img_fresh", false), fresh);
+    await images.prune(new Set());
   });
 
   test("aborted: nothing stays", async () => {

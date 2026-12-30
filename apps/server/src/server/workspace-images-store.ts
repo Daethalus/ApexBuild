@@ -3,7 +3,7 @@
 import { randomInt } from "node:crypto";
 import path from "node:path";
 
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, isNotNull, lte, sql } from "drizzle-orm";
 
 import { isBranchName } from "@apex/protocol/git";
 import { IMAGE_REFERENCE } from "@apex/protocol/worker-settings";
@@ -21,23 +21,17 @@ import {
   workspaceImages,
 } from "./db/schema.ts";
 import { readableRepository } from "./git-store.ts";
+import { nextRebuildAt, parseRebuildSchedule } from "./rebuild-schedule.ts";
 import { signal } from "./signals.ts";
 import { imageStates, wantedSource } from "./worker-images.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
 import { servesWorkspace } from "./worker-organizations.ts";
 import { toSettings } from "./worker-settings-store.ts";
-
-export class WorkspaceImageError extends Error {
-  readonly status: number;
-
-  constructor(message: string, status: number) {
-    super(message);
-    this.status = status;
-    this.name = "WorkspaceImageError";
-  }
-}
+import { WorkspaceImageError } from "./workspace-image-error.ts";
 
 const invalid = (message: string) => new WorkspaceImageError(message, 400);
+/** Schedules handled per sweep. */
+const MAX_DUE_PER_SWEEP = 20;
 
 const MAX_PATH_CHARS = 255;
 const ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -128,24 +122,28 @@ export async function getWorkspaceImage(workspaceId: string): Promise<WorkspaceI
     .from(workspaceImages)
     .leftJoin(repositories, eq(repositories.id, workspaceImages.repositoryId))
     .where(eq(workspaceImages.workspaceId, workspaceId));
-  if (!found) return { source: { kind: "default" }, id: null, updatedAt: null, workers: [] };
+  if (!found) {
+    return { source: { kind: "default" }, id: null, updatedAt: null, schedule: null, nextRebuildAt: null, workers: [] };
+  }
   const { row, repository } = found;
   return {
     source: wantedSource(row, repository) ?? { kind: "default" },
     id: row.imageId,
     updatedAt: row.updatedAt.toISOString(),
+    schedule: row.schedule,
+    nextRebuildAt: row.nextRebuildAt?.toISOString() ?? null,
     workers: await workersWith(workspaceId, row),
   };
 }
 
-/** A time later than the workspace's last version, by which the newer of two images is told. */
-async function nextVersionAt(tx: Tx, workspaceId: string): Promise<Date> {
-  const [last] = await tx
-    .select({ at: workspaceImages.updatedAt })
-    .from(workspaceImages)
-    .where(eq(workspaceImages.workspaceId, workspaceId));
-  return new Date(Math.max(Date.now(), (last?.at.getTime() ?? 0) + 1));
+async function storedImage(tx: Tx, workspaceId: string): Promise<WorkspaceImageRow | undefined> {
+  const [row] = await tx.select().from(workspaceImages).where(eq(workspaceImages.workspaceId, workspaceId));
+  return row;
 }
+
+/** A time later than the workspace's last version, by which the newer of two images is told. */
+const nextVersionAt = (last: WorkspaceImageRow | undefined) =>
+  new Date(Math.max(Date.now(), (last?.updatedAt.getTime() ?? 0) + 1));
 
 /** Save the workspace's choice, which is a new version of its image even when it is the same. */
 export async function setWorkspaceImage(workspaceId: string, userId: string, body: unknown): Promise<WorkspaceImage> {
@@ -161,6 +159,8 @@ export async function setWorkspaceImage(workspaceId: string, userId: string, bod
         .where(eq(repositories.id, repository.id));
       if (!still) throw new WorkspaceImageError(`The repository ${repository.name} was just removed.`, 409);
     }
+    const last = await storedImage(tx, workspaceId);
+    const schedule = last?.schedule;
     const row = {
       kind: source.kind,
       image: source.kind === "registry" ? source.image : null,
@@ -170,7 +170,9 @@ export async function setWorkspaceImage(workspaceId: string, userId: string, bod
       branch: source.kind === "dockerfile" ? source.branch : null,
       imageId: source.kind === "default" ? null : newImageId(),
       savedBy: userId,
-      updatedAt: await nextVersionAt(tx, workspaceId),
+      updatedAt: nextVersionAt(last),
+      fresh: false,
+      nextRebuildAt: schedule && source.kind !== "default" ? nextRebuildAt(schedule, new Date()) : null,
     };
     await tx
       .insert(workspaceImages)
@@ -189,20 +191,72 @@ export async function setWorkspaceImage(workspaceId: string, userId: string, bod
 /** Pull or build the workspace's image again, as a new version. */
 export async function rebuildWorkspaceImage(workspaceId: string): Promise<WorkspaceImage> {
   await db().transaction(async (tx) => {
-    const updatedAt = await nextVersionAt(tx, workspaceId);
-    const [row] = await tx
-      .select({ kind: workspaceImages.kind })
-      .from(workspaceImages)
-      .where(eq(workspaceImages.workspaceId, workspaceId));
-    if (!row || row.kind === "default") {
-      throw new WorkspaceImageError("The workspace uses the default image, so there is nothing to rebuild.", 409);
-    }
+    const row = await ownImage(tx, workspaceId);
     await tx
       .update(workspaceImages)
-      .set({ imageId: newImageId(), updatedAt })
+      .set({ imageId: newImageId(), updatedAt: nextVersionAt(row), fresh: false })
       .where(eq(workspaceImages.workspaceId, workspaceId));
   });
   return getWorkspaceImage(workspaceId);
+}
+
+/** The row of a workspace that chose an image. The default one is each worker's own business. */
+async function ownImage(tx: Tx, workspaceId: string): Promise<WorkspaceImageRow> {
+  const row = await storedImage(tx, workspaceId);
+  if (!row || row.kind === "default") {
+    throw new WorkspaceImageError("The workspace uses the default image, so there is nothing to rebuild.", 409);
+  }
+  return row;
+}
+
+/** Say when new versions are made by themselves, or with `{ schedule: null }` that none are. Makes none now. */
+export async function setRebuildSchedule(workspaceId: string, body: unknown): Promise<WorkspaceImage> {
+  const schedule = parseRebuildSchedule(body);
+  await db().transaction(async (tx) => {
+    await ownImage(tx, workspaceId);
+    await tx
+      .update(workspaceImages)
+      .set({ schedule, nextRebuildAt: schedule && nextRebuildAt(schedule, new Date()) })
+      .where(eq(workspaceImages.workspaceId, workspaceId));
+  });
+  return getWorkspaceImage(workspaceId);
+}
+
+/**
+ * Make the versions that are due, from scratch: with its cache a build would take
+ * over what its commands downloaded the last time. The run sweeper calls this
+ * every second. Times that passed while the server was off count once.
+ */
+export async function sweepScheduledRebuilds(): Promise<void> {
+  const isDue = and(isNotNull(workspaceImages.imageId), lte(workspaceImages.nextRebuildAt, sql`now()`));
+  const due = await db()
+    .select({ workspaceId: workspaceImages.workspaceId })
+    .from(workspaceImages)
+    .where(isDue)
+    .limit(MAX_DUE_PER_SWEEP);
+  for (const { workspaceId } of due) {
+    try {
+      await db().transaction(async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(workspaceImages)
+          .where(and(eq(workspaceImages.workspaceId, workspaceId), isDue));
+        // Somebody just changed it.
+        if (!row?.schedule) return;
+        await tx
+          .update(workspaceImages)
+          .set({
+            imageId: newImageId(),
+            updatedAt: nextVersionAt(row),
+            fresh: true,
+            nextRebuildAt: nextRebuildAt(row.schedule, new Date()),
+          })
+          .where(eq(workspaceImages.workspaceId, workspaceId));
+      });
+    } catch (err) {
+      console.error(`[images] The scheduled rebuild for workspace ${workspaceId} failed:`, err);
+    }
+  }
 }
 
 /** The end of the log of the current image's latest build on a worker; empty while there is none. */

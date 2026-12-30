@@ -1,7 +1,7 @@
 // Browser-side client for the image a workspace's agents start from:
 // `/api/workspaces/:workspace/image`.
 import { request, SAVE_TIMEOUT_MS } from "@/lib/api-client";
-import type { ImageSource, WorkspaceImage } from "@apex/protocol/workspace-image";
+import type { ImageSource, RebuildSchedule, WorkspaceImage } from "@apex/protocol/workspace-image";
 
 import { workspaceApi } from "./links";
 
@@ -28,6 +28,14 @@ export const workspaceImageApi = {
     request<WorkspaceImage>(path(workspace), {
       method: "PUT",
       body: JSON.stringify(source),
+      signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
+    }),
+
+  /** Null: no scheduled rebuilds. */
+  schedule: (workspace: string, schedule: RebuildSchedule | null) =>
+    request<WorkspaceImage>(path(workspace, "/schedule"), {
+      method: "PUT",
+      body: JSON.stringify({ schedule }),
       signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
     }),
 
