@@ -446,10 +446,21 @@ change isn't written again.
 - it is turned on, and its last status is `ready` for its settings. A status from
   before the last change to how runs are made doesn't count. A worker that never
   sent a status counts as ready;
-- it takes that organization's work (§5.7);
+- it takes that workspace's work (§5.7);
 - the run's workspace uses the default image, or this process of the worker has
   reported an image of the workspace ready; the run gets the newest such one. A
   director's run always has the default image.
+
+Of several workers that wait, the one with the highest `priority` in its settings
+goes first (−100 to 100, 0 unless changed; equal ones share the work): a claim
+leaves alone what a waiting worker with a higher number could take, by the same
+conditions. Waiting means a claim that is open now, with free slots. So the next
+worker gets the run at once when the first is full, turned off or has stopped
+asking, and within 30 seconds when its machine vanished. Model checks go the same way.
+The open claims are in memory (`worker-claims.ts`): right after the server's own
+restart, whoever is back first takes what is queued. A run that has started
+stays where it is. A session whose worker is full or off goes on with another, which
+clones its repositories again.
 
 A claimed run has 2 minutes until its runner starts. While heartbeats list it as
 `creating` that is extended, up to 15 minutes after the claim: unpacking session
@@ -537,6 +548,8 @@ As in ApexAgent: an organization owns workspaces, people and workers.
 | `GET /api/organizations/:id/users?query=` | accounts to add, for its admins |
 | `POST /api/organizations/:id/members`, `PATCH`, `DELETE …/members/:userId` | add, change the role, remove or leave |
 | `DELETE /api/workspaces/:workspace` | 204: deletes the workspace for good. Its admins only |
+| `GET /api/workspaces/:workspace/workers` | the workers it can choose from. Its admins only |
+| `PATCH /api/workspaces/:workspace` | `{ workers }`, among its other settings: the names of the chosen ones, null for any |
 
 They replace `POST /api/workspaces/:workspace/members`, its `/members/:userId`
 and its `/users`; `GET /api/workspaces/:workspace/members` stays.
@@ -557,6 +570,14 @@ built-in worker always is; its settings can turn it off. A change
 applies to the next claim, and wakes the waiting ones; what a worker already
 runs goes on. An organization with workers can't be deleted. A run that waits
 while only others' workers are online says so.
+
+A workspace's admins can choose among the workers that are there for it (Workspace →
+General, `workspaces.workers`). Then only those take its runs and model checks and
+make its image, whatever their priority, and work waits when none of them is
+available; the session says for which. A chosen worker that is removed, or given to
+another organization, stays chosen until somebody changes it: otherwise the others
+would take the work unasked. A director's run belongs to no single workspace, so
+what one chose doesn't count for it.
 
 In `local` mode the owner's organization exists, and the web app shows no sign
 of it: no Organizations settings, no Members page, no choice of organization.

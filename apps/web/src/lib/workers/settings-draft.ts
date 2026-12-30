@@ -2,7 +2,7 @@
 // fields, empty for "no limit" and "never".
 import type { SessionDataSettings, WorkerSettings, WorkerSettingsPatch } from "@apex/protocol/worker-settings";
 
-type Texts = "slots" | "defaultImage" | "cpus" | "memoryGb" | keyof SessionDataSettings;
+type Texts = "slots" | "priority" | "defaultImage" | "cpus" | "memoryGb" | keyof SessionDataSettings;
 export type SettingsDraft = Pick<WorkerSettings, "enabled" | "runtime" | "fullAccess" | "engine" | "sandbox" | "gpu" | "repositoryCopies"> &
   Record<Texts, string>;
 
@@ -11,7 +11,7 @@ const SESSION_DATA = ["compactAfterHours", "keepDays", "subagentKeepDays", "maxG
 const text = (value: number | null) => (value === null ? "" : String(value));
 
 export function draftOf(settings: WorkerSettings): SettingsDraft {
-  const { enabled, runtime, fullAccess, engine, sandbox, gpu, slots, defaultImage, cpus, memoryMib, repositoryCopies, sessionData } = settings;
+  const { enabled, runtime, fullAccess, engine, sandbox, gpu, slots, priority, defaultImage, cpus, memoryMib, repositoryCopies, sessionData } = settings;
   return {
     enabled,
     runtime,
@@ -21,6 +21,7 @@ export function draftOf(settings: WorkerSettings): SettingsDraft {
     gpu,
     repositoryCopies,
     slots: String(slots),
+    priority: String(priority),
     defaultImage: defaultImage ?? "",
     cpus: text(cpus),
     memoryGb: text(memoryMib === null ? null : Number((memoryMib / 1024).toFixed(3))),
@@ -38,6 +39,13 @@ function numberOf(value: string): number | null {
   return /^\d*\.?\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
 }
 
+/** A number that can be below zero, also with the minus sign that text programs put in. */
+const signedOf = (value: string) => {
+  const [, minus, digits] = /^\s*([-\u2212]?)(.*)$/s.exec(value)!;
+  const number = numberOf(digits) ?? Number.NaN;
+  return minus && number ? -number : number;
+};
+
 /**
  * What saving `draft` changes; empty when nothing does. Without containers
  * there are no sandboxes and GPUs, with them no full access, and the fields that aren't shown stay as
@@ -50,6 +58,7 @@ export function patchOf(settings: WorkerSettings, draft: SettingsDraft): WorkerS
     enabled: draft.enabled,
     // An empty field is no number of runs either.
     slots: numberOf(draft.slots) ?? Number.NaN,
+    priority: signedOf(draft.priority),
     runtime: draft.runtime,
     fullAccess: !container && draft.fullAccess,
     sandbox: container && draft.sandbox,

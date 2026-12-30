@@ -137,12 +137,13 @@ import * as r132 from "./api/workspaces/[workspace]/tasks/route.ts";
 import * as r133 from "./api/workspaces/[workspace]/tasks/archive/route.ts";
 import * as r134 from "./api/workspaces/[workspace]/tasks/labels/route.ts";
 import * as r135 from "./api/workspaces/[workspace]/tasks/labels/[labelId]/route.ts";
-import * as r136 from "./api/workspaces/[workspace]/workflows/route.ts";
-import * as r137 from "./api/workspaces/[workspace]/workflows/[id]/route.ts";
-import * as r138 from "./api/workspaces/[workspace]/workflows/[id]/runs/route.ts";
-import * as r139 from "./api/workspaces/[workspace]/workflows/[id]/runs/[runId]/route.ts";
-import * as r140 from "./api/workspaces/[workspace]/workflows/[id]/runs/[runId]/cancel/route.ts";
-import * as r141 from "./api/workspaces/[workspace]/workflows/[id]/webhook/route.ts";
+import * as r136 from "./api/workspaces/[workspace]/workers/route.ts";
+import * as r137 from "./api/workspaces/[workspace]/workflows/route.ts";
+import * as r138 from "./api/workspaces/[workspace]/workflows/[id]/route.ts";
+import * as r139 from "./api/workspaces/[workspace]/workflows/[id]/runs/route.ts";
+import * as r140 from "./api/workspaces/[workspace]/workflows/[id]/runs/[runId]/route.ts";
+import * as r141 from "./api/workspaces/[workspace]/workflows/[id]/runs/[runId]/cancel/route.ts";
+import * as r142 from "./api/workspaces/[workspace]/workflows/[id]/webhook/route.ts";
 
 /** Every API route, fixed paths before the ones with parameters. */
 export const routes: readonly (readonly [path: string, module: RouteModule])[] = [
@@ -282,10 +283,11 @@ export const routes: readonly (readonly [path: string, module: RouteModule])[] =
   ["/api/workspaces/:workspace/tasks/archive", r133],
   ["/api/workspaces/:workspace/tasks/labels", r134],
   ["/api/workspaces/:workspace/tasks/labels/:labelId", r135],
-  ["/api/workspaces/:workspace/workflows", r136],
-  ["/api/workspaces/:workspace/workflows/:id", r137],
-  ["/api/workspaces/:workspace/workflows/:id/runs", r138],
-  ["/api/workspaces/:workspace/workflows/:id/runs/:runId", r139],
-  ["/api/workspaces/:workspace/workflows/:id/runs/:runId/cancel", r140],
-  ["/api/workspaces/:workspace/workflows/:id/webhook", r141],
+  ["/api/workspaces/:workspace/workers", r136],
+  ["/api/workspaces/:workspace/workflows", r137],
+  ["/api/workspaces/:workspace/workflows/:id", r138],
+  ["/api/workspaces/:workspace/workflows/:id/runs", r139],
+  ["/api/workspaces/:workspace/workflows/:id/runs/:runId", r140],
+  ["/api/workspaces/:workspace/workflows/:id/runs/:runId/cancel", r141],
+  ["/api/workspaces/:workspace/workflows/:id/webhook", r142],
 ];

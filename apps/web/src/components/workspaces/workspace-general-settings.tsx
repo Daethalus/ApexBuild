@@ -18,6 +18,7 @@ import {
 import { WorkspaceDeletion } from "./workspace-deletion";
 import { WorkspaceOrganization } from "./workspace-organization";
 import { WorkspacePage } from "./workspace-page";
+import { WorkspaceWorkers } from "./workspace-workers";
 import { useWorkspaces } from "./workspaces-provider";
 
 export function WorkspaceGeneralSettings() {
@@ -46,9 +47,11 @@ function GeneralForm({ workspace }: { workspace: WorkspaceMembership }) {
   const { updateWorkspace } = useWorkspaces();
   const [name, setName] = useState(workspace.name);
   const [description, setDescription] = useState(workspace.description);
+  const [workers, setWorkers] = useState(workspace.workers);
   const [status, setStatus] = useState<SaveStatus>("idle");
   const [error, setError] = useState<string | null>(null);
-  const dirty = name !== workspace.name || description !== workspace.description;
+  const newWorkers = JSON.stringify(workers) !== JSON.stringify(workspace.workers);
+  const dirty = name !== workspace.name || description !== workspace.description || newWorkers;
   const saving = status === "saving";
 
   const idle = useCallback(() => setStatus("idle"), []);
@@ -62,6 +65,7 @@ function GeneralForm({ workspace }: { workspace: WorkspaceMembership }) {
   const discard = () => edit(() => {
     setName(workspace.name);
     setDescription(workspace.description);
+    setWorkers(workspace.workers);
   });
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -70,7 +74,7 @@ function GeneralForm({ workspace }: { workspace: WorkspaceMembership }) {
     setStatus("saving");
     setError(null);
     try {
-      await updateWorkspace({ name, description });
+      await updateWorkspace({ name, description, ...(newWorkers && { workers }) });
       setName(name.replace(/\s+/g, " ").trim());
       setDescription(description.trim());
       setStatus("saved");
@@ -111,6 +115,17 @@ function GeneralForm({ workspace }: { workspace: WorkspaceMembership }) {
           </p>
         </SettingsRow>
       </SettingsGroup>
+
+      {!local && isWorkspaceAdmin(workspace.role) && (
+        <SettingsGroup title="Workers">
+          <WorkspaceWorkers
+            disabled={saving}
+            onChange={(next) => edit(() => setWorkers(next))}
+            value={workers}
+            workspace={workspace.slug}
+          />
+        </SettingsGroup>
+      )}
 
       <SettingsGroup title="Details">
         {!local && <WorkspaceOrganization workspace={workspace} />}

@@ -448,6 +448,12 @@ export const workspaces = sqliteTable("workspaces", {
    * default branch wait for it. Off unless an admin opts in.
    */
   waitForCi: boolean("wait_for_ci").notNull().default(false),
+  /**
+   * The names of the only workers that take its work (`worker-organizations.ts`).
+   * Null: every worker of its organization and every public one. A name stays
+   * when its worker is removed: without it the others would take the work.
+   */
+  workers: jsonb("workers").$type<string[]>(),
   createdAt: timestamptz("created_at").notNull().$defaultFn(now),
   updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
 }, (t) => [index("workspaces_organization_idx").on(t.organizationId)]);

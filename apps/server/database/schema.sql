@@ -1055,6 +1055,7 @@ CREATE TABLE `workspaces` (
 	`next_task_number` integer DEFAULT 1 NOT NULL,
 	`auto_merge` integer DEFAULT false NOT NULL,
 	`wait_for_ci` integer DEFAULT false NOT NULL,
+	`workers` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`organization_id`) REFERENCES `organizations`(`id`) ON UPDATE no action ON DELETE no action

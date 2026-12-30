@@ -16,7 +16,7 @@ import type { Plugin } from "vite";
 import type { OverviewResponse } from "@apex/protocol/director";
 import type { RemoteAccess } from "@apex/protocol/remote-access";
 import { applyWorkerSettings } from "@apex/protocol/worker-settings";
-import type { WorkersResponse } from "@apex/protocol/workers";
+import type { WorkersResponse, WorkspaceWorkersResponse } from "@apex/protocol/workers";
 import type { ImageSource, WorkspaceImage } from "@apex/protocol/workspace-image";
 
 export const fixtures = JSON.parse(
@@ -321,6 +321,10 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
     }
     if (path === "/api/sessions" && !url.searchParams.has("archived")) return send(200, sessionList(url.searchParams));
     if (path === "/api/workers") return send(200, workerList(cookies.get("mock-mode")));
+    if (/^\/api\/workspaces\/[^/]+\/workers$/.test(path)) {
+      const workers = workerList().workers.map(({ id, builtIn, online, settings }) => ({ id, builtIn, online, enabled: settings.enabled }));
+      return send(200, { workers } satisfies WorkspaceWorkersResponse);
+    }
     if (path === "/api/remote-access" && cookies.get("mock-mode") === "local") return send(200, remoteAccess());
     if (path === "/api/overview") return send(200, overviewOf(cookies.get("mock-mode")));
     if (path === "/api/tasks") return send(200, accountTasks(url.searchParams.get("archived")));

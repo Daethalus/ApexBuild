@@ -178,3 +178,76 @@ test.describe("deleting a workspace", () => {
     await expect(page.getByText("This workspace was deleted, or you can no longer open it.")).toBeVisible();
   });
 });
+
+test.describe("the workers a workspace runs on", () => {
+  const save = (page: Page) => page.getByRole("button", { name: "Save changes" });
+  const choice = (page: Page) => page.getByRole("combobox", { name: "Runs on" });
+  const box = (page: Page, name: string) => page.getByRole("checkbox", { name, exact: true });
+
+  /** The server with Acme's choice, which a save changes. */
+  async function serveChoice(page: Page, workers: string[] | null) {
+    const server = await serve(page, [{ ...acme, workers } as Workspace, lab]);
+    const sent: unknown[] = [];
+    await page.route("**/api/workspaces/acme", (route) => {
+      const patch = route.request().postDataJSON();
+      sent.push(patch);
+      if (patch.workers?.length === 0) return route.fulfill({ status: 400, json: { error: "Choose at least one worker." } });
+      const workspace = { ...server.workspaces[0], ...patch };
+      server.workspaces = [workspace, lab];
+      return route.fulfill({ json: { workspace } });
+    });
+    return sent;
+  }
+
+  test.describe("when none is chosen", () => {
+    test.use({ allowed: [/400/] });
+
+    test("are any, until an admin chooses some", async ({ page }) => {
+      const sent = await serveChoice(page, null);
+      await page.goto("/acme/general");
+      await expect(choice(page)).toContainText("Any worker");
+      await expect(box(page, "build-box")).toHaveCount(0);
+      await choice(page).click();
+      await page.getByRole("option", { name: "Only the ones I choose" }).click();
+      await save(page).click();
+      await expect(page.getByText("Choose at least one worker.").last()).toBeVisible();
+      await box(page, "build-box").check();
+      await save(page).click();
+      await expect(page.getByText("Changes saved").last()).toBeVisible();
+      expect(sent.at(-1)).toMatchObject({ workers: ["build-box"] });
+      await page.reload();
+      await expect(box(page, "build-box")).toBeChecked();
+      await expect(box(page, "Built-in worker")).not.toBeChecked();
+    });
+  });
+
+  test("shows one that is gone until it is taken out, and goes back to any", async ({ page }) => {
+    const sent = await serveChoice(page, ["build-box", "old-box"]);
+    await page.goto("/acme/general");
+    await expect(page.getByText("No longer there for this workspace")).toBeVisible();
+    await box(page, "old-box").click();
+    await expect(box(page, "old-box")).toHaveCount(0);
+    await save(page).click();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0]).toMatchObject({ workers: ["build-box"] });
+    await choice(page).click();
+    await page.getByRole("option", { name: "Any worker" }).click();
+    await save(page).click();
+    await expect.poll(() => sent.length).toBe(2);
+    expect(sent[1]).toMatchObject({ workers: null });
+  });
+
+  test("aren't sent when only the name changed, and aren't asked for in the desktop app", async ({ page, context }) => {
+    const sent = await serveChoice(page, ["build-box"]);
+    await page.goto("/acme/general");
+    await expect(box(page, "build-box")).toBeChecked();
+    await page.getByLabel("Name").first().fill("Acme 2");
+    await save(page).click();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(Object.keys(sent[0] as object).sort()).toEqual(["description", "name"]);
+    await setCookies(context, { "mock-mode": "local" });
+    await page.reload();
+    await expect(page.getByLabel("Name").first()).toBeVisible();
+    await expect(choice(page)).toHaveCount(0);
+  });
+});

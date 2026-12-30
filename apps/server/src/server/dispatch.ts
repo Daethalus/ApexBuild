@@ -16,7 +16,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
-import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, not, sql } from "drizzle-orm";
 
 import {
   isSandboxIsolation,
@@ -43,9 +43,10 @@ import { parseRunIssueReport, recordReportedIssue, recordRunIssue, tail } from "
 import { answerSessionData } from "./session-files-store.ts";
 import { signal, watch } from "./signals.ts";
 import { SERVER_STOPPED_ISSUE } from "./watchdog-kinds.ts";
-import { hasImageForRun, hasOwnImage, organizationOfWorker, readyImageFor, syncWorkerImages } from "./worker-images.ts";
+import { openClaim, waitingBeside } from "./worker-claims.ts";
+import { hasImageForRun, hasOwnImage, readyImageFor, syncWorkerImages } from "./worker-images.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
-import { servesRun } from "./worker-organizations.ts";
+import { servesRun, servingWorker } from "./worker-organizations.ts";
 import { ENGINE, parseCapabilities, parseImages, parseLoad, parseSessionData, parseStatus, parseUpdate, parseVersion } from "./worker-report.ts";
 import { installId, loadWorkerSettings, readinessOf } from "./worker-settings-store.ts";
 import { syncWorkerUpdate } from "./worker-updates.ts";
@@ -292,9 +293,9 @@ async function registerWorker(
       .set({ ...started, ...(newInstance ? info : changed), lastSeenAt: now })
       .where(eq(workers.id, identity.workerId));
     // It may take runs now, also because it caught up with its settings, and may
-    // have a claim waiting.
+    // have a claim waiting. Or it no longer does, and holds none back from others.
     const { status } = info;
-    if (status?.state === "ready" && !isDeepStrictEqual(worker.status, status)) {
+    if (status && (status.state === "ready" || worker.status?.state === "ready") && !isDeepStrictEqual(worker.status, status)) {
       await signal(tx, { topic: "dispatch", type: "workers" });
     }
   });
@@ -328,18 +329,27 @@ export async function claimRuns(
   const unwatch = await watch("dispatch", { onSignal });
   // A drain wakes the wait below, and the loop then answers `[]`.
   const offDrain = onDrain("worker claims", onSignal);
+  const claim = openClaim(caller.workerId, onSignal);
+  /** It has free slots left and claims again at once. */
+  let room = false;
   const deadline = Date.now() + CLAIM_WAIT_MS;
   try {
     for (;;) {
       if (abortSignal.aborted || isDraining()) return { runs: [] };
       pending = false;
       const claimed = await claimBatch(caller, request);
-      if (claimed.length) return { runs: claimed };
+      if (claimed.length) {
+        room = claimed.length < request.slots;
+        return { runs: claimed };
+      }
       // A run was queued after this claim looked: try again right away.
       if (pending) continue;
 
       const remaining = deadline - Date.now();
-      if (remaining <= 0) return { runs: [] };
+      if (remaining <= 0) {
+        room = true;
+        return { runs: [] };
+      }
       await new Promise<void>((resolve) => {
         const finish = () => {
           clearTimeout(timer);
@@ -355,7 +365,37 @@ export async function claimRuns(
   } finally {
     offDrain();
     unwatch();
+    claim.answered(room);
   }
+}
+
+/** What a worker takes now, by its settings and whose work it is there for. Null: nothing. */
+async function claimantOf(tx: Tx, workerId: string) {
+  // Turned off, or not able to run agents the way its settings say. Read for
+  // every batch, so a waiting claim follows a change.
+  const { value: settings, ...stored } = await loadWorkerSettings(tx, workerId);
+  const [row] = await tx.select({ status: workers.status }).from(workers).where(eq(workers.id, workerId));
+  const status = row?.status ?? null;
+  if (readinessOf({ ...stored, value: settings }, status).state !== "ready") return null;
+  // Only a worker that says where it is has images, and only for containers.
+  const reportsImages = status !== null && settings.runtime === "container";
+  const worker = { ...(await servingWorker(tx, workerId)), id: workerId };
+  return {
+    worker,
+    settings,
+    reportsImages,
+    takesRun: sql`(${servesRun(worker)} and ${hasImageForRun(workerId, reportsImages)})`,
+  };
+}
+
+/**
+ * The workers that go before this one: with a higher priority, and waiting for
+ * work now. What they would take is left to them. Once one is full, off or
+ * gone, its claim is closed and this one is woken (`worker-claims.ts`).
+ */
+async function claimantsBefore(tx: Tx, workerId: string, priority: number) {
+  const others = await Promise.all(waitingBeside(workerId).map((id) => claimantOf(tx, id)));
+  return others.filter((other) => other !== null && other.settings.priority > priority) as NonNullable<(typeof others)[number]>[];
 }
 
 async function claimBatch(
@@ -366,16 +406,10 @@ async function claimBatch(
   return db().transaction(async (tx) => {
     // The claim may have waited: the worker can be removed or taken over since.
     await assertCurrentWorker(tx, caller);
-    // Turned off, or not able to run agents the way its settings say. Read for
-    // every batch, so a waiting claim follows a change.
-    const settings = await loadWorkerSettings(tx, workerId);
-    const [worker] = await tx.select({ status: workers.status }).from(workers).where(eq(workers.id, workerId));
-    const status = worker?.status ?? null;
-    if (readinessOf(settings, status).state !== "ready") return [];
-    // Only a worker that says where it is has images, and only for containers.
-    const reportsImages = status !== null && settings.value.runtime === "container";
-    // Whose work it takes (§5.7).
-    const organizationId = await organizationOfWorker(tx, workerId);
+    const claimant = await claimantOf(tx, workerId);
+    if (!claimant) return [];
+    const { worker, settings, reportsImages, takesRun } = claimant;
+    const before = await claimantsBefore(tx, workerId, settings.priority);
     const candidates = await tx
       .select({
         run: runs,
@@ -395,8 +429,8 @@ async function claimBatch(
           isNull(runs.workerId),
           eq(runs.cancelRequested, false),
           lt(runs.dispatchAttempts, MAX_DISPATCH_ATTEMPTS),
-          servesRun(organizationId),
-          hasImageForRun(workerId, reportsImages)
+          takesRun,
+          ...before.map((other) => not(other.takesRun))
         )
       )
       .orderBy(asc(runs.createdAt))
@@ -420,7 +454,7 @@ async function claimBatch(
         .where(eq(runs.id, run.id));
       // The session stops saying why it waited ("All 4 worker slots are in use").
       await clearQueueNotice(tx, run);
-      const copies = await copiesForRun(tx, { id: run.sessionId, workspaceId, userId }, settings.value);
+      const copies = await copiesForRun(tx, { id: run.sessionId, workspaceId, userId }, settings);
       claimed.push({
         runId: run.id,
         attempt,
@@ -432,7 +466,7 @@ async function claimBatch(
       });
     }
     // Model checks take the slots runs left: a reply someone waits for comes first.
-    claimed.push(...(await claimDiscoveries(tx, workerId, slots - claimed.length, organizationId)));
+    claimed.push(...(await claimDiscoveries(tx, worker, slots - claimed.length, before.map((other) => other.worker))));
     return claimed;
   });
 }

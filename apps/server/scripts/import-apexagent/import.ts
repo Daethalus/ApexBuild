@@ -102,7 +102,7 @@ class Import {
     },
     workspaces: {
       gone: ["git_author_name", "git_author_email"],
-      added: { wait_for_ci: () => 0 },
+      added: { wait_for_ci: () => 0, workers: () => null },
       change: (row) => {
         if (row.organization_id !== null) return row;
         this.notes.push(`Left out the workspace "${row.slug}": it is in no organization, so nobody could open it.`);

@@ -68,6 +68,14 @@ export type WorkersResponse = {
   serverUrl: string | null;
 };
 
+/** A worker that is there for a workspace: what its admin chooses from. */
+export type WorkspaceWorker = Pick<WorkerInfo, "id" | "builtIn" | "online"> & {
+  /** Off: a server admin lets it take no runs. */
+  enabled: boolean;
+};
+
+export type WorkspaceWorkersResponse = { workers: WorkspaceWorker[] };
+
 export type CreateWorkerRequest = {
   name: string;
   /** The organization it works for. Left out or null: a public worker. */

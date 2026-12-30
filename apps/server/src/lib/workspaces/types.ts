@@ -39,6 +39,8 @@ export type Workspace = {
    * default.
    */
   waitForCi: boolean;
+  /** The names of the only workers that take its work. Null: any that is there for it. */
+  workers: string[] | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -57,7 +59,7 @@ export type WorkspaceInput = Pick<Workspace, "name" | "description"> & {
  * `organizationId` moves it to another organization the user administers.
  */
 export type WorkspacePatch = Partial<
-  Pick<Workspace, "name" | "description" | "autoMerge" | "waitForCi"> & { organizationId: string }
+  Pick<Workspace, "name" | "description" | "autoMerge" | "waitForCi" | "workers"> & { organizationId: string }
 >;
 
 /** One person who can open a workspace: a member of its organization. */
