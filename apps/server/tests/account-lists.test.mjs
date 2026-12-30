@@ -145,6 +145,61 @@ test("`recent` gives what the sidebar shows: the pinned sessions, the last other
   await api("/sessions?recent=0", { as, status: 400 });
 });
 
+test("the recent sessions of the sidebar can be narrowed, and taken by when they were started", async () => {
+  const { as, one, two, chatOne, chatTwo, director } = await setup();
+  const now = Date.now();
+  const hour = 60 * 60_000;
+  const [running, waiting, failed] = await Promise.all([1, 2, 3].map(() => create(as, { workspace: one.slug })));
+  const run = (status) => JSON.stringify({ id: randomUUID(), status });
+  for (const [{ id }, updated, created, active, last] of [
+    // The last run of one that works again doesn't count.
+    [running, now - hour, 1, run("running"), run("failed")],
+    [waiting, now - 2 * hour, 2, null, run("completed")],
+    [failed, now - 30 * hour, 3, null, run("failed")],
+    [chatOne, now - 80 * hour, 6, null, run("completed")],
+    [chatTwo, now - 90 * hour, 5, null, run("cancelled")],
+    [director, now - 800 * hour, 4, null, null],
+  ]) {
+    await sql`
+      update sessions set updated_at = ${updated}, created_at = ${created}, active_run = ${active}, last_run = ${last}
+      where id = ${id}`;
+  }
+  const [transcript] = await sql`
+    insert into sessions (workspace_id, user_id, title, kind) values (${one.id}, ${as.id}, 'Sub', 'subagent') returning id`;
+  await sql`
+    insert into subagents (workspace_id, parent_session_id, session_id, batch_id, agent_id, agent_name, title, prompt, run_id, status, delivery)
+    values (${one.id}, ${waiting.id}, ${transcript.id}, ${randomUUID()}, ${randomUUID()}, 'A', 'T', 'P', ${randomUUID()}, 'running', 'pending')`;
+
+  const recent = (query, count = 20) => ids(as, `?recent=${count}&${query}`);
+  assert.deepEqual(await recent(`workspace=${one.slug}`), [running.id, waiting.id, failed.id, chatOne.id]);
+  assert.deepEqual(await recent(`workspace=${two.id}`), [chatTwo.id]);
+  assert.deepEqual(await recent("workspace=director"), [director.id]);
+  assert.deepEqual(await recent("status=working"), [running.id, waiting.id]);
+  assert.deepEqual(await recent("status=failed"), [failed.id]);
+  assert.deepEqual(await recent("status=completed"), [chatOne.id]);
+  assert.deepEqual(await recent("status=cancelled"), [chatTwo.id]);
+  assert.deepEqual(await recent("days=1"), [running.id, waiting.id]);
+  assert.deepEqual(await recent("days=30"), [running.id, waiting.id, failed.id, chatOne.id, chatTwo.id]);
+  assert.equal((await recent("days=999999999")).length, 6);
+  assert.deepEqual(await recent(`workspace=${one.slug}&status=failed&days=3`), [failed.id]);
+  assert.deepEqual(await recent(`workspace=${two.slug}&status=failed`), []);
+  // Older ones take the places of those left out.
+  assert.deepEqual(await recent("status=completed", 1), [chatOne.id]);
+  // `sort` says which are the newest; the list stays by last change.
+  assert.deepEqual(await recent("sort=updated", 2), [running.id, waiting.id]);
+  assert.deepEqual(await recent("sort=created", 2), [chatOne.id, chatTwo.id]);
+
+  // The pinned ones and the open one are there whatever the filters say.
+  await patch(as, chatTwo.id, { pinned: true });
+  assert.deepEqual(await recent(`workspace=director&open=${failed.id}`), [failed.id, chatTwo.id, director.id]);
+
+  for (const query of ["status=done", "status=", "days=0", "days=week", "sort=title"]) {
+    await api(`/sessions?recent=20&${query}`, { as, status: 400 });
+  }
+  const other = await setup();
+  await api(`/sessions?recent=20&workspace=${other.one.id}`, { as, status: 404 });
+});
+
 test("archiving and restoring reach whoever has the session open", async () => {
   const { as, chatOne, director } = await setup();
   const events = (id) => sql`

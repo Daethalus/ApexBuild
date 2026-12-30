@@ -51,7 +51,7 @@ test("the board: add, drag, filter, label, list, archive", async ({ ada: { page 
   await expect(page.getByText("1 task", { exact: true })).toBeVisible();
   await expect(card(page, "Second task")).toHaveCount(0);
   await page.getByRole("button", { name: "Clear" }).click();
-  await page.getByRole("button", { name: "Filter" }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.getByRole("menuitemcheckbox", { name: "docs" }).click();
   await page.keyboard.press("Escape");
   await expect(card(page, "Write the changelog")).toBeVisible();

@@ -15,6 +15,7 @@ import type {
   CreateAccountSessionRequest,
   CreatePullRequestResponse,
   MergePullRequestResponse,
+  RecentSessionsQuery,
   RunInfo,
   SessionAutonomy,
   SessionEventEnvelope,
@@ -57,11 +58,12 @@ export const fileUrl = (id: string, options?: { download?: boolean }) =>
   `/api/files/${encodeURIComponent(id)}${options?.download ? "?download=1" : ""}`;
 
 export const sessionsApi = {
-  /** What the sidebar shows: the pinned sessions, the last `recent` others, and the `open` one. */
-  listSidebar: (recent: number, open: string | null) =>
-    request<AccountSessionsResponse>(
-      `${SESSIONS}?recent=${recent}${open ? `&open=${encodeURIComponent(open)}` : ""}`
-    ).then((r) => r.sessions),
+  /** What the sidebar shows: the pinned sessions, the last `recent` others `query` leaves, and the `open` one. */
+  listSidebar: (recent: number, open: string | null, query: RecentSessionsQuery) => {
+    const params = new URLSearchParams({ recent: String(recent), ...(open && { open }) });
+    for (const [name, value] of Object.entries(query)) params.set(name, String(value));
+    return request<AccountSessionsResponse>(`${SESSIONS}?${params}`).then((r) => r.sessions);
+  },
 
   /**
    * The first `limit` of the user's chats and director sessions, by last

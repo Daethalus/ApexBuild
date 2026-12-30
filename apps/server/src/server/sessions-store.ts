@@ -12,7 +12,7 @@
 // each batch shrinks to a few events. Without this a long reply could fill the
 // log's retention window by itself (forcing every reconnecting client into a
 // `reset`) and would cost one row per token.
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 
 import { applySessionEvent, endedAgent, type SessionState } from "../lib/sessions/reducer.ts";
 import {
@@ -23,11 +23,13 @@ import {
   isManagerSessionKind,
   isTerminalRunStatus,
   type QueuedMessage,
+  type RecentSessionsQuery,
   type RunInfo,
   type SessionDetail,
   type SessionEvent,
   type SessionEventEnvelope,
   type SessionRun,
+  type SessionStatus,
   type SessionSummary,
   type Subagent,
 } from "@apex/protocol/sessions";
@@ -216,22 +218,48 @@ export async function countAccountSessions(userId: string, filter: AccountSessio
   return row.total;
 }
 
+/** `sessionStatus` of the protocol, as a condition. */
+const hasStatus = (status: SessionStatus) => {
+  const working = sql`(${sessions.activeRun} is not null or ${waitingForSubagents})`;
+  return status === "working"
+    ? working
+    : and(sql`not ${working}`, sql`${sessions.lastRun}->>'status' = ${status}`);
+};
+
+const DAY_MS = 24 * 60 * 60_000;
+
 /**
  * What the sidebar shows, by last change: every pinned session and the last
- * `recent` others. `open`, the session of the page being shown, is there too
- * when it is one of the user's lists, however old it is.
+ * `recent` others, of those the other options leave. `open`, the session of
+ * the page being shown, is there too when it is one of the user's lists,
+ * however old it is and whatever the options say.
  */
 export async function listSidebarSessions(
   userId: string,
-  { recent, open }: { recent: number; open?: string }
+  {
+    recent,
+    open,
+    of: place,
+    status,
+    days,
+    sort = "updated",
+  }: { recent: number; open?: string } & Pick<AccountSessionFilter, "of"> & Omit<RecentSessionsQuery, "workspace">
 ): Promise<AccountSession[]> {
+  const isRecent = and(
+    inFilter(userId, { of: place }),
+    isNull(sessions.pinnedAt),
+    status && hasStatus(status),
+    days === undefined ? undefined : gte(sessions.updatedAt, new Date(Math.max(0, Date.now() - days * DAY_MS)))
+  );
   // One snapshot, so a session unpinned meanwhile is not missed by both parts.
   const rows = await db().transaction(
     async (tx) => {
       const of = (where: SQL) => accountSessions(tx, userId, and(inFilter(userId, {}), where));
       return [
         ...(await of(isNotNull(sessions.pinnedAt))),
-        ...(await of(isNull(sessions.pinnedAt)).orderBy(desc(sessions.updatedAt), asc(sessions.id)).limit(recent)),
+        ...(await accountSessions(tx, userId, isRecent)
+          .orderBy(desc(sort === "created" ? sessions.createdAt : sessions.updatedAt), asc(sessions.id))
+          .limit(recent)),
         ...(open && isSessionId(open) ? await of(eq(sessions.id, open)) : []),
       ];
     },
