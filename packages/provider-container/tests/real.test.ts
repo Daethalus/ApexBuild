@@ -273,6 +273,9 @@ ENV FROM_DOCKERFILE=yes
     const withGpu = await start({ gpu: true });
     try {
       assert.equal((await run(withGpu, "exit")).info.ok, true);
+      const end = Date.now() + 30_000;
+      while (!withGpu.gpuPercents!() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.ok(withGpu.gpuPercents!()?.every((percent) => percent >= 0 && percent <= 100), "how busy it is");
     } finally {
       await withGpu.close!();
     }

@@ -433,8 +433,8 @@ caller may not open it says only that there is one, also to an admin. The settin
 and what is installed on the machine.
 
 **Heartbeats.** A worker reports every 5 seconds: the sandboxes it holds, and as
-far as it has them its capabilities, its status, its machine's CPU, memory and
-disk use (the last report only, there is no history), its images and, at most once a
+far as it has them its capabilities, its status, its machine's CPU, memory, disk and
+GPU use (the last report only, there is no history), its images and, at most once a
 minute, the session files and copies of repositories it keeps. A malformed optional part is dropped, never
 the heartbeat, which keeps the lease. The answer names the sandboxes to destroy,
 this installation and the worker, the worker's settings, the images it should

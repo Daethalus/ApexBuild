@@ -25,7 +25,7 @@ await call(`/organizations/${annSpace.organizationId}/members`, {
 const overview = async (user) => (await call("/overview", { headers: user.headers, status: 200 })).data.overview;
 const workersOf = async (user) =>
   Object.fromEntries((await overview(user)).workers.map((worker) => [worker.id, worker]));
-const load = { cpuPercent: 38, memory: { usedBytes: 12e9, totalBytes: 32e9 } };
+const load = { cpuPercent: 38, memory: { usedBytes: 12e9, totalBytes: 32e9 }, gpuPercents: [45] };
 
 test("everyone sees the workers that take their work, and only the sessions they may open", async () => {
   const anns = await addWorker(root, { organizationId: annSpace.organizationId });

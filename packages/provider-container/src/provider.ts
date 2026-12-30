@@ -1,12 +1,13 @@
 // The provider: what is set up once, and a container per run.
 import type { ImageStore, Sandbox, SandboxProvider, SandboxSpec, SessionDataStore } from "@apex/provider";
 import type { EngineProviderOptions } from "@apex/provider/engine";
+import type { GpuLoad } from "@apex/provider/gpu-load";
 
 import { ensureApexImage, inspectImage, type ImageInfo, type SelfSources } from "./apex-image.ts";
 import { ABORTED, runOptions, startRun } from "./container.ts";
 import { prepareDefaultImage } from "./default-image.ts";
 import { containerEnvironment, extraCertificates } from "./environment.ts";
-import { GPU_QUERY, gpuOptions, gpuProblem } from "./gpu.ts";
+import { containerGpuLoad, GPU_QUERY, gpuOptions, gpuProblem } from "./gpu.ts";
 import { runHelper, type HelperContext } from "./helper.ts";
 import { ContainerImages } from "./images.ts";
 import { removeLeftovers, RUN_LABEL, SESSION_LABEL, uniqueName, type Owner } from "./names.ts";
@@ -35,6 +36,8 @@ class ContainerProvider implements SandboxProvider {
   readonly images: ImageStore;
   readonly sessionData: SessionDataStore;
   readonly repositories: RepositoryCopies;
+  readonly gpuPercents?: () => number[] | undefined;
+  readonly #gpuLoad: GpuLoad | null;
   readonly #images: ContainerImages;
   readonly #sessions: SessionVolumes;
   readonly #sandboxes: SandboxVolumes;
@@ -71,6 +74,8 @@ class ContainerProvider implements SandboxProvider {
     });
     this.sessionData = bothKinds(this.#sessions, sandboxes);
     this.repositories = new RepositoryCopies({ ...context, image: apexImage.id, runtime: runtime.options, kind: "container", env: options.env });
+    const gpuLoad = (this.#gpuLoad = options.settings.gpu ? containerGpuLoad(context, apexImage.id) : null);
+    if (gpuLoad) this.gpuPercents = () => gpuLoad.read();
   }
 
   async create(spec: SandboxSpec, signal: AbortSignal): Promise<Sandbox> {
@@ -156,7 +161,7 @@ class ContainerProvider implements SandboxProvider {
   }
 
   async close(): Promise<void> {
-    await Promise.all([this.#sessions.close(), this.#sandboxes.close()]);
+    await Promise.all([this.#sessions.close(), this.#sandboxes.close(), this.#gpuLoad?.close()]);
     await this.#parts.relay.close();
     this.#parts.runtime.release();
   }

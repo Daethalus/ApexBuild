@@ -93,6 +93,7 @@ const load = {
   cpuPercent: 38,
   memory: { usedBytes: 12e9, totalBytes: 32e9 },
   disk: { readBytesPerSecond: 13e6, writtenBytesPerSecond: 0 },
+  gpuPercents: [0, 97],
 };
 const capabilities = { platform: "linux", arch: "x64", docker: found, podman: missing, sandbox: missing, gpu: unknown };
 
@@ -144,6 +145,9 @@ test("a malformed report is dropped and the worker keeps its lease", async () =>
     [{ cpuPercent: "5", memory: { usedBytes: -1, totalBytes: 1 } }, {}],
     [{ cpuPercent: 5, disk: { readBytesPerSecond: 1 } }, { cpuPercent: 5 }],
     [{ disk: { readBytesPerSecond: -1, writtenBytesPerSecond: 1.5 } }, {}],
+    [{ cpuPercent: 5, gpuPercents: [50, 101] }, { cpuPercent: 5 }],
+    [{ cpuPercent: 5, gpuPercents: [] }, { cpuPercent: 5 }],
+    [{ cpuPercent: 5, gpuPercents: "50" }, { cpuPercent: 5 }],
   ]) {
     await worker.beat({ load: bad });
     assert.deepEqual((await listed(worker.name)).load, kept);

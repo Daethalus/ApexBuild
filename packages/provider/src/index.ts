@@ -28,6 +28,12 @@ export interface SandboxProvider {
   /** Present when runs can borrow from copies of repositories. */
   readonly repositories?: RepositoryStore;
   /**
+   * How busy each of the machine's GPUs is, 0 to 100, for a worker that can't
+   * ask them itself. Undefined while it isn't known. Only from memory; the
+   * first call begins to look. Present when sandboxes get the GPUs.
+   */
+  gpuPercents?(): number[] | undefined;
+  /**
    * Free what it holds besides the sandboxes (helper containers, timers).
    * Images and session files stay. Called once, after the last sandbox is gone.
    */

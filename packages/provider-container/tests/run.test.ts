@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -10,6 +10,7 @@ import { INSTALL_LABEL, INSTANCE_ID, INSTANCE_LABEL, WORKER_LABEL } from "@apex/
 import { guestFile, RUNTIME_NODE } from "../src/helper.ts";
 import { GUEST_FILES } from "../src/guest-files.ts";
 import { guestSource } from "../scripts/embed-guest.ts";
+import type { FakeEngine } from "./fake-engine.ts";
 import { newEngine, never, OWNER, setup, spec, TOKEN, until } from "./helpers.ts";
 
 const session = (id: string) => ({ session: { id, kind: "chat" as never } });
@@ -304,4 +305,53 @@ test("GPU: Docker's option, Podman's device, and a problem instead of going on w
   const engine = newEngine(t);
   engine.onStart = (container) => (container.entrypoint === "nvidia-smi" ? { code: 125, stderr: 'could not select device driver "" with capabilities: [[gpu]]\n' } : undefined);
   await assert.rejects(setup(t, { engine, settings: { gpu: true } }), /NVIDIA Container Toolkit/);
+});
+
+/** In a container that has the GPUs: prints `lines`, then does `last`. */
+function fakeNvidiaSmi(engine: FakeEngine, lines: string, last = "exec sleep 60") {
+  const file = path.join(engine.dir, "bin/nvidia-smi");
+  writeFileSync(file, `#!/bin/sh\ncase "$*" in *--loop=1*) ;; *) echo RTX; exit ;; esac\nprintf '${lines}'\n${last}\n`);
+  chmodSync(file, 0o755);
+  engine.programs.set("nvidia-smi", file);
+}
+
+test("how busy the GPUs are: from a container that has them, once somebody asks, and it ends with the provider", async (t) => {
+  const engine = newEngine(t);
+  fakeNvidiaSmi(engine, "0, 40\\n1, 0\\n0, 50\\n1, 1\\n");
+  const { provider, logs } = await setup(t, { engine, settings: { gpu: true } });
+  assert.equal(engine.withRole("gpu").length, 0);
+  await until("the GPUs' use", () => provider.gpuPercents!() !== undefined);
+  assert.deepEqual(provider.gpuPercents!(), [45, 1]);
+  const [container, ...others] = engine.withRole("gpu");
+  assert.deepEqual(others, [], "one goes on, instead of a new one each time");
+  for (const [flag, value] of [["--gpus", "all"], ["--network", "none"], ["--log-driver", "none"]] as const) {
+    assert.deepEqual(container!.flags.get(flag), [value]);
+  }
+  await provider.close!();
+  assert.equal(engine.withRole("gpu").length, 0);
+  assert.deepEqual(logs.filter((line) => /GPU/.test(line)), []);
+});
+
+test("the GPUs' container ends when the worker is gone, and says what is wrong when nvidia-smi fails", async (t) => {
+  const engine = newEngine(t);
+  fakeNvidiaSmi(engine, "0, 40\\n");
+  const { provider } = await setup(t, { engine, settings: { gpu: true } });
+  await until("the GPU's use", () => provider.gpuPercents!() !== undefined);
+  // What the engine does when its client died with the worker.
+  const container = engine.withRole("gpu")[0]!;
+  container.child!.stdin!.end();
+  await container.ended;
+  await until("no number", () => provider.gpuPercents!() === undefined);
+
+  const broken = newEngine(t);
+  fakeNvidiaSmi(broken, "0, 40\\nFailed to initialize NVML: Driver/library version mismatch\\n", "exit 18");
+  const second = await setup(t, { engine: broken, settings: { gpu: true } });
+  second.provider.gpuPercents!();
+  await until("the reason", () => second.logs.some((line) => /how busy the GPU is: The NVIDIA driver was updated/.test(line)));
+  assert.equal(second.provider.gpuPercents!(), undefined);
+});
+
+test("without the GPU nobody looks at it", async (t) => {
+  const { provider } = await setup(t);
+  assert.equal(provider.gpuPercents, undefined);
 });
