@@ -20,7 +20,8 @@ export function WorkspacePage({
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       <PageHeader title={section.label}>{actions}</PageHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      {/* `relative` keeps absolute `sr-only` content in here, not in the document. */}
+      <div className="relative min-h-0 flex-1 overflow-y-auto">
         <div className="@container mx-auto w-full max-w-3xl px-4 py-6">
           <p className="mb-8 text-muted-foreground text-sm">{sectionDescription(section, mode)}</p>
           {children}
