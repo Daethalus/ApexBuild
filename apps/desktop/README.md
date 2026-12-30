@@ -108,11 +108,12 @@ of the building machine go into the app (`scripts/stage.mjs`). Build first
 (`npm run build` in the root). `apps/desktop` and `apps/server` must have the same
 version: it names the image the app downloads.
 
-The workflow `.github/workflows/desktop.yml` does this on GitHub: Actions →
-Desktop → Run workflow, choosing all systems or one (to repeat a failed one).
-GitHub offers it once the file is on the default branch. It builds Windows x64
+The workflow `.github/workflows/desktop.yml` does this on GitHub for each push to `main`:
+Actions → Desktop, the newest run, then Artifacts at its end (GitHub wants you signed in). When
+pushes come faster than it builds, only the newest of them is built. By hand it is Run
+workflow there, for all systems or one (to repeat a failed one). It builds Windows x64
 (`.exe`), macOS Apple silicon (`.dmg`, `.zip`) and Linux x64 (`.AppImage`,
-`.deb`), and uploads each as `ApexBuild-<system>-<arch>` (kept 3 days) before
+`.deb`), and uploads each as `ApexBuild-<system>-<arch>` (kept 7 days) before
 running the unit, app and packaged tests. A failed test turns the job red but
 leaves the installers; screenshots and logs are then in
 `test-output-<system>-<arch>`.

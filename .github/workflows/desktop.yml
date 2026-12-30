@@ -1,10 +1,12 @@
 # Builds the desktop app's installers, each on its own system: only the agent
 # runtimes installed for the building machine go into the app. Nothing is signed
-# or published; the installers are artifacts of the run. Started by hand:
-# Actions → Desktop → Run workflow. See apps/desktop/README.md.
+# or published; the installers are artifacts of the run. For each push to the default
+# branch, and by hand with Actions → Desktop → Run workflow. See apps/desktop/README.md.
 name: Desktop
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       system:
@@ -16,13 +18,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # The build under way ends; of the pushes meanwhile only the newest is built next.
+  # Stopping it for each push would leave a busy day without any.
+  group: desktop-${{ github.event_name }}-${{ github.ref }}
+
 jobs:
   build:
     name: ${{ matrix.system }}
     strategy:
       fail-fast: false
       matrix:
-        system: ${{ fromJSON(inputs.system == 'all' && '["windows","macos","linux"]' || format('["{0}"]', inputs.system)) }}
+        # A push has no inputs.
+        system: ${{ fromJSON((inputs.system || 'all') == 'all' && '["windows","macos","linux"]' || format('["{0}"]', inputs.system)) }}
     runs-on: ${{ fromJSON('{"windows":"windows-2025","macos":"macos-15","linux":"ubuntu-24.04"}')[matrix.system] }}
     timeout-minutes: 60
     env:
@@ -80,7 +88,7 @@ jobs:
             apps/desktop/release/*.AppImage
             apps/desktop/release/*.deb
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
           compression-level: 0
 
       - name: Prepare the tests

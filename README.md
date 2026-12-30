@@ -12,8 +12,8 @@ places to run them come as plugins: [the goals](docs/runtimes.md#1-goals).
 
 Everything stays on your computer, and no server is needed. With Docker or Podman
 installed, agents can work in containers there too. There are no
-published installers yet: build one with
-[apps/desktop](apps/desktop/README.md). The app can also connect to an online server.
+published installers yet: take the newest that GitHub built from `main`, or build one with
+[apps/desktop](apps/desktop/README.md#installers). The app can also connect to an online server.
 
 ## Use it on a phone
 

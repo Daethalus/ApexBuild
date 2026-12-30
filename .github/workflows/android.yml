@@ -1,12 +1,19 @@
-# Builds the Android app's .apk, an artifact of the run. Started by hand:
-# Actions → Android → Run workflow. See apps/android/README.md.
+# Builds the Android app's .apk, an artifact of the run: for each push to the default
+# branch, and by hand with Actions → Android → Run workflow. See apps/android/README.md.
 name: Android
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  # The build under way ends; of the pushes meanwhile only the newest is built next.
+  # Stopping it for each push would leave a busy day without any.
+  group: android-${{ github.event_name }}-${{ github.ref }}
 
 jobs:
   build:
@@ -37,7 +44,7 @@ jobs:
           name: ApexBuild-android
           path: apps/android/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
 
       - name: Lint and unit tests
         run: ./gradlew lint testDebugUnitTest assembleRelease
