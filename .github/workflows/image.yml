@@ -13,8 +13,9 @@ name: Image
 
 on:
   schedule:
-    # GitHub may start it an hour late or more: well before 08:00 UTC.
-    - cron: "17 5 * * *"
+    # GitHub starts these late, once by 7.5 hours. So there are several, for one to be done
+    # before servers look at 08:00 UTC. One that finds nothing new ends at once.
+    - cron: "17 22,0,2,4,6 * * *"
   workflow_dispatch:
     inputs:
       publish:
