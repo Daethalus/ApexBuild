@@ -132,6 +132,18 @@ export class GitWorkspace {
     return this.#finalStep;
   }
 
+  /**
+   * The folders in the working directory that hold the session's work: its
+   * clones, also one that couldn't be restored, and what was moved aside for a
+   * new one. Clones the agent made by itself aren't among them.
+   */
+  async folders(): Promise<string[]> {
+    const own = [...new Set([...this.#git.restore.map((entry) => entry.repository), ...this.#clones.keys()])];
+    const isOwn = (name: string) => own.includes(name) || own.includes(name.replace(/\.old(-\d+)?$/, ""));
+    // When it can't be read they all count, and the check of them says so.
+    return readdir(this.#workdir).then((names) => names.filter(isOwn), () => own);
+  }
+
   /** The clone/fetch/push tools, or none when git isn't available. */
   tools(): AgentTool[] {
     if (!this.available) return [];

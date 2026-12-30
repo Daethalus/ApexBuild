@@ -99,7 +99,7 @@ test("a clone borrows from the copy, has old files at hand, and is pushed like a
   assert.ok(has(old), "an earlier version of a file, which a clone without a copy leaves out");
   assert.equal(git(clone, "count-objects").split(" ")[0], "0", "nothing was downloaded");
   assert.deepEqual(await borrowedCopies(workdir), [ID]);
-  assert.deepEqual(await workspaceState(workdir, []), { clean: true });
+  assert.deepEqual(await workspaceState(workdir, await workspace.folders()), { clean: true });
 
   await writeFile(path.join(clone, "new.txt"), "new\n");
   const pushed = await tool("push_repository", { message: "more" });
@@ -221,7 +221,7 @@ test("borrowing from anywhere else is refused as before", async (t) => {
     await writeFile(alternates, text);
     const pushed = await tool("push_repository");
     assert.ok(pushed.isError && /alternates/.test(pushed.text), `${text} → ${pushed.text}`);
-    if (!clean) assert.equal((await workspaceState(workdir, [])).clean, false, text);
+    if (!clean) assert.equal((await workspaceState(workdir, ["web"])).clean, false, text);
   }
 });
 

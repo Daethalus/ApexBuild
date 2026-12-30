@@ -309,7 +309,7 @@ async function main() {
   const gitTools = gitWorkspace?.tools() ?? [];
   // Then the session's files, into ./attachments/. One that fails is skipped
   // and the agent is told.
-  const { missing, restored } = await restoreFiles({
+  const { missing } = await restoreFiles({
     files: job.files ?? [],
     workdir,
     backend,
@@ -487,8 +487,8 @@ async function main() {
   if (outcome.status === "completed" && !stopReason) await titling?.settle(TITLE_GRACE_MS);
   titling?.cancel();
 
-  // The server keeps or deletes the session's files by this.
-  const workspace = reporter.closed ? undefined : await workspaceState(workdir, restored);
+  // The server keeps or deletes the working directory by this.
+  const workspace = reporter.closed ? undefined : await workspaceState(workdir, (await gitWorkspace?.folders()) ?? []);
   // And the worker's copies of repositories by this.
   const copies = workspace && (await borrowedCopies(workdir));
   if (copies) workspace.copies = copies;

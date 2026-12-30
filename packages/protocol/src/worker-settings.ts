@@ -50,7 +50,11 @@ export type WorkerSettings = {
   sessionData: SessionDataSettings;
 };
 
-/** How long a session's files stay on the worker between its runs. Null: never, or no limit. */
+/**
+ * How long the files of a session stay on the worker when its repositories may
+ * have work that couldn't be pushed. All others are deleted once the session is
+ * idle. Null: never, or no limit.
+ */
 export type SessionDataSettings = {
   /** Pack the files of a session that was idle this long into one compressed archive. */
   compactAfterHours: number | null;

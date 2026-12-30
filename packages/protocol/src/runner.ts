@@ -284,12 +284,12 @@ export type RunnerEventBody =
     };
 
 /**
- * Whether a run's working directory holds anything that exists nowhere else
- * (docs/runtimes.md §5). Ignored files in a clone and output that can be made
- * again outside one (`node_modules`, build directories) don't count.
+ * Whether the session's repositories in a run's working directory hold work that
+ * exists nowhere else (docs/runtimes.md §5). Files they ignore don't count, and
+ * nothing beside them does: the directory is deleted after the run.
  */
 export type RunWorkspaceState = {
-  /** Nothing to lose: every clone is committed, pushed and without a stash, and nothing else is there. */
+  /** Nothing to lose: each of the session's clones is committed, pushed and without a stash. */
   clean: boolean;
   /** Why not, at most `MAX_WORKSPACE_DIRT` entries. Absent when clean. */
   dirty?: RunWorkspaceDirt[];
@@ -302,9 +302,9 @@ export type RunWorkspaceState = {
 };
 
 export type RunWorkspaceDirt = {
-  /** Relative to the working directory: a clone, or the file outside any clone. Max 4096 chars. */
+  /** Relative to the working directory: a clone. Max 4096 chars. */
   path: string;
-  /** `outside`: a file in no clone. `error`: the check failed or took too long, which counts as dirty. */
+  /** `error`: the check failed or took too long, which counts as dirty. `outside`: a file in no clone, from older runners. */
   kind: "uncommitted" | "untracked" | "unpushed" | "stash" | "outside" | "error";
   /** E.g. "3 files" or "2 commits". Max 200 chars. */
   detail?: string;

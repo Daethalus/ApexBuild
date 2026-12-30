@@ -1,6 +1,7 @@
-// What a run leaves in its working directory that exists nowhere else, after
-// the last push (docs/runtimes.md §5). The server keeps or deletes the files by
-// it, so what can't be told counts as something, and never fails the run.
+// What a run leaves in the session's repositories that exists nowhere else, after
+// the last push (docs/runtimes.md §5). The server keeps or deletes the working
+// directory by it, so what can't be told counts as something, and never fails the
+// run. Whatever else is in the directory is never kept, so it isn't looked at.
 import { lstat, opendir } from "node:fs/promises";
 import { devNull } from "node:os";
 import path from "node:path";
@@ -14,23 +15,20 @@ import {
 
 import { copyWithObjects } from "./git/copies.ts";
 
-/** Can be made again, wherever it is. */
-const CACHES = new Set([
+/** Folders in a clone that can be made again: not searched for clones inside it. */
+const OUTPUT = new Set([
   "node_modules", ".cache", ".npm", ".pnpm-store", ".yarn", "__pycache__", ".venv", "venv", ".gradle",
+  "dist", "build", "out", "target", ".next", ".turbo", "coverage", "tmp",
 ]);
-/** The same in a clone. Beside the clones it may be what the user asked for. */
-const OUTPUT = new Set([...CACHES, "dist", "build", "out", "target", ".next", ".turbo", "coverage", "tmp"]);
-
-const isClone = (dir: string) => lstat(path.join(dir, ".git")).then(() => true, () => false);
 
 const counted = (count: number, what: string) => `${count} ${what}${count === 1 ? "" : "s"}`;
 
+/** `clones`: the session's own, by their folder in `workdir` (`GitWorkspace.folders`). */
 export async function workspaceState(
   workdir: string,
-  restored: readonly { path: string }[],
+  clones: readonly string[],
   timeoutMs = 30_000
 ): Promise<RunWorkspaceState> {
-  const attachments = new Set(restored.map((f) => path.resolve(workdir, f.path)));
   const dirty: RunWorkspaceDirt[] = [];
   const stop = new AbortController();
   const deadline = Date.now() + timeoutMs;
@@ -77,53 +75,48 @@ export async function workspaceState(
     }
   }
 
-  async function walk(dir: string, depth: number, inClone: boolean) {
+  /** A clone, or a folder in one, which may have clones that the outer one doesn't push. */
+  async function walk(dir: string, depth: number) {
     checkTime();
-    current = path.relative(workdir, dir) || ".";
-    if (depth <= 4) {
-      const marker = await lstat(path.join(dir, ".git")).catch((err) => {
-        if (err.code !== "ENOENT") throw err;
-      });
-      if (marker) {
-        await inspect(dir);
-        inClone = true;
-      }
-    }
-    if (dirty.length >= MAX_WORKSPACE_DIRT || (inClone && depth >= 4)) return;
+    current = path.relative(workdir, dir);
+    const marker = await lstat(path.join(dir, ".git")).catch((err) => {
+      if (err.code !== "ENOENT") throw err;
+    });
+    if (marker) await inspect(dir);
+    else if (!depth) throw new Error("No clone any more");
+    if (dirty.length >= MAX_WORKSPACE_DIRT || depth >= 3) return;
 
     const children: string[] = [];
     for await (const entry of await opendir(dir)) {
       checkTime();
       if (--remaining < 0) throw new Error("Workspace entry limit exceeded");
-      const file = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        // A repository may have any of these names.
-        const skip = inClone ? OUTPUT.has(entry.name) || entry.name === ".git" : CACHES.has(entry.name) && !(await isClone(file));
-        if (!skip) children.push(entry.name);
-      } else if (!inClone && !(entry.isFile() && attachments.has(file))) {
-        dirty.push({ path: path.relative(workdir, file), kind: "outside" });
-        if (dirty.length >= MAX_WORKSPACE_DIRT) return;
-      }
+      if (entry.isDirectory() && entry.name !== ".git" && !OUTPUT.has(entry.name)) children.push(entry.name);
     }
     // Batch siblings to avoid a git process per directory. Git quotes unusual
     // names; when in doubt, inspect those directories rather than skip them.
     for (let i = 0; i < children.length; i += 64) {
       const batch = children.slice(i, i + 64);
-      const ignored = inClone
-        ? new Set((await git(dir, ["check-ignore", "--", ...batch], true)).split("\n"))
-        : new Set<string>();
+      const ignored = new Set((await git(dir, ["check-ignore", "--", ...batch], true)).split("\n"));
       for (const name of batch) {
         if (dirty.length >= MAX_WORKSPACE_DIRT) return;
         if (!name.startsWith('"') && ignored.has(name)) continue;
-        await walk(path.join(dir, name), depth + 1, inClone);
+        await walk(path.join(dir, name), depth + 1);
       }
+    }
+  }
+
+  async function walkAll() {
+    // A repository may have any name, also one of `OUTPUT`.
+    for (const name of clones) {
+      if (dirty.length >= MAX_WORKSPACE_DIRT) return;
+      await walk(path.join(workdir, name), 0);
     }
   }
 
   let timer: NodeJS.Timeout | undefined;
   try {
     await Promise.race([
-      walk(workdir, 0, false),
+      walkAll(),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("Timed out")), timeoutMs);
       }),

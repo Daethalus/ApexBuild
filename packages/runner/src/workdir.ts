@@ -1,6 +1,6 @@
-// What the working directory held when the run started. A session's files stay
-// between its runs where the worker can keep them, and are a cache there: they
-// may be gone at any time (docs/runtimes.md §5). The agent is told which it is.
+// What the working directory held when the run started. It is deleted once the
+// session is idle, unless a repository in it has work that couldn't be pushed
+// (docs/runtimes.md §5). The agent is told which it is.
 import { readdir } from "node:fs/promises";
 
 import type { ChatMessage } from "@apex/protocol/sessions";

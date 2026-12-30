@@ -16,7 +16,6 @@ type Row = {
   kind: string;
   archived: number;
   active: number;
-  merged: number;
   created_at: number;
   finished_at: number | null;
   clean: number | null;
@@ -35,11 +34,6 @@ export const sessionFactsQuery = (workerId: string, copies: Copy[]) => sql`
       -- An archived session isn't woken by its subagents' results.
       or s.archived_at is null
         and exists (select 1 from subagents c where c.parent_session_id = s.id and c.delivery = 'pending') as active,
-    not exists (
-      select 1 from session_repositories p
-      where p.session_id = s.id and p.pushed_sha is not null
-        and p.pull_request_state is not 'merged' and p.auto_merge_state is not 'merged'
-    ) as merged,
     (select r.finished_at from runs r where r.session_id = s.id order by r.created_at desc limit 1) as finished_at,
     (select r."workspace_state" ->> 'clean' from runs r
       where r.session_id = s.id and r.worker_id = ${workerId} and r.isolation is reported.value ->> 'isolation'
@@ -62,7 +56,6 @@ export async function loadSessionFacts(workerId: string, copies: Copy[]): Promis
         // Null: the runner didn't say, or none is known to have worked in
         // them. So there may be something.
         clean: row.clean === 1,
-        merged: !!row.merged,
       },
     ])
   );

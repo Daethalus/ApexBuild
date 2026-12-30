@@ -308,6 +308,10 @@ ${lines.join("\n")}
   }`;
 }
 
+/** What becomes of the working directory (docs/runtimes.md §5). */
+const FILES_END =
+  "Don't count on your working directory after this turn: it is deleted once the session is idle. What lasts is what was pushed and the files you sent with send_file. Files git ignores, installed packages, build output, and clones or worktrees you made without clone_repository are gone, with any commits in them. So bring what is worth keeping into a branch of a repository you cloned with clone_repository, or send it.";
+
 /**
  * The files section of a run's environment text: the files the runner
  * restores into ./attachments/ (who attached each, and when), and how to send
@@ -327,7 +331,9 @@ export function filesEnvironment(opts: {
       : "To give the user a file (a document, an image, a dataset, an archive), save it in your working directory and call send_file with its path. It is attached to your reply and the user can download it. Mention it in your reply rather than pasting its contents.";
   if (!opts.files.length) return `# Files
 
-${send}`;
+${send}
+
+${FILES_END}`;
 
   const current = opts.history.findLast((m) => m.role === "user");
   const origin = new Map<string, string>();
@@ -350,7 +356,9 @@ ${send}`;
 Files from this conversation are in ./attachments/:
 ${lines.join("\n")}${omitted}
 
-${send}`;
+${send}
+
+${FILES_END}`;
 }
 
 /** Where a file came from, for the files section. */

@@ -185,12 +185,14 @@ Docker's rootless mode, with `$XDG_RUNTIME_DIR/docker.sock`.
 
 ## Session files
 
-What an agent cloned, installed and built stays for the session's next message, in one
-volume per session (Docker keeps them in `/var/lib/docker/volumes`). It is a cache: the chat,
-uploaded files and pushed branches are in ApexBuild and in git. Only work that was
-never pushed exists there alone.
+What an agent clones, installs and builds is in one volume per session (Docker keeps them in
+`/var/lib/docker/volumes`), which is deleted when the session is done with a message. What it
+needs to go on is in ApexBuild and in git: the chat, the agent's own context, sent files and
+pushed branches. The next message clones the repositories again. To make that quick, build them
+into the workspace's image, or turn on "Keep copies of repositories".
 
-By default they are packed after a day without a run and deleted after 30 (3 for
+A volume stays only when a repository in it has changes that couldn't be pushed, or when the run
+was cut off. By default it is packed after a day without a run and deleted after 30 (3 for
 subagents). Change that under "Session files" in the app; "At most" limits them all together. To see
 what they take: `docker system df -v`.
 

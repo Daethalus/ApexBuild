@@ -336,7 +336,7 @@ function SettingsForm({
         <div className="space-y-2 py-4 text-muted-foreground text-sm">
           <p>
             {container
-              ? "Between messages, a session's working folder stays here, with its repositories and installed packages, so the next message starts quickly. When it is deleted, the conversation and pushed branches stay, and the next message clones the repositories again. Changes that were never pushed are lost."
+              ? "A session's working folder is deleted when it is done with a message. The conversation, what the agent remembers, sent files and pushed branches stay, and the next message clones the repositories again. A folder stays only when changes in a repository couldn't be pushed, or when a run was cut off. How long, you choose here; after that those changes are lost."
               : `Without containers nothing is kept: each run starts in an empty folder and clones its repositories again.${worker.sessionData ? " What runs in containers left stays until containers are used again." : ""}`}
           </p>
           <p className="text-foreground">{sessionFilesNow(worker)}</p>
@@ -354,7 +354,7 @@ function SettingsForm({
               />
             </div>
             <NumberRow
-              description={`Compress the files of a session without new messages for this long. The default is ${defaults.sessionData.compactAfterHours}; empty means never.`}
+              description={`Compress a folder that stayed after this long without new messages. The default is ${defaults.sessionData.compactAfterHours}; empty means never.`}
               disabled={saving}
               id="worker-compact"
               label="Pack after"
@@ -364,7 +364,7 @@ function SettingsForm({
               value={draft.compactAfterHours}
             />
             <NumberRow
-              description={`Delete the files of a session without new messages for this long. The default is ${defaults.sessionData.keepDays}; empty means no limit.`}
+              description={`Delete a folder that stayed after this long without new messages. The default is ${defaults.sessionData.keepDays}; empty means no limit.`}
               disabled={saving}
               id="worker-keep"
               label="Keep for"
@@ -384,7 +384,7 @@ function SettingsForm({
               value={draft.subagentKeepDays}
             />
             <NumberRow
-              description="When all files together take more, those unused the longest are packed, then deleted. Empty, the default, means no limit."
+              description="When all folders together take more, those unused the longest are packed, then deleted. Empty, the default, means no limit."
               disabled={saving}
               id="worker-max"
               label="At most"

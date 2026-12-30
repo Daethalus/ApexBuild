@@ -27,19 +27,34 @@ async function fixture(t: TestContext) {
   return { work, file, git };
 }
 
-test("pushed clone; ignore output, ignored nested clones, empty dirs and restored attachments", async (t) => {
+test("a pushed clone: what it ignores and what is beside it doesn't count", async (t) => {
   const { work, file, git } = await fixture(t);
   git("init", "generated");
   await file("generated/ignored");
-  await mkdir(path.join(work, "node_modules"));
-  await file("../node_modules/lib");
-  await mkdir(path.join(work, "empty"));
   await mkdir(path.join(work, "attachments"));
   await file("../attachments/photo");
-  assert.deepEqual(await workspaceState(work, [{ path: "attachments/photo" }]), { clean: true });
-  assert.deepEqual(await workspaceState(work, []), {
-    clean: false, dirty: [{ path: path.join("attachments", "photo"), kind: "outside" }],
-  });
+  await file("../build.log");
+  // The agent's own, with a commit and a file that are nowhere else.
+  git("clone", "-q", ".", "../scratch");
+  git("-C", "../scratch", "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "try");
+  await file("../scratch/draft");
+  assert.deepEqual(await workspaceState(work, ["repo"]), { clean: true });
+  assert.deepEqual(await workspaceState(work, []), { clean: true }, "no repositories, nothing to keep");
+  assert.deepEqual((await workspaceState(work, ["repo", "scratch"])).dirty, [
+    { path: "scratch", kind: "untracked" }, { path: "scratch", kind: "unpushed", detail: "1 commit" },
+  ]);
+});
+
+test("a clone inside a clone counts, as the outer one's push has only its commit id", async (t) => {
+  const { work, git } = await fixture(t);
+  git("clone", "-q", ".", "lib/inner");
+  git("-C", "lib/inner", "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "try");
+  git("add", "-A");
+  git("commit", "-q", "-m", "inner");
+  git("push", "-q", "origin", "HEAD");
+  assert.deepEqual((await workspaceState(work, ["repo"])).dirty, [
+    { path: path.join("repo", "lib", "inner"), kind: "unpushed", detail: "1 commit" },
+  ]);
 });
 
 for (const kind of ["uncommitted", "untracked", "unpushed", "stash"]) {
@@ -51,7 +66,7 @@ for (const kind of ["uncommitted", "untracked", "unpushed", "stash"]) {
       git("commit", "-am", "local");
     }
     if (kind === "stash") git("stash");
-    const result = await workspaceState(work, []);
+    const result = await workspaceState(work, ["repo"]);
     assert.equal(result.clean, false);
     assert.deepEqual(result.dirty?.map((d) => [d.path, d.kind]), [["repo", kind]]);
     const detail = { uncommitted: "1 file", unpushed: "1 commit" }[kind];
@@ -62,43 +77,42 @@ for (const kind of ["uncommitted", "untracked", "unpushed", "stash"]) {
 test("unborn HEAD; local commits on another branch", async (t) => {
   const { work, git } = await fixture(t);
   git("init", "../empty");
-  assert.deepEqual(await workspaceState(work, []), { clean: true });
+  assert.deepEqual(await workspaceState(work, ["empty", "repo"]), { clean: true });
   git("checkout", "-b", "local");
   git("commit", "--allow-empty", "-m", "new");
   git("checkout", "-");
-  assert.equal((await workspaceState(work, [])).dirty?.[0].kind, "unpushed");
+  assert.equal((await workspaceState(work, ["repo"])).dirty?.[0].kind, "unpushed");
 });
 
-test("a repository or a folder of results named like build output counts", async (t) => {
+test("a repository named like build output counts", async (t) => {
   const { work, file, git } = await fixture(t);
   for (const name of ["build", "venv"]) {
     git("clone", "-q", ".", `../${name}`);
     await file(`../${name}/draft`);
-    assert.deepEqual((await workspaceState(work, [])).dirty, [{ path: name, kind: "untracked" }]);
-    await rm(path.join(work, name), { recursive: true });
+    assert.deepEqual((await workspaceState(work, [name])).dirty, [{ path: name, kind: "untracked" }]);
   }
-  await mkdir(path.join(work, "out"));
-  await file("../out/report.pdf");
-  assert.deepEqual((await workspaceState(work, [])).dirty, [{ path: path.join("out", "report.pdf"), kind: "outside" }]);
 });
 
 test("a clone husky was installed in is judged like any other", async (t) => {
   const { work, file, git } = await fixture(t);
   git("config", "core.hooksPath", ".husky/_");
-  assert.deepEqual(await workspaceState(work, []), { clean: true });
+  assert.deepEqual(await workspaceState(work, ["repo"]), { clean: true });
   await file("draft");
-  assert.deepEqual((await workspaceState(work, [])).dirty, [{ path: "repo", kind: "untracked" }]);
+  assert.deepEqual((await workspaceState(work, ["repo"])).dirty, [{ path: "repo", kind: "untracked" }]);
 });
 
-test("timeout and unsafe config fail closed", async (t) => {
+test("timeout, unsafe config and a clone without .git fail closed", async (t) => {
   const { work, git } = await fixture(t);
-  assert.equal((await workspaceState(work, [], 0)).dirty?.[0].kind, "error");
+  assert.equal((await workspaceState(work, ["repo"], 0)).dirty?.[0].kind, "error");
   git("config", "filter.example.clean", "false");
-  assert.equal((await workspaceState(work, [])).dirty?.[0].kind, "error");
+  assert.equal((await workspaceState(work, ["repo"])).dirty?.[0].kind, "error");
+  await rm(path.join(work, "repo", ".git"), { recursive: true });
+  assert.deepEqual((await workspaceState(work, ["repo"])).dirty, [{ path: "repo", kind: "error", detail: "No clone any more" }]);
 });
 
-test("outside diagnostics are bounded", async (t) => {
+test("diagnostics are bounded", async (t) => {
   const { work, file } = await fixture(t);
-  for (let i = 0; i <= MAX_WORKSPACE_DIRT; i++) await file("../" + i);
-  assert.equal((await workspaceState(work, [])).dirty?.length, MAX_WORKSPACE_DIRT);
+  await file("draft");
+  const clones = Array<string>(MAX_WORKSPACE_DIRT + 1).fill("repo");
+  assert.equal((await workspaceState(work, clones)).dirty?.length, MAX_WORKSPACE_DIRT);
 });
