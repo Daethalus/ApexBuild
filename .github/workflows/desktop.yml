@@ -1,7 +1,10 @@
 # Builds the desktop app's installers, each on its own system: only the agent
-# runtimes installed for the building machine go into the app. Nothing is signed
-# or published; the installers are artifacts of the run. For each push to the default
-# branch, and by hand with Actions → Desktop → Run workflow. See apps/desktop/README.md.
+# runtimes installed for the building machine go into the app. Nothing is signed. For each
+# push to the default branch, and by hand with Actions → Desktop → Run workflow.
+#
+# The installers are artifacts of the run. From the default branch, those of the systems that
+# passed also become a release, a new one for each run. Another branch, or one system by
+# hand, is a trial and releases nothing. See apps/desktop/README.md.
 name: Desktop
 
 on:
@@ -24,6 +27,38 @@ concurrency:
   group: desktop-${{ github.event_name }}-${{ github.ref }}
 
 jobs:
+  tag:
+    name: Name the release
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && (github.event_name == 'push' || inputs.system == 'all')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # Now, not once it is built: GitHub doesn't let a workflow tag a commit whose
+      # workflows are others than the default branch's, and by then that may have moved on.
+      - name: Tag the commit
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node scripts/version.mjs)
+          tag=desktop-v$version-build.$GITHUB_RUN_NUMBER
+          # It is there when the whole run is repeated.
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2> /dev/null ||
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" --silent -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.system }}
     strategy:
@@ -138,3 +173,31 @@ jobs:
       - name: Summary
         if: always()
         run: node apps/desktop/scripts/summary.mjs >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Release
+    needs: [tag, build]
+    # Also without a system that failed, or that GitHub had no machine for (that job ends as
+    # cancelled). "Re-run failed jobs" adds it to the same release.
+    if: always() && needs.tag.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ApexBuild-*
+          path: installers
+      - name: Release what passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: node apps/desktop/scripts/release.mjs installers
