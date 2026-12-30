@@ -153,6 +153,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     const id = `scripted-${crypto.randomUUID()}`;
     const input = step.input ?? {};
     context.reply.tool({ id, name: tool.name, state: "input-available", input });
+    context.reply.toolStarted?.(id);
     const result = await tool.execute(input, context.signal);
     if (context.signal.aborted) return { status: "aborted" };
     context.reply.toolResult(id, result.text, result.isError);

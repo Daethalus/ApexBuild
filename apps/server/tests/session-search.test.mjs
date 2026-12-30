@@ -247,6 +247,7 @@ test("session search and reads are workspace-scoped and read-only", { timeout: 2
       const pages = await runAndGet("b", sessionId, bManager.id, [
         { tool: "get_session", input: { session: subagent.sessionId, limit: 1 } },
         { tool: "get_session", input: { session: seeded, offset: 1 } },
+        { tool: "get_session", input: { session: subagent.sessionId } },
         { reply: "Paged." },
       ], "Paged.");
       const first = parse(byName(pages, "get_session"));
@@ -258,6 +259,15 @@ test("session search and reads are workspace-scoped and read-only", { timeout: 2
       assert.equal(tail.session.id, seeded);
       assert.equal(tail.messages[0].role, "assistant", "offset skips the user message");
       assert.equal(tail.more, false);
+      assert.ok(!tail.messages[0].toolTimes, "no tools, no times");
+
+      const whole = parse(pages.filter((t) => t.name === "get_session")[2]);
+      const reply = whole.messages.find((m) => m.role === "assistant");
+      assert.deepEqual(reply.tools, ["search_sessions"]);
+      assert.equal(typeof child.durationMs, "number", "the call is stored with its duration");
+      assert.deepEqual(reply.toolTimes, [
+        { name: "search_sessions", calls: 1, totalMs: child.durationMs, maxMs: child.durationMs },
+      ]);
     });
 
     await t.test("other workspaces stay invisible in both tools", async () => {

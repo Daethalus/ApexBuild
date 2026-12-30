@@ -538,6 +538,7 @@ function trackWrites(reply: AgentReply, mark: () => void): AgentReply {
     text: (delta) => (mark(), reply.text(delta)),
     endBlock: () => reply.endBlock?.(),
     tool: (tool) => (mark(), reply.tool(tool)),
+    toolStarted: (id) => reply.toolStarted?.(id),
     toolResult: (id, output, isError) => (mark(), reply.toolResult(id, output, isError)),
   };
 }
@@ -850,6 +851,8 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
               state: "input-available",
               input: toRecord(block.input),
             });
+            // The SDK doesn't say when it runs, only that its input is complete.
+            reply.toolStarted?.(block.id);
           } else if (!alreadyStreamed && block.type === "text") {
             reply.beginText();
             reply.text(block.text);

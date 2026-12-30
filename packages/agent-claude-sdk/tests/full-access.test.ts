@@ -148,7 +148,8 @@ async function run(confinement: Confinement, script: string[]) {
   commands = script;
   requests = [];
   step = 0;
-  const results: { output: string; isError: boolean }[] = [];
+  const started: string[] = [];
+  const results: { output: string; isError: boolean; timed: boolean }[] = [];
   const outcome = await createAgent().run(
     {
       prompt: "go",
@@ -167,7 +168,8 @@ async function run(confinement: Confinement, script: string[]) {
         beginText() {},
         text() {},
         tool() {},
-        toolResult: (_id, output, isError) => void results.push({ output, isError }),
+        toolStarted: (id) => void started.push(id),
+        toolResult: (id, output, isError) => void results.push({ output, isError, timed: started.includes(id) }),
       },
       progress() {},
       workdir,
@@ -184,6 +186,7 @@ test("with full access it runs commands and writes outside the working directory
   assert.deepEqual(outcome, { status: "completed" });
   assert.ok(tools.includes("Bash"));
   assert.deepEqual(results.map((r) => r.isError), [false], results[0]?.output);
+  assert.ok(results[0].timed, "the call's start is reported before its result");
   assert.equal(await readFile(outside, "utf8"), "full\n");
 });
 

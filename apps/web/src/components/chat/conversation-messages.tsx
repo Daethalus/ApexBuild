@@ -39,6 +39,7 @@ import {
 import {
   Tool,
   ToolContent,
+  ToolDuration,
   ToolHeader,
   ToolInput,
   ToolOutput,
@@ -298,6 +299,7 @@ function ReplySegment({
         <Tool>
           <ToolHeader state={block.state} type={`tool-${block.name}`} />
           <ToolContent>
+            <ToolDuration durationMs={block.durationMs} />
             <ToolInput input={block.input} />
             <ToolOutput errorText={block.errorText} output={block.output} />
           </ToolContent>

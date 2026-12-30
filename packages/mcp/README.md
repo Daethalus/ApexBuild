@@ -118,8 +118,8 @@ All tools act as the API key's user. Workspace tools accept `workspace` (slug or
 | `list_runtimes` | The agent runtimes and models this server offers. |
 | `get_usage_limits` | How much of your own plan limits your model providers (Claude, OpenCode Go, Codex and any others the sidebar lists) have used, once for each of your model secrets: plan, state, each window's percent used of its 100% limit and reset time, and any error or not-configured message. Read with the credentials your own runs use (your account's model secrets; in the desktop app also the computer's sign-ins) from the sidebar's cached account model-usage route; never secrets or credentials. |
 | `list_sessions` | The user's chat sessions, newest first, with run status, real last activity and what the active run is doing; `archived: true` lists the archive. |
-| `get_session` | One session's details and transcript, with its last activity and current activity, optionally with the agent's tool calls. |
-| `get_session_progress` | A lightweight progress view of a session for polling: status, activity, last N tool calls with truncated results, tool-call and commit counts, latest test result, and (`since`) only newer activity. |
+| `get_session` | One session's details and transcript, with its last activity and current activity, optionally with the agent's tool calls, how long each ran and the total per tool. |
+| `get_session_progress` | A lightweight progress view of a session for polling: status, activity, last N tool calls with truncated results and durations, tool-call and commit counts, latest test result, and (`since`) only newer activity. |
 | `create_session` | Create a session, optionally with a first message that starts a run. |
 | `send_message` | Send a message to a session and start the run; returns immediately. |
 | `chat` | **The main one.** Create or reuse a session, send the message, wait for the agent's reply. |

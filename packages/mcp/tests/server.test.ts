@@ -164,6 +164,34 @@ test("list_sessions and get_session show real last activity and current activity
   await server.close();
 });
 
+test("get_session shows how long tool calls ran, and the total per tool", async () => {
+  const { client, server } = await connect();
+  const call = (id: string, name: string, durationMs?: number) => ({
+    id,
+    name,
+    state: "output-available",
+    input: { of: id },
+    output: "ok",
+    ...(durationMs !== undefined && { durationMs }),
+  });
+  const id = fake.addSession({
+    title: "Slow tools",
+    messages: [
+      { id: "m1", role: "assistant", versions: ["First"], tools: [call("t1", "Bash", 2_400), call("t2", "Read", 35)] },
+      { id: "m2", role: "assistant", versions: ["Second"], tools: [call("t3", "Bash", 185_000), call("t4", "Edit")] },
+    ],
+  });
+  const read = async (args: object) =>
+    text((await client.callTool({ name: "get_session", arguments: { session_id: id, ...args } })) as CallToolResult);
+
+  const output = await read({ include_tool_calls: true });
+  assert.match(output, /Tool time \(calls can run side by side\): Bash 3m 07s in 2 calls \(longest 3m 05s\), Read 35ms in 1 call\n/);
+  assert.match(output, /\[tool Bash · 2\.4s\] \{"of":"t1"\} → ok/);
+  assert.match(output, /\[tool Edit\] \{"of":"t4"\} → ok/, "an untimed call shows no time");
+  assert.doesNotMatch(await read({}), /Tool time/);
+  await server.close();
+});
+
 test("get_session_progress returns a compact progress view and polls with since", async () => {
   const { client, server } = await connect();
   const id = fake.addSession({ title: "Add manual graph editor" });
@@ -191,6 +219,7 @@ test("get_session_progress returns a compact progress view and polls with since"
         state: "output-available",
         input: "npm test",
         output: "Tests: 3 passed",
+        durationMs: 2_400,
       },
       { id: "t2", messageId: "m1", name: "bash", state: "input-available", input: "git status" },
     ],
@@ -214,7 +243,7 @@ test("get_session_progress returns a compact progress view and polls with since"
   assert.match(output, /last activity 2026-12-19 20:31 UTC/);
   assert.match(output, /activity: Running bash/);
   assert.match(output, /Tool calls: 37 · commits: 2 · tests: passed \(npm test\)/);
-  assert.match(output, /\[ok\] bash — npm test → Tests: 3 passed/);
+  assert.match(output, /\[ok\] bash · 2\.4s — npm test → Tests: 3 passed/);
   assert.match(output, /\[running\] bash — git status/);
   assert.match(output, /New activity since 400:/);
   assert.match(output, /Tool bash \(input-available\): git status/);

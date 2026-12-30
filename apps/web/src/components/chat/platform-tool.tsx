@@ -16,7 +16,7 @@ import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
 import { connectorSlugOf, isConnectorToolName } from "@apex/protocol/connectors";
 import type { ChatTool } from "@apex/protocol/sessions";
 
-import { Tool, ToolContent, ToolInput, ToolOutput } from "../ai-elements/tool";
+import { Tool, ToolContent, ToolDuration, ToolInput, ToolOutput } from "../ai-elements/tool";
 
 /** Tools with a friendly one-line summary; list/get tools use the plain card. */
 const SUMMARIZED = new Set<string>([
@@ -119,6 +119,7 @@ export function PlatformTool({ tool }: { tool: ChatTool }) {
       )}
       <CollapsibleContent>
         <ToolContent>
+          <ToolDuration durationMs={tool.durationMs} />
           <ToolInput input={tool.input} />
           <ToolOutput errorText={tool.errorText} output={tool.output} />
         </ToolContent>
@@ -152,6 +153,7 @@ export function SendFileTool({ tool }: { tool: ChatTool }) {
       )}
       <CollapsibleContent>
         <ToolContent>
+          <ToolDuration durationMs={tool.durationMs} />
           <ToolInput input={tool.input} />
           <ToolOutput errorText={tool.errorText} output={tool.output} />
         </ToolContent>
