@@ -74,7 +74,7 @@ test("the overview shows the worker at work on a session, until it ends", async 
   await expect(dialog).toContainText("No sessions right now.");
 });
 
-test("attachments go up with a message and come back from the agent", async ({ ada: { page } }) => {
+test("attachments go up with a message and come back from the agent", async ({ ada: { page, context } }) => {
   await page.goto("/sessions");
   await page.locator("input[type=file]").setInputFiles([
     { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("the notes\n") },
@@ -99,6 +99,15 @@ test("attachments go up with a message and come back from the agent", async ({ a
 
   await page.getByRole("button", { name: "View dot.png" }).click();
   await expect(page.getByRole("dialog").getByRole("img", { name: "dot.png" })).toBeVisible();
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("dialog").getByRole("button", { name: "Copy image" }).click();
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Copied" })).toBeVisible();
+  const copied = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    const { width, height } = await createImageBitmap(await item.getType("image/png"));
+    return { width, height };
+  });
+  expect(copied).toEqual({ width: 1, height: 1 });
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText("wrong.txt")).toHaveCount(0);
