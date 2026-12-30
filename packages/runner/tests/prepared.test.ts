@@ -177,6 +177,15 @@ describe("a repository the image has ready", { skip: process.platform === "win32
 
   test("Git LFS: its files are only pointers in the image, and come with the checkout", async (t) => {
     const { root, clone, commit, prepare, open } = await setup(t);
+    const { HOME, PATH } = process.env;
+    t.after(() => void Object.assign(process.env, { HOME, PATH }));
+    // Without the machine's own settings: GitHub's has the real one there, which would go
+    // before the stand-in below. The runner passes no GIT_… on, so git itself is told.
+    const bin = path.join(root, "bin");
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    await mkdir(bin);
+    await writeFile(path.join(bin, "git"), `#!/bin/sh\nGIT_CONFIG_NOSYSTEM=1 exec "${real}" "$@"\n`, { mode: 0o755 });
+    process.env.PATH = `${bin}${path.delimiter}${PATH}`;
     const pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 5\n";
     await commit({ ".gitattributes": "*.bin filter=lfs\n", "big.bin": pointer, "also.bin": pointer, "not.txt": pointer });
     const folder = await prepare();
@@ -186,9 +195,7 @@ describe("a repository the image has ready", { skip: process.platform === "win32
     await writeFile(pointerFile, pointer);
     git(root, "config", "--file", config, "filter.lfs.smudge", "echo downloaded");
     git(root, "config", "--file", config, "filter.lfs.clean", `cat "${pointerFile}"`);
-    const { HOME } = process.env;
     process.env.HOME = root;
-    t.after(() => void (process.env.HOME = HOME));
     // One that the build downloaded itself, as `git lfs pull` does.
     await writeFile(path.join(folder, "also.bin"), "from the build\n");
     git(folder, "add", "also.bin");
