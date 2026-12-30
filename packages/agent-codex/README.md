@@ -41,6 +41,18 @@ wire_api = "responses"
 
 A model id both providers serve runs on OpenAI when OpenAI credentials exist; otherwise Go serves it too (Console translates OpenAI ids), and Go serves the models only it lists. Go's model list comes from `GET https://opencode.ai/inference/go/v1/models` (cached for ten minutes, with a short fallback list when it can't be read), filtered to chat models Go covers.
 
+An **OpenAI-compatible endpoint** of the user's (Settings → Model secrets) isn't in the environment and `listModels()` doesn't know it: the runner reads its models, and a run on one brings the URL, the key and the service's model id in `AgentRequest.endpoint`. It becomes a model provider of its own:
+
+```toml
+[model_providers.openai-compatible]
+name = "OpenAI-compatible API"
+base_url = "https://openrouter.ai/api/v1"
+env_key = "OPENAI_COMPATIBLE_API_KEY" # left out for a service without a key
+wire_api = "responses"
+```
+
+The key is only in the Codex process's environment, which its shell commands don't get. The service must have the Responses API: Codex no longer speaks Chat Completions (`wire_api = "chat"`), so the pickers offer only endpoints set to Responses.
+
 ## Agent setup
 
 - One SDK thread per run, continuing the session's Codex thread when an earlier run saved one. Codex writes the thread's rollout under `$CODEX_HOME/sessions`; the runtime keeps `AgentContext.transcript` in step with it (header line with the thread id and the rollout's path, then the rollout's lines), so the worker saves it with the Apex session. The next run restores the rollout to the same relative path in its new, private `CODEX_HOME`, with paths moved to the new working directory, and `resumeThread` continues it. Only the messages the rollout doesn't hold go in the prompt (`buildResumePrompt`). A transcript Codex can't resume starts a new thread from the text history, and so does a run that signs in with another model secret than the one that wrote it: OpenAI encrypts the reasoning in it for that account.
@@ -51,7 +63,7 @@ A model id both providers serve runs on OpenAI when OpenAI credentials exist; ot
 - Confinements: `sandbox` only. In `workdir` confinement (a plain host process, isolation `none`) Codex's sandbox can't keep file reads and private network addresses inside the working directory, which the `workdir` contract requires, so the chain falls back to a runtime that can. Codex needs a sandbox isolation (`container` or `vm`).
 - In a sandbox: Codex's own sandbox is off (`sandbox_mode = "danger-full-access"`, approvals `never`), because the sandbox is the boundary. The full Codex toolset is available: shell, patches, plans, web search (OpenAI provider), image viewing and native subagents. For managers (`builtinSubagents` false) subagents are off (`agents.enabled = false`).
 - The platform tools (tasks, knowledge, subagents, files, …) reach Codex over MCP: the runtime writes a small stdio MCP server into `CODEX_HOME` and Codex starts it. It forwards each `tools/call` to a loopback HTTP listener in the runner, which runs the `AgentTool` with the run's abort signal. This is the SDK's supported extension point; Codex has no in-process tools.
-- Web search is `live` on OpenAI and `disabled` on OpenCode Go, whose Responses endpoint doesn't host OpenAI's search tool. On Go, the shell still reaches the network inside a sandbox.
+- Web search is `live` on OpenAI and `disabled` elsewhere: OpenCode Go's Responses endpoint doesn't host OpenAI's search tool, and a user's own may not. There, the shell still reaches the network inside a sandbox.
 - Model round trips are Codex's own loop; the worker's time limit applies. Codex retries failed HTTP requests itself (`request_max_retries`), and a stream error that it reconnects is logged, not failed.
 - Stopping aborts the SDK's turn signal, which kills the Codex process and the tools it started.
 - A missing or rejected credential is reported with a pointer to Settings → Model secrets, before the reply starts, so the chain can fall back. A model Codex's catalog doesn't know (every Go model) logs its metadata warning; runs continue.

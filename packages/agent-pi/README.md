@@ -15,6 +15,8 @@ Credentials come from the runner's environment, one variable per provider: `ANTH
 
 Pi also reads `OPENCODE_API_KEY` for OpenCode Zen (provider `opencode`), which bills pay-as-you-go credits and offers models Go doesn't (Claude, GPT). The agent ignores Zen when that variable is its only credential, so the key lists and runs OpenCode Go's models only. A local Pi login to Zen still counts.
 
+A model at one of the user's own **OpenAI-compatible endpoints** comes with the run's request (`AgentRequest.endpoint`): the base URL, the key, and which API it speaks, Responses or Chat Completions. The runtime registers it with Pi as a provider with that one model (`src/endpoint.ts`). It is text-only, at the model's own thinking level, and without a cost, because an endpoint's model list says none of that. `listModels()` doesn't have these models; the runner reads them.
+
 Pi runs inside the runner process and starts no CLI of its own. When it loads, it reads files of its own package (`package.json`, themes, WebAssembly) from beside its code, or from `PI_PACKAGE_DIR` when it is bundled.
 
 ## Agent setup
