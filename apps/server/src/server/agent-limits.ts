@@ -173,7 +173,7 @@ export async function agentLimits(
   } = {}
 ): Promise<Map<string, AgentLimits>> {
   if (!agents.length) return new Map();
-  const catalog = options.catalog ?? (await getRuntimes());
+  const catalog = options.catalog ?? (await getRuntimes(userId));
   const waitMs = options.waitMs ?? USAGE_WAIT_MS;
   // A slow provider doesn't take the others' limits with it.
   const usage = await (options.usage

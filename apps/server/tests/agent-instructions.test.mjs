@@ -33,7 +33,7 @@ async function owner() {
 
 /** The first runtime/model the catalog offers. */
 async function chain() {
-  const [runtime] = await getRuntimes();
+  const [runtime] = await getRuntimes(null);
   return [{ runtime: runtime.id, model: runtime.models[0].id }];
 }
 

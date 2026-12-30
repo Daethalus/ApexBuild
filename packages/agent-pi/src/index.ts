@@ -37,6 +37,7 @@ import { buildPrompt, buildResumePrompt } from "@apex/agent/history";
 import type { RuntimeModel } from "@apex/protocol/agents";
 import { addTokens, NO_TOKENS, type TokenCounts, tokensSince, totalTokens } from "@apex/protocol/sessions";
 
+import { endpointModel } from "./endpoint.ts";
 import { GUARDED_TOOL_NAMES, guardedToolDefinitions } from "./guard.ts";
 import { createModelRuntime } from "./model-runtime.ts";
 import {
@@ -138,7 +139,7 @@ export function createAgent(options: PiAgentOptions = {}): Agent {
 /** One tool-less answer from the run's model. No `reasoning` level: thinking stays off. */
 async function complete(request: CompletionRequest, context: CompletionContext): Promise<string> {
   const modelRuntime = await createModelRuntime();
-  const model = selectModel(modelRuntime, request.model.id);
+  const model = await modelFor(modelRuntime, request);
   if (!model) throw new Error(`The worker doesn't know the model "${request.model.id}".`);
   const answer = await modelRuntime.completeSimple(
     model,
@@ -208,6 +209,8 @@ async function runTurn(
   const announcedTools = new Set<string>();
   let tokens = NO_TOKENS;
   let costUsd = 0;
+  /** What an endpoint of the user's charges isn't known. */
+  const priced = !request.endpoint;
   /** What a continued session had used before this run; its statistics include it. */
   let before = { tokens: NO_TOKENS, costUsd: 0 };
   let compactions = 0;
@@ -302,7 +305,7 @@ async function runTurn(
         costUsd += message.usage.cost.total;
         progress({
           tokens,
-          costUsd,
+          ...(priced && { costUsd }),
           // A failed request says nothing about the context.
           ...(message.stopReason !== "error" &&
             message.stopReason !== "aborted" &&
@@ -369,14 +372,16 @@ async function runTurn(
     // model secrets, or the runner's own), or from a local pi login outside a
     // sandbox.
     const modelRuntime = await createModelRuntime();
-    const model = selectModel(modelRuntime, request.model.id);
+    const model = await modelFor(modelRuntime, request);
     if (!model) {
       return {
         status: "failed",
         error: `The worker doesn't know the model "${request.model.name}" (${request.model.id}).`,
       };
     }
-    if (model.provider !== "anthropic") {
+    if (request.endpoint) {
+      log("[pi]", `Using ${model.id} at ${request.endpoint.baseUrl}.`);
+    } else if (model.provider !== "anthropic") {
       log("[pi]", `Anthropic is not configured; using ${model.provider}/${model.id}.`);
     }
     if (signal.aborted) return { status: "aborted" };
@@ -465,7 +470,7 @@ async function runTurn(
         const total = usageOf(session);
         progress({
           tokens: tokensSince(total.tokens, before.tokens),
-          costUsd: Math.max(0, total.costUsd - before.costUsd),
+          ...(priced && { costUsd: Math.max(0, total.costUsd - before.costUsd) }),
         });
       } catch (err) {
         log("[pi]", `Could not read session statistics: ${errorMessage(err)}`);
@@ -485,6 +490,10 @@ async function runTurn(
   }
   return { status: "completed" };
 }
+
+/** The model of a run: at the endpoint it came with, else in Pi's catalog. */
+const modelFor = async (modelRuntime: ModelRuntime, { endpoint, model }: Pick<AgentRequest, "endpoint" | "model">) =>
+  endpoint ? endpointModel(modelRuntime, endpoint) : selectModel(modelRuntime, model.id);
 
 /** What a session used since it began, in this run and the ones it continues. */
 function usageOf(session: AgentSession) {

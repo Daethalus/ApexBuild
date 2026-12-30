@@ -14,6 +14,8 @@ Users can bring their own model credentials instead (Settings → Model secrets:
 
 A user can have several secrets for a provider. The assignment then has all those each runtime can use, best first (`secretChoices`), and the runner tries a runtime with the next one when it fails before replying ([Model secrets](../../docs/architecture.md#58-model-secrets)).
 
+A secret can also be for an OpenAI-compatible service at a URL of its own. Those don't go into the environment: the one a run's model is at goes to the runtime with the request (`AgentRequest.endpoint`), and the assignment has all of the user's in `modelEndpoints`. The runner reads their models (`GET <base URL>/models`, `src/model-endpoints.ts`) and reports them apart from the runtimes' (`endpoints`), for their owner only.
+
 ## Protocol
 
 The local provider (`provider-local/`) gives the runner `APEX_BACKEND_URL` and `APEX_RUN_ID` in its environment, and the run token on stdin (it sets `APEX_RUN_TOKEN_STDIN=1` to say so), then talks to the backend with `Authorization: Bearer <token>`. When starting a runner by hand, put the token in `APEX_RUN_TOKEN` instead. `APEX_AGENT_WORKDIR` (optional, see below) sets where the agents work.
@@ -35,7 +37,7 @@ The wire types live in the shared `@apex/protocol` package (`protocol/src/runner
 
 The runner reports the models each runtime offers as soon as it starts and then once a minute. The backend combines the fresh reports from all runners and serves them from `GET /api/runtimes`, so the agent model pickers follow the runners' environment (SDK version, credentials and configured providers) instead of a hard-coded list. A runtime without a fresh report keeps its last reported models, or its built-in models if it was never reported.
 
-A runner only runs for a job, so the backend also dispatches **model checks**: `GET /api/runner/runs/:id` answers `{ discovery: { discoveryId, modelSecrets } }` instead of `{ assignment }`, and the runner sets the workspace's model secrets, reports every runtime's models once and exits without running an agent. Checks fill the catalog before the first run and after a model secret changes.
+A runner only runs for a job, so the backend also dispatches **model checks**: `GET /api/runner/runs/:id` answers `{ discovery: { discoveryId, modelSecrets, modelEndpoints? } }` instead of `{ assignment }`, and the runner sets the workspace's model secrets, reports every runtime's models and the endpoints' once and exits without running an agent. Checks fill the catalog before the first run and after a model secret changes.
 
 Started as `model-usage <provider>` the runner has no job, backend or token: it reads the plan limits of this computer's own sign-in for the desktop app's server and answers over IPC (`src/computer-usage.ts`, [Local mode](../../docs/architecture.md#53-local-mode)).
 

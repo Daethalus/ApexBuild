@@ -15,6 +15,12 @@
 import { and, count, eq, inArray, isNotNull, ne } from "drizzle-orm";
 
 import {
+  type AssignedEndpoint,
+  type ModelEndpoint,
+  parseEndpointModelId,
+  runtimeTakesEndpoint,
+} from "@apex/protocol/model-endpoints";
+import {
   isModelSecretName,
   type ModelSecretChoice,
   type ModelSecretName,
@@ -28,7 +34,13 @@ import type { AssignedRuntime } from "@apex/protocol/runner";
 
 import { db, type Tx } from "./db/index.ts";
 import { ACTIVE_RUN_STATUSES, accountModelSecrets, type RunRow, runs, runTranscripts, sessions } from "./db/schema.ts";
-import { loadModelSecretStrategy, loadUserModelSecrets, modelSecretValues } from "./model-secrets-store.ts";
+import {
+  assignedEndpoints,
+  loadModelSecretStrategy,
+  loadUserModelSecrets,
+  modelSecretValues,
+  type UserModelSecret,
+} from "./model-secrets-store.ts";
 import { type SecretUsage, userSecretUsage } from "./model-usage-store.ts";
 import { getRuntimes, reportedProvider } from "./runtimes.ts";
 
@@ -120,16 +132,37 @@ export function rankSecrets<T extends SecretCandidate>(
     .map(({ candidate }) => candidate);
 }
 
-/** The secrets `runtime` can use for a model of `provider`. */
-const usableSecrets = <T extends { name: ModelSecretName }>(
+/** The secrets `runtime` can use for a model of `provider`, which is its base URL for an endpoint's model. */
+const usableSecrets = <T extends { name: ModelSecretName; endpoint?: ModelEndpoint | null }>(
   secrets: readonly T[],
   runtime: string,
   provider: string | undefined
-) => secrets.filter(({ name }) => providerOfSecret(name) === provider && runtimeTakesSecret(runtime, name));
+) =>
+  secrets.filter(({ name, endpoint }) =>
+    endpoint
+      ? endpoint.baseUrl === provider && runtimeTakesEndpoint(runtime, endpoint.api)
+      : providerOfSecret(name) === provider && runtimeTakesSecret(runtime, name)
+  );
+
+/** A secret as the runner gets it for a run of `model`. */
+function choiceOf({ id, name, label, value, endpoint }: UserModelSecret, model: Model): ModelSecretChoice {
+  if (!endpoint) return { id, name, label, value };
+  const { baseUrl, api, models } = endpoint;
+  const { contextWindow, maxOutputTokens } =
+    models.find((candidate) => candidate.id === parseEndpointModelId(model.id)?.model) ?? {};
+  return {
+    id,
+    name,
+    label,
+    value,
+    endpoint: { baseUrl, api, ...(contextWindow && { contextWindow }), ...(maxOutputTokens && { maxOutputTokens }) },
+  };
+}
 
 /** The provider of each runtime's model. */
 async function providersOf(runtimes: readonly AssignedRuntime[], tx?: Tx): Promise<(string | undefined)[]> {
-  const catalog = await getRuntimes(tx);
+  // Whose endpoints there are doesn't matter: their models say where they are.
+  const catalog = await getRuntimes(null, tx);
   return runtimes.map(({ id, model }) =>
     reportedProvider(id, catalog.find((entry) => entry.id === id)?.models.find((entry) => entry.id === model.id) ?? model)
   );
@@ -168,6 +201,8 @@ export type RunSecrets = {
   modelSecrets: ModelSecretValues;
   /** `RunAssignment.secretChoices`. */
   secretChoices: ModelSecretChoice[][];
+  /** `RunAssignment.modelEndpoints`. */
+  modelEndpoints: AssignedEndpoint[];
   /** `AssignedResume.secretId`. */
   resumeSecretId: string | null;
 };
@@ -217,8 +252,8 @@ export async function chooseRunSecrets(
   }));
   const providers = secrets.length ? await providersOf(agent.runtimes, tx) : [];
   const secretChoices = agent.runtimes.map((runtime, i) =>
-    rankSecrets(usableSecrets(candidates, runtime.id, providers[i]), runtime.model, strategy).map(
-      ({ id, name, label, value }): ModelSecretChoice => ({ id, name, label, value })
+    rankSecrets(usableSecrets(candidates, runtime.id, providers[i]), runtime.model, strategy).map((secret) =>
+      choiceOf(secret, runtime.model)
     )
   );
 
@@ -227,5 +262,10 @@ export async function chooseRunSecrets(
   if (chosen) {
     await tx.update(accountModelSecrets).set({ lastUsedAt: new Date() }).where(eq(accountModelSecrets.id, chosen));
   }
-  return { modelSecrets: modelSecretValues([...secretChoices.flat(), ...secrets]), secretChoices, resumeSecretId };
+  return {
+    modelSecrets: modelSecretValues([...secretChoices.flat(), ...secrets]),
+    secretChoices,
+    modelEndpoints: assignedEndpoints(secrets),
+    resumeSecretId,
+  };
 }

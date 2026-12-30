@@ -75,6 +75,9 @@ function secretReader({ name, value }: UserModelSecret): Reader {
       return plain(() => readCodexUsage(undefined, value));
     case "OPENCODE_API_KEY":
       return plain(() => readOpenCodeGoUsage(value));
+    case "OPENAI_COMPATIBLE_API_KEY":
+      // Not one of `USAGE_PROVIDERS`, so nothing asks for it.
+      throw new Error("An OpenAI-compatible endpoint has no plan to read.");
   }
 }
 

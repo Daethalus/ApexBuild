@@ -108,7 +108,7 @@ function toDirector(row: DirectorAgentRow, catalog: RuntimeInfo[]): DirectorAgen
  * prompt and the catalog's first runnable model. One per account.
  */
 export async function getOrCreateDirector(userId: string): Promise<DirectorAgent> {
-  const catalog = await getRuntimes();
+  const catalog = await getRuntimes(userId);
   const [existing] = await db()
     .select()
     .from(directorAgents)
@@ -187,7 +187,7 @@ function parseDirectorInput(body: unknown, catalog: RuntimeInfo[]): DirectorInpu
 
 /** Apply a `UpdateDirectorRequest` body to the user's director. */
 export async function updateDirector(userId: string, body: unknown): Promise<DirectorAgent> {
-  const catalog = await getRuntimes();
+  const catalog = await getRuntimes(userId);
   const input = parseDirectorInput(body, catalog);
   // Settings edits the row its GET created; this also covers a PATCH that
   // arrives first.
@@ -323,7 +323,7 @@ export async function startDirectorRun(
         .select()
         .from(directorAgents)
         .where(eq(directorAgents.userId, userId));
-      const agent = row ? assignDirector(row, await getRuntimes(tx)) : null;
+      const agent = row ? assignDirector(row, await getRuntimes(userId, tx)) : null;
       if (!agent) {
         throw new DirectorError(
           "Your director can't run: choose a runtime and model in Settings → Director.",

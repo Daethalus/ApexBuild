@@ -26,8 +26,9 @@ export const GET = withApi(async () => {
 });
 
 /**
- * Add a model secret: `{ name, value, label? }`, always next to the ones the
- * user has, for the same variable too. The response never contains the value.
+ * Add a model secret: `{ name, value, label?, endpoint? }`, always next to the
+ * ones the user has, for the same variable too. `endpoint` is `{ baseUrl, api }`,
+ * for an OpenAI-compatible API and only for one. The response never contains the value.
  * Runs of theirs that start afterwards can use it (chats, task sessions,
  * subagents, the workflows they execute, their director), and a model check is
  * queued to update the model pickers.

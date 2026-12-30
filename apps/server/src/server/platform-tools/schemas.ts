@@ -9,6 +9,7 @@
 import { z } from "zod";
 
 import { AGENT_LIMITS } from "@apex/protocol/agents";
+import { ENDPOINT_LIMITS } from "@apex/protocol/model-endpoints";
 
 // The workspace limits (`lib/workspaces/types.ts`), kept literal here so this
 // module round-trips under plain `node --test` (no `@/` alias).
@@ -41,7 +42,8 @@ const organizationRef = z.string().min(1).max(200);
 /** One runtime/model/thinking choice of an agent's chain. */
 const runtimeChoice = z.object({
   runtime: z.string().min(1).max(100),
-  model: z.string().min(1).max(200),
+  // The longest: a model at an endpoint of the user's own.
+  model: z.string().min(1).max(ENDPOINT_LIMITS.baseUrl + 1 + ENDPOINT_LIMITS.modelId),
   thinking: z.string().min(1).max(100).optional(),
 });
 

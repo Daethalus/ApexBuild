@@ -570,9 +570,9 @@ row of its own with a name. Adding one never changes another.
 | | |
 | --- | --- |
 | `GET /api/account/model-secrets` | `{ secrets, strategy, developmentKey }`, never a value |
-| `POST /api/account/model-secrets` | `{ name, value, label? }` adds one; `name` is the variable |
+| `POST /api/account/model-secrets` | `{ name, value, label?, endpoint? }` adds one; `name` is the variable |
 | `PATCH /api/account/model-secrets` | `{ strategy }` |
-| `PATCH`, `DELETE /api/account/model-secrets/:id` | `{ value?, label? }` changes one, or removes it |
+| `PATCH`, `DELETE /api/account/model-secrets/:id` | `{ value?, label?, endpoint? }` changes one, or removes it |
 
 Agents know nothing of this: they choose a provider's model, and the pickers
 list each provider once. A run's secret is chosen when its runner fetches it
@@ -606,6 +606,35 @@ to the secret it came from. And a transcript of an OpenAI model is continued onl
 with the secret that wrote it, because OpenAI encrypts the reasoning in it for
 that account and refuses another's; with another secret the session goes on from
 its text.
+
+**OpenAI-compatible APIs.** Many services speak OpenAI's inference API at a URL of
+their own: OpenRouter, Groq, vLLM, Ollama, a company's gateway. A secret named
+`OPENAI_COMPATIBLE_API_KEY` is for one of them and has an
+`endpoint: { baseUrl, api }` (`packages/protocol/src/model-endpoints.ts`). Its key may
+be empty, for a service that wants none.
+
+| `api` | Runtimes |
+| --- | --- |
+| `responses` | Codex and Pi. The service must have `/responses`; Codex speaks nothing else |
+| `chat-completions` | Pi |
+
+- **Each base URL is a provider of its own.** It is `RuntimeModel.provider`, and a
+  model's id is `<base URL>#<the service's id>`, so the same model at two services
+  stays apart. Keys for the same URL share its runs as described above.
+- **The runner reads the models**, from `GET <base URL>/models`, because only it is
+  where the agents run: `localhost` is the sandbox there, or the computer in local
+  mode without one. The model check after a change reads them, and every run does
+  again. The server never calls the URL. It keeps the list, or why it couldn't be
+  read, with the secret (`endpoint_catalog`), and Settings shows it. A read that
+  fails keeps the last list. A service without `/models` offers nothing.
+- **Only the owner's catalog has them** (`getRuntimes(userId)`), unlike the models the
+  runtimes report, which are the same for everybody.
+- **A new base URL needs the key again.** Otherwise somebody at an unlocked browser
+  could have a stored key sent to an address of their own.
+- The URL and the key come to the runtime with the run's request
+  (`AgentRequest.endpoint`), not in the runner's environment.
+- A list says little about a model, so these have no choice of thinking level and no
+  cost, and Pi sends them text only.
 
 ### 5.9 Other devices
 

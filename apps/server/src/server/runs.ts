@@ -119,6 +119,7 @@ import { notifyRunFailedInTx } from "./inbox-produce.ts";
 import { finishSubagentRun, mirrorSubagentProgress, prepareReportDelivery, reconcileWakes } from "./subagents.ts";
 import { signal, watch } from "./signals.ts";
 import { resumeForRun } from "./transcripts.ts";
+import { saveEndpointReports } from "./model-secrets-store.ts";
 import { saveRuntimeModels } from "./runtimes.ts";
 import { MAX_DISPATCH_ATTEMPTS, QUEUE_CHECK_MS, WORKER_LEASE_MS, sweepLostWorkers } from "./dispatch.ts";
 import { hasFullAccess } from "./worker-settings-store.ts";
@@ -852,7 +853,7 @@ export async function getAssignment(
       .select({ workspaceId: sessions.workspaceId, userId: sessions.userId })
       .from(sessions)
       .where(eq(sessions.id, run.sessionId));
-    const { modelSecrets, secretChoices, resumeSecretId } = await chooseRunSecrets(
+    const { modelSecrets, secretChoices, modelEndpoints, resumeSecretId } = await chooseRunSecrets(
       tx,
       run,
       session?.userId ?? null,
@@ -909,6 +910,7 @@ export async function getAssignment(
         git,
         modelSecrets,
         secretChoices,
+        ...(modelEndpoints.length && { modelEndpoints }),
         ...(resume && { resume: { ...resume, ...(resumeSecretId && { secretId: resumeSecretId }) } }),
         environmentVariables,
         environment: withEnvironment(
@@ -1029,6 +1031,10 @@ export async function reportRuntimeModels(
   if (!run) return { status: "not-found" };
   if (!isActive(run.status)) return { status: "closed" };
   await saveRuntimeModels(runId, report);
+  if (report.endpoints) {
+    const [session] = await db().select({ userId: sessions.userId }).from(sessions).where(eq(sessions.id, run.sessionId));
+    await saveEndpointReports(session?.userId ?? null, report.endpoints);
+  }
   return { status: "ok", value: null };
 }
 

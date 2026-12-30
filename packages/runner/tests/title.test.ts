@@ -95,7 +95,7 @@ test("generateTitle signs in with the secret chosen for each runtime", async () 
     load: async () => failing,
     signal: new AbortController().signal,
     log: quiet,
-    credential: (index) => ["CLAUDE_CODE_OAUTH_TOKEN"][index],
+    secret: (index) => [{ id: "a", name: "CLAUDE_CODE_OAUTH_TOKEN" as const, label: "Work", value: "token" }][index],
   });
   assert.deepEqual(asked, ["CLAUDE_CODE_OAUTH_TOKEN", undefined]);
 });

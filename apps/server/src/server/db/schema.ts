@@ -89,6 +89,7 @@ import type {
 } from "@apex/protocol/workflows";
 import type { OrganizationRole } from "../../lib/organizations/types.ts";
 import type { WorkspaceRole } from "../../lib/workspaces/types.ts";
+import { type EndpointCatalog, MODEL_ENDPOINT_APIS } from "@apex/protocol/model-endpoints";
 import { MODEL_SECRET_STRATEGIES } from "@apex/protocol/model-secrets";
 import type { KnowledgeLevel } from "@apex/protocol/knowledge";
 
@@ -115,12 +116,14 @@ const enumColumn = <const T extends readonly [string, ...string[]]>(values: T) =
  */
 export type StoredRunAssignment = Omit<
   RunAssignment,
-  "isolation" | "fullAccessOffered" | "git" | "modelSecrets" | "secretChoices" | "environmentVariables"
+  "isolation" | "fullAccessOffered" | "git" | "modelSecrets" | "secretChoices" | "modelEndpoints" | "environmentVariables"
 >;
 
 export const sessionKind = enumColumn(["chat", "subagent", "workflow", "task", "director"]);
 
 export const modelSecretStrategy = enumColumn(MODEL_SECRET_STRATEGIES);
+
+const modelEndpointApi = enumColumn(MODEL_ENDPOINT_APIS);
 
 /**
  * Accounts that can sign in. A user signs in with a password, an OAuth
@@ -201,6 +204,11 @@ export const accountModelSecrets = sqliteTable(
     valueCiphertext: text("value_ciphertext").notNull(),
     /** The value's last 4 characters, for settings. */
     valueHint: text("value_hint").notNull(),
+    /** For an OpenAI-compatible endpoint: its base URL and which API it speaks. Null for every other secret. */
+    baseUrl: text("base_url"),
+    api: modelEndpointApi("api"),
+    /** The endpoint's models as a runner last read them. Null: not since the endpoint or its key changed. */
+    endpointCatalog: jsonb("endpoint_catalog").$type<EndpointCatalog>(),
     /** When a run last started with it. Null: never. */
     lastUsedAt: timestamptz("last_used_at"),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),

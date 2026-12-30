@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 
 import { ClaudeLogo, OpenAILogo } from "../provider-logos";
 import type { RuntimeChoice } from "@apex/protocol/agents";
+import { parseEndpointModelId } from "@apex/protocol/model-endpoints";
 
 type LogoProps = { className?: string };
 
@@ -134,7 +135,8 @@ export function modelCompany(
 ): ModelCompany | null {
   for (const value of values) {
     if (!value) continue;
-    const text = value.toLowerCase();
+    // An endpoint's address says nothing about whose model it is: many end in "/openai/v1".
+    const text = (parseEndpointModelId(value)?.model ?? value).toLowerCase();
     const company = COMPANIES.find((candidate) => candidate.match.test(text));
     if (company) return company;
   }
