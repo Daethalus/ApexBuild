@@ -51,9 +51,10 @@ export type ImageRequest = { id: string } & (
   | { kind: "registry"; image: string }
   /**
    * `directory` is a checkout the worker made for this build. Both paths were
-   * checked to be inside it; `dockerfile` is relative to it.
+   * checked to be inside it; `dockerfile` is relative to it. `fresh`: pull the
+   * base image again, and take no step from the build cache.
    */
-  | { kind: "dockerfile"; directory: string; dockerfile: string; context: string; commit: string }
+  | { kind: "dockerfile"; directory: string; dockerfile: string; context: string; commit: string; fresh?: boolean }
 );
 
 /** The files of sessions between their runs. A sandbox with `spec.session` works on them. */

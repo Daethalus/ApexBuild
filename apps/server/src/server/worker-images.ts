@@ -58,7 +58,7 @@ export function wantedSource(
   return null;
 }
 
-type Current = { id: string; workspaceId: string; chosenAt: Date; source: WantedImage["source"] };
+type Current = { id: string; workspaceId: string; chosenAt: Date; source: WantedImage["source"]; fresh?: boolean };
 type Values = Omit<typeof workerImages.$inferInsert, "updatedAt">;
 
 /** The current images of the workspaces the worker serves, or of the one image `only`. */
@@ -77,7 +77,7 @@ async function currentImages(q: Reader, organizationId: string | null, only?: st
   return rows.flatMap(({ row, repository }) => {
     const source = wantedSource(row, repository);
     return row.imageId && source
-      ? [{ id: row.imageId, workspaceId: row.workspaceId, chosenAt: row.updatedAt, source }]
+      ? [{ id: row.imageId, workspaceId: row.workspaceId, chosenAt: row.updatedAt, source, fresh: row.fresh }]
       : [];
   });
 }
@@ -127,7 +127,7 @@ export function planWorkerImages(
   const wanted: WantedImage[] = [];
   const keep = new Set<string>();
   for (const image of current) {
-    wanted.push({ id: image.id, source: image.source });
+    wanted.push({ id: image.id, source: image.source, ...(image.fresh && { fresh: true }) });
     keep.add(image.id);
     if (next.get(image.id)?.state === "ready") continue;
     const previous = [...next.values()]

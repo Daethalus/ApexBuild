@@ -1009,12 +1009,17 @@ CREATE TABLE `workspace_images` (
 	`image_id` text,
 	`saved_by` text,
 	`updated_at` integer NOT NULL,
+	`fresh` integer DEFAULT false NOT NULL,
+	`schedule` text,
+	`next_rebuild_at` integer,
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`repository_id`) REFERENCES `repositories`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`saved_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
 );
 
 CREATE UNIQUE INDEX `workspace_images_image_id_unique` ON `workspace_images` (`image_id`);
+
+CREATE INDEX `workspace_images_next_rebuild_idx` ON `workspace_images` (`next_rebuild_at`);
 
 CREATE INDEX `workspace_images_repository_idx` ON `workspace_images` (`repository_id`);
 

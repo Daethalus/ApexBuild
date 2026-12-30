@@ -196,6 +196,24 @@ test("a Dockerfile is built from a fresh clone, again for a new commit, and the 
   assert.deepEqual(await readdir(folder), [], "no clone is left");
 });
 
+test("a scheduled version is built from scratch until it is there, and new commits with the cache", { timeout: 60_000 }, async (t) => {
+  const repo = await repository(t);
+  const first = await repo.commit({ "docker/Dockerfile": "FROM debian:trixie\n" });
+  const { store, backend, worker, state } = setup(t, [{ ...dockerfile("img_1"), fresh: true }], repo.url);
+  const built = () => store.requests.map((request) => request.kind === "dockerfile" && [request.commit, request.fresh ?? false]);
+  store.failure = "RUN npm ci: exit code 1";
+  worker.start();
+  await state("img_1", "failed");
+  store.failure = null;
+  const second = await repo.commit({ "docker/Dockerfile": "FROM debian:trixie\nRUN true\n" });
+  await state("img_1", "ready");
+  assert.deepEqual(built(), [[first, true], [second, true]]);
+  const third = await repo.commit({ "docker/Dockerfile": "FROM debian:trixie\nRUN true && true\n" });
+  await waitFor("the new commit", () => store.requests.length === 3);
+  assert.deepEqual(built()[2], [third, false]);
+  assert.match(backend.logOf("img_1"), /, without the build cache/);
+});
+
 test("a failed image waits for a new commit; a network failure is tried again", { timeout: 60_000 }, async (t) => {
   const repo = await repository(t);
   await repo.commit({ "docker/Dockerfile": "FROM a" });

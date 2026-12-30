@@ -2827,6 +2827,8 @@
   },
   "id": "7c0f4a51-0f0a-4b52-8d0e-2f1f3c1f9a01",
   "updatedAt": "2026-12-27T15:30:00.000Z",
+  "schedule": null,
+  "nextRebuildAt": null,
   "workers": [
    {
     "workerId": "local",
@@ -2844,6 +2846,8 @@
   },
   "id": null,
   "updatedAt": null,
+  "schedule": null,
+  "nextRebuildAt": null,
   "workers": []
  },
  "/api/workspaces/research-lab/repositories": {

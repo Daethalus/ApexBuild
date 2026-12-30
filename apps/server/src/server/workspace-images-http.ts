@@ -1,6 +1,6 @@
 // The REST side of a workspace's image.
 import { GitStoreError } from "./git-store-error.ts";
-import { WorkspaceImageError } from "./workspace-images-store.ts";
+import { WorkspaceImageError } from "./workspace-image-error.ts";
 
 /** The answer of `work`, with its expected errors as JSON. */
 export async function imageResponse(work: Promise<object>): Promise<Response> {

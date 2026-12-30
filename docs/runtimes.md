@@ -242,6 +242,23 @@ Each worker makes the image itself; ApexBuild has no registry.
    the worker goes on reporting it as `ready`, with its old commit, or its runs
    would wait, and says in `error` what went wrong with the new one.
 5. What the server no longer lists is deleted, but not while a run uses it.
+6. **On a schedule**, when an admin sets one: a time of day, days of the week and a
+   time zone (`RebuildSchedule`). The run sweeper then gives the image a new id, as
+   Rebuild does, and marks it `fresh`: workers build it from the newest base image and
+   without their cache, which would otherwise answer a `RUN git clone` or `npm ci` with
+   what it fetched the first time. So the base image has to be in a registry, one that is
+   only on the machine isn't enough. An image from a registry is pulled again, as always.
+   - Only the version's first build is from scratch. New commits build on its steps.
+     Podman takes any cached step that matches, not the newest, so after such a build
+     the worker deletes its older steps that no image stands on. Through Docker's client
+     it can't (§3): there a new commit may bring an older step back until the next time.
+   - Runs use the image before it meanwhile, also when the build fails: the next one is
+     tried at the next time, or as in 2.
+   - Times that passed while the server was off count once, when it is back. A worker
+     that was away builds when it returns. Setting a schedule starts nothing.
+   - A time the clocks skip as they are set forward comes as much later; of one they show
+     twice, the first counts.
+   - The default image has no schedule. One that was set stays for the next own image.
 
 A worker that reports images reports its status too: what an earlier process of it
 had ready doesn't count. A new provider claims once the server has heard which images
@@ -250,6 +267,23 @@ engine than the last one's. A director's run uses the default image, because it 
 for no single workspace. A repository can't be removed while the image is built
 from it. When the person who saved a Dockerfile loses access to its repository,
 builds fail and say that another admin has to save it again.
+
+**Work done ahead for agents.** A Dockerfile can have the project ready, its packages
+installed and built, and a schedule keeps that fresh:
+
+```dockerfile
+FROM node:24
+COPY . /opt/app
+RUN cd /opt/app && npm ci && npm run build
+```
+
+- `COPY` takes the worker's fresh clone of the repository, one commit deep, so a private
+  one needs no token. The build has none: `RUN git clone` works for public ones only.
+- Not in `/workspace`: a session's files are mounted over it.
+- Runs are root with `HOME=/root`, so what package managers keep there (`~/.npm`) is
+  used by an agent's own install in its clone. It can also copy from `/opt/app`, if its
+  instructions say that this is there.
+- Every new commit on the branch builds the image again too, on every worker.
 
 A build runs in the engine's own build containers, not in a sandbox, also when the
 sandbox is on. Who may push to the repository decides what is built there.
@@ -492,6 +526,9 @@ On 2026-12-28 `tests/real.test.ts` of both packages ran on Docker 26.1, Podman 5
 that uses up its box's memory is reported as killed, without saying that memory was
 the reason. Before a box had only two directories (§6), none with a session started there.
 Not tried there: a GPU, and copies of repositories over Podman's own network (it had none there).
+
+Scheduled rebuilds (§4) came after that and were only tried on the fake engine: the test
+for them in `tests/real.test.ts` hasn't run yet.
 
 Other tests use a fake engine;
 `packages/provider-boxlite/tests/connected.test.ts` has both providers on one, in every

@@ -178,18 +178,26 @@ async function runtimeWrite(request: IncomingMessage, url: URL, mode?: string) {
     if (typeof next === "string") return { status: 400, body: { error: next } };
     return { status: 200, body: { ...worker, settings: next, revision: worker.revision + 1 } };
   }
-  const image = /^(\/api\/workspaces\/[^/]+\/image)(\/rebuild)?$/.exec(url.pathname);
+  const image = /^(\/api\/workspaces\/[^/]+\/image)(\/rebuild|\/schedule)?$/.exec(url.pathname);
   const stored = image && (fixtures[image[1]] as WorkspaceImage | undefined);
+  if (stored && image[2] === "/schedule") {
+    const { schedule } = JSON.parse((await bodyOf(request)).toString()) as Pick<WorkspaceImage, "schedule">;
+    const nextRebuildAt = schedule && new Date(Date.now() + 60 * 60_000).toISOString();
+    return { status: 200, body: { ...stored, schedule, nextRebuildAt } satisfies WorkspaceImage };
+  }
   if (!stored || request.method !== (image[2] ? "POST" : "PUT")) return null;
   const source = image[2] ? stored.source : (JSON.parse((await bodyOf(request)).toString()) as ImageSource);
   const updatedAt = new Date().toISOString();
+  const { schedule, nextRebuildAt } = stored;
   const body: WorkspaceImage =
     source.kind === "default"
-      ? { source, id: null, updatedAt, workers: [] }
+      ? { source, id: null, updatedAt, schedule, nextRebuildAt: null, workers: [] }
       : {
           source,
           id: crypto.randomUUID(),
           updatedAt,
+          schedule,
+          nextRebuildAt,
           workers: [{ workerId: "local", state: "queued", error: null, commit: null, sizeBytes: null, updatedAt }],
         };
   return { status: 200, body };
@@ -333,7 +341,7 @@ export function mockApi(request: IncomingMessage, response: ServerResponse, next
   }
   const write = path.startsWith("/api/sessions")
     ? sessionWrite
-    : /^\/api\/workers\/|\/image(\/rebuild)?$/.test(path)
+    : /^\/api\/workers\/|\/image(\/rebuild|\/schedule)?$/.test(path)
       ? runtimeWrite
       : taskWrite;
   void write(request, url, cookies.get("mock-mode")).then((answer) => {
