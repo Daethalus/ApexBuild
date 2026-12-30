@@ -247,7 +247,8 @@ goes back to its old version if the new one doesn't connect. A worker that was s
 `apexbuild-worker-updater` stays behind, whose log says how the last update went.
 
 **If the server doesn't start after an update**, its log says why. To go back, run the version from before,
-`ghcr.io/daethalus/apexbuild:sha-…`. If that says that a newer version used the database, stop the
+`ghcr.io/daethalus/apexbuild:sha-…`; in Coolify, turn "Auto Deploy" off first, or the next push undoes it, and
+choose the version under Rollback. If that says that a newer version used the database, stop the
 server and put the newest file of the data directory's `before-update` folder in place of `apex.db`, without `apex.db-wal`
 and `apex.db-shm`. What happened since the update is lost.
 
