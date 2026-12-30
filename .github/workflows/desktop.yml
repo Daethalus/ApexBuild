@@ -39,6 +39,9 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
       # Where failed app tests leave screenshots and the app's logs.
       APEX_E2E_SHOTS: ${{ github.workspace }}/apps/desktop/release/test-output
+      # Without -noreset Xvfb starts over when its last window is gone, and turns away an
+      # app that is just opening: a test kills the app and opens it again at once.
+      XVFB: -screen 0 1280x1024x24 -noreset
     defaults:
       run:
         shell: bash
@@ -111,14 +114,14 @@ jobs:
         timeout-minutes: 10
         working-directory: apps/desktop
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run test:e2e; else npm run test:e2e; fi
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a -s "$XVFB" npm run test:e2e; else npm run test:e2e; fi
 
       - name: Packaged app tests (real server)
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.package.outcome == 'success' }}
         timeout-minutes: 20
         working-directory: apps/desktop
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run test:packaged; else npm run test:packaged; fi
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a -s "$XVFB" npm run test:packaged; else npm run test:packaged; fi
 
       - name: Upload what the failure left
         if: failure()

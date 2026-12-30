@@ -6,7 +6,7 @@
 // runtime has to run (the bundled Claude Code), on a fake model API. So it also
 // passes with no network at all:
 //
-//   unshare -rn sh -c 'ip link set lo up && xvfb-run -a npm run test:packaged'
+//   unshare -rn sh -c 'ip link set lo up && xvfb-run -a -s -noreset npm run test:packaged'
 //
 //   APEX_E2E_EXECUTABLE   the app's binary, instead of the one in release/
 //   APEX_E2E_SHOTS        directory to write screenshots to
