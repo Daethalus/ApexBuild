@@ -54,7 +54,7 @@ const startCommand = (engine: Engine, serverUrl: string, token: string) =>
 
 function removedNotice(name: string, { failed, requeued }: RemoveWorkerResponse) {
   const parts = [`${name} was removed.`];
-  if (failed) parts.push(`${runs(failed)} it was working on failed.`);
+  if (failed) parts.push(`${failed} of its runs failed.`);
   if (requeued) parts.push(`${runs(requeued)} went back in the queue.`);
   return parts.join(" ");
 }

@@ -17,6 +17,9 @@ export const STATE_LABEL: Record<WorkerState, string> = {
 export const displayName = (worker: Pick<WorkerInfo, "id" | "builtIn">) =>
   worker.builtIn ? "Built-in worker" : worker.id;
 
+/** The same for a worker that is only known by its id. */
+export const workerName = (id: string) => displayName({ id, builtIn: id === "local" });
+
 export const workerHref = (id: string) => `/settings/workers/${encodeURIComponent(id)}`;
 
 export function workerState({

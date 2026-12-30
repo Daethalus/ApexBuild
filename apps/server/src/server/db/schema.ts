@@ -1967,6 +1967,11 @@ export const subagents = sqliteTable(
     prompt: text("prompt").notNull(),
     taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
     /**
+     * The worker its manager chose: no other takes its runs (`servesRun`). Null:
+     * any. Not a FK: a worker can be removed.
+     */
+    worker: text("worker"),
+    /**
      * The subagent's current run (on `sessionId`). `retry_subagent` replaces
      * it with a new run on the same session.
      */

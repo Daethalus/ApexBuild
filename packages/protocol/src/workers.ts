@@ -92,7 +92,7 @@ export type CreateWorkerResponse = {
 };
 
 export type RemoveWorkerResponse = {
-  /** Runs that had started and failed. */
+  /** Runs that failed: they had started, or were a subagent's that was to run only there. */
   failed: number;
   /** Runs that had not started and went back in the queue. */
   requeued: number;

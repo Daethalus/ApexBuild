@@ -14,6 +14,7 @@ import {
   GitPullRequestIcon,
   HourglassIcon,
   LoaderCircleIcon,
+  ServerIcon,
   SquareIcon,
   TriangleAlertIcon,
   WorkflowIcon,
@@ -39,6 +40,7 @@ import {
   TOKEN_KINDS,
 } from "@/lib/sessions/usage";
 import { cn } from "@/lib/utils";
+import { workerName } from "@/lib/workers/state";
 import { sessionHref, taskHref } from "@/lib/workspaces/links";
 
 import type {
@@ -884,6 +886,15 @@ function SubagentRow({
             >
               #{subagent.task.number}
             </Link>
+          </>
+        )}
+        {subagent.worker && (
+          <>
+            <span>·</span>
+            <span className="flex min-w-0 items-center gap-1" title="The worker its manager chose for it">
+              <ServerIcon aria-hidden className="size-3 shrink-0" />
+              <span className="truncate">{workerName(subagent.worker)}</span>
+            </span>
           </>
         )}
         {context && (

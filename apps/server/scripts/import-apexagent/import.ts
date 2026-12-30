@@ -159,7 +159,7 @@ class Import {
       },
     },
     run_transcripts: { added: { model_secret_id: () => null } },
-    subagents: { gone: ["stats"] },
+    subagents: { gone: ["stats"], added: { worker: () => null } },
   };
 
   /** ApexBuild binds a value to the secret's id, which ApexAgent hasn't got, and gives each a name. */

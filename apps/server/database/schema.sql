@@ -736,6 +736,7 @@ CREATE TABLE `subagents` (
 	`title` text NOT NULL,
 	`prompt` text NOT NULL,
 	`task_id` text,
+	`worker` text,
 	`run_id` text NOT NULL,
 	`attempts` integer DEFAULT 1 NOT NULL,
 	`status` text DEFAULT 'queued' NOT NULL,

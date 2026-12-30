@@ -66,6 +66,7 @@ const MANAGER_TOOLS = [
   "search_sessions",
   "get_session",
   "list_agents",
+  "list_workers",
   "spawn_subagents",
   "list_subagents",
   "get_subagent",

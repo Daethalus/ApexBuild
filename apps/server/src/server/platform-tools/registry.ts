@@ -72,9 +72,18 @@ const AGENT_TOOLS: PlatformTool[] = [
     handler: agentTools.listAgents,
   },
   {
+    name: "list_workers",
+    description:
+      "List this workspace's workers: the machines that run sessions and subagents (not the worker agents, which list_agents shows). The first is the one ApexBuild would use first. For each: whether it can take a run now, and if not `why`; its `priority`; how many sessions it runs, here and in all, and its free slots; whether subagents there can use a GPU, which one and how busy it is; the machine's memory and CPU use, and the limits per session (null: none); `runsYou` marks the one that runs you. Also says how many of this workspace's sessions run and wait. Use a worker's `name` as `worker` in spawn_subagents.",
+    roles: ["manager"],
+    level: "workspace",
+    input: toolSchemas.list_workers,
+    handler: agentTools.listWorkers,
+  },
+  {
     name: "spawn_subagents",
     description:
-      "Start 1–5 subagents, each in a working directory of its own, on one async batch. Returns immediately: end your turn after telling the user what you started. You are woken when every subagent in the batch has finished. To give a subagent files from ./attachments/, list their paths in its `files` (up to 10); they land in its own ./attachments/. Files it sends with send_file come back with its report.",
+      "Start 1–5 subagents, each in a working directory of its own, on one async batch. Returns immediately: end your turn after telling the user what you started. You are woken when every subagent in the batch has finished. To give a subagent files from ./attachments/, list their paths in its `files` (up to 10); they land in its own ./attachments/. Files it sends with send_file come back with its report. `worker` (a name from list_workers) runs a subagent on that worker only, for work that needs its GPU, memory or free slots; it waits when that one is full. Leave it out and ApexBuild chooses, by priority and free slots.",
     roles: ["manager"],
     level: "workspace",
     input: toolSchemas.spawn_subagents,
@@ -110,7 +119,7 @@ const AGENT_TOOLS: PlatformTool[] = [
   {
     name: "retry_subagent",
     description:
-      "Run one of this session's failed subagents again, when you judge another try worth it. It continues in its own session, from where it stopped, with its transcript. Use `note` for what it should know or change this time, and `agent` to hand it to another worker agent. Up to 3 attempts per subagent. It rejoins its batch: you are woken when the batch has finished. If it isn't worth retrying, don't call this: carry on without it.",
+      "Run one of this session's failed subagents again, when you judge another try worth it. It continues in its own session, from where it stopped, with its transcript. Use `note` for what it should know or change this time, `agent` to hand it to another worker agent, and `worker` to run it on another worker (\"any\": whichever is free); otherwise it stays on the worker you chose for it. Up to 3 attempts per subagent. It rejoins its batch: you are woken when the batch has finished. If it isn't worth retrying, don't call this: carry on without it.",
     roles: ["manager"],
     input: toolSchemas.retry_subagent,
     handler: agentTools.retrySubagent,

@@ -462,6 +462,20 @@ restart, whoever is back first takes what is queued. A run that has started
 stays where it is. A session whose worker is full or off goes on with another, which
 clones its repositories again.
 
+**A manager's choice.** `list_workers` tells a manager which workers take its
+workspace's work (`workspace-workers.ts`): for each whether it can start a run now and
+why not, its priority, sessions and free slots, whether agents there get the GPU, the
+machine's memory and CPU use and the limits per session. That is more than the overview
+says, to every member: the GPU's name and the limits, which an agent there could see
+itself. `spawn_subagents` takes one of them as a subagent's `worker`
+(`subagents.worker`). Then no other takes its runs, whatever the priorities, which it is
+part of the conditions above for; a retry stays there unless the manager names another,
+or `any`. A choice that can't work (unknown, offline, turned off, a problem, no
+containers for the workspace's image) is refused, so the manager can make another. One
+that is full, or getting ready, is taken, and the answer says that the subagent waits.
+When the worker goes away later the subagent waits too, and its session says for what;
+when it is removed, the subagent fails, which wakes its manager.
+
 A claimed run has 2 minutes until its runner starts. While heartbeats list it as
 `creating` that is extended, up to 15 minutes after the claim: unpacking session
 files or a large image takes that long. While nobody may claim a run, its session
@@ -473,7 +487,7 @@ says why, with the worker's or the build's own message (`queue-notice.ts`).
 | `PATCH /api/workers/:id/settings` | `WorkerSettingsPatch` → the worker, which gets them with its next heartbeat. Needs a browser session: an agent with an API key could turn its own sandbox off |
 | `POST /api/workers` | `{ name, organizationId? }` → `{ worker, token }`. The only time the token is shown. Needs a browser session: an API key can't create one |
 | `POST /api/workers/:id/organization` | `{ organizationId }`, null for public → the worker |
-| `DELETE /api/workers/:id` | Revokes the token at once. The worker's runs are handled as if it had gone silent |
+| `DELETE /api/workers/:id` | Revokes the token at once. The worker's runs are handled as if it had gone silent; a subagent that was to run only there fails |
 
 A name is the worker's id: up to 64 letters, digits, `.`, `_` and `-`, starting
 with a letter or digit, and not `local`.
