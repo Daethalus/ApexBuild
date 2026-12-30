@@ -268,22 +268,52 @@ for no single workspace. A repository can't be removed while the image is built
 from it. When the person who saved a Dockerfile loses access to its repository,
 builds fail and say that another admin has to save it again.
 
-**Work done ahead for agents.** A Dockerfile can have the project ready, its packages
-installed and built, and a schedule keeps that fresh:
+### Repositories that are ready in the image
+
+A new session's clone starts from what the image has at `/opt/apex-workspace/<repository>`,
+with its packages and build output, so agents build only what changed since. The Dockerfile
+makes it, and a schedule keeps it fresh:
 
 ```dockerfile
-FROM node:24
-COPY . /opt/app
-RUN cd /opt/app && npm ci && npm run build
+FROM debian:trixie
+RUN apt-get update && apt-get install -y git ca-certificates g++ cmake ninja-build
+COPY . /workspace/engine
+RUN cd /workspace/engine && cmake -B build -G Ninja && cmake --build build \
+ && mkdir -p /opt/apex-workspace && mv /workspace/engine /opt/apex-workspace/engine
 ```
 
+There is no setting: the folder is the whole agreement. ApexBuild's article `apex-images`
+(`apps/server/knowledge/`) tells agents how to write such a Dockerfile and how to work with
+the clone.
+
+- **Built where sessions work, then moved.** CMake refuses a build folder that was made at
+  another path, and ccache finds nothing there once debug information is on. It can't stay in
+  `/workspace`: a session's files are mounted over it.
 - `COPY` takes the worker's fresh clone of the repository, one commit deep, so a private
   one needs no token. The build has none: `RUN git clone` works for public ones only.
-- Not in `/workspace`: a session's files are mounted over it.
-- Runs are root with `HOME=/root`, so what package managers keep there (`~/.npm`) is
-  used by an agent's own install in its clone. It can also copy from `/opt/app`, if its
-  instructions say that this is there.
-- Every new commit on the branch builds the image again too, on every worker.
+- **Only files come from the image.** The runner (`packages/runner/src/git/prepared.ts`)
+  makes a new clone as always, without a checkout, and copies the folder's files into it with
+  their times, and its index. Git compares contents once, then writes the files that differ from
+  the branch and deletes those that are gone. Nothing else gets a new time, which is what Ninja
+  and Make go by. The clone's history, settings and branches are its own, and it may borrow
+  from a copy (§5) besides.
+- **Output is never committed.** A run's end commits what is new. What the folder has that
+  is neither the repository's nor ignored goes into the clone's `.git/info/exclude`.
+- **Whatever goes wrong costs only time.** Without `.git` in the folder (a `.dockerignore`
+  leaves it out), or when copying fails, it becomes an ordinary clone. The answer of
+  `clone_repository` tells the agent which of the two it got, and why.
+- Submodules that the image filled stay as plain files, unless they are at another commit now.
+  Pointers of Git LFS are checked out again, as the worker's clone doesn't have the files.
+  An image that Docker built on Windows has every file executable, which is put right first.
+- The check at the end of a build (§3) names in the log what new clones start from, and warns
+  of a folder without `.git` and of a repository left in `/workspace`.
+- Every new commit on the branch builds the image again, on every worker. Every session
+  copies the folder, so its size counts in each.
+- Everybody who can start a session in the workspace can read what is in its image,
+  also without access to the repository.
+- Runs are root with `HOME=/root`, so what tools keep there (`~/.npm`, `~/.cargo`) is used too.
+- A clone that is there already is never replaced: the agent's own build is newer.
+- `local` has no image, so none of this.
 
 A build runs in the engine's own build containers, not in a sandbox, also when the
 sandbox is on. Who may push to the repository decides what is built there.
@@ -527,8 +557,10 @@ that uses up its box's memory is reported as killed, without saying that memory 
 the reason. Before a box had only two directories (§6), none with a session started there.
 Not tried there: a GPU, and copies of repositories over Podman's own network (it had none there).
 
-Scheduled rebuilds (§4) came after that and were only tried on the fake engine: the test
-for them in `tests/real.test.ts` hasn't run yet.
+Scheduled rebuilds and repositories that are ready in the image (§4) came after that. On an
+engine they were only tried with the fake one: their tests in `tests/real.test.ts` haven't run
+yet. The runner's part was tried with real git, CMake and Ninja: of 41 C++ files, after a commit
+that changed one, added one and deleted one, two were compiled, in 0.5 seconds of CPU time instead of 19.
 
 Other tests use a fake engine;
 `packages/provider-boxlite/tests/connected.test.ts` has both providers on one, in every

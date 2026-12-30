@@ -138,6 +138,9 @@ export const BOX_SHARED = "/opt/apex";
 /** There, the copies of repositories the run got. */
 export const BOX_COPIES = `${BOX_SHARED}/repositories`;
 
+/** Where the workspace's image has repositories ready, as in a container (provider-container/guest/launch.mjs). */
+export const BOX_PREPARED = "/opt/apex-workspace";
+
 /** How often the worker gives a sign of life, and how long the helper goes on without one. */
 export const BEAT_MS = 5_000;
 export const WORKER_GRACE_MS = 30_000;

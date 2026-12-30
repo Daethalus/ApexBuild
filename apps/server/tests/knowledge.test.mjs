@@ -120,6 +120,21 @@ test("the merges article names every merge tool, so the queue's tools are known"
   assert.match(article.body, /default branch/, "it says never to push one");
 });
 
+test("the images article tells agents where a Dockerfile puts the prepared project, and how to use it", () => {
+  const article = builtin.builtinArticle("apex-images");
+  assert.ok(article, "knowledge/apex-images.md ships with the app");
+  assert.equal(article.level, "workspace");
+  // The folder that the runner takes new clones from (packages/runner/src/git/prepared.ts).
+  const dockerfiles = [...article.body.matchAll(/```dockerfile\n([^]*?)```/g)].map(([, text]) => text);
+  assert.ok(dockerfiles.length >= 2);
+  for (const text of dockerfiles) {
+    const [, name] = /^COPY \. \/workspace\/(\S+)$/m.exec(text) ?? [];
+    assert.ok(name, "it builds where sessions work");
+    assert.ok(text.includes(`mv /workspace/${name} /opt/apex-workspace/${name}`), text);
+  }
+  for (const word of ["clone_repository", ".dockerignore", "Workspace → Image"]) assert.ok(article.body.includes(word), word);
+});
+
 test("the agents article names the delegation tools and the description limit", async () => {
   const article = builtin.builtinArticle("apex-agents");
   assert.ok(article, "knowledge/apex-agents.md ships with the app");
@@ -430,6 +445,9 @@ test("search: query words, prefixes, and the parts of paths and addresses", asyn
   // The merge queue's article answers to the words agents would use for it.
   assert.equal((await find(a, "merge queue")).results[0]?.slug, "apex-merges");
   assert.ok(slugs(await find(a, "merge conflicts")).includes("apex-merges"));
+  for (const query of ["dockerfile", "prepared workspace", "workspace image", "ccache"]) {
+    assert.equal((await find(a, query)).results[0]?.slug, "apex-images", query);
+  }
 
   // A path or an address is found by its parts.
   const article = await create(a, "Vector check", "Served at https://x.example.com/a.b and .apex/deploy.yaml", "One: two.");
@@ -443,7 +461,8 @@ test("search: all words before any, title before summary before body, then the n
   const body = await create(ws, "Linting", "check check check check check check check check check check");
   const summary = await create(ws, "Reviews", "Nothing here.", "We check every pull request.");
   const title = await create(ws, "Release checklist", "Tag it.");
-  const ranked = slugs(await find(ws, "check"));
+  // ApexBuild's own articles have the word too.
+  const ranked = slugs(await find(ws, "check")).filter((slug) => !slug.startsWith("apex-"));
   assert.deepEqual(ranked.slice(0, 3), [title.slug, summary.slug, body.slug]);
 
   const both = await create(ws, "Staging", "Release to staging first.");

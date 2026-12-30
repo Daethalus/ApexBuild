@@ -30,6 +30,7 @@ import type { GitAssignment } from "@apex/protocol/runner";
 import { type Backend, errorMessage } from "../backend.ts";
 import { copyOf } from "./copies.ts";
 import { BrokenCloneError, updateClone } from "./existing-clone.ts";
+import { emptyClone, preparedFolder, takeOver } from "./prepared.ts";
 import { gitTools } from "./tools.ts";
 
 const CLONE_TIMEOUT_MS = 5 * 60_000;
@@ -165,9 +166,10 @@ export class GitWorkspace {
           if ((await exists(dir)) && (await this.#restoreExisting(entry.repository, state, signal, this.#auth(access)))) {
             return;
           }
-          await this.#clone(entry.repository, state, signal, this.#auth(access));
+          const note = await this.#clone(entry.repository, state, signal, this.#auth(access));
           await this.#configureUser(dir);
           this.#clones.set(entry.repository, state);
+          if (note) this.#notes.push(`./${entry.repository} is a new clone. ${note}`);
         } catch (err) {
           const message = shortError(err);
           this.#notes.push(`Couldn't restore ${entry.repository}: ${message}.`);
@@ -439,13 +441,13 @@ export class GitWorkspace {
       const baseBranch = fromInput ?? defaultBranch;
       await this.#validBranch(baseBranch);
       const state = { url, copy, defaultBranch, branch, baseBranch };
-      await this.#clone(name, state, signal, this.#auth(access));
+      const note = await this.#clone(name, state, signal, this.#auth(access));
       await this.#configureUser(dir);
       this.#clones.set(name, state);
       await this.#backend.reportGitState({
         repositories: [{ repository: name, branch, baseBranch, pushedSha: null }],
       });
-      return `Cloned ${name} into ./${name} on ${branch}, from ${baseBranch}.`;
+      return `Cloned ${name} into ./${name} on ${branch}, from ${baseBranch}.${note ? ` ${note}` : ""}`;
     });
   }
 
@@ -545,12 +547,10 @@ export class GitWorkspace {
     });
   }
 
-  async #clone(
-    name: string,
-    { url, copy, defaultBranch, branch, baseBranch }: CloneState,
-    signal: AbortSignal,
-    auth: NetworkAuth
-  ): Promise<void> {
+  /** Returns what the agent should know about it, if anything. */
+  async #clone(name: string, state: CloneState, signal: AbortSignal, auth: NetworkAuth): Promise<string | null> {
+    const { url, copy, defaultBranch, branch, baseBranch } = state;
+    let note: string | null = null;
     this.#onStep(`Cloning ${name}`);
     // It gets its name when it is complete: the directory may outlive a run
     // that is killed here, and half a clone looks like one with deleted files.
@@ -565,7 +565,9 @@ export class GitWorkspace {
           signal,
           auth
         );
-        await this.#checkout(dir, branch, baseBranch, defaultBranch, signal, auth);
+        const prepared = await this.#takeOverPrepared(name, dir, state, signal, auth);
+        note = prepared.note;
+        if (!prepared.done) await this.#checkout(dir, branch, baseBranch, defaultBranch, signal, auth);
       };
       if (copy && (await exists(copy)) && (await this.#isSound(copy))) {
         try {
@@ -581,9 +583,62 @@ export class GitWorkspace {
         await clone();
       }
       await moveTo(dir, path.join(this.#workdir, name));
+      return note;
     } finally {
       await rm(parent, { recursive: true, force: true }).catch(() => {});
     }
+  }
+
+  /**
+   * Start a new clone from the folder that the workspace's image has for the
+   * repository. Not `done`: there is none, or it can't be used, and the clone is
+   * still without files.
+   */
+  async #takeOverPrepared(
+    name: string,
+    dir: string,
+    { branch, baseBranch, defaultBranch }: CloneState,
+    signal: AbortSignal,
+    auth: NetworkAuth
+  ): Promise<{ done: boolean; note: string | null }> {
+    const folder = await preparedFolder(name);
+    const start = folder && (await this.#startOf(dir, branch, baseBranch, defaultBranch, signal));
+    if (!start) return { done: false, note: null };
+    this.#onStep(`Copying ${name} from the workspace's image`);
+    try {
+      const note = await takeOver(folder, {
+        dir,
+        start,
+        signal,
+        run: (args) => this.#run(args, dir, FETCH_TIMEOUT_MS, signal),
+        checkOut: () => this.#checkout(dir, branch, baseBranch, defaultBranch, signal, auth, ["--force"]),
+      });
+      return { done: true, note };
+    } catch (err) {
+      if (signal.aborted) throw err;
+      const reason = shortError(err);
+      this.#log(`Couldn't use the image's folder for ${name}:`, reason);
+      await emptyClone(dir);
+      return {
+        done: false,
+        note: `This workspace's image has a folder ready for it, which couldn't be used: ${reason}. So this is an ordinary clone, without packages or build output.`,
+      };
+    }
+  }
+
+  /** The ref that `#checkout` takes the files from. Null: the repository is empty. */
+  async #startOf(
+    dir: string,
+    branch: string,
+    baseBranch: string,
+    defaultBranch: string,
+    signal: AbortSignal
+  ): Promise<string | null> {
+    // A branch the host doesn't have (a typo, or one renamed since) still
+    // starts from real code: the remote's HEAD is its default branch.
+    const refs = [branch, baseBranch, defaultBranch, "HEAD"].map((each) => `refs/remotes/origin/${each}`);
+    for (const ref of new Set(refs)) if (await this.#hasRef(dir, ref, signal)) return ref;
+    return null;
   }
 
   /** Check out `branch`, creating it from `baseBranch` (or the default) when it is new. */
@@ -593,12 +648,14 @@ export class GitWorkspace {
     baseBranch: string,
     defaultBranch: string,
     signal: AbortSignal,
-    auth: NetworkAuth
+    auth: NetworkAuth,
+    options: readonly string[] = []
   ): Promise<void> {
     await this.#validBranch(branch);
-    if (await this.#hasRef(dir, `refs/remotes/origin/${branch}`, signal)) {
+    const start = await this.#startOf(dir, branch, baseBranch, defaultBranch, signal);
+    if (start === `refs/remotes/origin/${branch}`) {
       await this.#run(
-        ["checkout", "-B", branch, "--track", `origin/${branch}`],
+        ["checkout", ...options, "-B", branch, "--track", `origin/${branch}`],
         dir,
         FETCH_TIMEOUT_MS,
         signal,
@@ -606,16 +663,8 @@ export class GitWorkspace {
       );
       return;
     }
-    // A branch the host doesn't have (a typo, or one renamed since) still
-    // starts from real code: the remote's HEAD is its default branch.
-    const starts = [
-      `refs/remotes/origin/${baseBranch}`,
-      `refs/remotes/origin/${defaultBranch}`,
-      "refs/remotes/origin/HEAD",
-    ];
-    for (const start of new Set(starts)) {
-      if (!(await this.#hasRef(dir, start, signal))) continue;
-      await this.#run(["checkout", "-B", branch, start], dir, FETCH_TIMEOUT_MS, signal, auth);
+    if (start) {
+      await this.#run(["checkout", ...options, "-B", branch, start], dir, FETCH_TIMEOUT_MS, signal, auth);
       return;
     }
     // An empty repository: start the first branch on an unborn HEAD.

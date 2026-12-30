@@ -10,7 +10,7 @@ import {
 import { type HelperOptions, shareHelper } from "./helper.ts";
 import { Images } from "./images.ts";
 import { HelperParts } from "./parts.ts";
-import { BOX_COPIES } from "./protocol.ts";
+import { BOX_COPIES, BOX_PREPARED } from "./protocol.ts";
 import { privateProxies } from "./proxies.ts";
 import { startSandbox } from "./sandbox.ts";
 import { sessionData } from "./session-data.ts";
@@ -96,7 +96,7 @@ export async function createBoxliteProvider(options: EngineProviderOptions, inte
         image: spec.imageId ?? defaultImage,
         cpus: settings.cpus ?? SANDBOX_DEFAULT_CPUS,
         memoryMib: settings.memoryMib ?? SANDBOX_DEFAULT_MEMORY_MIB,
-        env: { ...env, ...spec.env, APEX_REPOSITORY_COPIES: BOX_COPIES },
+        env: { ...env, ...spec.env, APEX_REPOSITORY_COPIES: BOX_COPIES, APEX_PREPARED_WORKSPACE: BOX_PREPARED },
         ...(extraCa && { extraCa }),
         log,
       });

@@ -204,15 +204,23 @@ ENV APEX_RUNNER_ENTRY=/app/runner/index.js
   test("images: a Dockerfile, a run in it, and one that can't work", async () => {
     const checkout = path.join(folder, "checkout");
     mkdirSync(checkout);
-    writeFileSync(path.join(checkout, "Dockerfile"), `FROM ${STAND_IN}\nRUN echo made > /made\nENV FROM_DOCKERFILE=yes\n`);
+    writeFileSync(path.join(checkout, "Dockerfile"), `FROM ${STAND_IN}
+RUN echo made > /made
+RUN git init -q /workspace/web && cd /workspace/web && touch file && git add file && touch -d 2020-02-02T02:02:02Z output \\
+ && mkdir -p /opt/apex-workspace && mv /workspace/web /opt/apex-workspace/web
+ENV FROM_DOCKERFILE=yes
+`);
     const images = provider.images!;
     let text = "";
     const hooks = { log: (piece: string) => void (text += piece) };
     const request = { id: "img_real", kind: "dockerfile" as const, directory: checkout, dockerfile: "Dockerfile", context: ".", commit: "c1" };
     await images.prepare(request, hooks, never);
     assert.match(text, /made/);
+    assert.match(text, /New clones of web start from \/opt\/apex-workspace\/web\./);
+    assert.doesNotMatch(text, /Warning:/);
     assert.equal((await images.list())[0]!.commit, "c1");
-    assert.equal((await run(provider, "exit", { imageId: "img_real" })).info.ok, true);
+    // Build tools go by the times of files.
+    assert.match((await run(provider, "prepared", { imageId: "img_real" })).output, /ready: web, made 2020-02-02T02:02:02\.000Z/);
     await assert.rejects(images.prepare({ id: "img_alpine", kind: "registry", image: "alpine:3" }, hooks, never), /Alpine/);
     await images.prune(new Set());
     assert.deepEqual(await images.list(), []);

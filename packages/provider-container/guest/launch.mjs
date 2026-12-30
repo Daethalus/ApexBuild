@@ -17,6 +17,8 @@ const home = `${root}/opt/apex/current`;
 const workdir = `${root}/workspace`;
 /** Where the provider mounts the worker's copies of repositories, if the run gets any. */
 const copies = `${root}/opt/apex-repositories`;
+/** Where the workspace's image has repositories ready, if it does. */
+const prepared = `${root}/opt/apex-workspace`;
 const relaySocket = `${root}/run/apex/relay.sock`;
 /** The worker ends the run first when it is there. */
 const GRACE_MS = 5_000;
@@ -89,6 +91,7 @@ function environment(input, manifest, port) {
   if (port) env.APEX_BACKEND_URL = `http://127.0.0.1:${port}`;
   env.APEX_AGENT_WORKDIR = workdir;
   env.APEX_REPOSITORY_COPIES = copies;
+  env.APEX_PREPARED_WORKSPACE = prepared;
   env.APEX_RUN_TOKEN_STDIN = "1";
   return env;
 }
