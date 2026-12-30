@@ -2,6 +2,8 @@
 // API every few weeks: a new version is a deliberate commit that changes the
 // pin in package.json, `BOXLITE_VERSION` and, if need be, this file. Everything
 // else uses `BoxliteClient`, which the tests fake.
+import { readFileSync } from "node:fs";
+
 import type { Boxlite } from "@boxlite-ai/boxlite";
 
 /** Also marks the converted images: another version makes them anew. */
@@ -45,6 +47,20 @@ export interface BoxliteClient {
 const DISK_GB = 64;
 /** A VM that doesn't react to being stopped is deleted by force after this. */
 const STOP_TIMEOUT_MS = 15_000;
+
+/**
+ * The VM's process on this machine keeps a file open for each one that the box has
+ * in its cache, so this is how many of them the box can use, not how many it opens. A project
+ * with its packages and a build has more than 65,536, and then every program in the box
+ * fails with "Too many open files", whatever its own limit says.
+ */
+const MAX_OPEN_FILES = 1_048_576;
+
+/** As many as wanted, or as this process may have: a rootless engine gives less. `limits` is `/proc/self/limits`. */
+export function openFiles(limits: string): number {
+  const hard = /^Max open files\s+\S+\s+(\d+|unlimited)/m.exec(limits)?.[1];
+  return hard === undefined || hard === "unlimited" ? MAX_OPEN_FILES : Math.min(MAX_OPEN_FILES, Number(hard));
+}
 
 /** Load the SDK and take the home directory. Throws when it can't work here, e.g. without KVM. */
 export async function openBoxlite(homeDir: string): Promise<BoxliteClient> {
@@ -91,7 +107,7 @@ export async function openBoxlite(homeDir: string): Promise<BoxliteClient> {
             jailerEnabled: true,
             seccompEnabled: true,
             // Naming any of these takes the defaults away from the others.
-            maxOpenFiles: 65_536,
+            maxOpenFiles: openFiles(readFileSync("/proc/self/limits", "utf8")),
             maxProcesses: 1_024,
           },
         },

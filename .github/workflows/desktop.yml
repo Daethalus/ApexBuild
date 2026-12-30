@@ -1,10 +1,12 @@
 # Builds the desktop app's installers, each on its own system: only the agent
 # runtimes installed for the building machine go into the app. Nothing is signed
-# or published; the installers are artifacts of the run. Started by hand:
-# Actions → Desktop → Run workflow. See apps/desktop/README.md.
+# or published; the installers are artifacts of the run. For each push to the default
+# branch, and by hand with Actions → Desktop → Run workflow. See apps/desktop/README.md.
 name: Desktop
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       system:
@@ -16,13 +18,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # The build under way ends; of the pushes meanwhile only the newest is built next.
+  # Stopping it for each push would leave a busy day without any.
+  group: desktop-${{ github.event_name }}-${{ github.ref }}
+
 jobs:
   build:
     name: ${{ matrix.system }}
     strategy:
       fail-fast: false
       matrix:
-        system: ${{ fromJSON(inputs.system == 'all' && '["windows","macos","linux"]' || format('["{0}"]', inputs.system)) }}
+        # A push has no inputs.
+        system: ${{ fromJSON((inputs.system || 'all') == 'all' && '["windows","macos","linux"]' || format('["{0}"]', inputs.system)) }}
     runs-on: ${{ fromJSON('{"windows":"windows-2025","macos":"macos-15","linux":"ubuntu-24.04"}')[matrix.system] }}
     timeout-minutes: 60
     env:
@@ -31,6 +39,9 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
       # Where failed app tests leave screenshots and the app's logs.
       APEX_E2E_SHOTS: ${{ github.workspace }}/apps/desktop/release/test-output
+      # Without -noreset Xvfb starts over when its last window is gone, and turns away an
+      # app that is just opening: a test kills the app and opens it again at once.
+      XVFB: -screen 0 1280x1024x24 -noreset
     defaults:
       run:
         shell: bash
@@ -80,7 +91,7 @@ jobs:
             apps/desktop/release/*.AppImage
             apps/desktop/release/*.deb
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
           compression-level: 0
 
       - name: Prepare the tests
@@ -103,14 +114,14 @@ jobs:
         timeout-minutes: 10
         working-directory: apps/desktop
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run test:e2e; else npm run test:e2e; fi
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a -s "$XVFB" npm run test:e2e; else npm run test:e2e; fi
 
       - name: Packaged app tests (real server)
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.package.outcome == 'success' }}
         timeout-minutes: 20
         working-directory: apps/desktop
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run test:packaged; else npm run test:packaged; fi
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a -s "$XVFB" npm run test:packaged; else npm run test:packaged; fi
 
       - name: Upload what the failure left
         if: failure()

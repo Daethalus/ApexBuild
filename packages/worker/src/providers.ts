@@ -4,6 +4,7 @@ import { createLocalProvider } from "@apex/provider-local";
 import type { EngineProviderOptions } from "@apex/provider/engine";
 
 import type { ProviderSource } from "./runtimes.ts";
+import type { SelfUpdate } from "./updater.ts";
 
 export type ProviderSourceOptions = {
   backendUrl: string;
@@ -92,4 +93,22 @@ export function realProviders(options: ProviderSourceOptions): ProviderSource {
       return (await import("@apex/provider-container")).createContainerProvider(engineOptions);
     },
   };
+}
+
+/** The container this process runs in, replaced by one of another build. */
+export function realSelfUpdate(build: string, env: Readonly<Record<string, string | undefined>>): SelfUpdate {
+  const container = () => import("@apex/provider-container");
+  return {
+    build,
+    problem: async (engine) => (await container()).whyNotUpdatable(engine, { env }),
+    download: async (engine, next, signal) => (await container()).downloadBuild(engine, next, signal),
+    replace: async (engine, next) => (await container()).startReplacement(engine, next, { env }),
+  };
+}
+
+/** What the helper container of an update does: `replaceContainer` of `@apex/provider-container`. */
+export async function replaceWorkerContainer(id: string, build: string, log: (...args: unknown[]) => void): Promise<void> {
+  const { CliEngine, replaceContainer } = await import("@apex/provider-container");
+  // ApexBuild's image has Docker's client alone, which drives Podman too.
+  await replaceContainer(new CliEngine({ name: "docker", env: process.env }), id, build, log);
 }

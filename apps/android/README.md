@@ -8,8 +8,9 @@ It needs Android 10 or newer with Android System WebView 120 or newer (Google Pl
 
 ## Install it
 
-There is no published app yet. Build one, or take it from GitHub: Actions → Android → Run
-workflow, then the artifact `ApexBuild-android`. Open the `.apk` on the phone and allow the
+There is no published app yet. Build one, or take the newest from GitHub, which builds each push to
+`main`: Actions → Android, the newest run, then the artifact `ApexBuild-android` (kept 7 days;
+GitHub wants you signed in). Open the `.apk` on the phone and allow the
 installation from there, or `adb install <file>`.
 
 The first start asks for the server's address:

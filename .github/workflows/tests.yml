@@ -1,0 +1,50 @@
+# Everything in ApexBuild's image, tested from source: after each push to the default
+# branch, and before an image is published (image.yml). It needs no secrets.
+#
+# The desktop app's tests are in desktop.yml, those with real container engines in
+# runtimes.yml.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # `github.workflow` is the caller's name: a push doesn't stop an image's tests.
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Types, run: npm run typecheck }
+          - { name: Server, run: npm test -w apps/server }
+          - { name: Web app, run: npm test -w apps/web, browser: true }
+          - { name: Runner and agents, run: npm test -w packages/runner -w packages/agent -w packages/agent-claude-sdk -w packages/agent-codex -w packages/agent-pi }
+          - { name: Worker and containers, run: npm test -w packages/worker -w packages/provider-container -w packages/provider-local -w packages/git -w packages/mcp -w packages/protocol }
+          - { name: Sandboxes, run: npm run build -w packages/provider-boxlite && npm test -w packages/provider-boxlite }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install a browser
+        if: matrix.browser
+        run: npx playwright install --with-deps --only-shell chromium
+        working-directory: apps/web
+      - run: ${{ matrix.run }}

@@ -1,7 +1,8 @@
 // The `apexbuild` command. Without an argument it is the server: it prints
 // `APEX_READY {"url":"…"}` when it serves, and stops on SIGINT, SIGTERM, the
 // IPC message `{ "type": "shutdown" }` or when the process that started it goes
-// away. `apexbuild worker` is an external worker instead (`worker-command.ts`).
+// away. `apexbuild worker` is an external worker instead (`worker-command.ts`), and
+// `apexbuild replace-worker` the helper that updates one (`replace-worker.ts`).
 import type { RunningServer } from "./start.ts";
 
 const command = process.argv[2];
@@ -55,10 +56,12 @@ async function serve() {
 
 try {
   if (command === "worker") await (await import("./worker-command.ts")).runWorker();
+  else if (command === "replace-worker") await (await import("./replace-worker.ts")).replaceWorker(process.argv.slice(3));
   else if (command === undefined) await serve();
   else throw new Error(`Unknown command "${command}". Use no command for the server, or "worker".`);
 } catch (err) {
   const what = command === "worker" ? "The worker" : "ApexBuild";
-  console.error(`${what} couldn't start: ${err instanceof Error ? err.message : String(err)}`);
+  if (command === "replace-worker") console.error(`The update failed: ${err instanceof Error ? err.message : String(err)}`);
+  else console.error(`${what} couldn't start: ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
 }

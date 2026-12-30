@@ -6,6 +6,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { type ClaimedRun, type HeartbeatResponse, type SandboxExit, WORKER_SHUT_DOWN } from "@apex/protocol/dispatch";
 import { MAX_RUN_ISSUE_OUTPUT_CHARS } from "@apex/protocol/run-issues";
+import { WORKER_CONNECTED } from "@apex/protocol/updates";
+import type { WorkerStatus } from "@apex/protocol/worker-settings";
 import type { Sandbox, SandboxExitInfo } from "@apex/provider";
 
 import {
@@ -23,6 +25,7 @@ import { Repositories } from "./repositories.ts";
 import { type ProviderSource, type Runtime, Runtimes, type RuntimesOptions } from "./runtimes.ts";
 import { SessionFiles, type SessionFilesOptions } from "./session-files.ts";
 import { configFrom } from "./settings.ts";
+import { type SelfUpdate, Updater, type UpdaterOptions } from "./updater.ts";
 
 export const HEARTBEAT_MS = 5_000;
 const CLAIM_ERROR_MIN_MS = 1_000;
@@ -88,10 +91,13 @@ export type WorkerOptions = ProviderSource & {
    * has stopped working by then and ends its runs.
    */
   onFatal?: (err: Error) => void;
+  /** Lets the server update this worker. Absent for one that wasn't published, and for the server's own. */
+  selfUpdate?: SelfUpdate;
   heartbeatMs?: number;
   /** Shorter times, for tests. */
   times?: Pick<RuntimesOptions, "detectMs" | "retryMinMs" | "retryMaxMs"> &
-    Pick<SessionFilesOptions, "reportMs" | "soonMs"> & { imageCheckMs?: number; imageRetryMs?: number; leftMs?: number };
+    Pick<SessionFilesOptions, "reportMs" | "soonMs"> &
+    Pick<UpdaterOptions, "pollMs" | "replaceMs"> & { imageCheckMs?: number; imageRetryMs?: number; leftMs?: number };
 };
 
 /**
@@ -110,6 +116,7 @@ export class SandboxWorker {
   /** What is on engines that aren't used any more. */
   readonly #left: LeftBehind;
   readonly #load = new MachineLoad();
+  readonly #updater: Updater | null;
   /** What goes with the current provider. */
   #stores: { runtime: Runtime; images: Images | null; files: SessionFiles; repositories: Repositories | null } | null = null;
   /** The images of the last provider end their work before those of the next begin. */
@@ -160,6 +167,21 @@ export class SandboxWorker {
       log,
       changed: () => this.#news(),
     });
+    this.#updater = options.selfUpdate
+      ? new Updater({
+          self: options.selfUpdate,
+          idle: () => !this.#held.size && !this.#destroying.size && !this.#claim && !this.#stores?.images?.busy,
+          changed: () => this.#news(),
+          tell: async () => {
+            // The one in flight was written before.
+            await this.#heartbeat;
+            return (await this.heartbeat()) !== null;
+          },
+          log,
+          ...(times?.pollMs && { pollMs: times.pollMs }),
+          ...(times?.replaceMs && { replaceMs: times.replaceMs }),
+        })
+      : null;
   }
 
   get tracked() {
@@ -176,8 +198,15 @@ export class SandboxWorker {
   #news() {
     const { current, config } = this.#runtimes;
     if (this.#stores?.runtime !== current) this.#useStores(current);
+    if (current) this.#updater?.use(current.engine);
     const claim = this.#claim;
-    if (claim && (claim.runtime !== current || !config?.settings.enabled || claim.slots !== config.settings.slots)) {
+    if (
+      claim &&
+      (claim.runtime !== this.#runtimes.forRuns ||
+        !config?.settings.enabled ||
+        claim.slots !== config.settings.slots ||
+        this.#updater?.holding)
+    ) {
       claim.abort.abort();
     }
     this.#wake();
@@ -258,6 +287,7 @@ export class SandboxWorker {
    */
   async drain(ms: number): Promise<void> {
     this.#draining.abort();
+    this.#updater?.stop();
     // Each provider closes after its last run; one being made isn't used any more.
     void this.#runtimes.stop();
     this.#news();
@@ -286,7 +316,7 @@ export class SandboxWorker {
       delay = Math.min(delay * 2, CONNECT_MAX_MS);
     }
     this.#connected = true;
-    this.#options.log("Connected.");
+    this.#options.log(WORKER_CONNECTED);
     this.#heartbeatTimer = setInterval(
       () => void this.heartbeat(),
       this.#options.heartbeatMs ?? HEARTBEAT_MS
@@ -322,6 +352,7 @@ export class SandboxWorker {
   /** Stop claiming and heartbeating; runs in progress are left to `stop`. */
   #halt() {
     this.#stopping.abort();
+    this.#updater?.stop();
     if (this.#heartbeatTimer) clearInterval(this.#heartbeatTimer);
     if (this.#newsTimer) clearTimeout(this.#newsTimer);
     this.#wake();
@@ -352,8 +383,8 @@ export class SandboxWorker {
     const signal = AbortSignal.any([this.#stopping.signal, this.#draining.signal]);
     let delay = CLAIM_ERROR_MIN_MS;
     while (!signal.aborted) {
-      const { config, current: runtime } = this.#runtimes;
-      const slots = config?.settings.enabled ? config.settings.slots : 0;
+      const { config, forRuns: runtime } = this.#runtimes;
+      const slots = config?.settings.enabled && !this.#updater?.holding ? config.settings.slots : 0;
       const free = slots - this.#tracked.size - this.#destroying.size;
       if (free <= 0 || !runtime) {
         await this.#change();
@@ -493,7 +524,7 @@ export class SandboxWorker {
     if (signal.aborted) return;
     const stopped = new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
     await Promise.race([this.#runtimes.check(runtime), stopped]);
-    if (this.#runtimes.current === runtime) return;
+    if (this.#runtimes.forRuns === runtime) return;
     // The one in flight was written before.
     await this.#heartbeat;
     await this.heartbeat();
@@ -553,6 +584,17 @@ export class SandboxWorker {
     }
   }
 
+  /** How far it is with its settings, unless an update keeps it from taking runs anyway. */
+  #status(): WorkerStatus | undefined {
+    const { status } = this.#runtimes;
+    if (!status || !this.#updater?.holding) return status;
+    const left = this.#held.size;
+    const message = left
+      ? `It is updating ApexBuild and takes no new runs until the last ${left === 1 ? "one is" : `${left} are`} over.`
+      : "It is updating ApexBuild, which takes a minute.";
+    return { ...status, state: "preparing", message };
+  }
+
   /** One heartbeat, or the one in flight. `null` when it failed. */
   heartbeat(): Promise<HeartbeatResponse | null> {
     this.#heartbeat ??= this.#sendHeartbeat().finally(() => {
@@ -566,7 +608,9 @@ export class SandboxWorker {
     const { signal } = this.#stopping;
     if (signal.aborted) return null;
     // Only from memory: a slow provider must not hold up a heartbeat.
-    const { config, capabilities, status, current } = this.#runtimes;
+    const { config, capabilities, current } = this.#runtimes;
+    const status = this.#status();
+    const update = this.#updater?.report;
     // A draining worker has no free slot: what it still runs is all it takes.
     const slots = this.#draining.signal.aborted ? Math.max(1, this.#tracked.size) : (config?.settings.slots ?? 1);
     // Before there is a provider, or between two: that of the runs, or the
@@ -595,6 +639,8 @@ export class SandboxWorker {
           load: this.#load.read(),
           ...(images && { images }),
           ...(sessionData && { sessionData }),
+          ...(this.#updater && { version: this.#updater.version }),
+          ...(update && { update }),
         },
         signal
       );
@@ -609,6 +655,7 @@ export class SandboxWorker {
           this.#retire(tracked, "The backend no longer wants the run's sandbox.");
         }
       }
+      this.#updater?.follow(res.update?.build ?? null);
       const news = configFrom(res, this.#runtimes.config);
       if (news) this.#runtimes.apply(news);
       if (res.images) {

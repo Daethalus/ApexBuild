@@ -225,6 +225,35 @@ docker compose up -d
 
 ## Update
 
+### From the app
+
+Server settings → Updates says which version the server and its workers are, and updates
+them. It needs something that can restart the server with the newest image, because the
+server can't do that itself:
+
+1. Run the server from `ghcr.io/daethalus/apexbuild:latest`, without a fixed version.
+2. Enter the restart address: a POST to it has to pull the image and start the server again.
+   For a service in [Coolify](https://coolify.io) it is
+   `https://<your Coolify>/api/v1/services/<its id>/restart?latest=true`. The page shows the id.
+3. Enter the token for it. In Coolify, create one under Keys & Tokens with the permission `deploy`
+   alone.
+
+Then "Update now" works, and "Update automatically" does it each day at the time you choose. Choose
+one after your daily backup: before an update, the server copies its database into its own
+data directory, which helps to go back but not when the disk breaks.
+
+The workers follow by themselves, one after the other. Each first lets its runs finish, however long
+they take, and goes back to its old version if the new one doesn't connect. A worker that
+was started before there were updates (a version without `APEX_BUILD`) has to be updated by hand once. On its
+machine a stopped container `apexbuild-worker-updater` stays behind, whose log says how the last update went.
+
+**If the server doesn't start after an update**, `docker compose logs server` (in Coolify: Logs)
+says why. To go back, run the old version, `ghcr.io/daethalus/apexbuild:sha-…`, whose name is in the name of the
+newest file in the data directory's `before-update` folder. If that says that a newer version used the database, stop the server and put
+this copy in place of `apex.db`, without `apex.db-wal` and `apex.db-shm`. What happened since the update is lost.
+
+### By hand
+
 Back up first. Then:
 
 ```sh
@@ -269,7 +298,7 @@ docker image prune -f --filter "label=build.apex.install=$id"
 docker volume ls -q --filter "label=build.apex.install=$id" | xargs -r docker volume rm
 ```
 
-On another worker's machine, remove `apexbuild-worker` first, set `id=…` to the same
+On another worker's machine, remove `apexbuild-worker` and `apexbuild-worker-updater` first, set `id=…` to the same
 id, and go on from "Containers". If the server is gone already, this shows the ids there are:
 
 ```sh
@@ -310,9 +339,10 @@ The app reads `APEX_IMAGE` from your login shell (`~/.zshrc`, `~/.bash_profile`)
 
 For the repository's owner:
 
-1. Actions → Image → Run workflow, on the default branch. It builds the image for both
+1. The workflow "Image" runs each night when the default branch has something new, and by hand with Actions →
+   Image → Run workflow. It runs all tests, builds the image for both
    processors, tests it, and publishes it under the version in `apps/server/package.json`, `latest`
-   and the commit.
+   and the commit. **Servers that update automatically take each `latest`.**
 2. **Once**: a new package is private. Open it on GitHub (your profile or organization →
    Packages → `apexbuild`), then Package settings → Change visibility → Public. Until then only
    machines with `docker login ghcr.io` get it.

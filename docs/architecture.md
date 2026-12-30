@@ -137,6 +137,7 @@ Every variable is optional.
 | `APEX_RUNNER_ENTRY` | `../runner/index.js` next to the bundle, or this checkout's runner | The runner's entry script, run with `process.execPath` |
 | `APEX_IMAGE` | found by itself | ApexBuild's own image for the container runtime, for a machine that can't get the public one ([runtimes.md](runtimes.md) §3) |
 | `APEX_SECRETS_KEY` | generated | 32 bytes in base64; overrides `secrets.key` |
+| `APEX_BUILD`, `APEX_BUILT_AT` | set by a published image | Which build this is, for updates (§5.10). Nobody else sets them |
 
 How the built-in worker runs agents, and how many at once, isn't in the
 environment: those are settings in the app ([runtimes.md](runtimes.md) §2),
@@ -158,7 +159,8 @@ own variables, and reads none of the server's above except
 
 Data directory: `apex.db`, `secrets.key` (generated on first start, mode
 0600), `files/`, `sandboxes/` (runs of the `local` runtime and the clones images
-are built from; with containers, session files are in the engine's volumes), and `apex.lock` while a server runs: a second
+are built from; with containers, session files are in the engine's volumes), `before-update/`
+(copies of the database, §5.10), and `apex.lock` while a server runs: a second
 server on the same directory refuses to start. A run's temp directory is in the
 system's temp folder instead, because Claude Code's sandbox needs a short path.
 
@@ -667,6 +669,61 @@ and copying.
 Agents' containers can reach the computer's address in its local network, as they can
 reach any other. The server treats them as another device there, so they get nothing
 without a code or a key.
+
+### 5.10 Updates
+
+A server and its external workers become newer builds from the app: Server settings →
+Updates, `/api/updates` (`@apex/protocol/updates`). `server` mode only: the desktop app has
+installers. The steps for a person are in [deploy.md](deploy.md#update).
+
+**A build** is a published image. Its name is the tag of its commit, `sha-` and 12 digits,
+and it says itself which it is and when it was made (`APEX_BUILD`, `APEX_BUILT_AT`, from the
+workflow "Image"). The newest is what the registry has as `latest`; the server reads that
+without signing in and without downloading the image (`registry.ts`). Newer means made
+later, so nothing ever goes back by itself. An image that somebody built has no name, and
+then none of this happens.
+
+**The server first.** It serves workers of its own protocol version and the one before, but
+refuses a newer one. So it goes first, and not again while an online worker still has to
+follow.
+
+1. It copies the database to `before-update/` in the data directory, because an older version
+   can't open what a newer one changed (§5.5). Two copies stay. They are for going back, not
+   a backup.
+2. It sends a POST to the address an admin entered, with the stored token. Whatever runs the
+   server pulls `latest` and starts it again. The server can't do that itself: online it should have no
+   engine's socket, and Coolify wouldn't know of it.
+3. That ends the process, so the state is in the database (`server_updates`). The next
+   process sees whether it is the new build. If it is the old one again, the update failed.
+
+With "Update automatically" this happens once a day at a chosen time, up to 3 hours late.
+Off by default. When it is off, the server asks the registry only when somebody clicks. Failures, and a
+worker that waits for more than 3 hours, land in the inbox of every server admin.
+
+**Then the workers**, one at a time, the one with the fewest runs first, so the others take
+new runs meanwhile (`worker-updates.ts`). They follow when updates are automatic, or when an admin
+asks for it. A worker says its build and whether it can replace itself with every
+heartbeat, and the answer names the build it should become:
+
+1. `downloading`: it pulls the image while its runs go on.
+2. `waiting`: it claims nothing until its last run and image build are over. There is no time
+   limit: **an update never cuts a run off on an external worker.** Its status is
+   `preparing`, so a queued run says why it waits.
+3. `replacing`: after the server heard that, it starts a helper container from the new image,
+   `<its name>-updater`, with the engine's socket and no network. A process can't replace its own container.
+4. The helper (`apexbuild replace-worker`, `packages/provider-container/src/self-update.ts`)
+   creates a container with the options of the old one, stops the old one, starts the new one under its name, and waits up to 3
+   minutes until that is connected. Then it deletes the old container and image. If the new one
+   doesn't connect, the old one is started again. The server sees the old build
+   after `replacing`, counts that as failed and tries again after 6 hours.
+
+What the old container was started with is read back from the engine
+(`replacement.ts`). An option that can't be carried over makes the worker say that it can't
+update itself, and why, before anything is stopped. So do `APEX_IMAGE`, a worker that isn't in a container, and one without containers.
+
+**The server names a build, never an image.** The worker makes the image's name itself, from
+`ghcr.io/daethalus/apexbuild` and a name that looks like a build's. Otherwise whoever breaks into the
+server could run anything as root on every worker's machine.
 
 ## 6. Web contract
 

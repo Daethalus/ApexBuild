@@ -14,6 +14,7 @@ const worker = await startWorker({
   denyRead: ["/data"],        // what guarded agents must not read
   apexImage: null,            // APEX_IMAGE: ApexBuild's own image, else it is found
   release: null,              // the version of a released build; null in a checkout
+  build: "sha-…",             // the published build this is: the server may update it. Absent: it may not
   log: (...args) => console.log(...args),
   onFatal: (err) => {},       // the server refused this worker; it has stopped
 });
@@ -39,6 +40,7 @@ await worker.stop();          // ends the runs, reports them, resolves
 | `image-log.ts` | Sends a build's log, with the token masked |
 | `session-files.ts` | Lists what sessions keep, and does what the server answers |
 | `repositories.ts` | Makes and updates the copies of repositories that clones borrow from, beside the runs |
+| `updater.ts` | Becomes the server's build: downloads it, waits for the runs, has the container replaced |
 | `left-behind.ts` | The same for an engine that isn't used any more, and deletes the rest of what is there |
 
 A heartbeat is written from memory only, so nothing a provider does can delay it.

@@ -110,6 +110,11 @@ export class Images {
     return this.#known || this.#wanted === null || Date.now() - this.#since >= KNOWN_WAIT_MS;
   }
 
+  /** It pulls or builds one now. */
+  get busy(): boolean {
+    return this.#working !== null;
+  }
+
   /** For heartbeats. Undefined while it isn't known. */
   report(): ImageReport[] | undefined {
     if (!this.#known) return undefined;

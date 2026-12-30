@@ -12,7 +12,7 @@ import {
   WorkerTakenOverError,
 } from "@apex/worker";
 
-import { apexImage, externalWorkerConfig, runnerEntry } from "./server/config.ts";
+import { apexImage, currentBuild, externalWorkerConfig, runnerEntry } from "./server/config.ts";
 import { findRunner, release } from "./worker.ts";
 
 /**
@@ -70,7 +70,9 @@ export async function runWorker(): Promise<void> {
   process.on("SIGTERM", () => void stop());
 
   log(`Taking runs from ${serverUrl}.`);
+  const build = currentBuild();
   worker = await startWorker({
+    ...(build && { build: build.id }),
     backendUrl: serverUrl,
     token,
     sandboxRoot: sandboxRoot(),

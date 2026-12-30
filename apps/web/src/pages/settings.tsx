@@ -13,6 +13,7 @@ export { ModelSecretsSettings } from "@/components/model-secrets/model-secrets-s
 export { NotificationSettings } from "@/components/settings/notification-settings";
 export { OrganizationsSettings } from "@/components/organizations/organizations-settings";
 export { RegistrationSettings } from "@/components/registration/registration-settings";
+export { UpdatesSettings } from "@/components/updates/updates-settings";
 export { WorkersPage } from "@/components/workers/workers-page";
 
 /**

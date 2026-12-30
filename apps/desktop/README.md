@@ -32,7 +32,7 @@ npm run dev         # needs the builds; `npm run dev:desktop` in the root makes 
 npm run typecheck
 npm test            # unit, lifecycle and app tests with a fake server; needs a display
                     # (in two parts: npm run test:unit, npm run test:e2e)
-xvfb-run -a npm test                 # on a headless Linux machine
+xvfb-run -a -s -noreset npm test     # on a headless Linux machine
 npm run package     # installers in release/, for the platform it runs on
 npm run package -- --dir             # unpacked only
 npm run test:packaged                # the packaged app with the real server
@@ -49,7 +49,7 @@ npm run test:packaged                # the packaged app with the real server
   against a package that holds the fake server.
 - `test:packaged` needs a package made from the real builds (`npm run build` in
   the root, then `npm run package -- --dir`). No model is called and your own
-  credentials and sign-ins are left out, so it passes without a network: `unshare -rn sh -c 'ip link set lo up && xvfb-run -a npm run test:packaged'`.
+  credentials and sign-ins are left out, so it passes without a network: `unshare -rn sh -c 'ip link set lo up && xvfb-run -a -s -noreset npm run test:packaged'`.
 - The app drops inherited `APEX_*` variables, except `APEX_IMAGE`. A test turns the scripted runtime
   on with `test-env.json` in the app's `resources` (see `src/main/env.ts`).
 - If Electron's binary is missing, run `npx install-electron`.
@@ -108,11 +108,12 @@ of the building machine go into the app (`scripts/stage.mjs`). Build first
 (`npm run build` in the root). `apps/desktop` and `apps/server` must have the same
 version: it names the image the app downloads.
 
-The workflow `.github/workflows/desktop.yml` does this on GitHub: Actions →
-Desktop → Run workflow, choosing all systems or one (to repeat a failed one).
-GitHub offers it once the file is on the default branch. It builds Windows x64
+The workflow `.github/workflows/desktop.yml` does this on GitHub for each push to `main`:
+Actions → Desktop, the newest run, then Artifacts at its end (GitHub wants you signed in). When
+pushes come faster than it builds, only the newest of them is built. By hand it is Run
+workflow there, for all systems or one (to repeat a failed one). It builds Windows x64
 (`.exe`), macOS Apple silicon (`.dmg`, `.zip`) and Linux x64 (`.AppImage`,
-`.deb`), and uploads each as `ApexBuild-<system>-<arch>` (kept 3 days) before
+`.deb`), and uploads each as `ApexBuild-<system>-<arch>` (kept 7 days) before
 running the unit, app and packaged tests. A failed test turns the job red but
 leaves the installers; screenshots and logs are then in
 `test-output-<system>-<arch>`.

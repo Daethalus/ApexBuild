@@ -17,6 +17,8 @@ export type Detected = {
   engine: ContainerEngine | null;
   /** ApexBuild's image, for `EngineProviderOptions.apexImage`. It may still have to be pulled. */
   apexImage: string;
+  /** What gave no answer in time: it may work, on a machine that is busy. Absent: nothing. */
+  slow?: ("docker" | "podman" | "sandbox" | "gpu")[];
 };
 
 export type DetectOptions = {
@@ -38,7 +40,7 @@ const TRY_TIMEOUT_MS = 30_000;
 export type MakeEngine = (options: ConstructorParameters<typeof CliEngine>[0]) => ContainerEngine;
 export type DetectInternals = { make?: MakeEngine; platform?: string; self?: SelfSources };
 
-type Found = { engine: ContainerEngine | null; availability: Availability; info?: DockerInfo };
+type Found = { engine: ContainerEngine | null; availability: Availability; info?: DockerInfo; slow?: boolean };
 
 type DockerVersion = {
   Server?: { Version?: string; Platform?: { Name?: string }; Components?: { Name?: string; Version?: string }[] | null } | null;
@@ -60,6 +62,10 @@ const no = (reason: string): Availability => ({ available: false, reason: reason
 /** Until ApexBuild's image is here, a container can't try it. */
 const NOT_KNOWN: Availability = { ...no("Not known yet: it is tried with ApexBuild's image, which comes with the first use of containers."), unknown: true };
 
+/** It was given up, not refused (`CliEngine.run`). */
+const timedOut = (error: unknown): boolean =>
+  /didn't finish within/.test(`${errorText(error)}\n${(error as { stderr?: string }).stderr ?? ""}`);
+
 /** Why an engine's client got no answer, and what to do. */
 export function engineProblem(name: "docker" | "podman", error: unknown, platform: string = process.platform): string {
   const title = name === "docker" ? "Docker" : "Podman";
@@ -71,7 +77,7 @@ export function engineProblem(name: "docker" | "podman", error: unknown, platfor
       ? "This user may not use Docker. Add it to the docker group (sudo usermod -aG docker <user>) and sign in again, or give the worker's container access to the socket's group."
       : `Podman was denied access: ${errorText(error)}`;
   }
-  if (/didn't finish within/.test(text)) return `${title} doesn't answer. Restart it.`;
+  if (timedOut(error)) return `${title} doesn't answer. Restart it.`;
   if (/cannot connect|failed to connect|is the docker daemon running|connection refused|no such file|cannot find the file/i.test(text)) {
     if (name === "podman") return platform === "linux" ? "Podman's service isn't running." : "Podman's machine isn't running. Start it with podman machine start.";
     return platform === "linux"
@@ -97,7 +103,7 @@ async function findDocker(make: MakeEngine, env: Env, platform: string): Promise
     if (!version.Server) return { engine: null, availability: no("The docker command here is Podman's. Choose Podman.") };
     info = JSON.parse((await probe.run(["info", "--format", "{{json .}}"], { timeoutMs: ASK_TIMEOUT_MS })).stdout) as DockerInfo;
   } catch (error) {
-    return { engine: null, availability: no(engineProblem("docker", error, platform)) };
+    return { engine: null, availability: no(engineProblem("docker", error, platform)), slow: timedOut(error) };
   }
   if (info.OSType && info.OSType !== "linux") {
     return { engine: null, availability: no("Docker runs Windows containers. Switch Docker Desktop to Linux containers.") };
@@ -139,7 +145,7 @@ async function findPodman(make: MakeEngine, env: Env, platform: string): Promise
       availability: { available: true, detail: version },
     };
   } catch (error) {
-    return { engine: null, availability: no(engineProblem("podman", error, platform)) };
+    return { engine: null, availability: no(engineProblem("podman", error, platform)), slow: timedOut(error) };
   }
 }
 
@@ -158,12 +164,13 @@ async function tryDevice(engine: ContainerEngine, image: string, options: string
   }
 }
 
-async function findSandbox(engine: ContainerEngine, image: string | null): Promise<Availability> {
+async function findSandbox(engine: ContainerEngine, image: string | null, slow: () => void): Promise<Availability> {
   if (!image) return NOT_KNOWN;
   try {
     await tryDevice(engine, image, ["--device", "/dev/kvm"], "/bin/sh", ["-c", "exec 3<>/dev/kvm"]);
     return { available: true };
   } catch (error) {
+    if (timedOut(error)) slow();
     const text = `${errorText(error)}\n${(error as { stderr?: string }).stderr ?? ""}`;
     if (/permission denied|operation not permitted/i.test(text)) {
       // A user's groups don't count in a rootless engine's containers.
@@ -184,7 +191,7 @@ async function findSandbox(engine: ContainerEngine, image: string | null): Promi
   }
 }
 
-async function findGpu(engine: ContainerEngine, image: string | null, info: DockerInfo | undefined): Promise<Availability> {
+async function findGpu(engine: ContainerEngine, image: string | null, info: DockerInfo | undefined, slow: () => void): Promise<Availability> {
   if (!image) {
     // Docker reports some of it. Its silence means nothing: the toolkit works
     // without being listed.
@@ -200,6 +207,7 @@ async function findGpu(engine: ContainerEngine, image: string | null, info: Dock
     for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
     return { available: true, detail: [...counts].map(([name, count]) => (count > 1 ? `${count} × ${name}` : name)).join(", ") };
   } catch (error) {
+    if (timedOut(error)) slow();
     return no(gpuProblem(engine, error));
   }
 }
@@ -226,11 +234,20 @@ export async function detect(options: DetectOptions, internals: DetectInternals 
     const missing = no(options.engine === "auto" ? "Needs Docker or Podman." : (chosen.availability.reason ?? "Needs a container engine."));
     let sandbox = missing;
     let gpu = missing;
+    const slow: NonNullable<Detected["slow"]> = [...(docker.slow ? ["docker" as const] : []), ...(podman.slow ? ["podman" as const] : [])];
     if (engine) {
       const image = (await inspectImage(engine, apexImage).catch(() => null))?.id ?? null;
-      [sandbox, gpu] = await Promise.all([findSandbox(engine, image), findGpu(engine, image, chosen.info)]);
+      [sandbox, gpu] = await Promise.all([
+        findSandbox(engine, image, () => slow.push("sandbox")),
+        findGpu(engine, image, chosen.info, () => slow.push("gpu")),
+      ]);
     }
-    return { capabilities: { ...base, docker: docker.availability, podman: podman.availability, sandbox, gpu }, engine, apexImage };
+    return {
+      capabilities: { ...base, docker: docker.availability, podman: podman.availability, sandbox, gpu },
+      engine,
+      apexImage,
+      ...(slow.length && { slow }),
+    };
   } catch (error) {
     options.log("Couldn't look at the container engines:", errorText(error));
     const failed = no(`Couldn't check: ${errorText(error)}`);

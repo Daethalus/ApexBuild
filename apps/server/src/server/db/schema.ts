@@ -37,6 +37,8 @@
 // - `workers` are the workers that connected, `worker_settings` what an admin set
 //   for them. `workspace_images` is each workspace's choice of an image and
 //   `worker_images` how far each worker is with it (docs/runtimes.md §4).
+//   `server_updates` is about newer builds of the server, which workers follow
+//   (docs/architecture.md §5.10).
 // - `escalations` is the watchdog's queue: workspace problems a director (or the
 //   user) must look at, deduplicated by source key.
 import { randomUUID } from "node:crypto";
@@ -73,6 +75,7 @@ import type { CiRun, SessionAutoMerge, SessionCi, SessionPullRequest } from "@ap
 import type { RuntimeChoice, RuntimeModel } from "@apex/protocol/agents";
 import type { TaskActor, TaskActivityKind, TaskLabelColor } from "@apex/protocol/tasks";
 import type { PlatformToolResult, RunAssignment, RunWorkspaceState } from "@apex/protocol/runner";
+import type { Build, ServerUpdate, UpdateSettings, WorkerUpdate, WorkerVersion } from "@apex/protocol/updates";
 import type { RemoteAccessSettings } from "@apex/protocol/remote-access";
 import type { RunIssueSource, RunnerHealth } from "@apex/protocol/run-issues";
 import type { WantedImage } from "@apex/protocol/dispatch";
@@ -1468,6 +1471,10 @@ export const workers = sqliteTable("workers", {
   load: jsonb("load").$type<WorkerLoad>(),
   /** The session files it keeps, in sum. Null until it said. */
   sessionData: jsonb("session_data").$type<NonNullable<WorkerInfo["sessionData"]>>(),
+  /** Its own build, as of its last heartbeat. Null for one that doesn't say. */
+  version: jsonb("version").$type<WorkerVersion>(),
+  /** How far it is with this server's build (`worker-updates.ts`). Outlives the process: the next one is the new build, or isn't. */
+  update: jsonb("update").$type<WorkerUpdate>(),
 });
 
 /**
@@ -1993,6 +2000,35 @@ export const serverSettings = sqliteTable(
     updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
   },
   (t) => [check("server_settings_single_row", sql`${t.id} = 1`)]
+);
+
+/** What is known about updates, besides what the workers say themselves. Times are ISO 8601. */
+export type UpdateState = {
+  /** The newest published build, and why the last look for it failed. */
+  newest?: Build | null;
+  checkedAt?: string;
+  checkError?: string | null;
+  server?: ServerUpdate;
+  /** The day's automatic update up to this time is done, or was before it was turned on. */
+  doneUntil?: string;
+  /** Somebody asked for the workers to follow, which counts for this build of the server. */
+  workers?: { build: string; at: string };
+  /** The workers the admins were told about, as `worker build state`. */
+  told?: string[];
+};
+
+/** Updates of this server and its workers (docs/architecture.md §5.10), one row. No row: nothing was set or looked for. */
+export const serverUpdates = sqliteTable(
+  "server_updates",
+  {
+    id: integer("id").primaryKey().default(1),
+    settings: jsonb("settings").$type<UpdateSettings>(),
+    /** `restartToken`, encrypted (`secrets.ts`), and its end. */
+    restartTokenCiphertext: text("restart_token_ciphertext"),
+    restartTokenHint: text("restart_token_hint"),
+    state: jsonb("state").$type<UpdateState>(),
+  },
+  (t) => [check("server_updates_single_row", sql`${t.id} = 1`)]
 );
 
 export type UserRow = typeof users.$inferSelect;

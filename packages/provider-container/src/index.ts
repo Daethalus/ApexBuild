@@ -12,6 +12,7 @@ export {
   containerLabels, createVolume, listVolumes, ownContainers, ownerLabels, ownVolume, prefixOf, removeContainer, removeForSure, removeLeftovers, removeVolume,
   uniqueName, volumeLabels, type Owner,
 } from "./names.ts";
+export { downloadBuild, replaceContainer, startReplacement, whyNotUpdatable } from "./self-update.ts";
 export { prepareDefaultImage } from "./default-image.ts";
 export { deleteContainerCopies, RepositoryCopies, sandboxCopiesVolume } from "./repository-copies.ts";
 export { deleteOldRelayVolumes, RELAY_MOUNT, RELAY_SOCKET, startRelay, type Relay, type RelayOptions } from "./relay.ts";

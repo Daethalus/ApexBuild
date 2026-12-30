@@ -642,6 +642,15 @@ CREATE TABLE `server_settings` (
 	CONSTRAINT "server_settings_single_row" CHECK("server_settings"."id" = 1)
 );
 
+CREATE TABLE `server_updates` (
+	`id` integer PRIMARY KEY DEFAULT 1 NOT NULL,
+	`settings` text,
+	`restart_token_ciphertext` text,
+	`restart_token_hint` text,
+	`state` text,
+	CONSTRAINT "server_updates_single_row" CHECK("server_updates"."id" = 1)
+);
+
 CREATE TABLE `session_events` (
 	`session_id` text NOT NULL,
 	`seq` integer NOT NULL,
@@ -902,7 +911,9 @@ CREATE TABLE `workers` (
 	`capabilities` text,
 	`status` text,
 	`load` text,
-	`session_data` text
+	`session_data` text,
+	`version` text,
+	`update` text
 );
 
 CREATE TABLE `workflow_run_logs` (

@@ -61,6 +61,17 @@ test("no engine, and each reason", async () => {
   assert.match((await look({ ...DOCKER, info: JSON.stringify({ OSType: "windows" }) }, absent("podman"))).capabilities.docker.reason!, /Linux containers/);
 });
 
+test("what gives no answer in time is slow, what is refused isn't", async () => {
+  const late = (what: string) => new EngineError(`docker ${what} didn't finish within 30 s.`, null, "");
+  const all = { "/dev/kvm": "", "--gpus all": "NVIDIA GeForce RTX 3090\n", "image inspect apexbuild:dev": APEX, ...DOCKER };
+  assert.equal((await look(all, absent("podman"))).slow, undefined);
+  assert.deepEqual((await look({ ...all, "/dev/kvm": late("run"), "--gpus all": late("run") }, absent("podman"))).slow, ["sandbox", "gpu"]);
+  assert.deepEqual((await look({ ...all, version: late("version") }, absent("podman"))).slow, ["docker"]);
+  assert.deepEqual((await look(late("version"), late("info"))).slow, ["docker", "podman"]);
+  assert.equal((await look(refused("Cannot connect to the Docker daemon"), absent("podman"))).slow, undefined);
+  assert.equal((await look({ ...all, "--gpus all": refused("unknown runtime nvidia") }, absent("podman"))).slow, undefined);
+});
+
 test("Podman behind Docker's client counts as Podman; podman-docker isn't Docker", async () => {
   const behind = { ...DOCKER, version: JSON.stringify({ Server: { Version: "4.9.3", Components: [{ Name: "Podman Engine", Version: "4.9.3" }] } }) };
   const { engine, capabilities } = await look(behind, absent("podman"), { engine: "podman" });

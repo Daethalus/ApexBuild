@@ -76,6 +76,13 @@ ENV APEX_DATA_DIR=/data \
     APEX_CODEX_PATH=/app/agents/codex/bin/codex \
     PI_PACKAGE_DIR=/app/agents/pi
 
+# Which published build this is, for its updates (docs/architecture.md §5.10). Empty
+# in an image that somebody builds: nothing is compared then. Last, because they
+# are different each time.
+ARG APEX_BUILD=
+ARG APEX_BUILT_AT=
+ENV APEX_BUILD=$APEX_BUILD APEX_BUILT_AT=$APEX_BUILT_AT
+
 # No USER: it starts as root to look at the engine's socket, and as-node.sh goes
 # on as `node` before anything of ApexBuild runs.
 WORKDIR /home/node
