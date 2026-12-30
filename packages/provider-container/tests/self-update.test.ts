@@ -278,6 +278,17 @@ test("the new container takes the old one's place, and the old one goes with its
   assert.match(logs.join("\n"), /Stopping apexbuild-worker, which is sha-000000000001/);
 });
 
+test("replaced by the build it already is, it keeps every name of the image", async () => {
+  const machine = new Machine();
+  const same = { ...image(OLD), RepoTags: [`${REPOSITORY}:${OLD}`, `${REPOSITORY}:latest`] };
+  machine.images.clear();
+  for (const tag of same.RepoTags) machine.images.set(tag, same);
+  await replaceContainer(machine, ID, OLD, () => {}, TIMES);
+  assert.deepEqual(machine.names, { "apexbuild-worker": "running" });
+  assert.notEqual(machine.find("apexbuild-worker").details.Id, ID);
+  assert.deepEqual([...machine.images.keys()], same.RepoTags);
+});
+
 for (const [what, prepare, why] of [
   ["never reaches the server", (m: Machine) => (m.onStart = (fresh) => void (fresh.logs = "[worker] Taking runs.\n")), /didn't reach the server within .*Taking runs/],
   [

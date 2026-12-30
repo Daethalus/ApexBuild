@@ -339,7 +339,8 @@ function SettingsForm({ data, onSaved }: { data: Updates; onSaved: (next: Update
           {coolifyResource && (
             <p className="mt-1.5 break-words text-muted-foreground text-xs">
               This server runs in Coolify. The address is your Coolify&apos;s, followed by{" "}
-              <code className="font-mono">/api/v1/services/{coolifyResource}/restart?latest=true</code>.
+              <code className="font-mono">/api/v1/services/{coolifyResource}/restart?latest=true</code>. It has to work from
+              inside this server&apos;s container, and Coolify&apos;s API has to be on: Settings → Advanced there.
             </p>
           )}
         </Field>

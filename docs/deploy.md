@@ -235,6 +235,9 @@ server can't do that itself:
 2. Enter the restart address: a POST to it has to pull the image and start the server again.
    For a service in [Coolify](https://coolify.io) it is
    `https://<your Coolify>/api/v1/services/<its id>/restart?latest=true`. The page shows the id.
+   Coolify's API is off at first: turn it on there under Settings → Advanced. The server asks from inside
+   its container, where `localhost` is itself; without a domain for Coolify, use an
+   address of the machine, such as `http://<its Tailscale address>:8000`.
 3. Enter the token for it. In Coolify, create one under Keys & Tokens with the permission `deploy`
    alone.
 
