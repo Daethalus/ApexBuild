@@ -108,15 +108,28 @@ of the building machine go into the app (`scripts/stage.mjs`). Build first
 (`npm run build` in the root). `apps/desktop` and `apps/server` must have the same
 version: it names the image the app downloads.
 
-The workflow `.github/workflows/desktop.yml` does this on GitHub for each push to `main`:
-Actions → Desktop, the newest run, then Artifacts at its end (GitHub wants you signed in). When
-pushes come faster than it builds, only the newest of them is built. By hand it is Run
-workflow there, for all systems or one (to repeat a failed one). It builds Windows x64
-(`.exe`), macOS Apple silicon (`.dmg`, `.zip`) and Linux x64 (`.AppImage`,
-`.deb`), and uploads each as `ApexBuild-<system>-<arch>` (kept 7 days) before
-running the unit, app and packaged tests. A failed test turns the job red but
-leaves the installers; screenshots and logs are then in
-`test-output-<system>-<arch>`.
+The workflow `.github/workflows/desktop.yml` does this on GitHub for each push to `main`, and
+by hand with Actions → Desktop → Run workflow. When pushes come faster than it builds, only
+the newest of them is built. It builds Windows x64 (`.exe`), macOS Apple silicon (`.dmg`,
+`.zip`) and Linux x64 (`.AppImage`, `.deb`).
+
+**Each run from `main` makes a new [release](https://github.com/Daethalus/ApexBuild/releases)**,
+`desktop-v<version>-build.<number of the run>`, with the installers of the systems that
+passed all tests:
+
+- "Latest" always has all three systems. A release that lacks one is marked "Pre-release".
+- To add the missing one, open the run and choose "Re-run failed jobs" (GitHub allows it for 30 days). That is also
+  what to do when GitHub had no Mac free ("The job was not acquired by Runner").
+- When no system passed there is only the tag, for such a re-run.
+- Another branch, or Run workflow for a single system, is a trial: no release.
+- Releases stay until somebody deletes them, about 2 GB each.
+
+The version is the app's and only changes by hand; raise it as
+[docs/deploy.md](../../docs/deploy.md#publish-the-image) says.
+
+The run itself has the installers too, as the artifacts `ApexBuild-<system>-<arch>` (kept 7 days;
+GitHub wants you signed in). They are there before the unit, app and packaged tests run, so
+also when one fails; screenshots and logs are then in `test-output-<system>-<arch>`.
 
 The installers are large (Linux's two about 820 MB). For a private repository
 they count against GitHub's artifact storage (500 MB on the Free plan), and an
