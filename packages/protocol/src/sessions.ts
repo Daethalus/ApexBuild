@@ -28,7 +28,51 @@ export type ChatTool = {
   input: Record<string, unknown>;
   output?: unknown;
   errorText?: string;
+  /**
+   * Milliseconds the call ran, once it ended. Absent for calls whose start the
+   * runtime didn't report, and for those from before calls were timed.
+   */
+  durationMs?: number;
 };
+
+/** "340ms", "2.4s", "3m 07s", "1h 12m". */
+export function formatToolDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${(Math.floor(ms / 100) / 10).toFixed(1)}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+/** How long the calls of one tool ran. */
+export type ToolTime = {
+  name: string;
+  /** Calls with a known duration. */
+  calls: number;
+  totalMs: number;
+  /** The longest call. */
+  maxMs: number;
+};
+
+/**
+ * How long each tool ran, the slowest in total first. Calls can run side by
+ * side, so the totals may add up to more than the time that passed.
+ */
+export function toolTimes(tools: Pick<ChatTool, "name" | "durationMs">[]): ToolTime[] {
+  const times = new Map<string, ToolTime>();
+  for (const { name, durationMs } of tools) {
+    if (durationMs === undefined) continue;
+    const time = times.get(name) ?? { name, calls: 0, totalMs: 0, maxMs: 0 };
+    times.set(name, {
+      name,
+      calls: time.calls + 1,
+      totalMs: time.totalMs + durationMs,
+      maxMs: Math.max(time.maxMs, durationMs),
+    });
+  }
+  return [...times.values()].sort((a, b) => b.totalMs - a.totalMs);
+}
 
 export type ChatSource = { title: string; href: string };
 
@@ -341,6 +385,8 @@ export type SessionProgressTool = {
   input: string;
   /** One-line result or error summary, cut short; absent until the call produces one. */
   output?: string;
+  /** Milliseconds the call ran (`ChatTool.durationMs`). */
+  durationMs?: number;
 };
 
 /** One activity event after a `since` cursor, summarized for polling. */

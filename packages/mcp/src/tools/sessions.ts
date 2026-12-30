@@ -5,13 +5,15 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type {
-  AccountSessionDetail,
-  ChatMessage,
-  SessionDetail,
-  SessionProgress,
-  SessionProgressTool,
-  SessionSummary,
+import {
+  type AccountSessionDetail,
+  type ChatMessage,
+  formatToolDuration,
+  type SessionDetail,
+  type SessionProgress,
+  type SessionProgressTool,
+  type SessionSummary,
+  toolTimes,
 } from "@apex/protocol/sessions";
 import { z } from "zod";
 
@@ -38,6 +40,10 @@ function messageText(message: ChatMessage): string {
   return (message.versions.at(-1) ?? "").trim();
 }
 
+/** " · 2.4s" after a tool's name; nothing for a call without a known duration. */
+const took = (tool: { durationMs?: number }): string =>
+  tool.durationMs === undefined ? "" : ` · ${formatToolDuration(tool.durationMs)}`;
+
 function toolText(message: ChatMessage, max = 300): string[] {
   return (message.tools ?? []).map((tool) => {
     const output =
@@ -54,7 +60,7 @@ function toolText(message: ChatMessage, max = 300): string[] {
     const input = Object.keys(tool.input ?? {}).length
       ? ` ${clip(JSON.stringify(tool.input), 240)}`
       : "";
-    return `  [tool ${tool.name}]${input}${output ? ` → ${output}` : ""}`;
+    return `  [tool ${tool.name}${took(tool)}]${input}${output ? ` → ${output}` : ""}`;
   });
 }
 
@@ -132,6 +138,20 @@ function sessionText(session: SessionDetail, options: { tools: boolean; maxChars
     header.push(
       `Subagents: ${session.subagents
         .map((subagent) => `${subagent.title} [${subagent.status}]`)
+        .join(", ")}`
+    );
+  }
+  // Of the whole session, also when its transcript is cut short below.
+  const times = options.tools ? toolTimes(session.messages.flatMap((message) => message.tools ?? [])) : [];
+  if (times.length) {
+    header.push(
+      `Tool time (calls can run side by side): ${times
+        .map(
+          (time) =>
+            `${time.name} ${formatToolDuration(time.totalMs)} in ${time.calls} call${time.calls === 1 ? "" : "s"}${
+              time.calls === 1 ? "" : ` (longest ${formatToolDuration(time.maxMs)})`
+            }`
+        )
         .join(", ")}`
     );
   }
@@ -263,7 +283,7 @@ function progressToolLine(tool: SessionProgressTool, index: number): string {
             : tool.state;
   const input = tool.input ? ` — ${clip(tool.input, 160)}` : "";
   const output = tool.output ? ` → ${clip(tool.output, 240)}` : "";
-  return `  ${index}. [${state}] ${tool.name}${input}${output}`;
+  return `  ${index}. [${state}] ${tool.name}${took(tool)}${input}${output}`;
 }
 
 /** A compact progress report for a session, small enough to poll. */
@@ -347,7 +367,9 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
         include_tool_calls: z
           .boolean()
           .optional()
-          .describe("Include the agent's tool calls and their results (default false)."),
+          .describe(
+            "Include the agent's tool calls, their results and how long each ran, with the total per tool (default false)."
+          ),
       },
       annotations: { readOnlyHint: true },
     },
@@ -363,7 +385,7 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
     {
       title: "Session progress",
       description:
-        "Lightweight progress view of a session, made for polling a running one: status, real last activity and what the agent is doing now, tool-call count, the last N tool calls with truncated results, commits pushed, the latest test result, and (with since) only newer activity. Small: use this instead of get_session with include_tool_calls while an agent works.",
+        "Lightweight progress view of a session, made for polling a running one: status, real last activity and what the agent is doing now, tool-call count, the last N tool calls with truncated results and how long each ran, commits pushed, the latest test result, and (with since) only newer activity. Small: use this instead of get_session with include_tool_calls while an agent works.",
       inputSchema: {
         session_id: z.string().describe("The session's id."),
         limit: z

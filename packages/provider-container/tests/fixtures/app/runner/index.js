@@ -1,7 +1,7 @@
 // A stand-in for the runner, also used in real containers (real.test.ts). It
 // writes what it saw to ./seen.json, then does what APEX_FAKE_MODE says.
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 
 let token = "";
 for await (const chunk of process.stdin) token += chunk;
@@ -45,6 +45,10 @@ if (mode === "copies") {
   } catch (error) {
     console.log(`refused ${error.code}`);
   }
+}
+if (mode === "prepared") {
+  const ready = process.env.APEX_PREPARED_WORKSPACE;
+  for (const name of readdirSync(ready)) console.log(`ready: ${name}, made ${statSync(`${ready}/${name}/output`).mtime.toISOString()}`);
 }
 if (mode === "memory") {
   const kept = [];

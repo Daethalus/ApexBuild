@@ -10,6 +10,7 @@ import { sql } from "./helpers/sql.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 
 
 import { startFakeOAuthServer } from "./helpers/fake-oauth-server.mjs";
@@ -523,4 +524,20 @@ test("a workspace's connectors stay its own", async (t) => {
   const stolen = await elsewhere.call("linear__echo", { text: "x" });
   assert.equal(stolen.isError, true);
   assert.match(stolen.content, /was removed from this workspace/);
+});
+
+test("deleting a workspace revokes the grants of its connectors", async () => {
+  const doomed = await workspace("Doomed", [[ada, "admin"]]);
+  const notion = await create({ name: "Notion", url: oauthFake.url, auth: { type: "oauth" } }, doomed.id);
+  const { authorizationUrl } = await connectors.beginConnectorSignIn({ workspaceId: doomed.id, connectorId: notion.id, userId: ada, origin: ORIGIN });
+  const { searchParams } = await oauthFake.approve(authorizationUrl);
+  const signedIn = await connectors.completeConnectorSignIn({ state: searchParams.get("state"), code: searchParams.get("code"), error: null, userId: ada });
+  assert.equal(signedIn.error, null);
+  const revoked = oauthFake.state.revoked.length;
+  const { deleteWorkspace } = await import("../src/server/workspace-deletion.ts");
+  assert.equal(await deleteWorkspace(doomed.id), true);
+  // After the deletion, which doesn't wait for the other server.
+  for (let i = 0; i < 100 && oauthFake.state.revoked.length === revoked; i++) await sleep(20);
+  assert.ok(oauthFake.state.revoked.length > revoked);
+  assert.equal(await deleteWorkspace(doomed.id), false);
 });

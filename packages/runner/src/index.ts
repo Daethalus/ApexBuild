@@ -15,6 +15,9 @@
 //                     directory that is deleted after the run)
 //   APEX_REPOSITORY_COPIES where the worker's copies of repositories are, for
 //                     clones to borrow from (default: there are none)
+//   APEX_PREPARED_WORKSPACE where the workspace's image has repositories ready,
+//                     with their build output, for new clones to start from
+//                     (default: there are none)
 //   ANTHROPIC_API_KEY and other model credentials, read by the agent
 //                     runtimes (the local provider passes the worker's). A
 //                     workspace's own (Settings → Model secrets) come with

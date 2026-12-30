@@ -54,7 +54,8 @@ const CURRENT = "bg-sidebar-accent font-medium text-sidebar-accent-foreground";
 
 /**
  * The sidebar's session list: the user's of every workspace, and the director's.
- * It stays while the user moves between the account's pages.
+ * It stays while the user moves between the account's pages. "New session" stays
+ * above it while it scrolls, except in a window too low for both.
  */
 export function SidebarSessions() {
   const pathname = usePathname();
@@ -170,87 +171,91 @@ export function SidebarSessions() {
   );
 
   return (
-    <div className="space-y-4 p-3">
-      <Link
-        aria-current={pathname === sessionsHref ? "page" : undefined}
-        className={cn(
-          buttonVariants({ variant: "outline" }),
-          "w-full justify-start",
-          pathname === sessionsHref && cn(CURRENT, "dark:bg-sidebar-accent")
-        )}
-        href={sessionsHref}
-      >
-        <PlusIcon className="size-4" />
-        New session
-      </Link>
-
-      {error && <p className="px-2 text-destructive text-xs">{error}</p>}
-      {actionError && <p className="px-2 text-destructive text-xs">{actionError}</p>}
-      {notice && (
-        <p className="px-2 text-muted-foreground text-xs">
-          {notice === "archived" ? "Session archived." : "Session deleted permanently."}{" "}
-          {notice === "archived" && (
-            <Link
-              className="underline underline-offset-2 hover:text-foreground"
-              href={"/settings/archived-sessions"}
-            >
-              View archived
-            </Link>
+    <div className="flex min-h-0 flex-1 flex-col [@media(max-height:32rem)]:block [@media(max-height:32rem)]:overflow-y-auto">
+      <div className="shrink-0 p-3">
+        <Link
+          aria-current={pathname === sessionsHref ? "page" : undefined}
+          className={cn(
+            buttonVariants({ variant: "outline" }),
+            "w-full justify-start",
+            pathname === sessionsHref && cn(CURRENT, "dark:bg-sidebar-accent")
           )}
-        </p>
-      )}
-      {!sessions && !error && (
-        <p className="px-2 text-muted-foreground text-xs">Loading sessions…</p>
-      )}
-      {sessions && total === 0 && (
-        <p className="px-2 text-muted-foreground text-xs">No sessions yet.</p>
-      )}
+          href={sessionsHref}
+        >
+          <PlusIcon className="size-4" />
+          New session
+        </Link>
+      </div>
 
-      {pinned.length > 0 && (
-        <div>
-          <p className="flex items-center gap-1 px-2 pb-1 font-medium text-muted-foreground text-xs">
-            <PinIcon className="size-3 shrink-0" />
-            Pinned
-          </p>
-          <ul className="space-y-0.5">{pinned.map(row)}</ul>
-        </div>
-      )}
-
-      {sessions && total > 0 && (
-        <div className="space-y-1">
-          <Collapsible
-            onOpenChange={(open) => setRecentView(open ? "open" : "closed")}
-            open={recentOpen}
-          >
-            <CollapsibleTrigger className="flex w-full items-center gap-1 rounded-md px-2 pb-1 font-medium text-muted-foreground text-xs transition-colors hover:text-foreground">
-              <ChevronRightIcon
-                className={cn("size-3 shrink-0 transition-transform", recentOpen && "rotate-90")}
-              />
-              Recent
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              {recent.length === 0 ? (
-                <p className="px-2 py-1 text-muted-foreground text-xs">
-                  No recent sessions.
-                </p>
-              ) : (
-                <ul className="space-y-0.5">{recent.map(row)}</ul>
-              )}
-            </CollapsibleContent>
-          </Collapsible>
-          <Link
-            aria-current={pathname === allSessionsHref ? "page" : undefined}
-            className={cn(
-              buttonVariants({ variant: "ghost", size: "sm" }),
-              "w-full justify-center text-muted-foreground",
-              pathname === allSessionsHref && CURRENT
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 pt-1 pb-3 [@media(max-height:32rem)]:overflow-visible">
+        {error && <p className="px-2 text-destructive text-xs">{error}</p>}
+        {actionError && <p className="px-2 text-destructive text-xs">{actionError}</p>}
+        {notice && (
+          <p className="px-2 text-muted-foreground text-xs">
+            {notice === "archived" ? "Session archived." : "Session deleted permanently."}{" "}
+            {notice === "archived" && (
+              <Link
+                className="underline underline-offset-2 hover:text-foreground"
+                href={"/settings/archived-sessions"}
+              >
+                View archived
+              </Link>
             )}
-            href={allSessionsHref}
-          >
-            View all
-          </Link>
-        </div>
-      )}
+          </p>
+        )}
+        {!sessions && !error && (
+          <p className="px-2 text-muted-foreground text-xs">Loading sessions…</p>
+        )}
+        {sessions && total === 0 && (
+          <p className="px-2 text-muted-foreground text-xs">No sessions yet.</p>
+        )}
+
+        {pinned.length > 0 && (
+          <div>
+            <p className="flex items-center gap-1 px-2 pb-1 font-medium text-muted-foreground text-xs">
+              <PinIcon className="size-3 shrink-0" />
+              Pinned
+            </p>
+            <ul className="space-y-0.5">{pinned.map(row)}</ul>
+          </div>
+        )}
+
+        {sessions && total > 0 && (
+          <div className="space-y-1">
+            <Collapsible
+              onOpenChange={(open) => setRecentView(open ? "open" : "closed")}
+              open={recentOpen}
+            >
+              <CollapsibleTrigger className="flex w-full items-center gap-1 rounded-md px-2 pb-1 font-medium text-muted-foreground text-xs transition-colors hover:text-foreground">
+                <ChevronRightIcon
+                  className={cn("size-3 shrink-0 transition-transform", recentOpen && "rotate-90")}
+                />
+                Recent
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                {recent.length === 0 ? (
+                  <p className="px-2 py-1 text-muted-foreground text-xs">
+                    No recent sessions.
+                  </p>
+                ) : (
+                  <ul className="space-y-0.5">{recent.map(row)}</ul>
+                )}
+              </CollapsibleContent>
+            </Collapsible>
+            <Link
+              aria-current={pathname === allSessionsHref ? "page" : undefined}
+              className={cn(
+                buttonVariants({ variant: "ghost", size: "sm" }),
+                "w-full justify-center text-muted-foreground",
+                pathname === allSessionsHref && CURRENT
+              )}
+              href={allSessionsHref}
+            >
+              View all
+            </Link>
+          </div>
+        )}
+      </div>
 
       <Dialog
         onOpenChange={(open) => !open && setConfirmDelete(null)}

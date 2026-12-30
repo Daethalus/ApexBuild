@@ -4,6 +4,7 @@
 //   GET  /api/workspaces/:workspace/image            → WorkspaceImage (members)
 //   PUT  /api/workspaces/:workspace/image            ImageSource → WorkspaceImage (admins)
 //   POST /api/workspaces/:workspace/image/rebuild    → WorkspaceImage (admins)
+//   PUT  /api/workspaces/:workspace/image/schedule   { schedule: RebuildSchedule | null } → WorkspaceImage (admins)
 //   GET  /api/workspaces/:workspace/image/log?worker=<id>  → { log } (members)
 
 export type ImageSource =
@@ -23,6 +24,19 @@ export type ImageSource =
       /** Null: the default branch. */
       branch: string | null;
     };
+
+/**
+ * When a new version of the image is made by itself, from scratch: at a time of
+ * day, on some days of the week.
+ */
+export type RebuildSchedule = {
+  /** "HH:MM", from "00:00" to "23:59". */
+  time: string;
+  /** Days of the week, 0 for Sunday to 6 for Saturday: at least one, each once, in order. */
+  days: number[];
+  /** Whose clocks count, e.g. "Europe/Berlin". */
+  timeZone: string;
+};
 
 /**
  * `queued` → `preparing` (pulling or building) → `ready` or `failed`. A failed
@@ -49,6 +63,10 @@ export type WorkspaceImage = {
   id: string | null;
   /** ISO 8601. Null while the workspace never chose one. */
   updatedAt: string | null;
+  /** Null: only a save, Rebuild or a new commit makes it again. Kept, without effect, while the image is the default. */
+  schedule: RebuildSchedule | null;
+  /** ISO 8601. When the schedule makes the next version; null while nothing is planned. */
+  nextRebuildAt: string | null;
   /** The online workers that take this workspace's runs. Empty for the default image. */
   workers: WorkerImage[];
 };

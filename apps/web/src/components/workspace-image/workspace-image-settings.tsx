@@ -29,12 +29,13 @@ import { isWorkspaceAdmin } from "@/lib/workspaces/types";
 import { formatBytes } from "@apex/protocol/files";
 import type { Repository } from "@apex/protocol/git";
 import { IMAGE_REFERENCE } from "@apex/protocol/worker-settings";
-import type { ImageSource, WorkerImage, WorkspaceImage } from "@apex/protocol/workspace-image";
+import type { ImageSource, RebuildSchedule, WorkerImage, WorkspaceImage } from "@apex/protocol/workspace-image";
 
 import { WorkspacePage } from "../workspaces/workspace-page";
 import { useWorkspaces } from "../workspaces/workspaces-provider";
 import { ImageLogDialog } from "./image-log-dialog";
 import { ImageStateBadge, isGoing } from "./image-state";
+import { RebuildScheduleFields, RebuildScheduleRow, sameSchedule, scheduleProblem } from "./rebuild-schedule";
 
 /** Often while a worker makes the image, else now and then: a new commit starts it again. */
 const pause = (image: WorkspaceImage | null) =>
@@ -89,9 +90,9 @@ function ImageSettings({ workspace, admin }: { workspace: string; admin: boolean
       {image ? (
         <div className="space-y-10">
           {admin ? (
-            <SourceForm onSaved={changed} source={image.source} workspace={workspace} />
+            <ImageForm image={image} onSaved={changed} workspace={workspace} />
           ) : (
-            <SourceView source={image.source} />
+            <ImageView image={image} />
           )}
           <Workers admin={admin} image={image} now={at} onRebuilt={changed} workspace={workspace} />
         </div>
@@ -178,17 +179,20 @@ const same = (a: ImageSource, b: ImageSource) => {
   return flat(a) === flat(b);
 };
 
-function SourceForm({
+function ImageForm({
   workspace,
-  source,
+  image,
   onSaved,
 }: {
   workspace: string;
-  source: ImageSource;
+  image: WorkspaceImage;
   onSaved: (image: WorkspaceImage) => void;
 }) {
+  const { source } = image;
   // Only the edits are kept here: a refresh never changes what someone types.
   const [edits, setEdits] = useState<Partial<Draft>>({});
+  /** Undefined: not edited. */
+  const [scheduleEdit, setScheduleEdit] = useState<RebuildSchedule | null>();
   const [status, setStatus] = useState<SaveStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [repositories, setRepositories] = useState<Repository[] | null>(null);
@@ -199,7 +203,11 @@ function SourceForm({
   // The only repository there is needs no choice.
   if (!draft.repository && repositories?.length === 1) draft.repository = repositories[0].name;
   const next = sourceOf(draft);
-  const dirty = !same(next, source);
+  const sourceDirty = !same(next, source);
+  const schedule = scheduleEdit === undefined ? image.schedule : scheduleEdit;
+  // The default image has none.
+  const scheduleDirty = draft.kind !== "default" && !sameSchedule(schedule, image.schedule);
+  const dirty = sourceDirty || scheduleDirty;
   const saving = status === "saving";
 
   useEffect(() => {
@@ -220,22 +228,34 @@ function SourceForm({
   }, [workspace]);
 
   const idle = useCallback(() => setStatus("idle"), []);
-  const edit = (change: Partial<Draft>) => {
-    setEdits((current) => ({ ...current, ...change }));
+  const edited = () => {
     setError(null);
     if (status === "saved") setStatus("idle");
+  };
+  const edit = (change: Partial<Draft>) => {
+    setEdits((current) => ({ ...current, ...change }));
+    edited();
+  };
+  const discard = () => {
+    setEdits({});
+    setScheduleEdit(undefined);
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (saving || !dirty) return;
-    const problem = problemOf(next);
+    const problem = problemOf(next) ?? (scheduleDirty ? scheduleProblem(schedule) : null);
     if (problem) return setError(problem);
     setStatus("saving");
     setError(null);
     try {
-      onSaved(await workspaceImageApi.save(workspace, next));
-      setEdits({});
+      // Apart: saving the image starts a new version of it, and a schedule alone doesn't.
+      if (sourceDirty) {
+        onSaved(await workspaceImageApi.save(workspace, next));
+        setEdits({});
+      }
+      if (scheduleDirty) onSaved(await workspaceImageApi.schedule(workspace, schedule));
+      discard();
       setStatus("saved");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't save the image.");
@@ -347,13 +367,40 @@ function SourceForm({
           ))}
       </SettingsGroup>
 
-      {draft.kind !== "default" && <p className="text-muted-foreground text-sm">{REQUIREMENTS}</p>}
+      {draft.kind !== "default" && (
+        <>
+          <div className="space-y-2 text-muted-foreground text-sm">
+            <p>{REQUIREMENTS}</p>
+            {draft.kind === "dockerfile" && (
+              <p>
+                It can also have your project cloned and built, so new sessions build only what changed since.{" "}
+                <Link
+                  className="text-foreground underline underline-offset-2"
+                  href={workspaceHref(workspace, "/knowledge/apex-images")}
+                >
+                  How to write such a Dockerfile
+                </Link>
+              </p>
+            )}
+          </div>
+          <RebuildScheduleFields
+            disabled={saving}
+            onChange={(changed) => {
+              setScheduleEdit(changed);
+              edited();
+            }}
+            pulls={draft.kind === "registry"}
+            schedule={schedule}
+            stored={image}
+          />
+        </>
+      )}
 
       <SaveBar
         dirty={dirty}
         error={error}
         onDiscard={() => {
-          setEdits({});
+          discard();
           setError(null);
         }}
         onIdle={idle}
@@ -411,7 +458,8 @@ function RepositoryRow({
 }
 
 /** The same for members, who can't change it. */
-function SourceView({ source }: { source: ImageSource }) {
+function ImageView({ image }: { image: WorkspaceImage }) {
+  const { source, schedule, nextRebuildAt } = image;
   const { label, summary } = KINDS[source.kind];
   const value = (text: string) => <p className="break-all font-mono text-sm">{text}</p>;
   return (
@@ -434,6 +482,7 @@ function SourceView({ source }: { source: ImageSource }) {
             </SettingsRow>
           </>
         )}
+        {source.kind !== "default" && schedule && <RebuildScheduleRow next={nextRebuildAt} schedule={schedule} />}
       </SettingsGroup>
       <p className="text-muted-foreground text-sm">Only workspace admins can change it.</p>
     </div>

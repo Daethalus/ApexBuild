@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 
 import { INSTALL_LABEL, WORKER_LABEL } from "@apex/provider/engine";
@@ -76,6 +78,61 @@ test("a Dockerfile: BuildKit with Docker, the classic builder with Podman behind
     } else assert.equal(prune, undefined);
     assert.ok(!engine.calls.some((args) => args[0] === "builder" || (args[0] === "buildx" && args[1] === "prune")));
   }
+});
+
+test("from scratch: the newest base image, no cached step, and Podman forgets the steps before", async (t) => {
+  for (const [name, server, flags] of [
+    ["docker", "docker", ["--pull", "--no-cache"]],
+    ["docker", "podman", ["--pull", "--no-cache"]],
+    ["podman", "podman", ["--pull=always", "--no-cache"]],
+  ] as const) {
+    const engine = newEngine(t, name);
+    engine.server = server;
+    const { provider } = await setup(t, { engine });
+    const request = { id: "img_b", kind: "dockerfile" as const, directory: "/c", dockerfile: "Dockerfile", context: ".", commit: "1" };
+    const pruned = () => engine.calls.filter((args) => args[1] === "prune");
+    await provider.images!.prepare(request, hooks(), never);
+    assert.ok(!engine.calls.some((args) => args.some((arg) => /^--(pull|no-cache)/.test(arg)) && args.includes("--file")));
+    assert.deepEqual(pruned(), []);
+    await provider.images!.prepare({ ...request, fresh: true }, hooks(), never);
+    const build = engine.calls.findLast((args) => args.includes("--file"))!;
+    assert.deepEqual(build.filter((arg) => /^--(pull|no-cache)/.test(arg)), flags);
+    if (name === "podman") assert.match(pruned()[0]!.at(-1)!, /^until=\d+s$/);
+    else assert.deepEqual(pruned(), []);
+  }
+});
+
+test("the build's log says which repositories new clones start from, and which none can", async (t) => {
+  const { engine, provider } = await setup(t);
+  const inImage: Record<string, string[]> = {
+    "/opt/apex-workspace/engine": [".git/index", "build/engine.o"],
+    "/opt/apex-workspace/with space": [".git/index"],
+    "/opt/apex-workspace/no-git": ["package.json"],
+    "/workspace/lost": [".git/index"],
+    "/workspace/output": ["file"],
+  };
+  // The files are there when check.sh, the real one, looks.
+  engine.onStart = (container) => {
+    if (container.entrypoint !== "/bin/sh") return undefined;
+    for (const [folder, files] of Object.entries(inImage)) {
+      for (const file of files) {
+        const place = path.join(container.root, folder, file);
+        mkdirSync(path.dirname(place), { recursive: true });
+        writeFileSync(place, "");
+      }
+    }
+    return undefined;
+  };
+  const request = { id: "img_b", kind: "dockerfile" as const, directory: "/c", dockerfile: "Dockerfile", context: ".", commit: "1" };
+  const log = hooks();
+  await provider.images!.prepare(request, log, never);
+  assert.deepEqual(log.text.join("").split("Checking that agents can run in it.\n")[1]!.trim().split("\n"), [
+    "New clones of engine start from /opt/apex-workspace/engine.",
+    "Warning: /opt/apex-workspace/no-git has no .git, so no clone starts from it. If a .dockerignore leaves .git out, let it in.",
+    "New clones of with space start from /opt/apex-workspace/with space.",
+    "Warning: sessions don't see /workspace/lost, as their own files are there. Move it to /opt/apex-workspace/lost.",
+    "The image is ready.",
+  ]);
 });
 
 test("a rebuilt image replaces the old one; dangling results go, others' don't", async (t) => {

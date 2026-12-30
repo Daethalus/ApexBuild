@@ -16,6 +16,7 @@ const { baseUrl } = await startTestServer({ runtime: "container" });
 const { call, signUp, makeWorkspace, queueRun, notice, addWorker, settings } = worldOf(baseUrl);
 const { encryptSecret } = await import("../src/server/secrets.ts");
 const { planWorkerImages } = await import("../src/server/worker-images.ts");
+const { sweepScheduledRebuilds } = await import("../src/server/workspace-images-store.ts");
 const admin = await signUp({ admin: true });
 
 /** Each test has its own workers, images and queue. */
@@ -34,6 +35,9 @@ const save = async (workspace, body, { user = workspace.user, status = 200 } = {
   (await call(`${workspace.base}/image`, { method: "PUT", body, headers: user.headers, status })).data;
 const rebuild = async (workspace, { user = workspace.user, status = 200 } = {}) =>
   (await call(`${workspace.base}/image/rebuild`, { method: "POST", headers: user.headers, status })).data;
+const plan = async (workspace, schedule, { user = workspace.user, status = 200 } = {}) =>
+  (await call(`${workspace.base}/image/schedule`, { method: "PUT", body: { schedule }, headers: user.headers, status })).data;
+const nightly = { time: "03:00", days: [0, 1, 2, 3, 4, 5, 6], timeZone: "Europe/Berlin" };
 const node = { kind: "registry", image: "node:24" };
 const wantedBy = async (worker, images) => (await worker.beat({ status: ready(), ...(images && { images }) })).images;
 
@@ -62,14 +66,21 @@ const dockerfile = { kind: "dockerfile", repository: "app", dockerfile: "Dockerf
 
 test("members read the workspace's image, its admins choose it", async () => {
   const workspace = await makeWorkspace(await signUp());
-  assert.deepEqual(await imageOf(workspace), { source: { kind: "default" }, id: null, updatedAt: null, workers: [] });
+  assert.deepEqual(await imageOf(workspace), {
+    source: { kind: "default" },
+    id: null,
+    updatedAt: null,
+    schedule: null,
+    nextRebuildAt: null,
+    workers: [],
+  });
   const saved = await save(workspace, { kind: "registry", image: "  ghcr.io/acme/agents:3 " });
   assert.match(saved.id, /^img_[a-z0-9]{20}$/);
   assert.deepEqual(saved.source, { kind: "registry", image: "ghcr.io/acme/agents:3" });
   assert.ok(saved.updatedAt);
 
   const member = await signUp();
-  for (const [path, method] of [["/image", "GET"], ["/image", "PUT"], ["/image/rebuild", "POST"], ["/image/log?worker=x", "GET"]]) {
+  for (const [path, method] of [["/image", "GET"], ["/image", "PUT"], ["/image/rebuild", "POST"], ["/image/schedule", "PUT"], ["/image/log?worker=x", "GET"]]) {
     const body = method === "PUT" ? node : undefined;
     const outside = await call(`${workspace.base}${path}`, { method, body, headers: member.headers });
     assert.equal(outside.status, 404, `${method} ${path} from outside`);
@@ -122,6 +133,83 @@ test("what can't be an image is refused", async () => {
   assert.equal((await imageOf(workspace)).id, null);
   const saved = await save(workspace, { ...dockerfile, dockerfile: "./docker//Dockerfile", context: "docker/", branch: "dev" });
   assert.deepEqual(saved.source, { ...dockerfile, dockerfile: "docker/Dockerfile", context: "docker", branch: "dev" });
+});
+
+test("a schedule is an admin's to set, checked, and starts nothing by itself", async () => {
+  const workspace = await makeWorkspace(await signUp());
+  assert.match((await plan(workspace, nightly, { status: 409 })).error, /default image/);
+  const { id, updatedAt } = await save(workspace, node);
+  const member = await signUp();
+  await join(workspace, member);
+  await plan(workspace, nightly, { user: member, status: 403 });
+  for (const [schedule, message] of [
+    [undefined, /object, or null/],
+    ["03:00", /object, or null/],
+    [[], /object, or null/],
+    [{ ...nightly, cron: "* * * * *" }, /no "cron"/],
+    [{ ...nightly, time: "24:00" }, /like 03:00/],
+    [{ ...nightly, time: "3:00" }, /like 03:00/],
+    [{ ...nightly, time: 3 }, /like 03:00/],
+    [{ ...nightly, days: [] }, /at least one day/],
+    [{ ...nightly, days: [7] }, /0 for Sunday/],
+    [{ ...nightly, days: ["1"] }, /0 for Sunday/],
+    [{ ...nightly, days: "1" }, /0 for Sunday/],
+    [{ ...nightly, timeZone: "" }, /missing/],
+    [{ ...nightly, timeZone: "Mars/Olympus" }, /doesn't know this time zone/],
+  ]) {
+    assert.match((await plan(workspace, schedule, { status: 400 })).error, message, JSON.stringify(schedule));
+  }
+  assert.equal((await imageOf(workspace)).schedule, null);
+
+  const planned = await plan(workspace, { ...nightly, days: [5, 1, 5] });
+  assert.deepEqual(planned.schedule, { ...nightly, days: [1, 5] });
+  assert.ok(Date.parse(planned.nextRebuildAt) > Date.now());
+  assert.deepEqual([planned.id, planned.updatedAt], [id, updatedAt], "the image stays as it is");
+  await sweepScheduledRebuilds();
+  assert.equal((await imageOf(workspace, member)).id, id, "not due yet");
+
+  // The default image has nothing to rebuild; the schedule is there again with the next image.
+  const none = await save(workspace, { kind: "default" });
+  assert.deepEqual([none.nextRebuildAt, none.schedule], [null, planned.schedule]);
+  const again = await save(workspace, node);
+  assert.ok(Date.parse(again.nextRebuildAt) > Date.now());
+  const off = await plan(workspace, null);
+  assert.deepEqual([off.schedule, off.nextRebuildAt, off.id], [null, null, again.id]);
+});
+
+test("a scheduled rebuild: once when it is due, from scratch, and runs use the image before it meanwhile", async () => {
+  const workspace = await makeWorkspace(await signUp());
+  const other = await makeWorkspace(await signUp());
+  await addRepository(workspace, workspace.user);
+  const worker = await addWorker(admin);
+  const first = await save(workspace, dockerfile);
+  const others = await save(other, node);
+  await plan(workspace, nightly);
+  await plan(other, nightly);
+  await wantedBy(worker, [{ id: first.id, state: "ready" }, { id: others.id, state: "ready" }]);
+
+  // Several nights passed with the server off.
+  await sql`update workspace_images set next_rebuild_at = ${Date.now() - 3 * 24 * 60 * 60_000} where workspace_id = ${workspace.id}`;
+  await Promise.all([sweepScheduledRebuilds(), sweepScheduledRebuilds()]);
+  const rebuilt = await imageOf(workspace);
+  assert.notEqual(rebuilt.id, first.id);
+  assert.ok(Date.parse(rebuilt.nextRebuildAt) > Date.now());
+  await sweepScheduledRebuilds();
+  assert.equal((await imageOf(workspace)).id, rebuilt.id);
+  assert.equal((await imageOf(other)).id, others.id);
+
+  const wanted = await wantedBy(worker, [{ id: first.id, state: "ready" }, { id: others.id, state: "ready" }]);
+  assert.deepEqual(wanted.filter((image) => image.id !== others.id), [
+    { id: rebuilt.id, source: dockerfile, fresh: true },
+    { id: first.id, source: dockerfile, previous: true },
+  ]);
+  const run = await queueRun(workspace);
+  const [claimed] = await worker.claim();
+  assert.deepEqual([claimed.runId, claimed.imageId], [run.runId, first.id]);
+
+  // By hand it is the cache's again.
+  const { id } = await rebuild(workspace);
+  assert.deepEqual((await wantedBy(worker)).find((image) => image.id === id), { id, source: dockerfile });
 });
 
 test("a run waits for its workspace's image and goes to a worker that has it", async () => {

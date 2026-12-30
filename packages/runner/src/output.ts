@@ -37,6 +37,8 @@ export class ReplyWriter implements AgentReply {
   /** A reasoning phase was closed; the next one starts a new paragraph. */
   #reasoningEnded = false;
   readonly #tools = new Map<string, ChatTool>();
+  /** When each tool call that runs now started. */
+  readonly #toolsSince = new Map<string, number>();
   /** What was streamed last: text and reasoning are masked as one stream each. */
   readonly #stream = new StreamRedactor();
   #streaming: "text-delta" | "reasoning-delta" = "text-delta";
@@ -100,9 +102,14 @@ export class ReplyWriter implements AgentReply {
     this.#emit({ type: "tool-updated", messageId: this.messageId, tool });
   }
 
+  toolStarted(id: string) {
+    if (!this.#toolsSince.has(id)) this.#toolsSince.set(id, Date.now());
+  }
+
   toolResult(id: string, result: string, isError: boolean) {
-    const tool = this.#tools.get(id);
-    if (!tool) return;
+    const known = this.#tools.get(id);
+    if (!known) return;
+    const tool = this.#timed(known);
     // Before it is cut, which could leave a part of a secret nobody recognises.
     const output = redactText(result);
     this.tool(
@@ -131,12 +138,21 @@ export class ReplyWriter implements AgentReply {
     if (this.#started) {
       for (const tool of this.#tools.values()) {
         if (tool.state === "input-streaming" || tool.state === "input-available") {
-          this.tool({ ...tool, state: "output-error", errorText: "Interrupted." });
+          this.tool({ ...this.#timed(tool), state: "output-error", errorText: "Interrupted." });
         }
       }
       this.#emit({ type: "message-finish", messageId: this.messageId });
     }
     this.#finished = true;
+  }
+
+  /** A tool call that ended just now, with how long it ran. */
+  #timed(tool: ChatTool): ChatTool {
+    const since = this.#toolsSince.get(tool.id);
+    if (since === undefined) return tool;
+    this.#toolsSince.delete(tool.id);
+    // The clock may have been set back meanwhile.
+    return { ...tool, durationMs: Math.max(0, Date.now() - since) };
   }
 
   /** Emit streamed text, except an end that may be the start of a secret value. */

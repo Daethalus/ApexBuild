@@ -117,3 +117,33 @@ test("an organization: create, move a workspace into it, and who can still open 
   await page.goto(organization);
   await expect(page.getByText("Move its workspaces to another organization first")).toBeVisible();
 });
+
+test("an admin deletes a workspace for everyone in it", async ({ ada, team, person, allowed }) => {
+  const { page } = ada;
+  const grace = await person("Grace Hopper");
+  allowed.push(/^GET \/api\/workspaces\/[^/]+\/access 404$/);
+  await page.goto(`/${team.slug}/members`);
+  await page.getByLabel("Search accounts by name or email").fill(grace.email);
+  await page.getByRole("button", { name: "Add Grace Hopper as member" }).click();
+  await expect(page.getByText("Grace Hopper was added to Ada Lovelace as member.")).toBeVisible();
+
+  // A member has no page for it.
+  await grace.page.goto(`/${team.slug}/tasks`);
+  await expect(grace.page.getByRole("link", { name: "Agents", exact: true })).toBeVisible();
+  await expect(grace.page.getByRole("link", { name: "General", exact: true })).toHaveCount(0);
+
+  await page.getByRole("link", { name: "General", exact: true }).click();
+  await page.getByRole("button", { name: "Delete workspace" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel(`Type ${team.name} to confirm`).fill(team.name);
+  await dialog.getByRole("button", { name: "Delete workspace" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.getByRole("button", { name: /switch workspace/ }).click();
+  await expect(page.getByRole("menuitem", { name: "Account home" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: team.name })).toHaveCount(0);
+
+  for (const { page } of [ada, grace]) {
+    await page.goto(`/${team.slug}/tasks`);
+    await expect(page.getByText("This page could not be found.")).toBeVisible();
+  }
+});

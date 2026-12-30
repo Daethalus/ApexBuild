@@ -20,6 +20,11 @@ const BUILD_TIMEOUT_MS = 6 * 60 * 60_000;
 const LAYER_LABEL = "build.apex.layer";
 /** A step this old that no image stands on any more is deleted, and made again if a build needs it. */
 const LAYER_KEEP = "336h";
+/**
+ * The newest base image and no step from the cache. Podman's bare `--pull` means
+ * another thing in each version, and its `newer` was ignored up to 5.4.
+ */
+const FRESH = { docker: ["--pull", "--no-cache"], podman: ["--pull=always", "--no-cache"] } as const;
 const IMAGE_ID = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
 
 export type CheckOptions = {
@@ -34,14 +39,30 @@ export type CheckOptions = {
   signal?: AbortSignal;
 };
 
-/** Try whether the runner works in an image. Rejects with what is missing. */
-export async function checkImage(context: HelperContext, options: CheckOptions): Promise<void> {
+/** Where an image has repositories ready for new clones (packages/runner/src/git/prepared.ts). */
+const PREPARED = "/opt/apex-workspace";
+
+/** What an image's author should know of the repositories in it. */
+function preparedNotes(said: string[]): string[] {
+  return said.flatMap((line) => {
+    const [, state, name] = /^apex-prepared (ready|no-git|hidden) (.+)$/.exec(line) ?? [];
+    if (state === "ready") return [`New clones of ${name} start from ${PREPARED}/${name}.`];
+    if (state === "no-git") {
+      return [`Warning: ${PREPARED}/${name} has no .git, so no clone starts from it. If a .dockerignore leaves .git out, let it in.`];
+    }
+    return state ? [`Warning: sessions don't see /workspace/${name}, as their own files are there. Move it to ${PREPARED}/${name}.`] : [];
+  });
+}
+
+/** Try whether the runner works in an image. Rejects with what is missing. Returns what its author should know. */
+export async function checkImage(context: HelperContext, options: CheckOptions): Promise<string[]> {
   const { image, name, arch } = options;
   if (image.os && image.os !== "linux") throw new Error(`${name} is a ${image.os} image. Runs need a Linux one.`);
   if (image.arch && arch && image.arch !== arch) {
     throw new Error(`${name} is for ${image.arch} processors, and this worker's machine has ${arch}.`);
   }
   let said: string;
+  let notes: string[];
   try {
     const { stdout } = await runHelper(context, {
       image: image.id,
@@ -51,6 +72,7 @@ export async function checkImage(context: HelperContext, options: CheckOptions):
       ...(options.signal && { signal: options.signal }),
     });
     said = lines(stdout).findLast((line) => line.startsWith("apex-check ")) ?? "";
+    notes = preparedNotes(lines(stdout));
   } catch (error) {
     if (/\/bin\/sh.*(no such file|not found)|no such file.*\/bin\/sh/is.test(errorText(error))) {
       throw new Error(`${name} has no shell (/bin/sh). Agents need an image with the usual command line tools.`);
@@ -79,6 +101,7 @@ export async function checkImage(context: HelperContext, options: CheckOptions):
   if (major < MIN_GIT[0] || (major === MIN_GIT[0] && minor < MIN_GIT[1])) {
     throw new Error(`${name} has git ${version[0]}. It needs ${MIN_GIT.join(".")} or newer.`);
   }
+  return notes;
 }
 
 /** An image under a name of its own, which nobody else moves or deletes until `release`. */
@@ -206,7 +229,8 @@ export class ContainerImages implements ImageStore {
       const image = await inspectImage(engine, making);
       if (!image) throw new Error("The engine doesn't have the image it just made.");
       hooks.log("Checking that agents can run in it.\n");
-      await checkImage(this.#context, { ...this.#context, image, name, signal });
+      const notes = await checkImage(this.#context, { ...this.#context, image, name, signal });
+      for (const note of notes) hooks.log(`${note}\n`);
       if (signal.aborted) throw new Error("Stopped.");
       return { image, reference: making, release };
     } catch (error) {
@@ -238,10 +262,12 @@ export class ContainerImages implements ImageStore {
   ): Promise<void> {
     const { engine, owner } = this.#context;
     const command = await this.#buildCommand();
+    const started = Date.now();
     try {
       await engine.run(
         [
           ...command,
+          ...(request.fresh ? FRESH[engine.name] : []),
           ...ownerLabels(owner, { [COMMIT_LABEL]: request.commit }),
           "--tag",
           making,
@@ -255,6 +281,9 @@ export class ContainerImages implements ImageStore {
       // BuildKit's own words for it come before the reason.
       throw new Error(`The build failed: ${errorText(error).replace(/^(ERROR: )?(failed to build: )?(failed to solve: )?/, "")}`);
     }
+    // Podman takes any step that matches, not the newest: the next build could
+    // go back to what this one replaced.
+    if (request.fresh) await this.#pruneLayers(`${Math.ceil((Date.now() - started) / 1000)}s`);
   }
 
   async #buildCommand(): Promise<string[]> {
@@ -272,14 +301,15 @@ export class ContainerImages implements ImageStore {
   }
 
   /**
-   * What Podman kept of builds, once it is old. Docker's BuildKit has one cache
-   * for everybody on the engine and doesn't say whose a record is, so nothing of
-   * it is deleted here: the engine limits it itself (docs/runtimes.md §3).
+   * What Podman kept of builds that no image stands on, once it is `age` old.
+   * Docker's BuildKit has one cache for everybody on the engine and doesn't say
+   * whose a record is, so nothing of it is deleted here: the engine limits it
+   * itself (docs/runtimes.md §3).
    */
-  async #pruneLayers(): Promise<void> {
+  async #pruneLayers(age = LAYER_KEEP): Promise<void> {
     const { engine, owner } = this.#context;
     if (engine.name !== "podman") return;
-    const filters = ["--filter", `label=${LAYER_LABEL}=${prefixOf(owner)}`, "--filter", `until=${LAYER_KEEP}`];
+    const filters = ["--filter", `label=${LAYER_LABEL}=${prefixOf(owner)}`, "--filter", `until=${age}`];
     await engine.run(["image", "prune", "--force", ...filters], { timeoutMs: 5 * 60_000 }).catch(() => {});
   }
 

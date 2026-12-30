@@ -15,6 +15,7 @@ import { messages, type MessageRow, sessions } from "../db/schema.ts";
 import { listRunIssues, tail } from "../run-issues.ts";
 import { ToolError, type ToolContext } from "./types.ts";
 import type { RunIssue } from "@apex/protocol/run-issues";
+import { toolTimes } from "@apex/protocol/sessions";
 
 /** Longest message text one message contributes to a `get_session` result. */
 const MAX_MESSAGE_CHARS = 4_000;
@@ -217,9 +218,10 @@ function toToolIssue(issue: RunIssue) {
   };
 }
 
-/** A message as the tool shows it: its place, role, text and tool names. */
+/** A message as the tool shows it: its place, role, text, tool names and how long those ran. */
 function toToolMessage(row: MessageRow) {
   const text = row.versions[0] ?? "";
+  const times = toolTimes(row.tools ?? []);
   return {
     position: row.position,
     role: row.role,
@@ -227,6 +229,7 @@ function toToolMessage(row: MessageRow) {
     // Tool calls are summarized by name: inputs and outputs can be huge, and
     // the surrounding messages already carry the conversation.
     ...(row.tools?.length && { tools: [...new Set(row.tools.map((t) => t.name))] }),
+    ...(times.length && { toolTimes: times }),
     ...(row.kind && { kind: row.kind }),
   };
 }

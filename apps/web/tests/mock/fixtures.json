@@ -1385,6 +1385,10 @@
      },
      "load": {
       "cpuPercent": 38,
+      "disk": {
+       "readBytesPerSecond": 13002342,
+       "writtenBytesPerSecond": 860160
+      },
       "memory": {
        "usedBytes": 13314398618,
        "totalBytes": 34359738368
@@ -1696,6 +1700,16 @@
     "updatedAt": "2026-12-27T15:20:25.775Z",
     "updatedBy": null,
     "workspace": null
+   },
+   {
+    "slug": "apex-images",
+    "source": "apex",
+    "title": "Workspace images: a Dockerfile with the project cloned and built ahead",
+    "summary": "How new sessions start from a repository that the workspace's image already cloned, installed and built (/opt/apex-workspace), how agents use such a clone without building from scratch, and how to write, check and fix the Dockerfile for it. C++ and Node examples.",
+    "level": "workspace",
+    "updatedAt": "2026-12-27T15:20:25.775Z",
+    "updatedBy": null,
+    "workspace": null
    }
   ]
  },
@@ -1735,6 +1749,15 @@
     "source": "apex",
     "title": "Merging branches (the merge queue and the merge tools)",
     "summary": "How ApexBuild merges branches, and how to see, claim and finish a merge with list_merges, claim_merge, finish_merge and release_merge.",
+    "level": "workspace",
+    "updatedAt": "2026-12-27T15:20:25.775Z",
+    "updatedBy": null
+   },
+   {
+    "slug": "apex-images",
+    "source": "apex",
+    "title": "Workspace images: a Dockerfile with the project cloned and built ahead",
+    "summary": "How new sessions start from a repository that the workspace's image already cloned, installed and built (/opt/apex-workspace), how agents use such a clone without building from scratch, and how to write, check and fix the Dockerfile for it. C++ and Node examples.",
     "level": "workspace",
     "updatedAt": "2026-12-27T15:20:25.775Z",
     "updatedBy": null
@@ -2022,6 +2045,10 @@
     },
     "load": {
      "cpuPercent": 38,
+     "disk": {
+      "readBytesPerSecond": 13002342,
+      "writtenBytesPerSecond": 860160
+     },
      "memory": {
       "usedBytes": 13314398618,
       "totalBytes": 34359738368
@@ -2838,6 +2865,8 @@
   },
   "id": "7c0f4a51-0f0a-4b52-8d0e-2f1f3c1f9a01",
   "updatedAt": "2026-12-27T15:30:00.000Z",
+  "schedule": null,
+  "nextRebuildAt": null,
   "workers": [
    {
     "workerId": "local",
@@ -2855,6 +2884,8 @@
   },
   "id": null,
   "updatedAt": null,
+  "schedule": null,
+  "nextRebuildAt": null,
   "workers": []
  },
  "/api/workspaces/research-lab/repositories": {

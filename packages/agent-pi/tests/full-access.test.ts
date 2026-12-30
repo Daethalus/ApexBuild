@@ -67,7 +67,8 @@ async function run(confinement: Confinement, command: string) {
     stream.end(message);
     return stream;
   };
-  const results: { output: string; isError: boolean }[] = [];
+  const started: string[] = [];
+  const results: { output: string; isError: boolean; timed: boolean }[] = [];
   const outcome = await createAgent().run(
     {
       prompt: "go",
@@ -86,7 +87,8 @@ async function run(confinement: Confinement, command: string) {
         beginText() {},
         text() {},
         tool() {},
-        toolResult: (_id, output, isError) => void results.push({ output, isError }),
+        toolStarted: (id) => void started.push(id),
+        toolResult: (id, output, isError) => void results.push({ output, isError, timed: started.includes(id) }),
       },
       progress() {},
       workdir,
@@ -102,6 +104,7 @@ test("with full access it has a shell and writes outside the working directory",
   const outside = path.join(home, "outside.txt");
   const { results, seen } = await run("sandbox", `echo full > '${outside}' && cat '${outside}'`);
   assert.deepEqual(results.map((r) => r.isError), [false], results[0]?.output);
+  assert.ok(results[0].timed, "the call's start is reported before its result");
   assert.equal(await readFile(outside, "utf8"), "full\n");
   // The person's own Pi setup (instructions, another shell) isn't used.
   assert.doesNotMatch(seen, /memory-canary/);

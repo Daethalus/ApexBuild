@@ -24,6 +24,13 @@ async function serve(page: Page, image: WorkspaceImage = stored) {
     state.image = { ...made("queued"), source: state.image.source };
     return route.fulfill({ json: state.image });
   });
+  await page.route(`**${path}/schedule`, (route) => {
+    const body = route.request().postDataJSON() as Pick<WorkspaceImage, "schedule">;
+    state.sent.push(body);
+    if (state.refuse) return route.fulfill({ status: 400, json: { error: state.refuse } });
+    state.image = { ...state.image, ...body, nextRebuildAt: body.schedule && "2026-12-31T02:00:00.000Z" };
+    return route.fulfill({ json: state.image });
+  });
   await page.route(`**${path}/log?*`, (route) => route.fulfill({ json: { log: state.log } }));
   return state;
 }
@@ -39,7 +46,7 @@ const workers = (page: Page) => page.getByRole("list", { name: "The image on eac
 
 test("an image is chosen from a registry, or a repository's Dockerfile", async ({ page, allowed }) => {
   allowed.push(/400/);
-  const state = await serve(page, { source: { kind: "default" }, id: null, updatedAt: null, workers: [] });
+  const state = await serve(page, { ...stored, source: { kind: "default" }, id: null, updatedAt: null, workers: [] });
   await page.goto("/acme/image");
   await expect(page.getByRole("radio", { name: /^Default/ })).toBeChecked();
   await expect(page.getByRole("button", { name: "Rebuild" })).toHaveCount(0);
@@ -59,6 +66,7 @@ test("an image is chosen from a registry, or a repository's Dockerfile", async (
   await expect(page.getByRole("combobox", { name: "Repository" })).toContainText("hello-world");
   await expect(page.getByLabel("Dockerfile", { exact: true }).last()).toHaveValue("Dockerfile");
   await expect(page.getByLabel("Folder")).toHaveValue(".");
+  await expect(page.getByRole("link", { name: "How to write such a Dockerfile" })).toHaveAttribute("href", "/acme/knowledge/apex-images");
   await expect(page.getByLabel("Branch")).toHaveAttribute("placeholder", "master");
   await page.getByLabel("Folder").fill("tools");
   state.refuse = "You have no access to hello-world.";
@@ -113,6 +121,66 @@ test("a rebuild is followed until it is ready, with its log", async ({ page }) =
   await expect(log).toContainText("#4 DONE");
   await dialog.getByRole("button", { name: "Close" }).first().click();
   await expect(row).toContainText("commit 9f2c1e7");
+});
+
+test.describe("a scheduled rebuild", () => {
+  test.use({ timezoneId: "Europe/Berlin", locale: "en-US" });
+  const everyDay = [0, 1, 2, 3, 4, 5, 6];
+  const berlin = { time: "03:00", days: everyDay, timeZone: "Europe/Berlin" };
+
+  test("is turned on, changed and turned off, without a new version of the image", async ({ page, allowed }) => {
+    allowed.push(/400/);
+    const state = await serve(page);
+    await page.goto("/acme/image");
+    const toggle = page.getByRole("checkbox", { name: "Rebuild on a schedule" });
+    await expect(toggle).not.toBeChecked();
+    await expect(page.getByLabel("Time", { exact: true })).toHaveCount(0);
+    await toggle.check();
+    await expect(page.getByLabel("Time", { exact: true })).toHaveValue("03:00");
+    await expect(page.getByRole("combobox", { name: "Time zone" })).toContainText("Europe/Berlin");
+    await save(page).click();
+    await expect(page.getByText("Next: Thu, Dec 31, 3:00 AM GMT+1")).toBeVisible();
+    expect(state.sent).toEqual([{ schedule: berlin }]);
+    await expect(workers(page)).toContainText("Ready");
+
+    await page.getByLabel("Time", { exact: true }).fill("23:30");
+    await expect(page.getByText(/^Next:/)).toHaveCount(0);
+    for (const day of ["Saturday", "Sunday"]) await page.getByRole("button", { name: day }).click();
+    await page.getByRole("combobox", { name: "Time zone" }).click();
+    await page.getByRole("option", { name: "UTC" }).click();
+    state.refuse = "The server doesn't know this time zone.";
+    await save(page).click();
+    await expect(page.locator("form")).toContainText("The server doesn't know this time zone.");
+    state.refuse = null;
+    await save(page).click();
+    await expect(page.locator("form")).toContainText("Changes saved");
+    expect(state.sent.at(-1)).toEqual({ schedule: { time: "23:30", days: [1, 2, 3, 4, 5], timeZone: "UTC" } });
+
+    for (const day of ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]) {
+      await page.getByRole("button", { name: day }).click();
+    }
+    const before = state.sent.length;
+    await save(page).click();
+    await expect(page.locator("form")).toContainText("Choose at least one day");
+    expect(state.sent.length).toBe(before);
+    await toggle.uncheck();
+    await save(page).click();
+    await expect(page.locator("form")).toContainText("Changes saved");
+    expect(state.sent.at(-1)).toEqual({ schedule: null });
+  });
+
+  test("is saved after the image it is for, and the default image has none", async ({ page }) => {
+    const state = await serve(page, { ...stored, source: { kind: "default" }, id: null, updatedAt: null, workers: [] });
+    await page.goto("/acme/image");
+    await expect(page.getByRole("radio", { name: /^Default/ })).toBeChecked();
+    await expect(page.getByText("Rebuild on a schedule")).toHaveCount(0);
+    await page.getByRole("radio", { name: /From a registry/ }).check({ force: true });
+    await page.getByLabel("Image", { exact: true }).fill("node:24");
+    await page.getByRole("checkbox", { name: "Rebuild on a schedule" }).check();
+    await save(page).click();
+    await expect(page.getByText(/^Next: Thu, Dec 31/)).toBeVisible();
+    expect(state.sent).toEqual([{ kind: "registry", image: "node:24" }, { schedule: berlin }]);
+  });
 });
 
 test("a build that fails says why", async ({ page }) => {
@@ -183,6 +251,11 @@ test("a workspace without repositories is told to add one", async ({ page }) => 
 });
 
 test("a member sees it all and changes nothing", async ({ page, context }) => {
+  await serve(page, {
+    ...stored,
+    schedule: { time: "03:00", days: [1, 2, 3, 4, 5], timeZone: "UTC" },
+    nextRebuildAt: "2026-12-31T03:00:00.000Z",
+  });
   await setCookies(context, { mock: "member" });
   // The mock's list of workspaces is the admin's.
   const list = fixtures["/api/workspaces"] as { workspaces: object[] };
@@ -194,12 +267,13 @@ test("a member sees it all and changes nothing", async ({ page, context }) => {
   await expect(page.getByText("Only workspace admins can change it.")).toBeVisible();
   await expect(page.getByText("hello-world", { exact: true }).filter({ visible: true })).toHaveCount(1);
   await expect(page.getByText("The default branch", { exact: true })).toBeVisible();
+  await expect(page.getByText("Monday to Friday at 03:00 (UTC)")).toBeVisible();
   await expect(workers(page)).toContainText("Ready");
   await expect(page.getByRole("radio")).toHaveCount(0);
   await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Rebuild" })).toHaveCount(0);
   await page.getByRole("button", { name: "Show the log of Built-in worker" }).click();
-  await expect(page.getByRole("log")).toContainText("load build definition");
+  await expect(page.getByRole("log")).toContainText("FROM debian:trixie");
 });
 
 test("the desktop app says when no image is used", async ({ page, context }) => {

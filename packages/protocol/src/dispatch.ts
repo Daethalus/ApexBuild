@@ -157,6 +157,11 @@ export type WantedImage = {
    * if it is there, don't make it.
    */
   previous?: true;
+  /**
+   * Make it from scratch: the newest base image, and no step from the build
+   * cache. Later builds of the same version, for new commits, use the cache.
+   */
+  fresh?: true;
 };
 
 export type ImageReport = {

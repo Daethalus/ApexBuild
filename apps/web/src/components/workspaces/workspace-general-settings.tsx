@@ -8,21 +8,34 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useAppMode } from "@/lib/app-mode";
-import { WORKSPACE_DESCRIPTION_LIMIT, WORKSPACE_NAME_LIMIT, type WorkspaceMembership } from "@/lib/workspaces/types";
+import {
+  isWorkspaceAdmin,
+  WORKSPACE_DESCRIPTION_LIMIT,
+  WORKSPACE_NAME_LIMIT,
+  type WorkspaceMembership,
+} from "@/lib/workspaces/types";
 
+import { WorkspaceDeletion } from "./workspace-deletion";
 import { WorkspaceOrganization } from "./workspace-organization";
 import { WorkspacePage } from "./workspace-page";
 import { useWorkspaces } from "./workspaces-provider";
 
 export function WorkspaceGeneralSettings() {
-  const { workspace, error, refresh } = useWorkspaces();
+  const { workspace, workspaces, error, refresh } = useWorkspaces();
   return (
     <WorkspacePage slug="general">
-      {workspace ? <GeneralForm key={workspace.id} workspace={workspace} /> : error ? (
+      {workspace ? (
+        <div className="space-y-10" key={workspace.id}>
+          <GeneralForm workspace={workspace} />
+          {isWorkspaceAdmin(workspace.role) && <WorkspaceDeletion workspace={workspace} />}
+        </div>
+      ) : error ? (
         <div className="flex items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
           <p className="text-destructive" role="alert">{error}</p>
           <Button className="ml-auto" onClick={() => void refresh()} size="sm" variant="outline">Try again</Button>
         </div>
+      ) : workspaces ? (
+        <p className="text-muted-foreground text-sm">This workspace was deleted, or you can no longer open it.</p>
       ) : <p className="flex items-center gap-2 text-muted-foreground text-sm"><Spinner />Loading workspace settings…</p>}
     </WorkspacePage>
   );

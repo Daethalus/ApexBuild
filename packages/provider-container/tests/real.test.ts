@@ -18,7 +18,8 @@ import type { SandboxProvider, SandboxSpec } from "@apex/provider";
 import type { ContainerEngine, EngineProviderOptions } from "@apex/provider/engine";
 import { defaultWorkerSettings, type WorkerSettings } from "@apex/protocol/worker-settings";
 
-import { createVolume, listVolumes, ownerFilters, removeVolume, volumeLabels } from "../src/names.ts";
+import { isPodman } from "../src/engine.ts";
+import { createVolume, listVolumes, ownerFilters, prefixOf, removeVolume, volumeLabels } from "../src/names.ts";
 import { createContainerProvider, detect, inspectImage, sandboxVolumes } from "../src/index.ts";
 import { never, TOKEN } from "./helpers.ts";
 import { printEngine, printState } from "./real-help.ts";
@@ -203,19 +204,55 @@ ENV APEX_RUNNER_ENTRY=/app/runner/index.js
   test("images: a Dockerfile, a run in it, and one that can't work", async () => {
     const checkout = path.join(folder, "checkout");
     mkdirSync(checkout);
-    writeFileSync(path.join(checkout, "Dockerfile"), `FROM ${STAND_IN}\nRUN echo made > /made\nENV FROM_DOCKERFILE=yes\n`);
+    writeFileSync(path.join(checkout, "Dockerfile"), `FROM ${STAND_IN}
+RUN echo made > /made
+RUN git init -q /workspace/web && cd /workspace/web && touch file && git add file && touch -d 2020-02-02T02:02:02Z output \\
+ && mkdir -p /opt/apex-workspace && mv /workspace/web /opt/apex-workspace/web
+ENV FROM_DOCKERFILE=yes
+`);
     const images = provider.images!;
     let text = "";
     const hooks = { log: (piece: string) => void (text += piece) };
     const request = { id: "img_real", kind: "dockerfile" as const, directory: checkout, dockerfile: "Dockerfile", context: ".", commit: "c1" };
     await images.prepare(request, hooks, never);
     assert.match(text, /made/);
+    assert.match(text, /New clones of web start from \/opt\/apex-workspace\/web\./);
+    assert.doesNotMatch(text, /Warning:/);
     assert.equal((await images.list())[0]!.commit, "c1");
-    assert.equal((await run(provider, "exit", { imageId: "img_real" })).info.ok, true);
+    // Build tools go by the times of files.
+    assert.match((await run(provider, "prepared", { imageId: "img_real" })).output, /ready: web, made 2020-02-02T02:02:02\.000Z/);
     await assert.rejects(images.prepare({ id: "img_alpine", kind: "registry", image: "alpine:3" }, hooks, never), /Alpine/);
     await images.prune(new Set());
     assert.deepEqual(await images.list(), []);
     assert.ok(await inspectImage(engine, STAND_IN), "only its own images are deleted");
+  });
+
+  test("images: from scratch repeats every step, and later builds go on from there", async () => {
+    const checkout = path.join(folder, "scheduled");
+    mkdirSync(checkout);
+    // The step in a stage of its own is one that no image stands on.
+    writeFileSync(
+      path.join(checkout, "Dockerfile"),
+      `FROM ${BASE} AS ahead\nRUN date +%s%N > /ahead\nFROM ${BASE}\nRUN apt-get update && apt-get install -y git && date +%s%N > /own\nCOPY --from=ahead /ahead /ahead\n`
+    );
+    const images = provider.images!;
+    const build = async (id: string, fresh: boolean) => {
+      await images.prepare(
+        { id, kind: "dockerfile", directory: checkout, dockerfile: "Dockerfile", context: ".", commit: "c1", fresh },
+        { log: () => {} },
+        never
+      );
+      const { stdout } = await engine.run(["run", "--rm", "--entrypoint", "cat", `localhost/${prefixOf(owner)}:${id}`, "/ahead", "/own"]);
+      return stdout.trim().split(/\s+/);
+    };
+    const first = await build("img_first", false);
+    assert.deepEqual(await build("img_first", false), first, "the cache has every step");
+    const fresh = await build("img_fresh", true);
+    assert.ok(fresh.every((stamp, index) => stamp !== first[index]), "none is from the cache");
+    await images.prune(new Set(["img_fresh"]));
+    // Podman's older steps can't be told apart through Docker's client (docs/runtimes.md §3).
+    if (!isPodman(engine) || engine.name === "podman") assert.deepEqual(await build("img_fresh", false), fresh);
+    await images.prune(new Set());
   });
 
   test("aborted: nothing stays", async () => {

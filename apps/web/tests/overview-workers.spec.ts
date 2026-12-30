@@ -28,6 +28,7 @@ test("the overview lists the workers and how busy they are, and a click on one s
   await expect(first.getByRole("meter", { name: "CPU" })).toHaveAttribute("aria-valuenow", "38");
   await expect(first).toContainText("39%");
   await expect(first.getByTitle("12.4 GB of 32 GB")).toBeVisible();
+  await expect(first.getByTitle("All disks of the machine together")).toHaveText("DiskRead 12.4 MB/sWrite 840 KB/s");
 
   const second = card(page, "build-box");
   await expect(second).toContainText("Offline");
@@ -108,6 +109,7 @@ test("a worker's problem, sessions of others and unknown numbers are said", asyn
   await expect(first).toContainText("Problem");
   await expect(first).toContainText("Docker doesn't answer.");
   await expect(first.getByRole("meter")).toHaveCount(1);
+  await expect(first.getByTitle("Not known")).toHaveText(["CPU–", "Memory–", "Disk–"]);
   await expect(card(page, "build-box")).toBeVisible();
   await first.click();
   const dialog = page.getByRole("dialog");

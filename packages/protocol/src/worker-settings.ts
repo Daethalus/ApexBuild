@@ -204,4 +204,6 @@ export type WorkerLoad = {
   /** 0 to 100, of all cores together, since the last heartbeat. */
   cpuPercent?: number;
   memory?: { usedBytes: number; totalBytes: number };
+  /** Of all its disks together, on average since the last heartbeat. Whole numbers. */
+  disk?: { readBytesPerSecond: number; writtenBytesPerSecond: number };
 };

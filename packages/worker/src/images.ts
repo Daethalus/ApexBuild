@@ -281,10 +281,12 @@ export class Images {
         const checkout = await checkOut(this.#options.folder, repository, signal);
         remove = checkout.remove;
         commit = checkout.commit;
-        log.say(`Building ${source.dockerfile} at ${commit.slice(0, 12)}`);
+        // Once this version is there, a new commit builds on its steps.
+        const fresh = entry.wanted.fresh === true && !entry.ready;
+        log.say(`Building ${source.dockerfile} at ${commit.slice(0, 12)}${fresh ? ", without the build cache" : ""}`);
         const { directory } = checkout;
         const { dockerfile, context } = await findBuildFiles(directory, source);
-        return { id: entry.wanted.id, kind: "dockerfile", directory, dockerfile, context, commit };
+        return { id: entry.wanted.id, kind: "dockerfile", directory, dockerfile, context, commit, ...(fresh && { fresh }) };
       });
       entry.commit = commit;
       entry.failedCommit = undefined;

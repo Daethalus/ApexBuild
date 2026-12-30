@@ -42,6 +42,7 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 const isId = (v: unknown): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= MAX_ID_LENGTH;
 const isOptionalString = (v: unknown) => v === undefined || typeof v === "string";
+const isOptionalDuration = (v: unknown) => v === undefined || (Number.isFinite(v) && (v as number) >= 0);
 /** A file id: the `files` table's uuid. */
 const isUuid = (v: unknown): v is string =>
   typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -99,7 +100,8 @@ function isTool(v: unknown): v is ChatTool {
     isId(v.name) &&
     TOOL_STATES.has(v.state as ChatTool["state"]) &&
     isObject(v.input) &&
-    isOptionalString(v.errorText)
+    isOptionalString(v.errorText) &&
+    isOptionalDuration(v.durationMs)
   );
 }
 
