@@ -39,14 +39,30 @@ export type CheckOptions = {
   signal?: AbortSignal;
 };
 
-/** Try whether the runner works in an image. Rejects with what is missing. */
-export async function checkImage(context: HelperContext, options: CheckOptions): Promise<void> {
+/** Where an image has repositories ready for new clones (packages/runner/src/git/prepared.ts). */
+const PREPARED = "/opt/apex-workspace";
+
+/** What an image's author should know of the repositories in it. */
+function preparedNotes(said: string[]): string[] {
+  return said.flatMap((line) => {
+    const [, state, name] = /^apex-prepared (ready|no-git|hidden) (.+)$/.exec(line) ?? [];
+    if (state === "ready") return [`New clones of ${name} start from ${PREPARED}/${name}.`];
+    if (state === "no-git") {
+      return [`Warning: ${PREPARED}/${name} has no .git, so no clone starts from it. If a .dockerignore leaves .git out, let it in.`];
+    }
+    return state ? [`Warning: sessions don't see /workspace/${name}, as their own files are there. Move it to ${PREPARED}/${name}.`] : [];
+  });
+}
+
+/** Try whether the runner works in an image. Rejects with what is missing. Returns what its author should know. */
+export async function checkImage(context: HelperContext, options: CheckOptions): Promise<string[]> {
   const { image, name, arch } = options;
   if (image.os && image.os !== "linux") throw new Error(`${name} is a ${image.os} image. Runs need a Linux one.`);
   if (image.arch && arch && image.arch !== arch) {
     throw new Error(`${name} is for ${image.arch} processors, and this worker's machine has ${arch}.`);
   }
   let said: string;
+  let notes: string[];
   try {
     const { stdout } = await runHelper(context, {
       image: image.id,
@@ -56,6 +72,7 @@ export async function checkImage(context: HelperContext, options: CheckOptions):
       ...(options.signal && { signal: options.signal }),
     });
     said = lines(stdout).findLast((line) => line.startsWith("apex-check ")) ?? "";
+    notes = preparedNotes(lines(stdout));
   } catch (error) {
     if (/\/bin\/sh.*(no such file|not found)|no such file.*\/bin\/sh/is.test(errorText(error))) {
       throw new Error(`${name} has no shell (/bin/sh). Agents need an image with the usual command line tools.`);
@@ -84,6 +101,7 @@ export async function checkImage(context: HelperContext, options: CheckOptions):
   if (major < MIN_GIT[0] || (major === MIN_GIT[0] && minor < MIN_GIT[1])) {
     throw new Error(`${name} has git ${version[0]}. It needs ${MIN_GIT.join(".")} or newer.`);
   }
+  return notes;
 }
 
 /** An image under a name of its own, which nobody else moves or deletes until `release`. */
@@ -211,7 +229,8 @@ export class ContainerImages implements ImageStore {
       const image = await inspectImage(engine, making);
       if (!image) throw new Error("The engine doesn't have the image it just made.");
       hooks.log("Checking that agents can run in it.\n");
-      await checkImage(this.#context, { ...this.#context, image, name, signal });
+      const notes = await checkImage(this.#context, { ...this.#context, image, name, signal });
+      for (const note of notes) hooks.log(`${note}\n`);
       if (signal.aborted) throw new Error("Stopped.");
       return { image, reference: making, release };
     } catch (error) {

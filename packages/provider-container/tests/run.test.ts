@@ -51,6 +51,7 @@ test("a run: token and credentials on stdin only, own HOME, files in the session
   assert.equal(seen.env.FROM_IMAGE, "yes");
   assert.match(seen.env.HOME, /\/root$/);
   assert.match(seen.env.NO_PROXY, /127\.0\.0\.1/);
+  assert.match(seen.env.APEX_PREPARED_WORKSPACE, /\/opt\/apex-workspace$/);
   for (const name of ["APEX_WORKER_TOKEN", "SOMETHING", "APEX_DATA_DIR", "APEX_RUN_TOKEN"]) assert.equal(seen.env[name], undefined, name);
   assert.equal(engine.withRole("run").length, 0);
   assert.equal(engine.withRole("helper").length, 0);

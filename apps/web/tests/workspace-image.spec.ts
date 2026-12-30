@@ -66,6 +66,7 @@ test("an image is chosen from a registry, or a repository's Dockerfile", async (
   await expect(page.getByRole("combobox", { name: "Repository" })).toContainText("hello-world");
   await expect(page.getByLabel("Dockerfile", { exact: true }).last()).toHaveValue("Dockerfile");
   await expect(page.getByLabel("Folder")).toHaveValue(".");
+  await expect(page.getByRole("link", { name: "How to write such a Dockerfile" })).toHaveAttribute("href", "/acme/knowledge/apex-images");
   await expect(page.getByLabel("Branch")).toHaveAttribute("placeholder", "master");
   await page.getByLabel("Folder").fill("tools");
   state.refuse = "You have no access to hello-world.";

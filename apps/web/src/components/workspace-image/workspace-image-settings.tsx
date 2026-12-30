@@ -369,7 +369,20 @@ function ImageForm({
 
       {draft.kind !== "default" && (
         <>
-          <p className="text-muted-foreground text-sm">{REQUIREMENTS}</p>
+          <div className="space-y-2 text-muted-foreground text-sm">
+            <p>{REQUIREMENTS}</p>
+            {draft.kind === "dockerfile" && (
+              <p>
+                It can also have your project cloned and built, so new sessions build only what changed since.{" "}
+                <Link
+                  className="text-foreground underline underline-offset-2"
+                  href={workspaceHref(workspace, "/knowledge/apex-images")}
+                >
+                  How to write such a Dockerfile
+                </Link>
+              </p>
+            )}
+          </div>
           <RebuildScheduleFields
             disabled={saving}
             onChange={(changed) => {

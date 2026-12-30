@@ -1700,6 +1700,16 @@
     "updatedAt": "2026-12-27T15:20:25.775Z",
     "updatedBy": null,
     "workspace": null
+   },
+   {
+    "slug": "apex-images",
+    "source": "apex",
+    "title": "Workspace images: a Dockerfile with the project cloned and built ahead",
+    "summary": "How new sessions start from a repository that the workspace's image already cloned, installed and built (/opt/apex-workspace), how agents use such a clone without building from scratch, and how to write, check and fix the Dockerfile for it. C++ and Node examples.",
+    "level": "workspace",
+    "updatedAt": "2026-12-27T15:20:25.775Z",
+    "updatedBy": null,
+    "workspace": null
    }
   ]
  },
@@ -1739,6 +1749,15 @@
     "source": "apex",
     "title": "Merging branches (the merge queue and the merge tools)",
     "summary": "How ApexBuild merges branches, and how to see, claim and finish a merge with list_merges, claim_merge, finish_merge and release_merge.",
+    "level": "workspace",
+    "updatedAt": "2026-12-27T15:20:25.775Z",
+    "updatedBy": null
+   },
+   {
+    "slug": "apex-images",
+    "source": "apex",
+    "title": "Workspace images: a Dockerfile with the project cloned and built ahead",
+    "summary": "How new sessions start from a repository that the workspace's image already cloned, installed and built (/opt/apex-workspace), how agents use such a clone without building from scratch, and how to write, check and fix the Dockerfile for it. C++ and Node examples.",
     "level": "workspace",
     "updatedAt": "2026-12-27T15:20:25.775Z",
     "updatedBy": null

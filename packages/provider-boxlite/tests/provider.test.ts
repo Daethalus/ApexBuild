@@ -75,6 +75,7 @@ check("what a box gets", async ({ engine, provider }) => {
   assert.equal(env.PATH, undefined);
   assert.equal(env.SECRET, undefined);
   assert.equal(env.APEX_REPOSITORY_COPIES, "/opt/apex/repositories");
+  assert.equal(env.APEX_PREPARED_WORKSPACE, "/opt/apex-workspace");
   // A model check has no session: nothing of it is kept.
   await (await made.create(spec("exit"), never())).exited;
   assert.ok(!engine.boxlite.started.at(-1)!.mounts.some((mount) => mount.guest === "/workspace"));
