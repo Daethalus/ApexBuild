@@ -203,6 +203,13 @@ test("a device sees nothing until it is paired, with a code that counts once", l
   assert.ok(Date.parse(devices[0].expiresAt) > Date.now() + 360 * 24 * 60 * 60 * 1000);
 });
 
+test("what goes over the network is compressed, what stays in the computer isn't", listening, async () => {
+  const encoding = async (origin: string) =>
+    (await fetch(`${origin}/api/auth/options`, { headers: { "Accept-Encoding": "gzip" } })).headers.get("content-encoding");
+  assert.equal(await encoding(LAN), "gzip");
+  assert.equal(await encoding(baseUrl), null);
+});
+
 test("a code ends: after five wrong ones, with a new one, when it is cancelled, and with time", listening, async () => {
   const wrong = (code: string) => String((Number(code) + 1) % 1e8).padStart(8, "0");
   const first = await newCode();

@@ -120,6 +120,19 @@ test("unknown routes, methods, HEAD, OPTIONS and requests from other sites", asy
   assert.equal(old.response.headers.get("x-apex-api"), "1");
 });
 
+test("what the web app loads is compressed for clients that read gzip", async () => {
+  const path = "/api/auth/options";
+  const response = await fetch(baseUrl + path, { headers: { "Accept-Encoding": "gzip" } });
+  assert.equal(response.headers.get("content-encoding"), "gzip");
+  assert.match(response.headers.get("vary"), /Accept-Encoding/i);
+  assert.equal(response.headers.get("x-frame-options"), "DENY");
+  const plain = await fetch(baseUrl + path, { headers: { "Accept-Encoding": "identity" } });
+  assert.equal(plain.headers.get("content-encoding"), null);
+  assert.deepEqual(await response.json(), await plain.json());
+  // Runners and workers get theirs as it is.
+  assert.equal((await fetch(`${baseUrl}/api/runner/runs/x`)).headers.get("content-encoding"), null);
+});
+
 test("an idle connection stays open longer than a reverse proxy keeps it", async () => {
   const response = await fetch(`${baseUrl}/api/health`);
   const seconds = Number(/timeout=(\d+)/.exec(response.headers.get("keep-alive"))?.[1]);
@@ -147,6 +160,7 @@ test("a run is watched over SSE, resumes from a cursor, and the server lets go o
       signal: abort.signal,
     });
     assert.match(response.headers.get("content-type"), /text\/event-stream/);
+    assert.equal(response.headers.get("content-encoding"), null);
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     const events = [];
     let buffer = "";
