@@ -150,8 +150,12 @@ workspace too, so that every agent uses the folder and options of the image.
 ## Checking it
 
 1. **Before you push:** run the same commands in your clone. If a second `cmake --build
-   build` says "no work to do", the project builds incrementally. There is usually no Docker in
-   a session to build the image itself.
+   build` says "no work to do", the project builds incrementally. That is all a session can
+   check: **it can't build the image itself.** The sandbox refuses the mounts that
+   `docker build` needs, so don't install or start Docker, Podman or Buildah, and don't
+   imitate the build in an unpacked root filesystem. Push the Dockerfile instead: a worker
+   builds it once the workspace uses it (see "Turning it on"). If you were asked to "build
+   the image", this is how: say so, and tell the user what to enter.
 2. **After the image was built:** its log (Workspace → Image, on the worker's row) says one of
    these near its end. You can't read it, so ask the user for it:
    - `New clones of engine start from /opt/apex-workspace/engine.`
