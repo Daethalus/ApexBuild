@@ -182,7 +182,7 @@ const stateOf = async ({ id }) =>
     await sql`select * from runs where session_id = ${id}`,
     await sql`select id from files where session_id = ${id}`,
     await sql`select id from messages where session_id = ${id}`,
-    await sql`select id from queued_messages where session_id = ${id}`,
+    await sql`select id, steer_run_id from queued_messages where session_id = ${id}`,
     await sql`select id, delivery from subagents where parent_session_id = ${id}`,
   ]);
 
@@ -232,6 +232,10 @@ const SESSION_ROUTES = {
   },
   "DELETE /api/sessions/:id/queue/:messageId": {
     owner: { chat: 204, ...directors(409), task: 204, ...transcripts(404) },
+    member: shared(404),
+  },
+  "POST /api/sessions/:id/queue/:messageId": {
+    owner: { chat: 202, ...directors(409), task: 202, ...transcripts(404) },
     member: shared(404),
   },
   "POST /api/sessions/:id/runs": {

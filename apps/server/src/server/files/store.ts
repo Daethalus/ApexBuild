@@ -24,7 +24,7 @@ import {
 import type { ChatMessage } from "@apex/protocol/sessions";
 
 import { db, isUuid, type Tx } from "../db/index.ts";
-import { type FileRow, files, type RunRow, runTranscripts, sessions } from "../db/schema.ts";
+import { type FileRow, files, queuedMessages, type RunRow, runTranscripts, sessions } from "../db/schema.ts";
 import { readableBy, writableBy } from "../session-access.ts";
 import { workspaceRole } from "../workspaces-store.ts";
 import {
@@ -250,11 +250,27 @@ export async function fileForUser(id: string, userId: string): Promise<FileRow |
   return (await workspaceRole(userId, row.file.workspaceId)) ? row.file : null;
 }
 
-/** The file behind `GET /api/runner/runs/:id/files/:fileId`: only one the run was assigned. */
+/**
+ * The file behind `GET /api/runner/runs/:id/files/:fileId`: only one the run
+ * was assigned, or one on a message the user sent its agent while it works.
+ */
 export async function fileForRun(run: RunRow, fileId: string): Promise<FileRow | null> {
-  if (!isUuid(fileId) || !run.assignment.files?.some((f) => f.id === fileId)) return null;
+  if (!isUuid(fileId)) return null;
   const [row] = await db().select().from(files).where(eq(files.id, fileId));
-  return row ?? null;
+  if (!row) return null;
+  if (run.assignment.files?.some((f) => f.id === fileId)) return row;
+  if (!row.messageId || row.sessionId !== run.sessionId) return null;
+  const [steered] = await db()
+    .select({ id: queuedMessages.id })
+    .from(queuedMessages)
+    .where(
+      and(
+        eq(queuedMessages.sessionId, run.sessionId),
+        eq(queuedMessages.messageId, row.messageId),
+        eq(queuedMessages.steerRunId, run.id)
+      )
+    );
+  return steered ? row : null;
 }
 
 /**

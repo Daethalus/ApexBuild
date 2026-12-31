@@ -1170,7 +1170,8 @@ other processes and files of the same user, so with full access or in a containe
 it can still read:
 
 - the run's `CODEX_HOME/auth.json`, when Codex signs in with ChatGPT;
-- `/proc/<pid>/environ` of Codex (its one key), of Claude Code with
+- `/proc/<pid>/environ` of Codex (its one key, except an OpenAI API key, which it
+  gets over its protocol and keeps in memory), of Claude Code with
   `ANTHROPIC_AUTH_TOKEN`, and of the runner and the server (the credentials they
   were started with, not the workspace's model secrets, which come over HTTP);
 - the user's own sign-ins (`~/.claude`, `~/.codex`, `~/.pi`, the keychain), the
@@ -1384,6 +1385,7 @@ issues or escalations: they count in the totals of its owner's overview.
 | `PATCH /api/sessions/:id` | `AccountSessionPatch`, one field at a time → 204. Replaces `/archive` and `/pin` |
 | `DELETE /api/sessions/:id` | 204 |
 | `…/:id/{events,files,progress,pull-requests,pull-requests/merge,queue/:messageId,runs,stop,subagents/:subId/cancel}` | as under a workspace before, for every kind of session that has it |
+| `POST …/:id/queue/:messageId` | 202 `SendQueuedResponse`: the message goes to the agent that is replying (§11.5). 404 when it isn't queued. `DELETE` takes it back; 409 once it is on its way to the agent |
 | `POST /api/runs/:id/cancel`, `GET /api/files/:id` | as under a workspace before |
 | `GET /api/tasks?archived=` | `AccountTasksResponse`: the tasks assigned to the caller, and their workspaces' labels, each with its `workspaceId`. `archived` as on the board |
 | `GET /api/tasks/:id` | `AccountTaskDetailResponse` |
@@ -1419,3 +1421,47 @@ issues or escalations: they count in the totals of its owner's overview.
   one without, or for one under the old addresses.
 - Every link the server writes (tool results, escalations, inbox, the watchdog,
   built-in articles and instructions) is `/sessions/:id` or `/tasks/:id`.
+
+### 11.5 Messages while an agent replies
+
+What someone writes in a chat or a task's conversation while a run works is
+stored in `queued_messages`, apart from the conversation. There are two ways on
+from there:
+
+- **Queued** (Enter): it joins the conversation when the run ends and starts a
+  run of its own. Until then it can be taken back.
+- **Sent to the agent** (Ctrl+Enter or ⌘+Enter, "Send now" on a queued one, or
+  `steer: true` in `POST …/:id/runs`): the agent of the run in progress reads it
+  between two steps of its reply. Until it has, the message is `steering` in the
+  queue, and can't be taken back.
+
+Ctrl+Enter with nothing written sends all that is queued, in order.
+
+How a sent message gets to the agent:
+
+1. The server notes the run on the message (`steer_run_id`) and sends the runner
+   a `message` command, on `GET /api/runner/runs/:id/commands`. A runner that
+   connects late or again gets all its agent hasn't read; it knows them by their id.
+2. The runner downloads the message's files, then gives it to the runtime
+   (`AgentContext.steering`).
+3. When the model has read it, that is when its first output after the message
+   begins, the runner ends the reply's current message and reports
+   `user-message-read`. Only then does the server take it out of the queue and into the
+   conversation, after what the agent had written until then. What the agent
+   writes next is a new message of the same run.
+
+**Nothing sent is lost.** A message no runtime reported as read is still in the
+queue when its run ends, however it ended, and starts the next one. The
+others sent to the ended run are then sent to that one. A run being
+stopped takes no messages. Another runtime of the agent's chain gets the
+ones the one before it didn't read, and once one is read there is no change of
+runtime any more, as after the first text.
+
+| Runtime | How it takes a message |
+| --- | --- |
+| Claude | Streaming input of the Agent SDK. A command that runs in the foreground is moved to the background, so that the message doesn't wait for it; the run waits for that command at the end, up to 10 minutes |
+| Codex | `turn/steer` of `codex app-server`, which the adapter runs its turns with: `codex exec`, and so the Codex SDK, take nothing during a turn. It reads after the running command |
+| Pi | `session.steer`. It reads after the running tool calls |
+
+A director has no queue: a message to it while it works is a 409. Transcripts
+of subagents and workflows are read-only.

@@ -8,6 +8,7 @@ import "../../../scripts/test-env.ts";
 
 import type { AgentTool } from "@apex/agent";
 
+import { codexBinary } from "../src/catalog.ts";
 import { codexEnv, createCodexHome, refreshedAuthJson, removeCodexHome, watchAuth } from "../src/home.ts";
 
 const AUTH = JSON.stringify({
@@ -146,7 +147,7 @@ test("under Electron, and only there, the MCP bridge is told to run as Node", as
 });
 const versionsProperty = Object.getOwnPropertyDescriptor(process, "versions")!;
 
-test("a Codex binary at APEX_CODEX_PATH finds its own search tool", async (t) => {
+test("the Codex binary finds its own search tool, also one at APEX_CODEX_PATH", async (t) => {
   const vendor = await mkdtemp(path.join(tmpdir(), "apex-codex-vendor-"));
   t.after(async () => {
     delete process.env.APEX_CODEX_PATH;
@@ -155,7 +156,8 @@ test("a Codex binary at APEX_CODEX_PATH finds its own search tool", async (t) =>
   await mkdir(path.join(vendor, "codex-path"));
   const home = await homeWithTool();
   try {
-    assert.equal(codexEnv(home, "openai").PATH, process.env.PATH);
+    const bundled = path.join(path.dirname(codexBinary()), "..", "codex-path");
+    assert.equal(codexEnv(home, "openai").PATH, [bundled, process.env.PATH].join(path.delimiter));
     process.env.APEX_CODEX_PATH = path.join(vendor, "bin", "codex");
     assert.equal(codexEnv(home, "openai").PATH, [path.join(vendor, "codex-path"), process.env.PATH].join(path.delimiter));
   } finally {

@@ -290,6 +290,13 @@ export type RunnerEventBody =
    * `message-start`.
    */
   | { type: "file-attached"; messageId: string; fileId: string }
+  /**
+   * The agent read a message the user sent while it was working (the `message`
+   * command). The backend moves it from the queue into the conversation, after
+   * what the run wrote before; the runner ends the message it was writing
+   * first, and what the agent writes next is a new one.
+   */
+  | { type: "user-message-read"; messageId: string }
   | {
       type: "run-finished";
       status: "completed" | "cancelled" | "failed";
@@ -336,7 +343,22 @@ export type RunnerEvent = RunnerEventBody & {
   seq: number;
 };
 
-export type RunnerCommand = { type: "cancel" };
+/**
+ * `message`: something the user wrote for the agent to read while it works.
+ * Sent again when the runner reconnects, until it reports `user-message-read`:
+ * the runner skips ids it already has. One it never reports starts a run of
+ * its own when this one ends. Older runners ignore the command.
+ */
+export type RunnerCommand = { type: "cancel" } | { type: "message"; message: SteeredMessage };
+
+/** A message for an agent that is already working. */
+export type SteeredMessage = {
+  /** The id the user message gets in the conversation. */
+  id: string;
+  text: string;
+  /** Files it carries, to download into the working directory before the agent gets it. */
+  files?: AssignedFile[];
+};
 
 /**
  * Body of `POST /api/runner/runs/:id/events`. `health` rides along at most

@@ -128,8 +128,8 @@ export function useChatSession(
   const [restoring, setRestoring] = useState(false);
   /** A pin or unpin request from the session header is in flight. */
   const [pinning, setPinning] = useState(false);
-  /** The queued message whose withdrawal is in flight. */
-  const [withdrawing, setWithdrawing] = useState<string | null>(null);
+  /** The queued message a request is in flight for. */
+  const [queueBusy, setQueueBusy] = useState<string | null>(null);
   const [stoppingAll, setStoppingAll] = useState(false);
   const [savingAutonomy, setSavingAutonomy] = useState(false);
 
@@ -232,18 +232,19 @@ export function useChatSession(
   );
 
   /**
-   * Send the user's message: it starts a run, or waits in the session's queue
-   * when one is already working (docs/queued-messages.md). Resolves to whether
-   * it went out.
+   * Send the user's message: it starts a run. While one works, it waits in the
+   * session's queue, or goes to the agent that is replying (`now`). Resolves to
+   * whether it went out.
    */
   const startTurn = useCallback(
-    async (sessionId: string, prompt: PendingPrompt) => {
+    async (sessionId: string, prompt: PendingPrompt, now = false) => {
       const id = prompt.messageId ?? newMessageId();
       const result = await requestRun(sessionId, {
         message: prompt.text,
         messageId: id,
         agentId: prompt.agentId,
         attachments: prompt.attachments?.map((file) => file.id),
+        ...(now && { steer: true }),
       });
       if (!result) return false;
       if (result.run) {
@@ -513,14 +514,33 @@ export function useChatSession(
   const withdrawQueued = useCallback(
     async (messageId: string) => {
       if (!chatId) return;
-      setWithdrawing(messageId);
+      setQueueBusy(messageId);
       setError(null);
       try {
         await sessionsApi.withdrawQueued(chatId, messageId);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to take the message back");
       } finally {
-        setWithdrawing(null);
+        setQueueBusy(null);
+      }
+    },
+    [chatId]
+  );
+
+  /** Give queued messages to the agent that is replying, in this order. */
+  const sendQueued = useCallback(
+    async (messageIds: string[]) => {
+      if (!chatId) return;
+      setError(null);
+      try {
+        for (const messageId of messageIds) {
+          setQueueBusy(messageId);
+          await sessionsApi.sendQueued(chatId, messageId);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to send the message");
+      } finally {
+        setQueueBusy(null);
       }
     },
     [chatId]
@@ -603,7 +623,8 @@ export function useChatSession(
     stoppingAll,
     cancelSubagent,
     withdrawQueued,
-    withdrawing,
+    sendQueued,
+    queueBusy,
     pinned,
     pinning,
     togglePinned,

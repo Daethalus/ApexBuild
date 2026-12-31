@@ -24,7 +24,7 @@ import { WaitingNotice } from "@/components/chat/waiting-notice";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { useCurrentUser } from "@/components/auth/current-user-provider";
 import { ConversationMessages } from "@/components/chat/conversation-messages";
-import { QueuedMessages } from "@/components/chat/queued-messages";
+import { isSendNow, QueuedMessages, SendWhileWorkingHint } from "@/components/chat/queued-messages";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -295,8 +295,8 @@ function LiveTaskSession({
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [busy, setBusy] = useState<"stop" | "restart" | null>(null);
-  /** The queued message whose withdrawal is in flight. */
-  const [withdrawing, setWithdrawing] = useState<string | null>(null);
+  /** The queued message a request is in flight for. */
+  const [queueBusy, setQueueBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(session.error ?? null);
   /** The failed run `error` is about, if it is: a later run that ends well takes it back. */
   const runErrorRef = useRef(error);
@@ -346,7 +346,7 @@ function LiveTaskSession({
   const messages = state?.messages ?? [];
   const lastMessage = messages.at(-1);
   const working = !!activeRun || submitting;
-  /** Messages written while the manager works (docs/queued-messages.md). */
+  /** Messages written while the manager works. */
   const queued = state?.queued ?? [];
   const activeSubagents = (state?.subagents ?? []).filter(
     (s) => s.status === "queued" || s.status === "running"
@@ -370,9 +370,9 @@ function LiveTaskSession({
   const current = agents?.find((a) => a.id === managerId) ?? null;
   const next = canWrite ? managerFor(agents, state?.agentId ?? session.agentId) : null;
 
-  const sendText = async (text: string, keepDraft = false) => {
-    // While the manager works the message waits in the session's queue
-    // (docs/queued-messages.md); `submitting` keeps a double Enter from
+  const sendText = async (text: string, { keepDraft = false, now = false } = {}) => {
+    // While the manager works the message waits in the session's queue, or
+    // goes to the manager (`now`); `submitting` keeps a double Enter from
     // sending it twice.
     if (!text || submitting || live.loadState !== "ready") return;
     const id = newMessageId();
@@ -384,6 +384,7 @@ function LiveTaskSession({
         message: text,
         messageId: id,
         ...(next && { agentId: next.id }),
+        ...(now && { steer: true }),
       });
       if (result.run) {
         const run = result.run;
@@ -417,9 +418,15 @@ function LiveTaskSession({
     await sendText(input.trim());
   };
 
+  /** Send to the manager while it replies: what is written, else what waits for the reply to end. */
+  const sendNow = async () => {
+    if (input.trim()) await sendText(input.trim(), { now: true });
+    else if (activeRun) await sendQueued(queued.filter((m) => !m.steering).map((m) => m.messageId));
+  };
+
   /** Send a confirmation card's reply without touching a draft in the composer. */
   const confirm = (reply: string) => {
-    void sendText(reply, true);
+    void sendText(reply, { keepDraft: true });
   };
 
   const regenerate = async () => {
@@ -454,14 +461,29 @@ function LiveTaskSession({
 
   /** Take a message back out of the queue before its turn starts. */
   const withdraw = async (messageId: string) => {
-    setWithdrawing(messageId);
+    setQueueBusy(messageId);
     setError(null);
     try {
       await sessionsApi.withdrawQueued(session.id, messageId);
     } catch (err) {
       setError(messageOf(err, "Could not take the message back."));
     } finally {
-      setWithdrawing(null);
+      setQueueBusy(null);
+    }
+  };
+
+  /** Give queued messages to the manager that is replying, in this order. */
+  const sendQueued = async (messageIds: string[]) => {
+    setError(null);
+    try {
+      for (const messageId of messageIds) {
+        setQueueBusy(messageId);
+        await sessionsApi.sendQueued(session.id, messageId);
+      }
+    } catch (err) {
+      setError(messageOf(err, "Could not send the message."));
+    } finally {
+      setQueueBusy(null);
     }
   };
 
@@ -618,9 +640,11 @@ function LiveTaskSession({
       )}
 
       <QueuedMessages
+        busy={queueBusy}
+        onSendNow={canWrite ? (messageId) => void sendQueued([messageId]) : undefined}
         onWithdraw={canWrite ? (messageId) => void withdraw(messageId) : undefined}
         queued={queued}
-        withdrawing={withdrawing}
+        working={!!activeRun}
       />
 
       {!canWrite ? (
@@ -638,7 +662,10 @@ function LiveTaskSession({
           className="max-h-60 min-h-14 resize-none border-0 bg-transparent px-3 py-2.5 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
           onChange={(e) => setInput(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !mobileApp() && !e.nativeEvent.isComposing) {
+            if (isSendNow(e)) {
+              e.preventDefault();
+              void sendNow();
+            } else if (e.key === "Enter" && !e.shiftKey && !mobileApp() && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void send();
             }
@@ -654,7 +681,14 @@ function LiveTaskSession({
           {/* A phone's keyboard has no Shift+Enter: there Enter is a new line, and the button sends. */}
           {!mobileApp() && (
             <span className="px-1 text-[11px] text-muted-foreground">
-              <kbd className="font-mono">Enter</kbd> to send · <kbd className="font-mono">Shift Enter</kbd> for a new line
+              {activeRun ? (
+                <SendWhileWorkingHint />
+              ) : (
+                <>
+                  <kbd className="font-mono">Enter</kbd> to send · <kbd className="font-mono">Shift Enter</kbd> for a new
+                  line
+                </>
+              )}
             </span>
           )}
           <div className="ml-auto flex items-center gap-1.5">

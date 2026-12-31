@@ -9,7 +9,7 @@ import { after, before, test } from "node:test";
 
 import type { Confinement } from "@apex/agent";
 
-import { codexInstalled } from "../src/catalog.ts";
+import { codexBinary, codexInstalled } from "../src/catalog.ts";
 import { codexEnv, createCodexHome, removeCodexHome } from "../src/home.ts";
 import { createAgent } from "../src/index.ts";
 import { fakeResponses, type ToolCall } from "./fake-responses.ts";
@@ -158,5 +158,52 @@ test("Codex itself gets the credentials of the provider that serves the run", { 
     assert.match((await authFile("openai")) ?? "", /canary-chatgpt/);
   } finally {
     process.env.OPENAI_API_KEY = key;
+  }
+});
+
+test("an OpenAI key signs Codex in over its protocol: no file and no environment has it", options, async () => {
+  const search = [
+    // Codex is the parent, and its environment says where its home is.
+    `environment=$(tr '\\0' '\\n' < /proc/$PPID/environ)`,
+    `home=$(echo "$environment" | sed -n 's/^CODEX_HOME=//p')`,
+    `test -f "$home/config.toml" && echo "home found"`,
+    // A pattern that doesn't find this command, which the home does have.
+    `echo "in files: $(grep -rl 'canary-open[a]i' "$home" | wc -l)"`,
+    `echo "in its environment: $(echo "$environment" | grep -c canary)"`,
+  ];
+  const fake = await fakeResponses({ kind: "calls", calls: [shell(search.join("; "))], answer: "Done." });
+  // Codex itself, told where its OpenAI is.
+  const wrapper = path.join(dir, "codex.sh");
+  await writeFile(wrapper, `#!/bin/sh\nexec '${codexBinary()}' "$@" -c 'openai_base_url="${fake.baseUrl}"'\n`, { mode: 0o755 });
+  const saved = { ...process.env };
+  Object.assign(process.env, { APEX_CODEX_PATH: wrapper });
+  delete process.env.CODEX_ACCESS_TOKEN;
+  const outputs: string[] = [];
+  try {
+    const outcome = await createAgent().run(
+      {
+        prompt: "Go",
+        history: [],
+        instructions: "You are a test agent.",
+        environment: "",
+        model: { id: "gpt-6-sol", name: "GPT-6 Sol" },
+        tools: [],
+        builtinSubagents: false,
+        confinement: "sandbox",
+      },
+      {
+        reply: { beginThinking() {}, thinking() {}, beginText() {}, text() {}, tool() {}, toolResult: (_id, output) => void outputs.push(output) },
+        progress() {},
+        workdir,
+        signal: AbortSignal.timeout(60_000),
+        log() {},
+      }
+    );
+    assert.deepEqual(outcome, { status: "completed" });
+    assert.deepEqual([...new Set(fake.requests.map((request) => request.authorization))], ["Bearer canary-openai"]);
+    assert.match(outputs[0], /home found\nin files: 0\nin its environment: 0/);
+  } finally {
+    process.env = saved;
+    await fake.close();
   }
 });

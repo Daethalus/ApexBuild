@@ -1,6 +1,6 @@
 import type { ChatStatus, FileUIPart } from "ai";
 import { PaperclipIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
-import type { Dispatch, ReactNode, Ref, SetStateAction } from "react";
+import { type Dispatch, type KeyboardEvent, type ReactNode, type Ref, type SetStateAction, useRef } from "react";
 
 import {
   PromptInput,
@@ -22,6 +22,7 @@ import type { SessionAutonomy } from "@apex/protocol/sessions";
 
 import { ComposerAttachments } from "./attachments";
 import type { ComposerFile } from "./drafts";
+import { isSendNow } from "./queued-messages";
 
 /** A friendly explanation of a file the composer refused. */
 function fileErrorMessage(
@@ -67,6 +68,7 @@ export function ChatComposer({
   onChange,
   attachments,
   onSend,
+  onSendQueued,
   onStop,
   onError,
   status,
@@ -82,8 +84,13 @@ export function ChatComposer({
   onChange: (text: string) => void;
   /** The files it holds, and what changes them. */
   attachments: [ComposerFile[], Dispatch<SetStateAction<ComposerFile[]>>];
-  /** Rejects when the message didn't go out: the text and files then stay. */
-  onSend: (text: string, files: FileUIPart[]) => Promise<void>;
+  /**
+   * Rejects when the message didn't go out: the text and files then stay.
+   * `now`: to the agent while it replies, not after its reply.
+   */
+  onSend: (text: string, files: FileUIPart[], now: boolean) => Promise<void>;
+  /** Send the messages that wait for the reply to end to the agent now. */
+  onSendQueued: () => void;
   onStop: () => void;
   onError: (message: string) => void;
   status: ChatStatus;
@@ -103,6 +110,20 @@ export function ChatComposer({
     ? !value.trim() || attachedCount > 0 || !ready
     : (!value.trim() && attachedCount === 0) || !ready;
 
+  /** What is being submitted goes to the agent now. */
+  const nowRef = useRef(false);
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // The director has no queue and nothing reads a message while it works.
+    if (director || !isSendNow(event)) return;
+    event.preventDefault();
+    if (!cannotSend) {
+      nowRef.current = true;
+      event.currentTarget.form?.requestSubmit();
+    } else if (ready && status !== "ready" && hasQueued) {
+      onSendQueued();
+    }
+  };
+
   return (
     <>
       <PromptInput
@@ -112,7 +133,11 @@ export function ChatComposer({
         maxFileSize={files?.maxBytes}
         multiple
         onError={(err) => onError(fileErrorMessage(err, files))}
-        onSubmit={(message) => onSend(message.text, message.files)}
+        onSubmit={(message) => {
+          const now = nowRef.current;
+          nowRef.current = false;
+          return onSend(message.text, message.files, now);
+        }}
       >
 
         {attachedCount > 0 && (
@@ -123,6 +148,7 @@ export function ChatComposer({
         <PromptInputBody>
           <PromptInputTextarea
             onChange={(e) => onChange(e.currentTarget.value)}
+            onKeyDown={onKeyDown}
             placeholder={director ? "Ask your director…" : "Message ApexBuild..."}
             ref={textareaRef}
             value={value}

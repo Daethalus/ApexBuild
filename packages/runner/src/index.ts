@@ -62,6 +62,7 @@ import { addCredential, redactEvent, redactJsonLine, setRedactionValues } from "
 import { loadRuntime, preloadRuntimes } from "./runtimes.ts";
 import { startTitling, TITLE_GRACE_MS } from "./title.ts";
 import { reportFatalSignals, RUNNER_TITLE, ToolActivity } from "./signals.ts";
+import { Steering } from "./steering.ts";
 import { canContinueWith, restoreTranscript, transcriptDir, TranscriptSync } from "./transcript.ts";
 import { hasEarlierFiles, workdirNote } from "./workdir.ts";
 import { workspaceState } from "./workspace-state.ts";
@@ -281,9 +282,16 @@ async function main() {
     },
     health: () => health.snapshot(),
   });
+  // What the user writes for the agent while it works. The first may come before
+  // the agent starts: it gets them as soon as it does.
+  const steering = new Steering({
+    restore: (files) => restoreFiles({ files, workdir, backend, log, signal: stop.signal }),
+    log,
+  });
   const commands = new AbortController();
   void backend.listenForCommands((command) => {
     if (command.type === "cancel") stopWith("cancel");
+    else if (command.type === "message") steering.receive(command.message);
   }, commands.signal);
 
   const emit = (event: RunnerEventBody) => {
@@ -294,7 +302,7 @@ async function main() {
   };
   const tracker = new AgentTracker(job.agent.name, emit);
   /** The current attempt's reply; each runtime tried starts a fresh one. */
-  let reply = new ReplyWriter(emit);
+  let reply = new ReplyWriter(emit, (id) => steering.read(id));
   // Nothing the agent produces after a stop is reported.
   stop.signal.addEventListener("abort", () => reply.finish(), { once: true });
   emit({ type: "run-started" });
@@ -407,7 +415,7 @@ async function main() {
         if (!secret.endpoint) useModelSecret(secret);
         log(`${runtimeLabel(runtime)} uses the model secret "${secret.label}" (${secret.name}).`);
       }
-      reply = new ReplyWriter(emit);
+      reply = new ReplyWriter(emit, (id) => steering.read(id));
       tracker.beginAttempt();
       // Stopped while the runtime was loading: the abort listener closed the old reply.
       if (stop.signal.aborted) reply.finish();
@@ -441,6 +449,7 @@ async function main() {
         reply,
         progress: (update) => tracker.update(update),
         transcript: transcript.file,
+        steering,
         signal: stop.signal,
         log,
         saveSecret,

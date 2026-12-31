@@ -1218,7 +1218,7 @@ export type PromptInputSubmitProps = ComponentProps<typeof InputGroupButton> & {
   onStop?: () => void;
   /**
    * Keep the button a send button while a run is generating, so the next
-   * message can be queued behind it (docs/queued-messages.md); the caller
+   * message can go out meanwhile; the caller
    * renders its own stop button. Off by default: the button stops the run.
    */
   queueWhileGenerating?: boolean;
@@ -1240,10 +1240,8 @@ export const PromptInputSubmit = ({
 
   let Icon = <CornerDownLeftIcon className="size-4" />;
 
-  if (status === "submitted") {
-    Icon = <Spinner />;
-  } else if (status === "streaming") {
-    Icon = <SquareIcon className="size-4" />;
+  if (isGenerating) {
+    Icon = status === "submitted" ? <Spinner /> : <SquareIcon className="size-4" />;
   } else if (status === "error") {
     Icon = <XIcon className="size-4" />;
   }

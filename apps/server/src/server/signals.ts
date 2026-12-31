@@ -14,6 +14,8 @@ export type Signal =
   | { topic: `session:${string}`; type: "deleted" }
   /** Ask the run's worker to stop. */
   | { topic: `run:${string}`; type: "cancel" }
+  /** The user sent the run's agent a message to read while it works. */
+  | { topic: `run:${string}`; type: "message" }
   /** The run ended; no more commands will come. */
   | { topic: `run:${string}`; type: "closed" }
   /** The user lost a workspace: what they have open there should check again. */

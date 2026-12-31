@@ -12,7 +12,7 @@
 // each batch shrinks to a few events. Without this a long reply could fill the
 // log's retention window by itself (forcing every reconnecting client into a
 // `reset`) and would cost one row per token.
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 
 import { applySessionEvent, endedAgent, type SessionState } from "../lib/sessions/reducer.ts";
 import {
@@ -41,6 +41,7 @@ import {
   type MessageRow,
   messages,
   queuedMessages,
+  type RunRow,
   runs,
   sessionEvents,
   type SessionRow,
@@ -758,8 +759,13 @@ export async function loadMessages(tx: Tx, sessionId: string): Promise<ChatMessa
  */
 export async function loadQueuedMessages(tx: Tx, sessionId: string): Promise<QueuedMessage[]> {
   const rows = await tx
-    .select()
+    .select({
+      ...getTableColumns(queuedMessages),
+      // Only while that run works: after it, the message waits like the others.
+      steering: sql<number>`${queuedMessages.steerRunId} is not null and ${queuedMessages.steerRunId} is ${sessions.activeRun} ->> '$.id'`,
+    })
     .from(queuedMessages)
+    .innerJoin(sessions, eq(sessions.id, queuedMessages.sessionId))
     .where(eq(queuedMessages.sessionId, sessionId))
     .orderBy(asc(queuedMessages.id));
   if (!rows.length) return [];
@@ -778,6 +784,7 @@ export async function loadQueuedMessages(tx: Tx, sessionId: string): Promise<Que
     text: row.text,
     createdAt: row.createdAt.toISOString(),
     ...(row.agentId && { agentId: row.agentId }),
+    ...(row.steering && { steering: true as const }),
     ...(() => {
       const own = attachments.filter((file) => file.messageId === row.messageId);
       return own.length ? { attachments: own.map(toAttachment) } : {};
@@ -832,6 +839,8 @@ export async function enqueueMessage(
     text: string;
     agentId?: string | null;
     attachments: FileAttachment[];
+    /** The run whose agent is to read it while it works. */
+    steerRunId?: string;
   }
 ): Promise<QueuedMessage> {
   const [row] = await tx
@@ -841,6 +850,7 @@ export async function enqueueMessage(
       messageId: input.messageId,
       text: input.text,
       agentId: input.agentId ?? null,
+      steerRunId: input.steerRunId ?? null,
     })
     .returning();
   await markAttached(
@@ -855,7 +865,17 @@ export async function enqueueMessage(
     createdAt: row.createdAt.toISOString(),
     ...(row.agentId && { agentId: row.agentId }),
     ...(input.attachments.length && { attachments: input.attachments }),
+    ...(input.steerRunId && { steering: true as const }),
   };
+}
+
+/** The messages a run's agent is to read while it works and hasn't yet, in the order they were written. */
+export function unreadSteeredMessages(tx: Tx | ReturnType<typeof db>, run: Pick<RunRow, "id" | "sessionId">) {
+  return tx
+    .select()
+    .from(queuedMessages)
+    .where(and(eq(queuedMessages.sessionId, run.sessionId), eq(queuedMessages.steerRunId, run.id)))
+    .orderBy(asc(queuedMessages.id));
 }
 
 /**

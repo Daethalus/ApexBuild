@@ -14,7 +14,7 @@ import type { AgentContext, AgentTool, RequestEndpoint } from "@apex/agent";
 import { modelCredentialNames, withoutModelCredentials } from "@apex/agent/credentials";
 import { nodeEnv } from "@apex/agent/node";
 
-import { codexBinary, codexPath, goBaseUrl, type ProviderChoice } from "./catalog.ts";
+import { codexBinary, goBaseUrl, type ProviderChoice } from "./catalog.ts";
 import { guardedConfig, type Guard } from "./guarded.ts";
 import { platformBridge, type PlatformBridge } from "./mcp.ts";
 
@@ -41,6 +41,8 @@ export type CodexHomeOptions = {
   tools?: AgentTool[];
   /** Aborts a tool call with the run. */
   signal?: AbortSignal;
+  /** The working directory of the run's thread. */
+  workdir?: string;
   /** Confine the run to this working directory (guarded mode). Present without a value is an error. */
   guardedWorkdir?: string;
   /** A one-shot answer (a session title): no tools, no web search, read-only. */
@@ -122,7 +124,10 @@ export async function createCodexHome(options: CodexHomeOptions): Promise<CodexH
         codexPackage: await realpath(path.join(path.dirname(codexBinary()), "..")),
         env: codexEnv(home, options.provider),
       });
-    await writeFile(configFile, configToml(options, instructionsFile, bridge, guarded), "utf8");
+    // `guardedConfig` has its own.
+    const { workdir } = options;
+    const projects = workdir && !guard ? [...new Set([path.resolve(workdir), await realpath(workdir)])] : [];
+    await writeFile(configFile, configToml(options, instructionsFile, bridge, guarded, projects), "utf8");
     return { ...home, ...(guard && { guard }) };
   } catch (err) {
     await bridge?.close().catch(() => {});
@@ -136,7 +141,9 @@ function configToml(
   options: CodexHomeOptions,
   instructionsFile: string,
   bridge: PlatformBridge | undefined,
-  guarded: ReturnType<typeof guardedConfig> | undefined
+  guarded: ReturnType<typeof guardedConfig> | undefined,
+  /** The working directory of a run that isn't guarded, by each of its names. */
+  projects: string[]
 ): string {
   const once = options.once === true;
   const sandbox = once ? "read-only" : "danger-full-access";
@@ -217,6 +224,10 @@ function configToml(
           ...Object.entries(nodeEnv()).map(([name, value]) => `${name} = ${toml(value)}`),
         ]
       : []),
+    // Codex's app-server trusts the folder of a thread with full access unless
+    // it is told otherwise, and then takes settings and MCP servers from a
+    // `.codex/config.toml` in it: a repository's, or one the agent wrote.
+    ...projects.flatMap((project) => ["", `[projects.${toml(project)}]`, `trust_level = "untrusted"`]),
     ...(guarded?.tables ?? commandEnvironment()),
     "",
   ];
@@ -271,8 +282,8 @@ const ENDPOINT_KEY = "OPENAI_COMPATIBLE_API_KEY";
 
 /** The credentials Codex reads from its environment, by the provider that serves the run. */
 const CODEX_CREDENTIALS: Record<CodexHomeOptions["provider"], readonly string[]> = {
-  // `OPENAI_API_KEY` reaches it as `CODEX_API_KEY`, from the SDK, and a
-  // ChatGPT sign-in as auth.json.
+  // `OPENAI_API_KEY` reaches it over the app-server's protocol, or as
+  // `CODEX_API_KEY` from the SDK, and a ChatGPT sign-in as auth.json.
   openai: ["CODEX_API_KEY", "CODEX_ACCESS_TOKEN"],
   "opencode-go": ["OPENCODE_API_KEY"],
   // From the run's endpoint, below.
@@ -291,11 +302,9 @@ export function codexEnv(
   const env = withoutModelCredentials(process.env, CODEX_CREDENTIALS[provider]);
   env.CODEX_HOME = home.dir;
   if (home.endpoint?.apiKey) env[ENDPOINT_KEY] = home.endpoint.apiKey;
-  // Codex's package keeps the `rg` it searches with beside its binary. The
-  // SDK puts it on the PATH only for a binary it found itself.
-  const file = codexPath();
-  const tools = file && path.join(path.dirname(file), "..", "codex-path");
-  if (tools && existsSync(tools)) {
+  // Codex's package keeps the `rg` it searches with beside its binary.
+  const tools = path.join(path.dirname(codexBinary()), "..", "codex-path");
+  if (existsSync(tools)) {
     const name = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
     env[name] = [tools, env[name]].filter(Boolean).join(path.delimiter);
   }

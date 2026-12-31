@@ -169,6 +169,21 @@ test("reports a shell command as a tool call and its output", { skip: !available
   }
 });
 
+test("calls the model gives the same id stay apart", { skip: !available }, async () => {
+  // Some providers count their calls from 0 in every response.
+  const call = (word: string) => ({ name: "exec_command", arguments: { cmd: `echo ${word}` }, callId: "exec_command:0" });
+  const scenario: Scenario = { kind: "calls", calls: [call("first"), call("second")], answer: "Done." };
+  const fake = await fakeResponses(scenario);
+  try {
+    const { outcome, captured } = await runTurn(fake, scenario);
+    assert.deepEqual(outcome, { status: "completed" });
+    assert.deepEqual(captured.results.map(({ output }) => output.trim()), ["first", "second"]);
+    assert.equal(new Set(captured.results.map(({ id }) => id)).size, 2);
+  } finally {
+    await fake.close();
+  }
+});
+
 test("runs platform tools over MCP and reports their result", { skip: !available }, async () => {
   const fake = await fakeResponses({
     kind: "mcp",
