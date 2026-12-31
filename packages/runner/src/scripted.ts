@@ -20,6 +20,10 @@
 // its output: what an agent would find there, without a real agent's tools.
 // `{"environment": true}` replies with what the agent was told about it.
 //
+// What the user sends it while it works is read between two steps: a script's steps
+// come next, and any other text is answered with `Read: ...`.
+// `{"waitForMessage": true}` waits for one.
+//
 // `{"usage": {"costUsd": 0.5, "context": {"tokens": 1200}}}` reports what the run
 // used so far (`RunStats`).
 //
@@ -36,6 +40,7 @@ import type {
   AgentOutcome,
   AgentRequest,
   CompletionRequest,
+  SteeredText,
 } from "@apex/agent";
 import type { RuntimeModel } from "@apex/protocol/agents";
 import type { RunStats } from "@apex/protocol/sessions";
@@ -49,6 +54,7 @@ type Step =
   | { resume: true }
   | { sleep: number }
   | { waitForFile: string }
+  | { waitForMessage: true }
   | { shell: string }
   | { environment: true }
   | { usage: RunStats }
@@ -81,6 +87,20 @@ async function transcriptPrompts(file: string | undefined): Promise<string[]> {
 }
 
 async function runTurn(request: AgentRequest, context: AgentContext): Promise<AgentOutcome> {
+  const inbox: SteeredText[] = [];
+  const stop = context.steering?.listen((message) => inbox.push(message));
+  try {
+    return await runScript(request, context, inbox);
+  } finally {
+    stop?.();
+  }
+}
+
+async function runScript(
+  request: AgentRequest,
+  context: AgentContext,
+  inbox: SteeredText[]
+): Promise<AgentOutcome> {
   const resumed = await transcriptPrompts(request.resume?.transcript);
   if (context.transcript) {
     const lines = [...resumed, request.prompt].map((prompt) => `${JSON.stringify({ prompt })}\n`);
@@ -94,7 +114,20 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     return { status: "completed" };
   }
 
-  for (const step of script) {
+  const steps = [...script];
+  /** What the user sent since the last step comes first. */
+  const next = async (): Promise<Step | undefined> => {
+    const sent = inbox.splice(0);
+    const read: Step[] = [];
+    for (const { id, text } of sent) {
+      context.reply.userMessageRead?.(id);
+      if (context.transcript) await appendFile(context.transcript, `${JSON.stringify({ prompt: text })}\n`);
+      read.push(...(scriptOf(text) ?? [{ reply: `Read: ${text}` }]));
+    }
+    steps.unshift(...read);
+    return steps.shift();
+  };
+  for (let step = await next(); step; step = await next()) {
     if (context.signal.aborted) return { status: "aborted" };
     if ("error" in step) return { status: "failed", error: step.error };
     if ("errorUnlessRetry" in step) {
@@ -123,6 +156,13 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     if ("waitForFile" in step) {
       while (!existsSync(step.waitForFile) && !context.signal.aborted) {
         await sleep(50, undefined, { signal: context.signal }).catch(() => {});
+      }
+      if (context.signal.aborted) return { status: "aborted" };
+      continue;
+    }
+    if ("waitForMessage" in step) {
+      while (!inbox.length && !context.signal.aborted) {
+        await sleep(20, undefined, { signal: context.signal }).catch(() => {});
       }
       if (context.signal.aborted) return { status: "aborted" };
       continue;

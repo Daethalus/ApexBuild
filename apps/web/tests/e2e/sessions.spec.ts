@@ -134,6 +134,85 @@ test("messages queue during a run, one is taken back, and stopping starts the ne
   await expect(working(page)).toHaveCount(0);
 });
 
+test("a message sent with Ctrl+Enter is read in the middle of the reply", async ({ ada: { page }, server }) => {
+  const end = gate(server);
+  await page.goto("/sessions");
+  await say(page, script(
+    { reply: "Working on it." },
+    { waitForMessage: true },
+    { shell: "cat attachments/blue.txt" },
+    end.step,
+    { reply: "All done." }
+  ));
+  await expect(reply(page, "Working on it.")).toBeVisible();
+  await expect(page.getByText("to send to the agent now")).toBeVisible();
+
+  // This one waits for the reply to end; the next doesn't.
+  await say(page, script({ reply: "Answer to the queued one." }));
+  await expect(page.getByText("1 message queued")).toBeVisible();
+  await page.getByRole("main").getByLabel("Upload files").setInputFiles([
+    { name: "blue.txt", mimeType: "text/plain", buffer: Buffer.from("a deep blue\n") },
+  ]);
+  await expect(page.getByRole("button", { name: "Remove blue.txt" })).toBeVisible();
+  await composer(page).fill("Use the blue in this file");
+  await composer(page).press("Control+Enter");
+  await expect(composer(page)).toHaveValue("");
+  await expect(reply(page, "Read: Use the blue in this file")).toBeVisible();
+  await expect(reply(page, "a deep blue")).toBeVisible();
+  await expect(working(page), "it is the same reply").toBeVisible();
+  await expect(page.getByText("1 message queued")).toBeVisible();
+
+  await end.open();
+  await expect(reply(page, "Answer to the queued one.")).toBeVisible();
+  await expect(working(page)).toHaveCount(0);
+  await page.reload();
+  await expect(reply(page, "Answer to the queued one.")).toBeVisible();
+  const order = await page.locator(".is-assistant").filter({ visible: true }).allInnerTexts();
+  expect(order.map((text) => /Working on it|a deep blue|Answer to the queued one/.exec(text)?.[0])).toEqual([
+    "Working on it",
+    "a deep blue",
+    "Answer to the queued one",
+  ]);
+  expect(order[1]).toContain("All done.");
+  await expect(page.locator(".is-user").filter({ visible: true })).toHaveCount(3);
+});
+
+test("queued messages are sent to the agent that is replying", async ({ ada: { page }, server }) => {
+  const read = gate(server);
+  const end = gate(server);
+  await page.goto("/sessions");
+  await say(page, script({ reply: "Working on it." }, read.step, { sleep: 100 }, end.step, { reply: "All done." }));
+  await expect(reply(page, "Working on it.")).toBeVisible();
+  for (const text of ["One", "Two", "Three"]) {
+    await say(page, text);
+    await expect(page.getByRole("button", { name: `Send "${text}" now` })).toBeVisible();
+  }
+
+  // The agent is busy: the message shows as sent until it reads it.
+  await page.getByRole("button", { name: 'Send "Two" now' }).click();
+  await expect(page.getByText("Sent to the agent")).toBeVisible();
+  await expect(page.getByText("2 messages queued")).toBeVisible();
+  await expect(page.getByRole("button", { name: 'Remove "Two" from the queue' })).toHaveCount(0);
+  await read.open();
+  await expect(reply(page, "Read: Two")).toBeVisible();
+  await expect(page.getByText("Sent to the agent")).toHaveCount(0);
+
+  // With nothing written, Ctrl+Enter sends the others.
+  await composer(page).press("Control+Enter");
+  await expect(page.getByText("Sent to the agent")).toBeVisible();
+  await expect(page.getByText("messages queued")).toHaveCount(0);
+  await end.open();
+  await expect(reply(page, "Read: One")).toBeVisible();
+  await expect(reply(page, "Read: Three")).toBeVisible();
+  await expect(reply(page, "All done.")).toBeVisible();
+  await expect(working(page)).toHaveCount(0);
+
+  // Without a reply in progress it is a message like any other.
+  await composer(page).fill(script({ reply: "Hello again." }));
+  await composer(page).press("Control+Enter");
+  await expect(reply(page, "Hello again.")).toBeVisible();
+});
+
 test("a failed reply says why, and regenerating it works", async ({ ada: { page } }) => {
   await page.goto("/sessions");
   await say(page, script({ reply: "I'll try." }, { errorUnlessRetry: "The model is overloaded." }, { reply: "Done now." }));

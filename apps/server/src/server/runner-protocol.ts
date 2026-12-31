@@ -327,6 +327,8 @@ export function parseRunnerEvent(raw: unknown): RunnerEvent | null {
     case "file-attached":
       if (!isId(e.messageId) || !isUuid(e.fileId)) return null;
       return { type: e.type, seq: e.seq, messageId: e.messageId, fileId: e.fileId };
+    case "user-message-read":
+      return isId(e.messageId) ? { type: e.type, seq: e.seq, messageId: e.messageId } : null;
     case "run-finished": {
       if (
         !["completed", "cancelled", "failed"].includes(e.status as string) ||

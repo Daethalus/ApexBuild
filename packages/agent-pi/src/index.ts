@@ -29,6 +29,7 @@ import type {
   AgentTool,
   CompletionContext,
   CompletionRequest,
+  SteeredText,
 } from "@apex/agent";
 // A new session gets the earlier turns as text with its prompt; a resumed one
 // only what its transcript hasn't seen.
@@ -202,6 +203,7 @@ async function runTurn(
 
   let session: AgentSession | undefined;
   let unsubscribe: (() => void) | undefined;
+  let stopListening: (() => void) | undefined;
   /** Providers that don't stream still need their final text and thinking reported. */
   let streamedText = false;
   let streamedThinking = false;
@@ -216,6 +218,14 @@ async function runTurn(
   let compactions = 0;
   let lastStop: string | undefined;
   let lastError: string | undefined;
+  /** The run's prompt is in the session: what the user sends meanwhile goes after it. */
+  let prompted = false;
+  /** What the user sent that isn't with Pi yet, then what Pi has queued, then what the model gets with its next request. */
+  const unsent: SteeredText[] = [];
+  const queued: SteeredText[] = [];
+  let taken: string[] = [];
+  /** The model finished its reply to everything it has read. */
+  let answered = false;
   /** Jitters Pi's retry waits; set once the session's settings exist. */
   let retries: ReturnType<typeof pacedRetries> | undefined;
 
@@ -233,17 +243,45 @@ async function runTurn(
     return used ? { context: { tokens: used, ...(window && { window }) } } : {};
   };
 
+  /**
+   * Give Pi what the user sent. It adds the messages once the tool calls under
+   * way have ended, or goes on with them when the model has finished.
+   */
+  const steer = () => {
+    if (!session || !prompted) return;
+    for (const message of unsent.splice(0)) {
+      queued.push(message);
+      session.steer(message.text).catch((err) => {
+        queued.splice(queued.indexOf(message), 1);
+        log("[pi]", `Could not give the agent a message: ${errorMessage(err)}`);
+      });
+    }
+  };
+
+  /** The model answers what the last request had. */
+  const readMessages = () => {
+    if (!taken.length) return;
+    answered = false;
+    for (const id of taken) reply.userMessageRead?.(id);
+    taken = [];
+  };
+
   const handle = (event: AgentSessionEvent) => {
     switch (event.type) {
       case "message_start":
         if (event.message.role === "assistant") {
           streamedText = false;
           streamedThinking = false;
+        } else if (event.message.role === "user") {
+          if (queued.length && textOf(event.message.content) === queued[0].text) taken.push(queued.shift()!.id);
+          prompted = true;
+          steer();
         }
         return;
 
       case "message_update": {
         if (event.message.role !== "assistant") return;
+        readMessages();
         const stream = event.assistantMessageEvent;
         switch (stream.type) {
           case "thinking_start":
@@ -290,6 +328,8 @@ async function runTurn(
       case "message_end": {
         if (event.message.role !== "assistant") return;
         const message = event.message;
+        if (message.stopReason !== "error" && message.stopReason !== "aborted") readMessages();
+        if (message.stopReason === "stop") answered = true;
         for (const block of message.content) {
           if (block.type === "text" && !streamedText) {
             reply.beginText();
@@ -394,6 +434,8 @@ async function runTurn(
       compaction: { enabled: true },
       // Wait out rate limits instead of failing the run at the first 429.
       retry: RETRY_SETTINGS,
+      // What the user sends while the agent works is read together.
+      steeringMode: "all",
     });
     // Runs share the provider key, so a throttle hits them together: jitter
     // each wait so they don't all retry at the same moment.
@@ -454,6 +496,11 @@ async function runTurn(
       handle(event);
     });
 
+    stopListening = context.steering?.listen((message) => {
+      unsent.push(message);
+      steer();
+    });
+
     if (signal.aborted) onAbort();
     const prompt =
       resumed && request.resume ? buildResumePrompt(request, request.resume) : buildPrompt(request);
@@ -463,6 +510,7 @@ async function runTurn(
     if (!signal.aborted) lastError = errorMessage(err);
   } finally {
     signal.removeEventListener("abort", onAbort);
+    stopListening?.();
     unsubscribe?.();
     if (session) {
       try {
@@ -480,6 +528,9 @@ async function runTurn(
   }
 
   if (signal.aborted) return { status: "aborted" };
+  // The reply was done, and only the answer to a later message failed before it
+  // began: that message starts a run of its own.
+  if (answered && taken.length) return { status: "completed" };
   if (lastError) return { status: "failed", error: describeError(lastError) };
   if (lastStop === "aborted") return { status: "failed", error: "The agent was stopped." };
   if (lastStop === "length") {
@@ -581,6 +632,12 @@ function platformTools(tools: AgentTool[], signal: AbortSignal) {
       },
     })
   );
+}
+
+/** The text of a user message in Pi's session. */
+function textOf(content: string | { type: string; text?: string }[]): string {
+  if (typeof content === "string") return content;
+  return content.map((block) => (block.type === "text" ? (block.text ?? "") : "")).join("");
 }
 
 function toolResultText(result: unknown): string {

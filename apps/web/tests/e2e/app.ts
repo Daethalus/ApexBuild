@@ -29,6 +29,7 @@ export type Step =
   | { thinking: string }
   | { sleep: number }
   | { waitForFile: string }
+  | { waitForMessage: true }
   | { shell: string }
   | { environment: true }
   | { usage: RunStats }

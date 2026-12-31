@@ -22,10 +22,19 @@ const MAX_TOOL_OUTPUT_CHARS = 4_000;
 
 type Emit = (event: RunnerEventBody) => void;
 
-/** Builds the run's single assistant message from streamed pieces. */
+const newMessageId = () => `msg-${randomUUID()}`;
+
+/**
+ * Builds the run's assistant message from streamed pieces. Reading what the
+ * user sent while the agent worked ends the message, and the next piece
+ * starts another.
+ */
 export class ReplyWriter implements AgentReply {
-  readonly messageId = `msg-${randomUUID()}`;
+  #messageId = newMessageId();
   readonly #emit: Emit;
+  readonly #onRead: (id: string) => void;
+  /** The current message has been started. */
+  #open = false;
   #started = false;
   #finished = false;
   #hasText = false;
@@ -36,18 +45,25 @@ export class ReplyWriter implements AgentReply {
   #reasoningChars = 0;
   /** A reasoning phase was closed; the next one starts a new paragraph. */
   #reasoningEnded = false;
-  readonly #tools = new Map<string, ChatTool>();
+  /** The run's tool calls, each with the message it is on. */
+  readonly #tools = new Map<string, { tool: ChatTool; messageId: string }>();
   /** When each tool call that runs now started. */
   readonly #toolsSince = new Map<string, number>();
   /** What was streamed last: text and reasoning are masked as one stream each. */
   readonly #stream = new StreamRedactor();
   #streaming: "text-delta" | "reasoning-delta" = "text-delta";
 
-  constructor(emit: Emit) {
+  constructor(emit: Emit, onRead: (id: string) => void = () => {}) {
     this.#emit = emit;
+    this.#onRead = onRead;
   }
 
-  /** Something the user can see has been written. */
+  /** The message being written, or the next one if none is. */
+  get messageId() {
+    return this.#messageId;
+  }
+
+  /** Something the user can see has been written, or the agent has read a message sent meanwhile. */
   get started() {
     return this.#started;
   }
@@ -95,11 +111,14 @@ export class ReplyWriter implements AgentReply {
 
   tool(tool: ChatTool) {
     if (this.#finished) return;
-    this.#start();
+    // A call that was still running when its message ended stays on it.
+    const known = this.#tools.get(tool.id);
+    if (!known) this.#start();
     this.#endThinking();
     this.#flush();
-    this.#tools.set(tool.id, tool);
-    this.#emit({ type: "tool-updated", messageId: this.messageId, tool });
+    const messageId = known?.messageId ?? this.#messageId;
+    this.#tools.set(tool.id, { tool, messageId });
+    this.#emit({ type: "tool-updated", messageId, tool });
   }
 
   toolStarted(id: string) {
@@ -107,7 +126,7 @@ export class ReplyWriter implements AgentReply {
   }
 
   toolResult(id: string, result: string, isError: boolean) {
-    const known = this.#tools.get(id);
+    const known = this.#tools.get(id)?.tool;
     if (!known) return;
     const tool = this.#timed(known);
     // Before it is cut, which could leave a part of a secret nobody recognises.
@@ -124,7 +143,24 @@ export class ReplyWriter implements AgentReply {
     if (this.#finished) return;
     this.#start();
     this.#flush();
-    this.#emit({ type: "file-attached", messageId: this.messageId, fileId });
+    this.#emit({ type: "file-attached", messageId: this.#messageId, fileId });
+  }
+
+  userMessageRead(id: string) {
+    if (this.#finished) return;
+    this.#endThinking();
+    this.#flush();
+    if (this.#open) this.#emit({ type: "message-finish", messageId: this.#messageId });
+    this.#emit({ type: "user-message-read", messageId: id });
+    this.#onRead(id);
+    this.#started = true;
+    this.#open = false;
+    this.#messageId = newMessageId();
+    this.#hasText = false;
+    this.#separate = false;
+    this.#thinkingMs = 0;
+    this.#reasoningChars = 0;
+    this.#reasoningEnded = false;
   }
 
   /**
@@ -135,14 +171,13 @@ export class ReplyWriter implements AgentReply {
     if (this.#finished) return;
     this.#endThinking();
     this.#flush();
-    if (this.#started) {
-      for (const tool of this.#tools.values()) {
-        if (tool.state === "input-streaming" || tool.state === "input-available") {
-          this.tool({ ...this.#timed(tool), state: "output-error", errorText: "Interrupted." });
-        }
+    for (const { tool, messageId } of this.#tools.values()) {
+      if (tool.state === "input-streaming" || tool.state === "input-available") {
+        const interrupted: ChatTool = { ...this.#timed(tool), state: "output-error", errorText: "Interrupted." };
+        this.#emit({ type: "tool-updated", messageId, tool: interrupted });
       }
-      this.#emit({ type: "message-finish", messageId: this.messageId });
     }
+    if (this.#open) this.#emit({ type: "message-finish", messageId: this.#messageId });
     this.#finished = true;
   }
 
@@ -160,7 +195,7 @@ export class ReplyWriter implements AgentReply {
     if (this.#streaming !== type) this.#flush();
     this.#streaming = type;
     const safe = this.#stream.push(delta);
-    if (safe) this.#emit({ type, messageId: this.messageId, delta: safe });
+    if (safe) this.#emit({ type, messageId: this.#messageId, delta: safe });
   }
 
   /**
@@ -169,7 +204,7 @@ export class ReplyWriter implements AgentReply {
    */
   #flush(options?: { blockEnd: boolean }) {
     const rest = this.#stream.flush(options);
-    if (rest) this.#emit({ type: this.#streaming, messageId: this.messageId, delta: rest });
+    if (rest) this.#emit({ type: this.#streaming, messageId: this.#messageId, delta: rest });
   }
 
   #endThinking() {
@@ -182,15 +217,16 @@ export class ReplyWriter implements AgentReply {
     this.#flush();
     this.#emit({
       type: "reasoning-end",
-      messageId: this.messageId,
+      messageId: this.#messageId,
       duration: Math.max(1, Math.round(this.#thinkingMs / 1000)),
     });
   }
 
   #start() {
-    if (this.#started) return;
     this.#started = true;
-    this.#emit({ type: "message-start", messageId: this.messageId });
+    if (this.#open) return;
+    this.#open = true;
+    this.#emit({ type: "message-start", messageId: this.#messageId });
   }
 }
 

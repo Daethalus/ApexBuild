@@ -19,6 +19,7 @@ import type {
   RunInfo,
   SessionAutonomy,
   SessionEventEnvelope,
+  SendQueuedResponse,
   StartRunResponse,
 } from "@apex/protocol/sessions";
 
@@ -118,8 +119,8 @@ export const sessionsApi = {
 
   /**
    * Send a message or regenerate. Returns as soon as the run is queued (or,
-   * when another run is working, as soon as the message is queued behind it);
-   * the reply arrives on the session's event stream (see `subscribe`). A director
+   * when another run is working, as soon as the message is queued behind it, or
+   * on its way to the run's agent with `steer`); the reply arrives on the session's event stream (see `subscribe`). A director
    * session doesn't queue: it answers 409 while a run works.
    */
   startRun: (id: string, body: ChatRequest) =>
@@ -128,10 +129,13 @@ export const sessionsApi = {
       body: JSON.stringify(body),
     }),
 
-  /**
-   * Take a message back out of the session's queue before its turn starts
-   * (docs/queued-messages.md).
-   */
+  /** Give a queued message to the agent that is replying now, instead of after its reply. */
+  sendQueued: (id: string, messageId: string) =>
+    request<SendQueuedResponse>(`${sessionUrl(id)}/queue/${encodeURIComponent(messageId)}`, {
+      method: "POST",
+    }).then((r) => r.queued),
+
+  /** Take a message back out of the session's queue before its turn starts. */
   withdrawQueued: (id: string, messageId: string) =>
     request<void>(
       `${sessionUrl(id)}/queue/${encodeURIComponent(messageId)}`,

@@ -1198,6 +1198,12 @@ export const queuedMessages = sqliteTable(
     /** What the person wrote. Empty when the message only carries files. */
     text: text("text").notNull(),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
+    /**
+     * The run whose agent is to read it while it works. It leaves the queue
+     * when the runner says the agent read it; if the run ends first, it is a
+     * message like any other here. Not a FK: a run that is over means nothing.
+     */
+    steerRunId: text("steer_run_id"),
   },
   (t) => [
     uniqueIndex("queued_messages_session_message_idx").on(t.sessionId, t.messageId),

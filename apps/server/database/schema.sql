@@ -477,6 +477,7 @@ CREATE TABLE `queued_messages` (
 	`agent_id` text,
 	`text` text NOT NULL,
 	`created_at` integer NOT NULL,
+	`steer_run_id` text,
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade
 );
 

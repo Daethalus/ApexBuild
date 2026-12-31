@@ -452,6 +452,11 @@ export type RunStatus = "queued" | "running" | "completed" | "cancelled" | "fail
  * before it ends, it becomes a user message and a run of its own, in queue
  * order. The composer shows the queue above its input, so people can see what
  * waits and take a message back before it starts.
+ *
+ * One sent into the running reply (`ChatRequest.steer`, `POST …/queue/:messageId`)
+ * waits here too, `steering`, until the agent reads it: then it joins the
+ * conversation and the same run goes on with it. If the run ends first, it
+ * starts its own like any other.
  */
 export type QueuedMessage = {
   /** The id the user message gets, which is also how the queue is addressed. */
@@ -464,6 +469,8 @@ export type QueuedMessage = {
   agentId?: string;
   /** ISO 8601 */
   createdAt?: string;
+  /** On its way to the agent that is replying now, which hasn't read it yet. It can't be taken back. */
+  steering?: true;
 };
 
 /** How a run was started: by a person, by the platform continuing a session, by a manager spawning a subagent, or by a workflow's agent node. */
@@ -590,6 +597,11 @@ export type ChatRequest =
        * `ChatOptions.files.maxPerMessage`.
        */
       attachments?: string[];
+      /**
+       * Don't wait for the reply in progress to end: give the message to the
+       * agent while it works. Without a reply in progress it changes nothing.
+       */
+      steer?: boolean;
       regenerate?: false;
     }
   | { regenerate: true; agentId?: string };
@@ -604,6 +616,9 @@ export type StartRunResponse = {
   /** Where the message waits, when it didn't start a run. */
   queued?: QueuedMessage;
 };
+
+/** Returned by `POST /api/sessions/:id/queue/:messageId`: the message, on its way to the agent if a reply is in progress. */
+export type SendQueuedResponse = { queued: QueuedMessage };
 
 /**
  * Events on a session's event log, streamed by `GET /api/sessions/:id/events`
