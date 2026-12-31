@@ -803,6 +803,9 @@ Same origin as the API, so requests use relative URLs.
   says otherwise.
 - Nothing is loaded from another host: fonts, icons, syntax highlighting, math
   and diagrams are bundled.
+- The server sends the app's files and the API's JSON with gzip
+  (`apps/server/src/http/app.ts`), except to the browser on its own computer in
+  `local` mode. Event streams, users' files and the runners' API go as they are.
 - `vite dev` proxies `/api` and `/mcp` to the server on port 3000.
 - `npm run test:e2e -w apps/web` builds everything and tests it as users use it
   (`apps/web/tests/e2e`): the built server with its worker and real runners on
@@ -1333,6 +1336,13 @@ Where this is in `apps/web/src`:
 - `components/chat/chat-screen.tsx`: the screen of every session.
   `use-chat-session.ts` loads and follows it, `chat-composer.tsx` and
   `chat-header.tsx` are its parts.
+- `components/chat/conversation-messages.tsx`: the messages, here and on a
+  task's page. They render with every key in the composer and every word that
+  streams in, so each message and each segment of a reply is memoized. A prop
+  that is new each time (a function, a set, the clock) undoes that for all.
+- `components/chat/earlier-messages.tsx`: a session opens with its last 60
+  segments on the page. The ones before follow, 60 at a time, as the reader
+  scrolls up, and all of them with Ctrl+F or ⌘F, for the browser's search.
 
 `WorkspacesProvider` reads the workspaces again when a request for one of them,
 a session, a task or a run answers 404, and when `GET /api/inbox`, which the app

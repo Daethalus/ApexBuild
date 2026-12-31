@@ -4,6 +4,7 @@
 import type { IncomingMessage } from "node:http";
 
 import { type Context, Hono } from "hono";
+import { compress } from "hono/compress";
 
 import { API_HEADER, API_HEADER_VALUE, isProtocolSupported, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, protocolVersionOf } from "@apex/protocol/version";
 
@@ -134,6 +135,17 @@ function withHeaders(response: Response, pathname: string): Response {
   return out;
 }
 
+/**
+ * Compresses what the web app loads: its own files and the API's JSON. A long
+ * session is megabytes of it. Not event streams, which must not wait for a
+ * block to fill, nor users' files, whose size a download shows.
+ */
+const compressed = compress({
+  encoding: "gzip",
+  contentTypeFilter: /^(?:application\/(?:json|manifest\+json)|text\/(?:html|css|javascript)|image\/svg\+xml)\b/,
+});
+const isCompressible = (pathname: string) => !isAgentApi(pathname) && !isUnder(pathname, "/api/files");
+
 /** The methods `module` answers. */
 function allowedMethods(module: RouteModule): string {
   const allowed: Method[] = METHODS.filter((method) => module[method]);
@@ -174,6 +186,8 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
       c.res = undefined;
       c.res = response;
     }
+    // Within the computer there is no network to save.
+    if ((fromDevice || !isLocalMode()) && isCompressible(pathname)) await compressed(c, async () => {});
   });
 
   for (const [path, module] of routes) app.all(path, (c) => callRoute(module, c));
