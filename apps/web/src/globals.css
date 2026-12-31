@@ -273,3 +273,10 @@
     animation: none;
   }
 }
+
+/* Streamdown takes a code block that is off screen for 200px high, so the text
+   under it jumps when it is scrolled to. A conversation only has the messages
+   near the screen on the page (`chat/earlier-messages.tsx`), so it gains nothing. */
+[data-streamdown="code-block"] {
+  content-visibility: visible !important;
+}

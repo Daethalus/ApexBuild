@@ -245,11 +245,11 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
   };
 
   /** Send a confirmation card's reply without touching a draft in the composer. */
-  const confirm = useStable((reply: string) => {
+  const confirm = (reply: string) => {
     void send(reply, []).catch((err) => {
       setError(err instanceof Error ? err.message : "Failed to send the confirmation");
     });
-  });
+  };
 
   if (loadState === "not-found" || loadState === "error") {
     return <SessionUnavailable failure={loadState} onRetry={chat.retry} />;
@@ -463,15 +463,6 @@ function useDirector(wanted: boolean): DirectorAgent | null {
     if (wanted) directorApi.get().then(setDirector, () => {});
   }, [wanted]);
   return director;
-}
-
-/** A function that never changes and calls the latest `fn`. */
-function useStable<A extends unknown[]>(fn: (...args: A) => void) {
-  const latest = useRef(fn);
-  useEffect(() => {
-    latest.current = fn;
-  });
-  return useCallback((...args: A) => latest.current(...args), []);
 }
 
 /** The page of a session that isn't there (for this user), or didn't load. */

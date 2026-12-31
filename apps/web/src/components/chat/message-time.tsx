@@ -1,3 +1,5 @@
+import { createContext, useContext } from "react";
+
 import type { ChatMessage } from "@apex/protocol/sessions";
 
 import { cn } from "@/lib/utils";
@@ -35,20 +37,15 @@ export function sentAgo(iso: string, now: number) {
     : shortDate(iso);
 }
 
+/** The conversation's ticking clock (`useNow`). A context, so a tick only renders the times. */
+export const MessageClock = createContext<number | null>(null);
+
 /**
  * When a message was sent, shown while the pointer or the keyboard focus is
  * on it. The message is the `group/message` around this.
  */
-export function MessageTime({
-  message,
-  now,
-  className,
-}: {
-  message: ChatMessage;
-  /** The ticking clock (`useNow`). */
-  now: number | null;
-  className?: string;
-}) {
+export function MessageTime({ message, className }: { message: ChatMessage; className?: string }) {
+  const now = useContext(MessageClock);
   if (!message.sentAt || now === null) return null;
   return (
     <time
