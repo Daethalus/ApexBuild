@@ -30,7 +30,7 @@ test("the setup, the first workspace, an agent, a chat, a task and a workflow", 
   // Agents can run on this machine as soon as its worker has reported.
   await page.goto(`/${team.slug}/agents/new`);
   await page.getByLabel("Name", { exact: true }).fill("Helper");
-  await page.getByLabel("Primary runtime").click();
+  await page.getByLabel("Model 1 runtime").click();
   await page.getByRole("option", { name: "Scripted (test)" }).click();
   await page.getByRole("button", { name: "Create agent" }).click();
   await expect(page).toHaveURL(new RegExp(`/${team.slug}/agents`));

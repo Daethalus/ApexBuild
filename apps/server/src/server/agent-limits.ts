@@ -46,8 +46,8 @@ export type AgentLimits = {
    */
   state: ProviderUsage["state"];
   /**
-   * No runtime in its chain has a plan with room: runs are refused until a
-   * window resets. False when a window is used up but a fallback takes over.
+   * None of its models has a plan with room: runs are refused until a window
+   * resets. False when a window is used up but another of its models takes over.
    */
   limited: boolean;
   /** The plan's windows that apply to this agent's model, in the provider's order. */
@@ -65,8 +65,8 @@ function usedNote(name: string, window: UsageWindow): string {
   return `${name}'s ${window.label} limit is used up${until}, so runs that need ${name} are refused until it resets.`;
 }
 
-/** Where an agent's runs go when its first plan is used up and a later one still has room. */
-function fallbackNote(first: AgentLimits, next: { runtime: AssignedRuntime; plan: AgentLimits }): string {
+/** Where an agent's runs go when its first plan is used up and another one still has room. */
+function nextNote(first: AgentLimits, next: { runtime: AssignedRuntime; plan: AgentLimits }): string {
   return `${first.note} Its runs then move on to ${next.runtime.model.name} on ${next.plan.name}, which has room.`;
 }
 
@@ -138,10 +138,10 @@ export function agentLimitsFrom(
       continue;
     }
     // The runner moves on to the next runtime when one fails before writing
-    // anything, which a refused request does: an agent with a fallback on a
+    // anything, which a refused request does: an agent with another model on a
     // plan that still has room can run, and its note says where it goes.
     const next = plans.slice(1).find(({ plan }) => hasRoom(plan));
-    limits.set(agent.id, next ? { ...first.plan, limited: false, note: fallbackNote(first.plan, next) } : first.plan);
+    limits.set(agent.id, next ? { ...first.plan, limited: false, note: nextNote(first.plan, next) } : first.plan);
   }
   return limits;
 }

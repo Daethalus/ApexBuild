@@ -19,7 +19,7 @@ test.describe("the welcome setup in the desktop app", () => {
     await expect(page.getByRole("heading", { level: 2 })).toHaveText([
       "Where agents run",
       "Configure a model secret",
-      "Runtimes and model",
+      "Models",
       "Give git access",
     ]);
     await expect(direct(page)).toBeChecked();
@@ -67,7 +67,7 @@ test("the setup of a server's account doesn't ask where agents run", async ({ pa
   await page.goto("/onboarding");
   await expect(page.getByRole("heading", { level: 2 })).toHaveText([
     "Configure a model secret",
-    "Runtimes and model",
+    "Models",
     "Give git access",
   ]);
   await expect(page.getByText(/in place of the worker's own credentials/).first()).toBeVisible();

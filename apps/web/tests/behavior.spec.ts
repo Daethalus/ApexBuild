@@ -139,7 +139,7 @@ test.describe("the desktop app", () => {
 test("an agent's page has no setting about the computer", async ({ page, context }) => {
   await setCookies(context, { "mock-mode": "local" });
   await page.goto(`/acme/agents/${ids.agent}`);
-  await expect(page.getByRole("heading", { name: "Runtimes" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Models" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Execution" })).toHaveCount(0);
   await expect(page.getByText(/full access/i)).toHaveCount(0);
 });
@@ -407,7 +407,7 @@ test("a model list doesn't change under the mouse when a model check ends", asyn
     })
   );
   await page.goto("/acme/agents/new");
-  await page.getByLabel("Primary model").click();
+  await page.getByRole("combobox", { name: "Model 1", exact: true }).click();
   await expect(page.getByRole("option", { name: "Two" })).toBeVisible();
 
   // The workers turn out to have no credentials for this runtime.
@@ -418,5 +418,5 @@ test("a model list doesn't change under the mouse when a model check ends", asyn
   await page.getByRole("option", { name: "Two" }).click();
   // Closed, it follows the catalog again, and the row says what is wrong with the choice.
   await expect(page.getByText('Codex SDK no longer offers "two". Pick another model.')).toBeVisible();
-  await expect(page.getByLabel("Primary model")).toBeDisabled();
+  await expect(page.getByRole("combobox", { name: "Model 1", exact: true })).toBeDisabled();
 });

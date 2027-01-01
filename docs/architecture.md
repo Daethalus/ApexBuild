@@ -633,7 +633,7 @@ at all when there is nothing to choose.
 
 What is known can be minutes old, so the runner gets all the candidates in order.
 When a runtime fails before it wrote any of the reply, the runner tries it with
-the next secret, and only then the agent's next runtime. A plan that runs out in
+the next secret, and only then the agent's next model (§5.11). A plan that runs out in
 the middle of a reply still ends the run; trying again chooses anew.
 
 Two things follow a secret by its id. A ChatGPT sign-in Codex refreshed goes back
@@ -809,6 +809,31 @@ update itself, and why, before anything is stopped. So do `APEX_IMAGE`, a worker
 **The server names a build, never an image.** The worker makes the image's name itself, from
 `ghcr.io/daethalus/apexbuild` and a name that looks like a build's. Otherwise whoever breaks into the
 server could run anything as root on every worker's machine.
+
+### 5.11 An agent's models
+
+An agent has 1 to 5 models, each with the runtime that runs it, a thinking level
+and a **priority** from 1, which goes first, to 5 (`RuntimeChoice` in
+`packages/protocol/src/agents.ts`; the field is still called `runtimes`). A request
+may leave the priority out: then it is the model's place in the list. Agents saved
+before there were priorities are read the same way, so they keep their order.
+
+- The next priority is used when the models before it can't run or fail before they
+  wrote any of the reply (`packages/runner/src/chain.ts`).
+- Models with the same priority take turns (round robin). `queueRun` decides the
+  order with `apps/server/src/server/model-turns.ts` and stores it in the run's
+  assignment, so the runner only follows a list. Whose turn it is stays in the
+  agent's row (`model_turns`: the models that had one, the latest last). Runs are
+  queued one at a time, so subagents started together are shared out too.
+- Each priority has turns of its own, and a run takes one in all of them: which
+  ones it will need isn't known when it is queued.
+- **A session keeps its model.** Among models with the same priority, the one that
+  wrote the session's last reply goes first and no turn is taken. Another model has
+  none of the prompt cached, and another runtime can't read the transcript. So turns
+  are taken by new sessions and subagents, not by every message.
+
+Turns don't look at how much of a plan is used. A model whose plan is used up is
+refused before it replies, and the run goes on with the next one.
 
 ## 6. Web contract
 
@@ -1085,7 +1110,7 @@ reader and subagents all go through.
   permissions it was saved with.
 - Before the model is asked, a probe in the same sandbox has to show that it
   starts and hides `CODEX_HOME`. If it doesn't, the run fails with the reason and
-  the chain falls back to the agent's next runtime.
+  the run goes on with the agent's next model.
 - `.git`, `.codex`, `.agents` and `.aws` directly in the working directory are
   read-only, so `git init` fails there. Repositories in folders below it work.
 - On Windows its sandboxes either can't deny reads, can't block loopback, or need
@@ -1472,7 +1497,7 @@ How a sent message gets to the agent:
 **Nothing sent is lost.** A message no runtime reported as read is still in the
 queue when its run ends, however it ended, and starts the next one. The
 others sent to the ended run are then sent to that one. A run being
-stopped takes no messages. Another runtime of the agent's chain gets the
+stopped takes no messages. The runtime of the agent's next model gets the
 ones the one before it didn't read, and once one is read there is no change of
 runtime any more, as after the first text.
 

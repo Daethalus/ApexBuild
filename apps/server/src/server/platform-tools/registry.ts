@@ -64,7 +64,7 @@ const AGENT_TOOLS: PlatformTool[] = [
   {
     name: "list_agents",
     description:
-      "List the worker agents you can delegate to (those of the person this session runs for, with their model secrets), with their model, whether they can run right now, and the plan limits their model provider has left (`limits`: the windows, how much is used, when they reset; `limits.limited` marks an agent whose runs are refused until a window resets).",
+      "List the worker agents you can delegate to (those of the person this session runs for, with their model secrets), with their `models` (priority 1 is used first, and those with the same priority take turns), whether they can run right now, and the plan limits their model provider has left (`limits`: the windows, how much is used, when they reset; `limits.limited` marks an agent whose runs are refused until a window resets).",
     roles: ["manager"],
     level: "workspace",
     input: toolSchemas.list_agents,
@@ -481,7 +481,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "list_workspace_agents",
     description:
-      "List the user's own manager and worker agents in a workspace (agents belong to one member; each member has their own) with their role, model chain, whether they are the default manager and whether they can run now.",
+      "List the user's own manager and worker agents in a workspace (agents belong to one member; each member has their own) with their role, models and priorities, whether they are the default manager and whether they can run now.",
     roles: ["director"],
     level: "director",
     input: toolSchemas.list_workspace_agents,
@@ -491,7 +491,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "create_workspace_agent",
     description:
-      "Register a manager or worker agent of the user's own in a workspace: it runs with their model secrets. Any member may. Body: name, role, runtimes (1–5 runtime/model choices) and optional instructions (the system prompt); a manager may be their default.",
+      "Register a manager or worker agent of the user's own in a workspace: it runs with their model secrets. Any member may. Body: name, role, runtimes (1–5 runtime/model choices; priority 1 is tried first, the next ones when it fails before replying, and equal priorities take turns) and optional instructions (the system prompt); a manager may be their default.",
     roles: ["director"],
     level: "director",
     input: toolSchemas.create_workspace_agent,
@@ -501,7 +501,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "update_workspace_agent",
     description:
-      "Change one of the user's own agents in a workspace: name, description, instructions (empty clears them), runtime chain or default-manager status.",
+      "Change one of the user's own agents in a workspace: name, description, instructions (empty clears them), runtimes (replaces all its models) or default-manager status.",
     roles: ["director"],
     level: "director",
     input: toolSchemas.update_workspace_agent,
@@ -511,7 +511,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "delete_workspace_agent",
     description:
-      "Delete one of the user's own agents in a workspace. Runs already started keep their configuration; their sessions using it fall back to their default manager.",
+      "Delete one of the user's own agents in a workspace. Runs already started keep their configuration; their sessions using it switch to their default manager.",
     roles: ["director"],
     level: "director",
     input: toolSchemas.delete_workspace_agent,

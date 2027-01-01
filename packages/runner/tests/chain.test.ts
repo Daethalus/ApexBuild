@@ -31,8 +31,8 @@ async function chain(results: Record<string, Attempt>, secrets: ModelSecretChoic
       return { outcome, started: "started" in outcome };
     },
     onAttempt() {},
-    onSecretFallback: (_runtime, error, from, to) => void told.push(`${from.label} → ${to.label}: ${error}`),
-    onFallback: (from, error, to) => void told.push(`${from.id} → ${to.id}: ${error}`),
+    onNextSecret: (_runtime, error, from, to) => void told.push(`${from.label} → ${to.label}: ${error}`),
+    onNextRuntime: (from, error, to) => void told.push(`${from.id} → ${to.id}: ${error}`),
     signal: new AbortController().signal,
     log() {},
   });
@@ -69,6 +69,6 @@ test("the same error with every secret is said once", async () => {
   const { outcome } = await chain({ "claude/work": failed, "claude/home": failed, codex: { status: "failed", error: "Off." } });
   assert.deepEqual(outcome, {
     status: "failed",
-    error: "Primary (Claude · Opus): Not installed. Fallback 1 (Codex · GPT): Off.",
+    error: "Claude · Opus: Not installed. Codex · GPT: Off.",
   });
 });

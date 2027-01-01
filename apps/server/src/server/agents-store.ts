@@ -14,6 +14,7 @@ import { and, asc, desc, eq, type SQL, sql } from "drizzle-orm";
 import {
   AGENT_LIMITS,
   type AgentDefinition,
+  byPriority,
   type WorkspaceAgentRole,
   type RuntimeInfo,
 } from "@apex/protocol/agents";
@@ -54,7 +55,7 @@ const toDefinition = (row: AgentRow, catalog: RuntimeInfo[]): AgentDefinition =>
   description: row.description,
   role: row.role,
   instructions: row.instructions,
-  runtimes: row.runtimes,
+  runtimes: byPriority(row.runtimes),
   isDefault: row.isDefault,
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),

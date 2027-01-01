@@ -1,11 +1,4 @@
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  PlusIcon,
-  Trash2Icon,
-  TriangleAlertIcon,
-  XIcon,
-} from "lucide-react";
+import { PlusIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react";
 import Link from "@/lib/link";
 import { useRouter } from "@/lib/navigation";
 import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useState } from "react";
@@ -47,8 +40,16 @@ import {
 
 import { PageHeader } from "../page-header";
 import {
+  addModelRow,
+  changeRow,
+  choicesFromRows,
+  type ModelRow,
+  PrioritySelect,
+  rowsFromChoices,
+  turnsNote,
+} from "./model-priority";
+import {
   capitalize,
-  chainPosition,
   defaultLevelLabel,
   IssueList,
   levelLabel,
@@ -59,9 +60,6 @@ import {
   roleMeta,
   useRuntimes,
 } from "./shared";
-
-/** `thinking` absent: the runtime's default level. */
-type ChainRow = { key: string; runtime: string; model: string; thinking?: string };
 
 /**
  * Select value for "no level configured". Not `""`: Base UI shows the
@@ -74,11 +72,9 @@ type Draft = {
   description: string;
   role: WorkspaceAgentRole;
   instructions: string;
-  runtimes: ChainRow[];
+  runtimes: ModelRow[];
   isDefault: boolean;
 };
-
-const rowKey = () => crypto.randomUUID();
 
 /** A new agent's form: the catalog's first runtime and model. Same keys on every call. */
 const emptyDraft = (catalog: RuntimeInfo[]): Draft => {
@@ -88,7 +84,9 @@ const emptyDraft = (catalog: RuntimeInfo[]): Draft => {
     description: "",
     role: "manager",
     instructions: "",
-    runtimes: runtime ? [{ key: "row-0", runtime: runtime.id, model: runtime.models[0]?.id ?? "" }] : [],
+    runtimes: runtime
+      ? [{ key: "row-0", runtime: runtime.id, model: runtime.models[0]?.id ?? "", priority: 1 }]
+      : [],
     isDefault: false,
   };
 };
@@ -98,7 +96,7 @@ const draftOf = (agent: AgentDefinition): Draft => ({
   description: agent.description,
   role: agent.role,
   instructions: agent.instructions,
-  runtimes: agent.runtimes.map((r) => ({ key: rowKey(), ...r })),
+  runtimes: rowsFromChoices(agent.runtimes),
   isDefault: agent.isDefault,
 });
 
@@ -164,24 +162,14 @@ export function AgentEditor({ agentId }: { agentId: string | null }) {
       return current && change(current);
     });
   const update = (patch: Partial<Draft>) => edit((d) => ({ ...d, ...patch }));
-  const updateRow = (key: string, patch: Partial<ChainRow>) =>
-    edit((d) => ({
-      ...d,
-      runtimes: d.runtimes.map((r) => (r.key === key ? { ...r, ...patch } : r)),
-    }));
-  const moveRow = (index: number, by: -1 | 1) =>
-    edit((d) => {
-      const rows = d.runtimes.slice();
-      const [row] = rows.splice(index, 1);
-      rows.splice(index + by, 0, row);
-      return { ...d, runtimes: rows };
-    });
+  const updateRow = (key: string, patch: Partial<ModelRow>) =>
+    edit((d) => ({ ...d, runtimes: changeRow(d.runtimes, key, patch) }));
   const removeRow = (key: string) =>
     edit((d) => ({ ...d, runtimes: d.runtimes.filter((r) => r.key !== key) }));
   const addRow = () =>
     edit((d) => {
       if (!catalog?.length) return d;
-      // Suggest the first runtime and model not in the chain yet.
+      // Suggest the first runtime and model the agent doesn't have yet.
       const used = new Set(d.runtimes.map((r) => `${r.runtime}/${r.model}`));
       const next =
         catalog
@@ -190,12 +178,12 @@ export function AgentEditor({ agentId }: { agentId: string | null }) {
           runtime: catalog[0].id,
           model: catalog[0].models[0]?.id ?? "",
         };
-      return { ...d, runtimes: [...d.runtimes, { key: rowKey(), ...next }] };
+      return { ...d, runtimes: addModelRow(d.runtimes, next) };
     });
 
   const rowProblems = draft ? chainProblems(draft.runtimes, catalog) : new Map<string, string>();
   const nameError = draft && !draft.name.trim() ? "Give the agent a name." : null;
-  const chainError = draft && !draft.runtimes.length ? "Add at least one runtime." : null;
+  const chainError = draft && !draft.runtimes.length ? "Add at least one model." : null;
   const invalid = Boolean(nameError || chainError || rowProblems.size);
 
   const save = async (e: FormEvent) => {
@@ -209,11 +197,7 @@ export function AgentEditor({ agentId }: { agentId: string | null }) {
       description: draft.description,
       role: draft.role,
       instructions: draft.instructions,
-      runtimes: draft.runtimes.map(({ runtime, model, thinking }) => ({
-        runtime,
-        model,
-        ...(thinking && { thinking }),
-      })),
+      runtimes: choicesFromRows(draft.runtimes),
       isDefault: draft.role === "manager" && draft.isDefault,
     };
     setSaving(true);
@@ -419,24 +403,22 @@ export function AgentEditor({ agentId }: { agentId: string | null }) {
             </FormSection>
 
             <FormSection
-              description="The runtime is the agent implementation the worker runs. Runtimes are tried in order: when one can't start or fails before writing any of the reply, the next one takes over."
-              title="Runtimes"
+              description="Each model runs on a runtime, the agent implementation the worker hosts. Priority 1 is tried first; when it can't start or fails before writing any of the reply, the next priority takes over. Models with the same priority take turns: each new session starts with the next one and stays with it."
+              title="Models"
             >
               <ModelCheckNote discovery={discovery} />
               <ol className="space-y-2">
                 {draft.runtimes.map((row, i) => (
                   <RuntimeRow
-                    canMoveDown={i < draft.runtimes.length - 1}
-                    canMoveUp={i > 0}
                     canRemove={draft.runtimes.length > 1}
                     catalog={catalog}
                     index={i}
                     key={row.key}
                     onChange={(patch) => updateRow(row.key, patch)}
-                    onMove={(by) => moveRow(i, by)}
                     onRemove={() => removeRow(row.key)}
                     problem={rowProblems.get(row.key)}
                     row={row}
+                    turns={turnsNote(row, draft.runtimes, catalog)}
                   />
                 ))}
               </ol>
@@ -449,7 +431,7 @@ export function AgentEditor({ agentId }: { agentId: string | null }) {
                 variant="outline"
               >
                 <PlusIcon />
-                Add fallback
+                Add model
               </Button>
             </FormSection>
 
@@ -514,7 +496,7 @@ export function AgentEditor({ agentId }: { agentId: string | null }) {
  * Per-row problems: a runtime, model or level the catalog lacks, or a
  * repeated entry.
  */
-function chainProblems(rows: ChainRow[], catalog: RuntimeInfo[] | null) {
+function chainProblems(rows: ModelRow[], catalog: RuntimeInfo[] | null) {
   const problems = new Map<string, string>();
   const seen = new Set<string>();
   for (const row of rows) {
@@ -529,7 +511,7 @@ function chainProblems(rows: ChainRow[], catalog: RuntimeInfo[] | null) {
         row.key,
         `${model.name} no longer offers the "${row.thinking}" ${levelNoun(model.thinking)}. Pick another level.`
       );
-    } else if (seen.has(id)) problems.set(row.key, "Same runtime and model as an earlier entry.");
+    } else if (seen.has(id)) problems.set(row.key, "The same runtime and model are already in the list.");
     seen.add(id);
   }
   return problems;
@@ -540,22 +522,19 @@ function RuntimeRow({
   index,
   catalog: latest,
   problem,
-  canMoveUp,
-  canMoveDown,
+  turns,
   canRemove,
   onChange,
-  onMove,
   onRemove,
 }: {
-  row: ChainRow;
+  row: ModelRow;
   index: number;
   catalog: RuntimeInfo[] | null;
   problem?: string;
-  canMoveUp: boolean;
-  canMoveDown: boolean;
+  /** Which models it takes turns with. */
+  turns: string | null;
   canRemove: boolean;
-  onChange: (patch: Partial<ChainRow>) => void;
-  onMove: (by: -1 | 1) => void;
+  onChange: (patch: Partial<ModelRow>) => void;
   onRemove: () => void;
 }) {
   // A model check can end while a picker is open. Its list stays as it was
@@ -565,7 +544,7 @@ function RuntimeRow({
   const hold = (open: boolean) => setOpened(open ? latest : null);
   const runtime = catalog?.find((r) => r.id === row.runtime);
   const model = runtime?.models.find((m) => m.id === row.model);
-  const position = chainPosition(index);
+  const name = `Model ${index + 1}`;
   const models = runtime?.models ?? [];
   // Only the providers the workers reported models for: the ones they have
   // credentials for. The model list shows the chosen provider's models.
@@ -596,16 +575,19 @@ function RuntimeRow({
         problem && "border-destructive/40"
       )}
     >
-      {/* One row when there is room: position, runtime, provider, model,
-          level and the row's buttons. Two columns otherwise. */}
-      <div className="grid grid-cols-2 items-center gap-2 @3xl:grid-cols-[5rem_minmax(0,1.1fr)_minmax(0,0.9fr)_minmax(0,1.4fr)_minmax(0,1.6fr)_auto]">
-        <span className="whitespace-nowrap font-medium text-[11px] text-muted-foreground uppercase tracking-wide @max-3xl:order-first">
-          {position}
-        </span>
+      {/* One row when there is room: priority, runtime, provider, model,
+          level and the remove button. Two columns otherwise. */}
+      <div className="grid grid-cols-2 items-center gap-2 @3xl:grid-cols-[7.5rem_minmax(0,1.1fr)_minmax(0,0.9fr)_minmax(0,1.4fr)_minmax(0,1.6fr)_auto]">
+        <PrioritySelect
+          className="w-full @max-3xl:order-first"
+          label={`${name} priority`}
+          onChange={(priority) => onChange({ priority })}
+          value={row.priority}
+        />
         <RowSelect
           onOpenChange={hold}
           items={(catalog ?? []).map((r) => ({ value: r.id, label: r.name }))}
-          label={`${position} runtime`}
+          label={`${name} runtime`}
           onChange={(value) => {
             const next = catalog?.find((r) => r.id === value);
             onChange({ runtime: value, model: next?.models[0]?.id ?? "", thinking: undefined });
@@ -616,7 +598,7 @@ function RuntimeRow({
         <RowSelect
           onOpenChange={hold}
           items={providers.map((p) => ({ value: p.id, label: p.name }))}
-          label={`${position} provider`}
+          label={`${name} provider`}
           onChange={(value) => chooseModel(models.find((m) => providerOf(m) === value))}
           placeholder="Provider"
           value={provider}
@@ -624,7 +606,7 @@ function RuntimeRow({
         <RowSelect
           onOpenChange={hold}
           items={providerModels.map((m) => ({ value: m.id, label: m.name }))}
-          label={`${position} model`}
+          label={name}
           onChange={(value) => chooseModel(providerModels.find((m) => m.id === value))}
           placeholder="Model"
           value={row.model}
@@ -633,7 +615,7 @@ function RuntimeRow({
           <RowSelect
             onOpenChange={hold}
             items={levelItems}
-            label={`${position} ${levelNoun(model?.thinking)}`}
+            label={`${name} ${levelNoun(model?.thinking)}`}
             onChange={(value) => onChange({ thinking: value === DEFAULT_LEVEL ? undefined : value })}
             placeholder={capitalize(levelNoun(model?.thinking))}
             title={
@@ -644,32 +626,12 @@ function RuntimeRow({
             value={row.thinking ?? DEFAULT_LEVEL}
           />
         ) : (
-          // Keeps the buttons in their column for a model without levels.
+          // Keeps the button in its column for a model without levels.
           <span aria-hidden />
         )}
-        <div className="flex justify-end gap-0.5 @max-3xl:order-first">
+        <div className="flex justify-end @max-3xl:order-first">
           <Button
-            aria-label={`Move ${position.toLowerCase()} up`}
-            disabled={!canMoveUp}
-            onClick={() => onMove(-1)}
-            size="icon-sm"
-            type="button"
-            variant="ghost"
-          >
-            <ArrowUpIcon />
-          </Button>
-          <Button
-            aria-label={`Move ${position.toLowerCase()} down`}
-            disabled={!canMoveDown}
-            onClick={() => onMove(1)}
-            size="icon-sm"
-            type="button"
-            variant="ghost"
-          >
-            <ArrowDownIcon />
-          </Button>
-          <Button
-            aria-label={`Remove ${position.toLowerCase()}`}
+            aria-label={`Remove ${name.toLowerCase()}`}
             disabled={!canRemove}
             onClick={onRemove}
             size="icon-sm"
@@ -680,9 +642,14 @@ function RuntimeRow({
           </Button>
         </div>
       </div>
-      {runtime && <p className="text-muted-foreground text-xs @3xl:pl-22">{runtime.description}</p>}
+      {(runtime || turns) && (
+        <p className="text-muted-foreground text-xs @3xl:pl-32">
+          {turns && <span className="text-foreground">{turns} </span>}
+          {runtime?.description}
+        </p>
+      )}
       {problem && (
-        <p className="flex items-center gap-1.5 text-destructive text-xs @3xl:pl-22">
+        <p className="flex items-center gap-1.5 text-destructive text-xs @3xl:pl-32">
           <TriangleAlertIcon className="size-3.5" />
           {problem}
         </p>
@@ -692,7 +659,7 @@ function RuntimeRow({
 }
 
 /**
- * One picker of a chain row. It fills its grid cell, so a long label is cut
+ * One picker of a model's row. It fills its grid cell, so a long label is cut
  * short with an ellipsis; the trigger's tooltip has it whole. A saved value
  * the list lacks shows as is (the row reports the problem).
  */
@@ -705,7 +672,7 @@ function RowSelect({
   onOpenChange,
   title,
 }: {
-  /** The trigger's accessible name, e.g. "Primary model". */
+  /** The trigger's accessible name, e.g. "Model 1 runtime". */
   label: string;
   placeholder: string;
   items: { value: string; label: string }[];

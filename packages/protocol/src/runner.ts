@@ -247,8 +247,8 @@ export type AssignedAgent = {
   name: string;
   instructions: string;
   /**
-   * Runtimes to try, in order (never empty). The runner moves on to the next
-   * one when a runtime isn't available in the runner, or fails before
+   * Runtimes to try, in order (never empty): by priority, and among models with
+   * the same one, whose turn it is first. The runner moves on to the next one when a runtime isn't available in the runner, or fails before
    * writing any of the reply. Once the reply has started, a failure fails
    * the run.
    */
@@ -265,6 +265,11 @@ export type AssignedRuntime = {
    * Absent: the runtime's default.
    */
   thinking?: string;
+  /**
+   * `RuntimeChoice.priority`, which the backend orders them by. Absent in a run
+   * queued before there were priorities.
+   */
+  priority?: number;
 };
 
 export type RunnerEventBody =

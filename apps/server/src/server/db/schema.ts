@@ -174,10 +174,12 @@ export const directorAgents = sqliteTable(
     name: text("name").notNull().default("Director"),
     /** System prompt: how the user wants their director to work. */
     instructions: text("instructions").notNull(),
-    /** Runtime/model chain, primary first (same shape as an agent's). */
+    /** The models it runs on (same shape as an agent's). */
     runtimes: jsonb("runtimes").$type<RuntimeChoice[]>().notNull(),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
     updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
+    /** As in `agents`. */
+    modelTurns: jsonb("model_turns").$type<string[]>().notNull().default([]),
   },
   (t) => [uniqueIndex("director_agents_user_idx").on(t.userId)]
 );
@@ -1818,7 +1820,7 @@ export const agents = sqliteTable(
     description: text("description").notNull().default(""),
     role: agentRole("role").notNull(),
     instructions: text("instructions").notNull(),
-    /** Primary runtime first, then fallbacks. Checked against the catalog on write. */
+    /** The models it runs on, with their priorities. Checked against the catalog on write. */
     runtimes: jsonb("runtimes").$type<RuntimeChoice[]>().notNull(),
     isDefault: boolean("is_default").notNull().default(false),
     /**
@@ -1829,6 +1831,11 @@ export const agents = sqliteTable(
     fullAccess: boolean("full_access").notNull().default(false),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
     updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
+    /**
+     * Whose turn it is among models with the same priority: those that had
+     * one, the latest last, as `<runtime>/<model>` (`model-turns.ts`).
+     */
+    modelTurns: jsonb("model_turns").$type<string[]>().notNull().default([]),
   },
   (t) => [
     // Names are unique among one member's agents, ignoring case.

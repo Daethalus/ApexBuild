@@ -95,6 +95,7 @@ import { loadGitAssignment } from "./git-store.ts";
 import { builtinArticles } from "./knowledge/builtin.ts";
 import { workspaceArticleTitles } from "./knowledge/store.ts";
 import { chooseRunSecrets, usageForRun } from "./model-secret-choice.ts";
+import { withModelTurns } from "./model-turns.ts";
 import { loadRunEnvValues, loadWorkspaceEnvValues, openRunEnvValues, sealRunEnvValues } from "./env-vars-store.ts";
 import { redactSecrets, redactSecretsIn } from "./secrets.ts";
 import {
@@ -238,6 +239,7 @@ export async function queueRun(
     agentId: opts.agent.id,
     trigger: opts.trigger,
   };
+  const agent = await withModelTurns(tx, opts.agent, opts.role, opts.session.id);
   await appendEvents(
     tx,
     opts.session.id,
@@ -251,14 +253,14 @@ export async function queueRun(
     tx,
     opts.session.id,
     history.map((m) => m.id),
-    opts.agent.runtimes.map((runtime) => runtime.id)
+    agent.runtimes.map((runtime) => runtime.id)
   );
   const assignment: StoredRunAssignment = {
     runId,
     sessionId: opts.session.id,
     prompt: opts.prompt,
     history,
-    agent: opts.agent,
+    agent,
     role: opts.role,
     environment:
       opts.environment ??

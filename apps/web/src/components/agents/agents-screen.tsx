@@ -8,11 +8,11 @@ import { agentsApi } from "@/lib/agents/client";
 import { cn } from "@/lib/utils";
 import { workspaceHref } from "@/lib/workspaces/links";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
-import type { AgentDefinition, RuntimeInfo, WorkspaceAgentRole } from "@apex/protocol/agents";
+import { type AgentDefinition, byPriority, type RuntimeInfo, type WorkspaceAgentRole } from "@apex/protocol/agents";
 
 import { PageHeader } from "../page-header";
 import { agentCompany } from "./model-icon";
-import { chainPosition, describeChoice, IssueList, roleMeta, useRuntimes } from "./shared";
+import { describeChoice, IssueList, roleMeta, useRuntimes } from "./shared";
 
 /**
  * The signed-in member's agents (docs/user-ownership.md): every member has
@@ -69,8 +69,8 @@ export function AgentsScreen() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-5xl space-y-8 px-4 py-6">
           <p className="max-w-2xl text-muted-foreground text-sm">
-            Agents are reusable worker configurations: optional instructions, plus the runtime and
-            model they run on, with fallbacks for when one can&apos;t run. Sessions talk to a manager;
+            Agents are reusable worker configurations: optional instructions, plus the models
+            they run on, by priority. Sessions talk to a manager;
             workers are the agents managers hand work to. These are yours: each member of the
             workspace has their own, and they run with your{" "}
             <Link className="underline underline-offset-4" href="/settings/model-secrets">
@@ -205,13 +205,13 @@ function AgentCard({
         </div>
       </div>
 
-      <ol aria-label="Runtimes, in fallback order" className="space-y-1">
-        {agent.runtimes.map((choice, i) => {
+      <ol aria-label="Models, by priority" className="space-y-1">
+        {byPriority(agent.runtimes).map((choice) => {
           const { runtime, model, level, known } = describeChoice(choice, runtimes);
           return (
             <li className="flex items-baseline gap-2 text-xs" key={`${choice.runtime}/${choice.model}`}>
               <span className="w-16 shrink-0 font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
-                {chainPosition(i)}
+                Priority {choice.priority}
               </span>
               <span className={cn("truncate", !known && "text-muted-foreground line-through")}>
                 {model}

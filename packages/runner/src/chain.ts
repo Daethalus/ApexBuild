@@ -1,5 +1,6 @@
-// Runtime fallback: an agent lists the runtimes to run it with in order, the
-// primary first. A runtime that isn't available in this runner, or that
+// An agent can have several models, each with the runtime that runs it. They
+// come in the order to try them: the backend sorted them by priority and chose
+// whose turn it is among those with the same one. A runtime that isn't available in this runner, or that
 // fails before writing any of the reply (bad credentials, an unknown model,
 // a missing binary), hands the run over to the next one. When the user has
 // several model secrets a runtime can use, it is first tried with each of them,
@@ -25,15 +26,15 @@ export type ChainHooks = {
     runtime: AssignedRuntime,
     secret?: ModelSecretChoice
   ): Promise<{ outcome: AgentOutcome; started: boolean }>;
-  /** About to try `runtime`; `index` 0 is the primary. */
+  /** About to try `runtime`; `index` 0 is the first. */
   onAttempt(runtime: AssignedRuntime, index: number): void;
   /**
    * `runtime` failed before replying and the run moves on to `next`. The run
    * may still succeed, so this is the only trace of it.
    */
-  onFallback?(runtime: AssignedRuntime, error: string, next: AssignedRuntime): void;
+  onNextRuntime?(runtime: AssignedRuntime, error: string, next: AssignedRuntime): void;
   /** The same, when `runtime` is tried again with the secret `next`. */
-  onSecretFallback?(runtime: AssignedRuntime, error: string, secret: ModelSecretChoice, next: ModelSecretChoice): void;
+  onNextSecret?(runtime: AssignedRuntime, error: string, secret: ModelSecretChoice, next: ModelSecretChoice): void;
   /** What this run's sandbox allows; a runtime must be able to enforce it. */
   confinement: Confinement;
   /** `AgentRequest.guardedAdvice`. */
@@ -74,7 +75,7 @@ export async function runChain(
           `${runtimeLabel(runtime)} failed before replying with the model secret "${secret.label}": ${outcome.error} ` +
             `Trying "${next.label}".`
         );
-        hooks.onSecretFallback?.(runtime, outcome.error, secret, next);
+        hooks.onNextSecret?.(runtime, outcome.error, secret, next);
       }
       error =
         new Set(errors).size === 1 ? errors[0] : errors.map((each, i) => `With "${secrets[i].label}": ${each}`).join(" ");
@@ -82,9 +83,9 @@ export async function runChain(
     const next = runtimes[index + 1];
     hooks.log(
       `${runtimeLabel(runtime)} failed before replying: ${error}` +
-        (next ? ` Falling back to ${runtimeLabel(next)}.` : "")
+        (next ? ` Trying ${runtimeLabel(next)}.` : "")
     );
-    if (next && !hooks.signal.aborted) hooks.onFallback?.(runtime, error, next);
+    if (next && !hooks.signal.aborted) hooks.onNextRuntime?.(runtime, error, next);
     failures.push({ runtime, error });
   }
   return { status: "failed", error: summarize(failures) };
@@ -94,10 +95,5 @@ export async function runChain(
 function summarize(failures: { runtime: AssignedRuntime; error: string }[]) {
   if (failures.length === 1) return failures[0].error;
   if (!failures.length) return "The agent has no runtime to run with.";
-  return failures
-    .map(
-      ({ runtime, error }, i) =>
-        `${i === 0 ? "Primary" : `Fallback ${i}`} (${runtimeLabel(runtime)}): ${error}`
-    )
-    .join(" ");
+  return failures.map(({ runtime, error }) => `${runtimeLabel(runtime)}: ${error}`).join(" ");
 }

@@ -39,12 +39,19 @@ const labelNames = z.array(z.string().min(1).max(64)).max(20);
 const workspaceRef = z.string().min(1).max(200);
 const organizationRef = z.string().min(1).max(200);
 
-/** One runtime/model/thinking choice of an agent's chain. */
+/** One of an agent's models. */
 const runtimeChoice = z.object({
   runtime: z.string().min(1).max(100),
   // The longest: a model at an endpoint of the user's own.
   model: z.string().min(1).max(ENDPOINT_LIMITS.baseUrl + 1 + ENDPOINT_LIMITS.modelId),
   thinking: z.string().min(1).max(100).optional(),
+  priority: z
+    .number()
+    .int()
+    .min(1)
+    .max(AGENT_LIMITS.priority)
+    .optional()
+    .describe("1 is tried first. Models with the same priority take turns (round robin). Omit: its place in the list."),
 });
 
 export const toolSchemas = {

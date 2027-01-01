@@ -84,7 +84,7 @@ test("list_agents reports the plan limits behind each worker agent", async (t) =
   const codex = listed.agents.find((agent) => agent.name === "Codex worker");
 
   // The Claude agent's window is used up: its runs are refused until it resets.
-  assert.equal(claude.model, "claude-sonnet-5-5");
+  assert.deepEqual(claude.models, [{ model: "claude-sonnet-5-5", runtime: "claude-agent-sdk", priority: 1 }]);
   assert.equal(claude.limits.provider, "anthropic");
   assert.equal(claude.limits.name, "Claude");
   assert.equal(claude.limits.plan, "Claude subscription");
