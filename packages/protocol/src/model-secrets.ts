@@ -12,7 +12,8 @@
 //
 // One provider is a kind of service rather than a service: an OpenAI-compatible
 // API, which each of its secrets gives the address of (`model-endpoints.ts`).
-import type { EndpointModelLimits, ModelEndpoint } from "./model-endpoints.ts";
+// The providers in `MODEL_SERVICES` are such services too, at a known address.
+import { type EndpointModelLimits, MODEL_SERVICES, type ModelEndpoint, modelService, type ModelService } from "./model-endpoints.ts";
 
 /** The runtimes model secrets serve, by `RuntimeInfo.id`, with the names settings use. */
 export const MODEL_SECRET_RUNTIMES = {
@@ -100,6 +101,22 @@ export const MODEL_PROVIDERS = [
     ],
   },
   {
+    id: "command-code",
+    name: MODEL_SERVICES["command-code"].name,
+    runtimes: ["codex-sdk", "pi-coding-agent"],
+    description: "One key for GPT, Gemini, GLM, Kimi, DeepSeek, Qwen and more, on a Command Code plan or credits.",
+    secrets: [
+      {
+        name: "COMMAND_CODE_API_KEY",
+        label: "API key",
+        runtimes: ["codex-sdk", "pi-coding-agent"],
+        description: "Create one under API keys in Command Code Studio. The Go plan has no API access.",
+        placeholder: "Your Command Code key",
+      },
+    ],
+    replaces: ["COMMAND_CODE_API_KEY"],
+  },
+  {
     id: "openai",
     name: "OpenAI",
     runtimes: ["codex-sdk", "pi-coding-agent"],
@@ -159,6 +176,25 @@ export const MODEL_PROVIDERS = [
     ],
     replaces: ["OPENCODE_API_KEY"],
   },
+  {
+    id: "vercel-token-pass",
+    name: MODEL_SERVICES["vercel-token-pass"].name,
+    runtimes: ["codex-sdk", "pi-coding-agent"],
+    description: "Vercel's subscription for open models through its AI Gateway: GLM, Kimi, DeepSeek and more.",
+    secrets: [
+      {
+        // Not `AI_GATEWAY_API_KEY`: apps the agents work on read that one, so
+        // it has to stay free for a workspace's environment variables.
+        name: "VERCEL_TOKEN_PASS_API_KEY",
+        label: "AI Gateway API key",
+        runtimes: ["codex-sdk", "pi-coding-agent"],
+        description:
+          "From the Vercel team that has the pass. Turn on “Restrict to Token Pass only” when you create it: with any other key, runs are billed to the team's AI Gateway credits once the pass is used up.",
+        placeholder: "vck_…",
+      },
+    ],
+    replaces: ["VERCEL_TOKEN_PASS_API_KEY"],
+  },
 ] as const satisfies readonly ModelProviderDefinition[];
 
 export type ModelSecretName = (typeof MODEL_PROVIDERS)[number]["secrets"][number]["name"];
@@ -170,7 +206,7 @@ export const MODEL_SECRET_NAMES: readonly ModelSecretName[] = MODEL_PROVIDERS.fl
 export const isModelSecretName = (value: unknown): value is ModelSecretName =>
   typeof value === "string" && (MODEL_SECRET_NAMES as readonly string[]).includes(value);
 
-/** Whether the secret is for a service at a URL of its own (`ModelSecretDefinition.endpoint`). */
+/** Whether the secret is for a service at a URL the user gives (`ModelSecretDefinition.endpoint`). */
 export const isEndpointSecret = (name: string): boolean =>
   MODEL_PROVIDERS.some((provider) =>
     provider.secrets.some((secret) => secret.name === name && "endpoint" in secret && secret.endpoint)
@@ -179,6 +215,9 @@ export const isEndpointSecret = (name: string): boolean =>
 /** The provider a secret belongs to, by `ModelProviderDefinition.id`. */
 export const providerOfSecret = (name: ModelSecretName): string =>
   MODEL_PROVIDERS.find((provider) => provider.secrets.some((secret) => secret.name === name))!.id;
+
+/** The known service the secret is for. Like a user's own endpoint's, it goes with the request, not into the environment. */
+export const serviceOfSecret = (name: ModelSecretName): ModelService | undefined => modelService(providerOfSecret(name));
 
 /** Whether `runtime` (a `RuntimeInfo.id`) can sign in to its provider with the secret. */
 export const runtimeTakesSecret = (runtime: string, name: ModelSecretName): boolean =>
@@ -246,7 +285,7 @@ export type ModelSecret = {
   /** False when the value can't be decrypted with the current key. */
   readable: boolean;
   updatedAt: string;
-  /** For an endpoint's secret: where it is, and what reading its models led to. */
+  /** For an endpoint's secret, a known service's too: where it is, and what reading its models led to. */
   endpoint?: ModelEndpoint & {
     /** How many models it offered when they were last read. Null: they weren't yet. */
     models: number | null;
@@ -264,7 +303,7 @@ export type ModelSecretList = {
   developmentKey: boolean;
 };
 
-/** Body of `POST /api/account/model-secrets`. Without a label it gets one. `endpoint` is for an endpoint's secret. */
+/** Body of `POST /api/account/model-secrets`. Without a label it gets one. `endpoint` is for a service at a URL of the user's. */
 export type AddModelSecretInput = { name: ModelSecretName; value: string; label?: string; endpoint?: ModelEndpoint };
 
 /**

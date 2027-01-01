@@ -689,9 +689,12 @@ export function describeError(message: string, endpoint?: RequestEndpoint): stri
   const first = message.split("\n")[0].trim().replace(/\.$/, "");
   if (endpoint) {
     if (/\b40[13]\b|unauthorized|forbidden|api key/i.test(message)) {
-      return `${first}. Check the key for ${endpoint.baseUrl} in Settings → Model secrets.`;
+      return endpoint.service
+        ? `${first}. Check your ${endpoint.service} plan, and its key in Settings → Model secrets.`
+        : `${first}. Check the key for ${endpoint.baseUrl} in Settings → Model secrets.`;
     }
     if (/\b40[45]\b/.test(message)) {
+      if (endpoint.service) return `${first}. ${endpoint.service} may no longer have "${endpoint.model}"; choose another model.`;
       return `${first}. Either ${endpoint.baseUrl} has no model "${endpoint.model}", or it doesn't speak the Responses API, which Codex needs. In that case choose Chat Completions for it in Settings → Model secrets and run its models with Pi.`;
     }
   }

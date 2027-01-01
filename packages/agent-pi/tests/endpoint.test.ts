@@ -14,7 +14,7 @@ import type { AgentProgress, RequestEndpoint } from "@apex/agent";
 import "./offline.ts";
 import { createAgent } from "../src/index.ts";
 
-type Request = { url: string; authorization?: string; body: Record<string, unknown> };
+type Request = { url: string; authorization?: string; session?: unknown; body: Record<string, unknown> };
 const requests: Request[] = [];
 let origin = "";
 let dir = "";
@@ -53,7 +53,7 @@ const server = createServer((req, res) => {
   let raw = "";
   req.on("data", (chunk) => (raw += chunk));
   req.on("end", () => {
-    requests.push({ url: req.url!, authorization: req.headers.authorization, body: JSON.parse(raw || "{}") });
+    requests.push({ url: req.url!, authorization: req.headers.authorization, session: req.headers["x-session"], body: JSON.parse(raw || "{}") });
     const events = STREAMS[req.url!];
     if (!events) return void res.writeHead(404).end("{}");
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -128,6 +128,13 @@ test("a key is sent as it is, and none is needed", async () => {
     assert.equal(requests[0].authorization, `Bearer ${apiKey}`);
   }
   assert.deepEqual((await run({ apiKey: "" })).outcome, { status: "completed" });
+});
+
+test("a service's own headers go with every request", async () => {
+  for (const api of ["responses", "chat-completions"] as const) {
+    await run({ api, service: "Some Service", headers: { "X-Session": "session-1" } });
+    assert.deepEqual([requests[0].session, requests[0].authorization], ["session-1", "Bearer sk-own"]);
+  }
 });
 
 test("the output limit is the endpoint's own, not a guess", async () => {

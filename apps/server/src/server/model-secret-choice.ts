@@ -16,9 +16,9 @@ import { and, count, eq, inArray, isNotNull, ne } from "drizzle-orm";
 
 import {
   type AssignedEndpoint,
-  type ModelEndpoint,
+  modelApi,
+  type ModelEndpointApi,
   parseEndpointModelId,
-  runtimeTakesEndpoint,
 } from "@apex/protocol/model-endpoints";
 import {
   isModelSecretName,
@@ -132,24 +132,32 @@ export function rankSecrets<T extends SecretCandidate>(
     .map(({ candidate }) => candidate);
 }
 
-/** The secrets `runtime` can use for a model of `provider`, which is its base URL for an endpoint's model. */
-const usableSecrets = <T extends { name: ModelSecretName; endpoint?: ModelEndpoint | null }>(
+/** What an endpoint said about `model` when its models were last read. */
+const modelAt = ({ models }: NonNullable<UserModelSecret["endpoint"]>, model: Model) =>
+  models.find(({ id }) => id === parseEndpointModelId(model.id)?.model);
+
+/** The API `runtime` calls `model` with at an endpoint. Undefined when it can't. */
+const apiOf = (endpoint: NonNullable<UserModelSecret["endpoint"]>, { id, model }: AssignedRuntime): ModelEndpointApi | undefined =>
+  modelApi(id, endpoint.api, modelAt(endpoint, model));
+
+/** The secrets `runtime` can use for its model, which is one of `provider`'s. */
+const usableSecrets = <T extends { name: ModelSecretName; endpoint?: UserModelSecret["endpoint"] }>(
   secrets: readonly T[],
-  runtime: string,
+  runtime: AssignedRuntime,
   provider: string | undefined
 ) =>
   secrets.filter(({ name, endpoint }) =>
     endpoint
-      ? endpoint.baseUrl === provider && runtimeTakesEndpoint(runtime, endpoint.api)
-      : providerOfSecret(name) === provider && runtimeTakesSecret(runtime, name)
+      ? endpoint.provider === provider && apiOf(endpoint, runtime)
+      : providerOfSecret(name) === provider && runtimeTakesSecret(runtime.id, name)
   );
 
-/** A secret as the runner gets it for a run of `model`. */
-function choiceOf({ id, name, label, value, endpoint }: UserModelSecret, model: Model): ModelSecretChoice {
+/** A secret as the runner gets it for a run on `runtime`, which can use it. */
+function choiceOf({ id, name, label, value, endpoint }: UserModelSecret, runtime: AssignedRuntime): ModelSecretChoice {
   if (!endpoint) return { id, name, label, value };
-  const { baseUrl, api, models } = endpoint;
-  const { contextWindow, maxOutputTokens } =
-    models.find((candidate) => candidate.id === parseEndpointModelId(model.id)?.model) ?? {};
+  const { baseUrl } = endpoint;
+  const api = apiOf(endpoint, runtime) ?? endpoint.api;
+  const { contextWindow, maxOutputTokens } = modelAt(endpoint, runtime.model) ?? {};
   return {
     id,
     name,
@@ -190,7 +198,7 @@ export async function usageForRun(run: Pick<RunRow, "sessionId" | "assignment">)
   const { runtimes } = run.assignment.agent;
   const providers = await providersOf(runtimes);
   const undecided = USAGE_PROVIDERS.filter((id) =>
-    runtimes.some((runtime, i) => providers[i] === id && usableSecrets(secrets, runtime.id, id).length > 1)
+    runtimes.some((runtime, i) => providers[i] === id && usableSecrets(secrets, runtime, id).length > 1)
   );
   if (!undecided.length) return new Map();
   return userSecretUsage(userId, undecided, USAGE_WAIT_MS);
@@ -252,8 +260,8 @@ export async function chooseRunSecrets(
   }));
   const providers = secrets.length ? await providersOf(agent.runtimes, tx) : [];
   const secretChoices = agent.runtimes.map((runtime, i) =>
-    rankSecrets(usableSecrets(candidates, runtime.id, providers[i]), runtime.model, strategy).map((secret) =>
-      choiceOf(secret, runtime.model)
+    rankSecrets(usableSecrets(candidates, runtime, providers[i]), runtime.model, strategy).map((secret) =>
+      choiceOf(secret, runtime)
     )
   );
 

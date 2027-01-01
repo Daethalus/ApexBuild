@@ -9,6 +9,9 @@ import {
   type EndpointModel,
   endpointName,
   type EndpointReport,
+  MODEL_ENDPOINT_APIS,
+  type ModelEndpointApi,
+  modelService,
   parseEndpointModelId,
 } from "@apex/protocol/model-endpoints";
 import type { ModelSecretChoice } from "@apex/protocol/model-secrets";
@@ -37,6 +40,20 @@ const canChat = (item: Json): boolean => {
   return !Array.isArray(output) || output.includes("text");
 };
 
+/** Where each API is under a base URL. */
+const API_PATHS: Record<ModelEndpointApi, string> = { responses: "/responses", "chat-completions": "/chat/completions" };
+
+/**
+ * The APIs an agent can call the model with, when the service says so, as
+ * Command Code does: `["/chat/completions", "/messages"]`. None for a model it
+ * only has on another company's API. Undefined when it doesn't say.
+ */
+function apisOf({ supported_endpoints }: Json): ModelEndpointApi[] | undefined {
+  if (!Array.isArray(supported_endpoints)) return undefined;
+  const paths = supported_endpoints.filter((path): path is string => typeof path === "string" && path.startsWith("/"));
+  return paths.length ? MODEL_ENDPOINT_APIS.filter((api) => paths.some((path) => path.endsWith(API_PATHS[api]))) : undefined;
+}
+
 /**
  * The models of a `GET /models` answer, or null when it isn't a list of models.
  * OpenAI's own has nothing but ids. Services add a name and sizes under names of
@@ -53,6 +70,8 @@ export function parseEndpointModels(body: unknown): EndpointModel[] | null {
     const item = record(entry);
     const { id } = item;
     if (typeof id !== "string" || !id || id.length > ENDPOINT_LIMITS.modelId || models.has(id) || !canChat(item)) continue;
+    const apis = apisOf(item);
+    if (apis?.length === 0) continue;
     const name = [item.name, item.display_name].find((value): value is string => typeof value === "string" && !!value.trim());
     const best = record(item.top_provider);
     const contextWindow = tokens(
@@ -66,6 +85,7 @@ export function parseEndpointModels(body: unknown): EndpointModel[] | null {
     models.set(id, {
       id,
       name: (name ?? id).trim().slice(0, ENDPOINT_LIMITS.modelId),
+      ...(apis && apis.length < MODEL_ENDPOINT_APIS.length && { apis }),
       ...(contextWindow && { contextWindow }),
       ...(maxOutputTokens && { maxOutputTokens }),
     });
@@ -83,13 +103,18 @@ function reason(err: unknown): string {
 
 async function readModels({ baseUrl, apiKey }: AssignedEndpoint): Promise<{ models: EndpointModel[] } | { error: string }> {
   const url = `${baseUrl}/models`;
+  const ask = (key: string) =>
+    fetch(url, {
+      headers: { accept: "application/json", ...(key && { authorization: `Bearer ${key}` }) },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
   let response: Response;
   let body: unknown;
   try {
-    response = await fetch(url, {
-      headers: { accept: "application/json", ...(apiKey && { authorization: `Bearer ${apiKey}` }) },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+    response = await ask(apiKey);
+    // A key that is only good for a plan's models may not be allowed to list
+    // them all. Anybody can, and a wrong key is a 401.
+    if (response.status === 403 && modelService(baseUrl)?.models) response = await ask("");
     // An error page or an empty body has no list either.
     body = await response.json().catch(() => undefined);
   } catch (err) {
@@ -131,20 +156,29 @@ export function endpointReader(endpoints: readonly AssignedEndpoint[]): () => Pr
 }
 
 /**
- * What `runtime` needs to call its model with `secret`, when the model is at an
- * endpoint; undefined for any other provider's. An error when the user has no
- * secret for the endpoint any more: nothing else could serve its model.
+ * What `runtime` needs to call its model with `secret` in the session
+ * `sessionId`, when the model is at an endpoint; undefined for any other
+ * provider's. An error when the user has no secret for the endpoint any more:
+ * nothing else could serve its model.
  */
 export function requestEndpoint(
   { model }: Pick<AssignedRuntime, "model">,
-  secret: ModelSecretChoice | undefined
+  secret: ModelSecretChoice | undefined,
+  sessionId: string
 ): RequestEndpoint | { error: string } | undefined {
   const at = parseEndpointModelId(model.id);
   if (!at) return undefined;
   if (!secret?.endpoint) {
     return {
-      error: `There is no secret this runtime can use for ${endpointName(at.baseUrl)}. Check it in Settings → Model secrets.`,
+      error: `There is no secret this runtime can use for ${endpointName(at.provider)}. Check it in Settings → Model secrets.`,
     };
   }
-  return { ...secret.endpoint, apiKey: secret.value, model: at.model };
+  const service = modelService(at.provider);
+  return {
+    ...secret.endpoint,
+    apiKey: secret.value,
+    model: at.model,
+    ...(service && { service: service.name }),
+    ...(service?.sessionHeader && { headers: { [service.sessionHeader]: sessionId } }),
+  };
 }

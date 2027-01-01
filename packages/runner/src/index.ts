@@ -391,6 +391,7 @@ async function main() {
   // as soon as it arrives.
   const titling = job.generateTitle
     ? startTitling(job.agent.runtimes, job.prompt, {
+        sessionId: job.sessionId,
         load: loadRuntime,
         log,
         saveSecret,
@@ -406,7 +407,7 @@ async function main() {
     guardedAdvice,
     secrets: (index) => choices[index] ?? [],
     run: async (agent, runtime, secret) => {
-      const endpoint = requestEndpoint(runtime, secret);
+      const endpoint = requestEndpoint(runtime, secret, job.sessionId);
       if (endpoint && "error" in endpoint) {
         return { outcome: { status: "failed", error: endpoint.error }, started: false };
       }

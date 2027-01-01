@@ -79,7 +79,7 @@ test("generateTitle asks the runtimes in order until one gives a title", async (
   const title = await generateTitle(
     ["missing", "plain", "broken", "empty", "good", "later"].map(runtime),
     "How do I rotate keys?",
-    { load: async (id) => runtimes[id], signal: new AbortController().signal, log: quiet }
+    { sessionId: "s", load: async (id) => runtimes[id], signal: new AbortController().signal, log: quiet }
   );
   assert.equal(title, "Rotating API keys");
   assert.deepEqual(asked, ["broken:broken-model", "good:good-model"]);
@@ -92,6 +92,7 @@ test("generateTitle signs in with the secret chosen for each runtime", async () 
     throw new Error("nope");
   });
   await generateTitle([runtime("a"), runtime("b")], "Hi", {
+    sessionId: "s",
     load: async () => failing,
     signal: new AbortController().signal,
     log: quiet,
@@ -102,6 +103,7 @@ test("generateTitle signs in with the secret chosen for each runtime", async () 
 
 test("generateTitle gives up when no runtime can title", async () => {
   const title = await generateTitle([runtime("a")], "Hi", {
+    sessionId: "s",
     load: async () => agent(async () => {
       throw new Error("nope");
     }),
@@ -114,6 +116,7 @@ test("generateTitle gives up when no runtime can title", async () => {
 test("startTitling reports the title once it arrives", async () => {
   const reported: string[] = [];
   const titling = startTitling([runtime("a")], "Hi", {
+    sessionId: "s",
     load: async () => agent(async () => "Greeting"),
     log: quiet,
     report: (title) => reported.push(title),
@@ -127,6 +130,7 @@ test("startTitling stops waiting after the grace period and drops a late title",
   let finish!: (title: string) => void;
   let aborted = false;
   const titling = startTitling([runtime("a")], "Hi", {
+    sessionId: "s",
     load: async () =>
       agent(
         (_request, { signal }) =>

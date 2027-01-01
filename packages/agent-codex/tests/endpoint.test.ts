@@ -100,6 +100,14 @@ test("a service without keys gets none, not another provider's", options, () =>
   })
 );
 
+test("a service's own headers go with every request", options, () =>
+  withFake({ kind: "tool", command: "echo one", answer: "Done." }, async (fake) => {
+    const headers = { "X-Some-Session": "session-1" };
+    assert.deepEqual((await run(at(fake.baseUrl, { service: "Some Service", headers }))).outcome, { status: "completed" });
+    assert.deepEqual(fake.requests.map(({ headers }) => headers["x-some-session"]), ["session-1", "session-1"]);
+  })
+);
+
 test("commands don't see the key", { ...options, skip: options.skip || process.platform === "win32" }, () =>
   withFake({ kind: "tool", command: "env; echo checked", answer: "Done." }, async (fake) => {
     const { outcome, outputs } = await run(at(fake.baseUrl));
@@ -122,14 +130,16 @@ test("a title is asked for at the same endpoint", options, () =>
 );
 
 test("an endpoint that refuses says where to look", options, async () => {
-  for (const [status, advice] of [
+  for (const [status, advice, service] of [
     [401, /Check the key for http:\/\/127\.0\.0\.1:\d+\/v1 in Settings/],
     [404, /doesn't speak the Responses API.*choose Chat Completions.*with Pi/],
+    [403, /Check your Some Service plan, and its key in Settings/, "Some Service"],
+    [404, /Some Service may no longer have "org\/some-model"/, "Some Service"],
   ] as const) {
     const server = createServer((_req, res) => void res.writeHead(status, { "content-type": "application/json" }).end('{"error":{"message":"No."}}'));
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
-      const { outcome } = await run(at(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`));
+      const { outcome } = await run(at(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, { service }));
       assert.equal(outcome.status, "failed");
       assert.match(outcome.status === "failed" ? outcome.error : "", advice);
     } finally {

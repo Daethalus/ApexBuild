@@ -5,6 +5,7 @@ import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 
+import { MODEL_SERVICES } from "@apex/protocol/model-endpoints";
 import type { ModelSecretChoice } from "@apex/protocol/model-secrets";
 
 import { endpointReader, parseEndpointModels, requestEndpoint } from "../src/model-endpoints.ts";
@@ -50,6 +51,30 @@ test("a bare list counts, and models that can't chat are left out", () => {
   ];
   assert.deepEqual(parseEndpointModels(list)?.map(({ name }) => name), ["Chat", "code", "see"]);
   for (const body of [undefined, null, "<html>", { error: "no" }, { data: {} }]) assert.equal(parseEndpointModels(body), null);
+});
+
+test("a model is listed with the APIs it is on, and not at all when an agent has none of them", () => {
+  // As Command Code says it.
+  const on = (id: string, supported_endpoints: unknown) => ({ id, supported_endpoints });
+  assert.deepEqual(
+    parseEndpointModels([
+      on("both", ["/chat/completions", "/responses", "/messages"]),
+      on("chat", ["/chat/completions"]),
+      on("responses", ["/v1/responses"]),
+      on("claude", ["/messages"]),
+      on("decisions", ["/systemone"]),
+      // Another service's words for something else say nothing.
+      on("words", ["openai", "anthropic"]),
+      on("none", []),
+    ]),
+    [
+      { id: "both", name: "both" },
+      { id: "chat", name: "chat", apis: ["chat-completions"] },
+      { id: "responses", name: "responses", apis: ["responses"] },
+      { id: "words", name: "words" },
+      { id: "none", name: "none" },
+    ]
+  );
 });
 
 /** Read one endpoint, twice, at a server that answers with `listener`. */
@@ -108,7 +133,7 @@ test("a runtime gets the endpoint with the secret it is tried with", () => {
     value: "sk-own",
     endpoint: { baseUrl: "https://example.com/v1", api: "responses", contextWindow: 1_000 },
   };
-  assert.deepEqual(requestEndpoint(runtime, secret), {
+  assert.deepEqual(requestEndpoint(runtime, secret, "session-1"), {
     baseUrl: "https://example.com/v1",
     api: "responses",
     contextWindow: 1_000,
@@ -116,7 +141,43 @@ test("a runtime gets the endpoint with the secret it is tried with", () => {
     model: "org/m",
   });
   // Without one, another provider's credential must not be tried.
-  const missing = requestEndpoint(runtime, undefined);
+  const missing = requestEndpoint(runtime, undefined, "session-1");
   assert.match(missing && "error" in missing ? missing.error : "", /no secret this runtime can use for example\.com\/v1/);
-  assert.equal(requestEndpoint({ model: { id: "gpt-6-sol", name: "GPT" } }, undefined), undefined);
+  assert.equal(requestEndpoint({ model: { id: "gpt-6-sol", name: "GPT" } }, undefined, "session-1"), undefined);
+});
+
+test("Command Code gets the conversation's id, also at an address the user entered", () => {
+  const { baseUrl } = MODEL_SERVICES["command-code"];
+  for (const [provider, name] of [["command-code", "COMMAND_CODE_API_KEY"], [baseUrl, "OPENAI_COMPATIBLE_API_KEY"]] as const) {
+    const secret: ModelSecretChoice = { id: "a", name, label: "API key", value: "key", endpoint: { baseUrl, api: "responses" } };
+    assert.deepEqual(requestEndpoint({ model: { id: `${provider}#zai-org/GLM-5.3`, name: "GLM" } }, secret, "session-1"), {
+      baseUrl,
+      api: "responses",
+      apiKey: "key",
+      model: "zai-org/GLM-5.3",
+      service: "Command Code",
+      headers: { "CommandCode-Session-Id": "session-1" },
+    });
+  }
+  const missing = requestEndpoint({ model: { id: "command-code#m", name: "M" } }, undefined, "session-1");
+  assert.match(missing && "error" in missing ? missing.error : "", /no secret this runtime can use for Command Code/);
+});
+
+test("a key for a plan's models only, which can't list them all, still gets the list", async (t) => {
+  const keyed: RequestListener = (req, res) =>
+    json(req.headers.authorization ? 403 : 200, { data: [{ id: "zai/glm-5.3" }] })(req, res);
+  assert.match(JSON.stringify((await read(keyed)).report), /refused the key \(403\)/, "but at no other service");
+
+  const server = createServer(keyed);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const service = MODEL_SERVICES["vercel-token-pass"] as { baseUrl: string };
+  const { baseUrl } = service;
+  service.baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+  t.after(() => {
+    service.baseUrl = baseUrl;
+    server.close();
+    server.closeAllConnections();
+  });
+  const [report] = await endpointReader([{ id: "a", baseUrl: service.baseUrl, apiKey: "vck_scoped" }])();
+  assert.deepEqual("models" in report && report.models, [{ id: "zai/glm-5.3", name: "zai/glm-5.3" }]);
 });

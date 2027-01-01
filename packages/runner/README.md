@@ -14,7 +14,7 @@ Users can bring their own model credentials instead (Settings → Model secrets:
 
 A user can have several secrets for a provider. The assignment then has all those each runtime can use, best first (`secretChoices`), and the runner tries a runtime with the next one when it fails before replying ([Model secrets](../../docs/architecture.md#58-model-secrets)).
 
-A secret can also be for an OpenAI-compatible service at a URL of its own. Those don't go into the environment: the one a run's model is at goes to the runtime with the request (`AgentRequest.endpoint`), and the assignment has all of the user's in `modelEndpoints`. The runner reads their models (`GET <base URL>/models`, `src/model-endpoints.ts`) and reports them apart from the runtimes' (`endpoints`), for their owner only.
+A secret can also be for an OpenAI-compatible service at a URL of its own. Those don't go into the environment: the one a run's model is at goes to the runtime with the request (`AgentRequest.endpoint`), and the assignment has all of the user's in `modelEndpoints`. The runner reads their models (`GET <base URL>/models`, `src/model-endpoints.ts`) and reports them apart from the runtimes' (`endpoints`), for their owner only. Command Code and Vercel Token Pass work the same way, at addresses ApexBuild knows (`MODEL_SERVICES`); the runner adds what such a service wants in every request, like the session's id for Command Code.
 
 ## Protocol
 

@@ -51,7 +51,7 @@ env_key = "OPENAI_COMPATIBLE_API_KEY" # left out for a service without a key
 wire_api = "responses"
 ```
 
-The key is only in the Codex process's environment, which its shell commands don't get. The service must have the Responses API: Codex no longer speaks Chat Completions (`wire_api = "chat"`), so the pickers offer only endpoints set to Responses.
+The key is only in the Codex process's environment, which its shell commands don't get. The service must have the Responses API: Codex no longer speaks Chat Completions (`wire_api = "chat"`), so the pickers offer only endpoints set to Responses. Command Code and Vercel Token Pass are configured the same way, with the headers the service wants as `http_headers`, and only their models with the Responses API are offered.
 
 ## Agent setup
 

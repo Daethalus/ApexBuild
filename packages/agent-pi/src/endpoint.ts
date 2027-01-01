@@ -18,9 +18,10 @@ const NO_KEY = "none";
 export async function endpointModel(modelRuntime: ModelRuntime, endpoint: RequestEndpoint) {
   const contextWindow = endpoint.contextWindow ?? CONTEXT_WINDOW;
   modelRuntime.registerProvider(PROVIDER, {
-    name: "OpenAI-compatible API",
+    name: endpoint.service ?? "OpenAI-compatible API",
     baseUrl: endpoint.baseUrl,
     api: endpoint.api === "responses" ? "openai-responses" : "openai-completions",
+    ...(endpoint.headers && { headers: endpoint.headers }),
     models: [
       {
         id: endpoint.model,
