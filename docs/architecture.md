@@ -693,7 +693,7 @@ touching anybody's agents.
 | Service | Peculiarity |
 | --- | --- |
 | Command Code | Refuses requests on a plan without the conversation's id in `CommandCode-Session-Id`, so the runner adds the session's (`AgentRequest.endpoint.headers`), also for a user's own secret with this URL. Claude models are only on Anthropic's API there, so they aren't offered |
-| Vercel Token Pass | The AI Gateway lists hundreds of models and not which ones the pass covers. `models` has the list from Vercel's docs, to be updated when it changes, and only those are kept |
+| Vercel Token Pass | A Token Pass key is listed just the pass's models, so those are offered as they come and follow Vercel's changes. The runner tells such a key by a list less than half of what anybody gets (`EndpointReport.planOnly`). To a standard key the AI Gateway lists hundreds and not which ones the pass covers: of those only the ones in `models` are kept, the list from Vercel's docs, because the others bill credits |
 
 To add another one: an entry in `MODEL_SERVICES`, a provider with the same id in
 `MODEL_PROVIDERS`, and its secret in `model-usage-store.ts`.

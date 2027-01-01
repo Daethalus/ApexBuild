@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
 import { MODEL_SERVICES } from "@apex/protocol/model-endpoints";
 import type { ModelSecretChoice } from "@apex/protocol/model-secrets";
@@ -161,6 +161,35 @@ test("Command Code gets the conversation's id, also at an address the user enter
   }
   const missing = requestEndpoint({ model: { id: "command-code#m", name: "M" } }, undefined, "session-1");
   assert.match(missing && "error" in missing ? missing.error : "", /no secret this runtime can use for Command Code/);
+});
+
+/** A server at Vercel's address, here on localhost, and what is read from it with a key. */
+async function atVercel(t: TestContext, listener: RequestListener) {
+  const server = createServer(listener);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const service = MODEL_SERVICES["vercel-token-pass"] as { baseUrl: string };
+  const { baseUrl } = service;
+  service.baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+  t.after(() => {
+    service.baseUrl = baseUrl;
+    server.close();
+    server.closeAllConnections();
+  });
+  const [report] = await endpointReader([{ id: "a", baseUrl: service.baseUrl, apiKey: "vck_key" }])();
+  return "models" in report ? { ids: report.models.map(({ id }) => id), planOnly: report.planOnly } : report;
+}
+
+test("a key that is listed only the plan's models is told from one that is listed all", async (t) => {
+  const list = (ids: string[]) => ({ data: ids.map((id) => ({ id })) });
+  const all = ["zai/glm-5.3", "zai/new-fast", "a/1", "a/2", "a/3", "a/4"];
+  const plan = ["zai/glm-5.3", "zai/new-fast"];
+  const answers = (own: string[], open: RequestListener): RequestListener => (req, res) =>
+    req.headers.authorization ? json(200, list(own))(req, res) : open(req, res);
+  assert.deepEqual(await atVercel(t, answers(plan, json(200, list(all)))), { ids: plan, planOnly: true });
+  assert.deepEqual(await atVercel(t, answers([...all, "team/private"], json(200, list(all)))), { ids: [...all, "team/private"], planOnly: undefined });
+  // A model that one of the lists doesn't have yet says nothing.
+  assert.deepEqual(await atVercel(t, answers(all.slice(1), json(200, list(all)))), { ids: all.slice(1), planOnly: undefined });
+  assert.deepEqual(await atVercel(t, answers(plan, json(500, {}))), { ids: plan, planOnly: undefined }, "not known");
 });
 
 test("a key for a plan's models only, which can't list them all, still gets the list", async (t) => {

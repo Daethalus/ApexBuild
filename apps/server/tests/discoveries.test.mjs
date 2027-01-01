@@ -397,10 +397,19 @@ test("model checks", { timeout: 180_000 }, async (t) => {
       await answer(next, { ...report, endpoints: [{ id: secret.id, baseUrl: url, models: [{ id: "zai/glm-5.4", name: "GLM 5.4" }] }] });
       assert.deepEqual(await endpoint(), { baseUrl: url, api: "responses", models: 1, error: null });
 
+      // To a key for the pass alone Vercel lists the pass's models, also ones not known here; to any other key everything.
+      const list = [{ id: "zai/glm-5.4", name: "GLM 5.4" }, { id: "zai/glm-9-fast", name: "GLM 9 Fast" }];
+      for (const [more, models] of [[{ planOnly: true }, 2], [{}, 1]]) {
+        const { discovery: forced } = await api("/runtimes/discovery", { workspace: ws.slug, method: "POST", body: { force: true } });
+        await answer(forced, { ...report, endpoints: [{ id: secret.id, baseUrl: url, models: list, ...more }] });
+        assert.equal((await endpoint()).models, models);
+      }
+
       // Everything is read: nothing to do.
       await anHourLater();
       const idle = await api("/runtimes/discovery", { workspace: ws.slug, method: "POST", body: {} });
-      assert.equal(idle.discovery.id, next.id);
+      assert.equal(idle.discovery.status, "completed");
+      assert.equal(idle.discovery.trigger, "manual", "the last one, no new one");
     });
 
     await t.test("a check no worker claims fails after the queue timeout", { skip: QUEUE_TIMEOUT_MS > 10_000 }, async () => {

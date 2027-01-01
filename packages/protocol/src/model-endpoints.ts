@@ -45,7 +45,11 @@ export type ModelService = ModelEndpoint & {
   name: string;
   /** The header it wants the conversation's id in, the same one for all of its requests. */
   sessionHeader?: string;
-  /** The models the user's plan covers, when the service lists many more. */
+  /**
+   * The models the user's plan covers, for a key the service lists many more
+   * to. A key that is only good for the plan is listed just those, and then
+   * the service's list counts (`EndpointReport.planOnly`).
+   */
   models?: readonly string[];
 };
 
@@ -64,9 +68,10 @@ export const MODEL_SERVICES = {
     name: "Vercel Token Pass",
     baseUrl: "https://ai-gateway.vercel.sh/v1",
     api: "responses",
-    // The AI Gateway lists hundreds of models and doesn't say which ones the
-    // pass covers; the others bill the team's credits, or are refused. This is
-    // the docs' list of 2026-12-17: update it when Vercel does.
+    // To a standard key the AI Gateway lists hundreds of models and doesn't say
+    // which ones the pass covers; the others bill the team's credits. This is
+    // the docs' list of 2026-12-17, for those keys only. A Token Pass key is
+    // listed what the pass covers, also what the docs leave out (fast variants).
     models: [
       "amazon/ergo-1.0",
       "deepseek/deepseek-v4.1-flash",
@@ -116,7 +121,14 @@ export type EndpointCatalog = { models: EndpointModel[]; error?: string };
 export type AssignedEndpoint = { id: string; baseUrl: string; apiKey: string };
 
 /** The runner's answer to an `AssignedEndpoint`. The URL tells whether the secret changed since. */
-export type EndpointReport = { id: string; baseUrl: string } & ({ models: EndpointModel[] } | { error: string });
+export type EndpointReport = { id: string; baseUrl: string } & (
+  | {
+      models: EndpointModel[];
+      /** The key is only good for a plan, and these are all of the plan's models (`ModelService.models`). */
+      planOnly?: true;
+    }
+  | { error: string }
+);
 
 /** Most models kept of one endpoint, longest model id and longest error. */
 export const ENDPOINT_LIMITS = { baseUrl: 500, models: 1_000, modelId: 200, error: 300 } as const;

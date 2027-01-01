@@ -101,20 +101,29 @@ function reason(err: unknown): string {
   return String(cause?.code ?? cause?.message ?? (err instanceof Error ? err.message : err));
 }
 
-async function readModels({ baseUrl, apiKey }: AssignedEndpoint): Promise<{ models: EndpointModel[] } | { error: string }> {
+type ModelsRead = { models: EndpointModel[]; planOnly?: true } | { error: string };
+
+async function readModels({ baseUrl, apiKey }: AssignedEndpoint): Promise<ModelsRead> {
   const url = `${baseUrl}/models`;
   const ask = (key: string) =>
     fetch(url, {
       headers: { accept: "application/json", ...(key && { authorization: `Bearer ${key}` }) },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+  /** The service lists more models than a plan covers, and anybody may see them all. */
+  const listsMore = !!modelService(baseUrl)?.models;
   let response: Response;
   let body: unknown;
+  /** The answer is what the service lists to this key. */
+  let own = !!apiKey;
   try {
     response = await ask(apiKey);
     // A key that is only good for a plan's models may not be allowed to list
     // them all. Anybody can, and a wrong key is a 401.
-    if (response.status === 403 && modelService(baseUrl)?.models) response = await ask("");
+    if (response.status === 403 && listsMore) {
+      response = await ask("");
+      own = false;
+    }
     // An error page or an empty body has no list either.
     body = await response.json().catch(() => undefined);
   } catch (err) {
@@ -132,7 +141,15 @@ async function readModels({ baseUrl, apiKey }: AssignedEndpoint): Promise<{ mode
   if (!response.ok) return { error: `${url} answered ${response.status}. Check the base URL.` };
   const models = parseEndpointModels(body);
   if (!models) return { error: `${url} didn't answer with a list of models. Check the base URL.` };
-  return models.length ? { models } : { error: "The service lists no models an agent can use." };
+  if (!models.length) return { error: "The service lists no models an agent can use." };
+  if (!listsMore || !own) return { models };
+  // A key for a plan is listed a few of them, any other all. Not compared one by
+  // one: the two lists may be of different ages.
+  const all = await ask("").then(
+    async (answer) => (answer.ok ? parseEndpointModels(await answer.json().catch(() => undefined)) : null),
+    () => null
+  );
+  return all && models.length < all.length / 2 ? { models, planOnly: true } : { models };
 }
 
 /** Reads `endpoints` for the model report, each at most once in `FRESH_MS` unless it failed. */
@@ -148,7 +165,7 @@ export function endpointReader(endpoints: readonly AssignedEndpoint[]): () => Pr
         if ("error" in result) {
           return { id, baseUrl, error: redactText(result.error).slice(0, ENDPOINT_LIMITS.error) };
         }
-        const report = { id, baseUrl, models: result.models };
+        const report = { id, baseUrl, ...result };
         read.set(id, { at: Date.now(), report });
         return report;
       })

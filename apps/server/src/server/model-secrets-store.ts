@@ -378,7 +378,8 @@ export async function saveEndpointReports(userId: string | null, reports: readon
     for (const report of reports) {
       const row = rows.find((candidate) => candidate.id === report.id && endpointOf(candidate)?.baseUrl === report.baseUrl);
       if (!row) continue;
-      const covered = serviceOfSecret(row.name as ModelSecretName)?.models;
+      // A key for the plan alone is listed the plan's models by the service, whatever is known here.
+      const covered = "planOnly" in report && report.planOnly ? undefined : serviceOfSecret(row.name as ModelSecretName)?.models;
       const catalog: EndpointCatalog =
         "error" in report
           ? { models: row.endpointCatalog?.models ?? [], error: report.error }

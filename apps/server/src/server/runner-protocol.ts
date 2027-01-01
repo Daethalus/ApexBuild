@@ -239,7 +239,7 @@ function parseEndpointReport(item: unknown): EndpointReport | null {
       ...(model.maxOutputTokens !== undefined && { maxOutputTokens: model.maxOutputTokens }),
     });
   }
-  return { id, baseUrl, models };
+  return { id, baseUrl, models, ...(item.planOnly === true && { planOnly: true }) };
 }
 
 const DIRT_KINDS: readonly unknown[] = [
