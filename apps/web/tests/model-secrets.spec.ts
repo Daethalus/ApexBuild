@@ -234,11 +234,11 @@ test("a known service's models are listed under its name", async ({ page }) => {
     .models.push({ id: "vercel-token-pass#zai/glm-5.4", name: "GLM 5.4", provider: "vercel-token-pass" });
   await page.route("**/api/runtimes", (route) => route.fulfill({ json: catalog }));
   await page.goto("/acme/agents/new");
-  await page.getByRole("combobox", { name: "Primary runtime" }).click();
+  await page.getByRole("combobox", { name: "Model 1 runtime" }).click();
   await page.getByRole("option", { name: "Pi", exact: true }).click();
-  await page.getByRole("combobox", { name: "Primary provider" }).click();
+  await page.getByRole("combobox", { name: "Model 1 provider" }).click();
   await page.getByRole("option", { name: "Vercel Token Pass" }).click();
-  await expect(page.getByRole("combobox", { name: "Primary model" })).toContainText("GLM 5.4");
+  await expect(page.getByRole("combobox", { name: "Model 1", exact: true })).toContainText("GLM 5.4");
 });
 
 test("an endpoint's models are listed under its address, apart from OpenAI's", async ({ page }) => {
