@@ -5,7 +5,7 @@ import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 
-import { MODEL_SERVICES } from "@apex/protocol/model-endpoints";
+import { ENDPOINT_READER, MODEL_SERVICES } from "@apex/protocol/model-endpoints";
 import type { ModelSecretChoice } from "@apex/protocol/model-secrets";
 
 import { endpointReader, parseEndpointModels, requestEndpoint } from "../src/model-endpoints.ts";
@@ -99,7 +99,7 @@ async function read(listener: RequestListener, apiKey = "sk-own-key", path = "/v
     const reader = endpointReader([{ id: "secret-1", baseUrl, apiKey }]);
     const [report] = await reader();
     assert.deepEqual(await reader(), [report]);
-    assert.deepEqual([report.id, report.baseUrl], ["secret-1", baseUrl]);
+    assert.deepEqual([report.id, report.baseUrl, report.reader], ["secret-1", baseUrl, ENDPOINT_READER]);
     return { report, seen };
   } finally {
     server.close();

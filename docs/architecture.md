@@ -670,6 +670,9 @@ be empty, for a service that wants none.
   the server's build waits for work, it gets the model checks, whatever the priorities
   (`claimantsBefore`). A check whose report leaves the endpoints out says so in
   Settings. Endpoints without models are read again by the next automatic check.
+- **A run reports as the build it began with**, also after an update. Each report says how
+  much its runner makes of a list (`ENDPOINT_READER`): an older one doesn't replace a newer
+  one's list, and a list from an older one is read again.
 - **Only the owner's catalog has them** (`getRuntimes(userId)`), unlike the models the
   runtimes report, which are the same for everybody.
 - **A new base URL needs the key again.** Otherwise somebody at an unlocked browser

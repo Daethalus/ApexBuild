@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
+import { ENDPOINT_READER } from "@apex/protocol/model-endpoints";
+
 
 // Model check integration tests: queueing rules, dispatch through the worker
 // API, the runner's job and report, and failures. Run against the test server
@@ -397,11 +399,29 @@ test("model checks", { timeout: 180_000 }, async (t) => {
       await answer(next, { ...report, endpoints: [{ id: secret.id, baseUrl: url, models: [{ id: "zai/glm-5.4", name: "GLM 5.4" }] }] });
       assert.deepEqual(await endpoint(), { baseUrl: url, api: "responses", models: 1, error: null });
 
+      // An older runner read that: again with a newer one, although the catalog is fresh.
+      await anHourLater();
+      await sql`update workers set started_at = now() - 7200000`;
+      const { discovery: again } = await api("/runtimes/discovery", { workspace: ws.slug, method: "POST", body: {} });
+      assert.deepEqual([again.status, again.trigger], ["queued", "auto"]);
+      const read = { id: secret.id, baseUrl: url, reader: ENDPOINT_READER };
+      const glm = { id: "zai/glm-5.4", name: "GLM 5.4", efforts: ["low", "max"] };
+      await answer(again, { ...report, endpoints: [{ ...read, models: [glm] }] });
+      const levels = async () =>
+        (await api("/runtimes")).runtimes.find(({ id }) => id === "pi-coding-agent").models.find(({ id }) => id === "vercel-token-pass#zai/glm-5.4").thinking?.levels;
+      assert.deepEqual(await levels(), ["low", "max"]);
+      // What began before the update reports as before, and doesn't undo it.
+      for (const old of [{ models: [{ id: glm.id, name: glm.name }] }, { error: "No." }]) {
+        const { discovery: late } = await api("/runtimes/discovery", { workspace: ws.slug, method: "POST", body: { force: true } });
+        await answer(late, { ...report, endpoints: [{ id: secret.id, baseUrl: url, ...old }] });
+        assert.deepEqual([await levels(), (await endpoint()).error], [["low", "max"], null]);
+      }
+
       // To a key for the pass alone Vercel lists the pass's models, also ones not known here; to any other key everything.
       const list = [{ id: "zai/glm-5.4", name: "GLM 5.4" }, { id: "zai/glm-9-fast", name: "GLM 9 Fast" }];
       for (const [more, models] of [[{ planOnly: true }, 2], [{}, 1]]) {
         const { discovery: forced } = await api("/runtimes/discovery", { workspace: ws.slug, method: "POST", body: { force: true } });
-        await answer(forced, { ...report, endpoints: [{ id: secret.id, baseUrl: url, models: list, ...more }] });
+        await answer(forced, { ...report, endpoints: [{ ...read, models: list, ...more }] });
         assert.equal((await endpoint()).models, models);
       }
 

@@ -10,6 +10,7 @@ import { and, eq, isNotNull } from "drizzle-orm";
 
 import {
   type AssignedEndpoint,
+  ENDPOINT_READER,
   type EndpointCatalog,
   type EndpointReport,
   isModelEndpointApi,
@@ -369,7 +370,9 @@ export async function setModelSecretStrategy(userId: string, body: unknown): Pro
 /**
  * Keep what a run or a model check read from the user's endpoints. A failed
  * read keeps the models of the last good one: the service may be down for a
- * minute. Not kept when the secret was removed, or is for another URL by now.
+ * minute. Not kept when the secret was removed, or is for another URL by now,
+ * or when a newer runner read the models: a run that began before an update
+ * reports as it did until it ends.
  */
 export async function saveEndpointReports(userId: string | null, reports: readonly EndpointReport[]): Promise<void> {
   if (!userId || !reports.length) return;
@@ -378,18 +381,26 @@ export async function saveEndpointReports(userId: string | null, reports: readon
     for (const report of reports) {
       const row = rows.find((candidate) => candidate.id === report.id && endpointOf(candidate)?.baseUrl === report.baseUrl);
       if (!row) continue;
+      const kept = row.endpointCatalog;
+      if (kept?.models.length && readerOf(kept) > readerOf(report)) continue;
       // A key for the plan alone is listed the plan's models by the service, whatever is known here.
       const covered = "planOnly" in report && report.planOnly ? undefined : serviceOfSecret(row.name as ModelSecretName)?.models;
       const catalog: EndpointCatalog =
         "error" in report
-          ? { models: row.endpointCatalog?.models ?? [], error: report.error }
-          : { models: covered ? report.models.filter(({ id }) => covered.includes(id)) : report.models };
+          ? { ...kept, models: kept?.models ?? [], error: report.error }
+          : {
+              models: covered ? report.models.filter(({ id }) => covered.includes(id)) : report.models,
+              ...(report.reader !== undefined && { reader: report.reader }),
+            };
       // Every run reports every minute, nearly always the same.
-      if (JSON.stringify(catalog) === JSON.stringify(row.endpointCatalog)) continue;
+      if (JSON.stringify(catalog) === JSON.stringify(kept)) continue;
       await tx.update(accountModelSecrets).set({ endpointCatalog: catalog }).where(eq(accountModelSecrets.id, row.id));
     }
   });
 }
+
+/** The `ENDPOINT_READER` behind a report or a kept list. */
+const readerOf = ({ reader }: { reader?: number }): number => reader ?? 1;
 
 const OLDER_WORKER =
   "The worker that looked runs an older version of ApexBuild, which can't read these models. They are read again once a worker has this server's version.";
@@ -411,9 +422,12 @@ export async function saveEndpointsNotRead(userId: string | null, since: Date | 
   });
 }
 
-/** Whether the models at one of the user's endpoints were never read, or couldn't be the last time. */
+/** Whether the models at one of the user's endpoints were never read, couldn't be the last time, or were by an older runner. */
 export const hasUnreadEndpoint = async (tx: Tx, userId: string): Promise<boolean> =>
-  (await rowsOf(tx, userId)).some((row) => endpointOf(row) && (!row.endpointCatalog || row.endpointCatalog.error));
+  (await rowsOf(tx, userId)).some(({ endpointCatalog: kept, ...row }) => {
+    if (!endpointOf(row)) return false;
+    return !kept || !!kept.error || readerOf(kept) < ENDPOINT_READER;
+  });
 
 /** The models of the user's endpoints, as last read, in the order the endpoints were added. */
 export async function userEndpointCatalogs(

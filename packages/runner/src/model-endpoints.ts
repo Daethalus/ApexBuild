@@ -6,6 +6,7 @@ import type { RequestEndpoint } from "@apex/agent";
 import {
   type AssignedEndpoint,
   ENDPOINT_LIMITS,
+  ENDPOINT_READER,
   type EndpointModel,
   endpointName,
   type EndpointReport,
@@ -173,9 +174,9 @@ export function endpointReader(endpoints: readonly AssignedEndpoint[]): () => Pr
         const { id, baseUrl } = endpoint;
         const result = await readModels(endpoint);
         if ("error" in result) {
-          return { id, baseUrl, error: redactText(result.error).slice(0, ENDPOINT_LIMITS.error) };
+          return { id, baseUrl, reader: ENDPOINT_READER, error: redactText(result.error).slice(0, ENDPOINT_LIMITS.error) };
         }
-        const report = { id, baseUrl, ...result };
+        const report = { id, baseUrl, reader: ENDPOINT_READER, ...result };
         read.set(id, { at: Date.now(), report });
         return report;
       })

@@ -145,14 +145,31 @@ export function modelApi(
   return runtimeTakesEndpoint(runtime, has) ? has : undefined;
 }
 
+/**
+ * How much a runner makes of an endpoint's list. Raise it when it reads
+ * something more, so that the lists kept from older runners are read again.
+ * 2: a plan's own list (`planOnly`) and a model's efforts.
+ */
+export const ENDPOINT_READER = 2;
+
 /** What reading an endpoint's models led to: the last list, and why a later read failed. */
-export type EndpointCatalog = { models: EndpointModel[]; error?: string };
+export type EndpointCatalog = {
+  models: EndpointModel[];
+  error?: string;
+  /** The `ENDPOINT_READER` of the runner that read `models`. Absent for 1. */
+  reader?: number;
+};
 
 /** An endpoint whose models the runner reads: `id` is the model secret's, `apiKey` empty without a key. */
 export type AssignedEndpoint = { id: string; baseUrl: string; apiKey: string };
 
 /** The runner's answer to an `AssignedEndpoint`. The URL tells whether the secret changed since. */
-export type EndpointReport = { id: string; baseUrl: string } & (
+export type EndpointReport = {
+  id: string;
+  baseUrl: string;
+  /** The runner's `ENDPOINT_READER`. Absent for 1. */
+  reader?: number;
+} & (
   | {
       models: EndpointModel[];
       /** The key is only good for a plan, and these are all of the plan's models (`ModelService.models`). */

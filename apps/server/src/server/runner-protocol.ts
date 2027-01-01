@@ -225,8 +225,10 @@ export function parseRuntimeModelsReport(raw: unknown): RuntimeModelsReport | nu
 /** What a runner read from one of the user's endpoints, or why it couldn't. */
 function parseEndpointReport(item: unknown): EndpointReport | null {
   if (!isObject(item) || !isUuid(item.id) || typeof item.baseUrl !== "string") return null;
-  const { id, baseUrl } = item;
-  if (typeof item.error === "string") return { id, baseUrl, error: item.error.slice(0, ENDPOINT_LIMITS.error) };
+  const { id, baseUrl, reader } = item;
+  if (reader !== undefined && !(Number.isSafeInteger(reader) && Number(reader) > 0)) return null;
+  const from = { id, baseUrl, ...(reader !== undefined && { reader: Number(reader) }) };
+  if (typeof item.error === "string") return { ...from, error: item.error.slice(0, ENDPOINT_LIMITS.error) };
   if (!Array.isArray(item.models) || item.models.length > ENDPOINT_LIMITS.models) return null;
   const models: EndpointModel[] = [];
   const seen = new Set<string>();
@@ -247,7 +249,7 @@ function parseEndpointReport(item: unknown): EndpointReport | null {
       ...(efforts && { efforts }),
     });
   }
-  return { id, baseUrl, models, ...(item.planOnly === true && { planOnly: true }) };
+  return { ...from, models, ...(item.planOnly === true && { planOnly: true }) };
 }
 
 const DIRT_KINDS: readonly unknown[] = [
