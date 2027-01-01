@@ -186,17 +186,17 @@ test("agentLimitsFrom follows each agent's first usable runtime", () => {
     [
       agent("claude-agent", [{ runtime: "claude-agent-sdk", model: "claude-opus-5-5" }]),
       agent("codex-agent", [{ runtime: "codex-sdk", model: "gpt-6.3-astra" }]),
-      // Its primary is gone from the catalog, so the fallback is what runs.
-      agent("fallback", [
+      // Its first model is gone from the catalog, so the next one is what runs.
+      agent("next", [
         { runtime: "gone", model: "whatever" },
         { runtime: "codex-sdk", model: "gpt-6.3-astra" },
       ]),
-      // Claude is used up, but the fallback's plan has room: it can still run.
+      // Claude is used up, but the next model's plan has room: it can still run.
       agent("claude-then-codex", [
         { runtime: "claude-agent-sdk", model: "claude-opus-5-5" },
         { runtime: "codex-sdk", model: "gpt-6.3-astra" },
       ]),
-      // A fallback whose plan is unknown is no room at all.
+      // A next model whose plan is unknown is no room at all.
       agent("claude-then-nothing", [
         { runtime: "claude-agent-sdk", model: "claude-opus-5-5" },
         { runtime: "pi-coding-agent", model: "glm-5" },
@@ -212,7 +212,7 @@ test("agentLimitsFrom follows each agent's first usable runtime", () => {
   assert.equal(reported.get("claude-agent").limited, true);
   assert.equal(reported.get("codex-agent").provider, "openai");
   assert.equal(reported.get("codex-agent").limited, false);
-  assert.equal(reported.get("fallback").provider, "openai");
+  assert.equal(reported.get("next").provider, "openai");
   assert.equal(reported.get("claude-then-codex").provider, "anthropic");
   assert.equal(reported.get("claude-then-codex").limited, false);
   assert.match(reported.get("claude-then-codex").note, /move on to GPT-6\.3-Astra on Codex, which has room/);

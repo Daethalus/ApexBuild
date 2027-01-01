@@ -1,7 +1,8 @@
 // Shared tool plumbing: workspace defaults, reference lookups, result and error
 // handling, and the small formatting helpers the tool outputs use.
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { AGENT_LIMITS, type RuntimeChoice, type RuntimeInfo } from "@apex/protocol/agents";
+import { AGENT_LIMITS, byPriority, type RuntimeChoice, type RuntimeInfo } from "@apex/protocol/agents";
+import { z } from "zod";
 
 import { ApexApiError, ApexInputError, type ApexClient } from "../client.ts";
 import type { ServerUser, Task, TaskLabel, WorkflowSummary } from "../types.ts";
@@ -160,11 +161,43 @@ export async function resolveMember(
   );
 }
 
+/** One of an agent's models, as the tools take it. */
+export const runtimeChoice = z.object({
+  runtime: z
+    .string()
+    .min(1)
+    .describe("Runtime id from list_runtimes, e.g. claude-agent-sdk or pi-coding-agent."),
+  model: z.string().min(1).describe("Model id from that runtime's catalog."),
+  thinking: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Thinking or effort level (Claude Code and Codex call it effort; Pi calls it thinking). Omit for the runtime's default."
+    ),
+  priority: z
+    .number()
+    .int()
+    .min(1)
+    .max(AGENT_LIMITS.priority)
+    .optional()
+    .describe(
+      "1 is tried first; the next priority when those before it can't run or fail before replying. Models with the same priority take turns (round robin), one per new session. Omit: its place in the list."
+    ),
+});
+
+/** An agent's models by priority, one per line. */
+export const runtimeLines = (choices: readonly RuntimeChoice[]): string[] =>
+  byPriority(choices).map(
+    ({ runtime, model, thinking, priority }) =>
+      `- priority ${priority}: ${runtime} / ${model}${thinking ? ` (thinking ${thinking})` : ""}`
+  );
+
 /**
- * Validate an agent's runtime chain (primary first, then fallbacks) against
- * the runtime catalog the API serves at `/api/runtimes` (`list_runtimes`),
- * before sending it. The API validates again with its own `parseChain`, so a
- * catalog change between the two still cannot save an invalid chain.
+ * Validate an agent's models against the runtime catalog the API serves at
+ * `/api/runtimes` (`list_runtimes`), before sending them. The API validates
+ * again with its own `parseChain`, so a catalog change between the two still
+ * cannot save an invalid list.
  */
 export function validateRuntimeChain(
   chain: RuntimeChoice[],
@@ -172,13 +205,11 @@ export function validateRuntimeChain(
 ): void {
   if (!chain.length) throw new ApexInputError("Add at least one runtime and model.");
   if (chain.length > AGENT_LIMITS.runtimes) {
-    throw new ApexInputError(
-      `An agent can have at most ${AGENT_LIMITS.runtimes} runtimes (primary and fallbacks).`
-    );
+    throw new ApexInputError(`An agent can have at most ${AGENT_LIMITS.runtimes} models.`);
   }
   const seen = new Set<string>();
   for (const [index, choice] of chain.entries()) {
-    const position = index === 0 ? "primary" : `fallback ${index}`;
+    const position = `entry ${index + 1}`;
     const runtime = catalog.find((item) => item.id === choice.runtime);
     if (!runtime) {
       const available = catalog.map((item) => item.id).join(", ");
@@ -214,7 +245,7 @@ export function validateRuntimeChain(
     }
     const key = `${choice.runtime}/${choice.model}`;
     if (seen.has(key)) {
-      throw new ApexInputError(`Fallback ${index} repeats an earlier runtime and model.`);
+      throw new ApexInputError(`${model.name} on ${runtime.name} is in the list twice (${position}).`);
     }
     seen.add(key);
   }

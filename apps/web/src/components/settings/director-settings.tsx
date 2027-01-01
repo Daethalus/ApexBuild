@@ -8,13 +8,8 @@ import { useRouter } from "@/lib/navigation";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import { IssueList } from "@/components/agents/shared";
-import {
-  type ChainRow,
-  choicesFromRows,
-  isChainReady,
-  rowsFromChoices,
-  RuntimeChainEditor,
-} from "@/components/director/runtime-chain";
+import { choicesFromRows, type ModelRow, rowsFromChoices } from "@/components/agents/model-priority";
+import { isChainReady, RuntimeChainEditor } from "@/components/director/runtime-chain";
 import { SettingsGroup, SettingsPageHeader, SettingsRow } from "@/components/settings/settings-page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,7 +22,7 @@ import { sessionHref } from "@/lib/workspaces/links";
 import { AGENT_LIMITS, type RuntimeInfo } from "@apex/protocol/agents";
 import type { DirectorAgent } from "@apex/protocol/director";
 
-type Draft = { name: string; instructions: string; runtimes: ChainRow[] };
+type Draft = { name: string; instructions: string; runtimes: ModelRow[] };
 
 const draftOf = (director: DirectorAgent): Draft => ({
   name: director.name,
@@ -198,7 +193,7 @@ export function DirectorSettings() {
               </SettingsRow>
             </SettingsGroup>
 
-            <SettingsGroup title="Runtimes and model">
+            <SettingsGroup title="Models">
               <div className="py-4">
                 <RuntimeChainEditor
                   catalog={catalog}

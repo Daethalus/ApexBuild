@@ -155,10 +155,10 @@ export function OnboardingScreen({ user }: { user: AuthUser }) {
 
       <Step
         configured={directorConfigured}
-        description="Choose the runtime and model your director starts with. It's the account-level agent you talk to from the dashboard, in every workspace."
+        description="Choose the models your director runs on. It's the account-level agent you talk to from the dashboard, in every workspace."
         icon={CpuIcon}
         id="onboarding-director"
-        title="Runtimes and model"
+        title="Models"
       >
         <DirectorRuntimesForm onConfiguredChange={setDirectorConfigured} />
       </Step>

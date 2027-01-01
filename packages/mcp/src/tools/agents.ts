@@ -3,12 +3,7 @@
 // only the key user's own agents, through the same API routes the app's Agents
 // screen uses. They run with their owner's account model secrets.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import {
-  AGENT_LIMITS,
-  type CreateAgentRequest,
-  type RuntimeChoice,
-  type UpdateAgentRequest,
-} from "@apex/protocol/agents";
+import { AGENT_LIMITS, byPriority, type CreateAgentRequest, type UpdateAgentRequest } from "@apex/protocol/agents";
 import { z } from "zod";
 
 import { ApexInputError } from "../client.ts";
@@ -18,6 +13,8 @@ import {
   ok,
   resolveAgent,
   runTool,
+  runtimeChoice,
+  runtimeLines,
   validateRuntimeChain,
   type ToolContext,
 } from "./common.ts";
@@ -29,11 +26,8 @@ function agentText(agent: AgentDefinition): string {
   return [
     `${agent.name} (${agent.role}${agent.isDefault ? ", default manager" : ""}) — id ${agent.id}`,
     `Description: ${agent.description || "—"}`,
-    "Runtimes, in order:",
-    ...agent.runtimes.map(
-      (choice, index) =>
-        `${index + 1}. ${choice.runtime} / ${choice.model}${choice.thinking ? ` (thinking ${choice.thinking})` : ""}`
-    ),
+    "Models:",
+    ...runtimeLines(agent.runtimes),
     ...(agent.issues.length
       ? ["", "Issues:", ...agent.issues.map((issue) => `- ${issue.level}: ${issue.message}`)]
       : []),
@@ -49,7 +43,7 @@ export function registerAgentTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "List agents",
       description:
-        "List your agents in a workspace (manager and worker roles; agents belong to people and run with their owner's model secrets): what they are for, whether one is the default manager and the runtime/model they use.",
+        "List your agents in a workspace (manager and worker roles; agents belong to people and run with their owner's model secrets): what they are for, whether one is the default manager and the models they use, with their priorities.",
       inputSchema: {
         workspace: z.string().optional().describe(WORKSPACE_ARG),
         role: z.enum(AGENT_ROLES).optional().describe("Only manager or only worker agents."),
@@ -67,12 +61,15 @@ export function registerAgentTools(server: McpServer, ctx: ToolContext): void {
           [
             `Agents in ${workspace} (${agents.length}):`,
             ...agents.map((agent) => {
-              const runtime = agent.runtimes[0];
+              const models = byPriority(agent.runtimes).map(
+                ({ runtime, model, thinking, priority }) =>
+                  `${runtime}/${model}${thinking ? ` (${thinking})` : ""}${agent.runtimes.length > 1 ? ` [priority ${priority}]` : ""}`
+              );
               const problems = agent.issues.length
                 ? ` · issues: ${agent.issues.map((issue) => `${issue.level}: ${issue.message}`).join("; ")}`
                 : "";
-              return `- ${agent.name} (${agent.role}${agent.isDefault ? ", default manager" : ""}) — id ${agent.id}${
-                runtime ? ` · ${runtime.runtime}/${runtime.model}${runtime.thinking ? ` (${runtime.thinking})` : ""}` : " · no runtime"
+              return `- ${agent.name} (${agent.role}${agent.isDefault ? ", default manager" : ""}) — id ${agent.id} · ${
+                models.join(", ") || "no model"
               }${agent.description ? ` · ${agent.description}` : ""}${problems}`;
             }),
           ].join("\n")
@@ -85,7 +82,7 @@ export function registerAgentTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Read an agent",
       description:
-        "Read one agent: its instructions, runtime/model chain (primary then fallbacks) and configuration issues.",
+        "Read one agent: its instructions, models with their priorities and configuration issues.",
       inputSchema: {
         workspace: z.string().optional().describe(WORKSPACE_ARG),
         agent: z.string().describe("The agent's id or name."),
@@ -105,7 +102,7 @@ export function registerAgentTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Create an agent",
       description:
-        "Register a manager or worker agent of your own in a workspace. It runs with your account model secrets (Settings → Model secrets). runtime, model and thinking (effort or thinking level) are checked against the runtime catalog (list_runtimes has the ids); add fallbacks for a chain tried in order.",
+        "Register a manager or worker agent of your own in a workspace. It runs with your account model secrets (Settings → Model secrets). runtimes lists the models it runs on, checked against the runtime catalog (list_runtimes has the ids). With several, their priority says which goes first, and equal priorities take turns.",
       inputSchema: {
         workspace: z.string().optional().describe(WORKSPACE_ARG),
         name: z.string().min(1).max(AGENT_LIMITS.name),
@@ -120,55 +117,21 @@ export function registerAgentTools(server: McpServer, ctx: ToolContext): void {
           .max(AGENT_LIMITS.instructions)
           .optional()
           .describe("The system prompt. Optional: omit for none."),
-        runtime: z
-          .string()
-          .min(1)
-          .describe("Primary runtime id from list_runtimes, e.g. claude-agent-sdk or pi-coding-agent."),
-        model: z.string().min(1).describe("Primary model id from that runtime's catalog."),
-        thinking: z
-          .string()
-          .min(1)
-          .optional()
-          .describe(
-            "Thinking or effort level (Claude Code and Codex call it effort; Pi calls it thinking). Omit for the runtime's default."
-          ),
+        runtimes: z.array(runtimeChoice).min(1).max(AGENT_LIMITS.runtimes).describe("The models it runs on."),
         default: z
           .boolean()
           .optional()
           .describe("Make this manager your default in the workspace. Managers only."),
-        fallbacks: z
-          .array(
-            z.object({
-              runtime: z.string().min(1).describe("Runtime id from list_runtimes."),
-              model: z.string().min(1).describe("Model id from that runtime's catalog."),
-              thinking: z.string().min(1).optional().describe("Thinking/effort level; omit for the default."),
-            })
-          )
-          .max(AGENT_LIMITS.runtimes - 1)
-          .optional()
-          .describe("Fallback runtime/model choices, tried in order after the primary."),
       },
     },
     async (args) =>
       runTool(async () => {
         const workspace = await ctx.pickWorkspace(args.workspace);
-        const chain: RuntimeChoice[] = [
-          {
-            runtime: args.runtime,
-            model: args.model,
-            ...(args.thinking !== undefined && { thinking: args.thinking }),
-          },
-          ...(args.fallbacks ?? []).map((choice) => ({
-            runtime: choice.runtime,
-            model: choice.model,
-            ...(choice.thinking !== undefined && { thinking: choice.thinking }),
-          })),
-        ];
-        validateRuntimeChain(chain, await ctx.client.runtimes());
+        validateRuntimeChain(args.runtimes, await ctx.client.runtimes());
         const input: CreateAgentRequest = {
           name: args.name,
           role: args.role,
-          runtimes: chain,
+          runtimes: args.runtimes,
           ...(args.description !== undefined && { description: args.description }),
           ...(args.instructions !== undefined && { instructions: args.instructions }),
           ...(args.default !== undefined && { isDefault: args.default }),
@@ -185,7 +148,7 @@ export function registerAgentTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Change an agent",
       description:
-        "Change an agent's name, description, instructions, runtime chain or whether it is the default manager. Only your own agents. Send only what changes. runtimes replaces the whole chain, primary first (list_runtimes has the ids).",
+        "Change an agent's name, description, instructions, models or whether it is the default manager. Only your own agents. Send only what changes. runtimes replaces all its models (list_runtimes has the ids).",
       inputSchema: {
         workspace: z.string().optional().describe(WORKSPACE_ARG),
         agent: z.string().describe("The agent's id or name."),
@@ -201,17 +164,11 @@ export function registerAgentTools(server: McpServer, ctx: ToolContext): void {
           .optional()
           .describe("Make this manager the workspace's default. To change the default, set it on the other manager."),
         runtimes: z
-          .array(
-            z.object({
-              runtime: z.string().min(1).describe("Runtime id, e.g. claude-agent-sdk or pi-coding-agent."),
-              model: z.string().min(1).describe("Model id from that runtime's catalog."),
-              thinking: z.string().min(1).optional().describe("Thinking/effort level; omit for the runtime's default."),
-            })
-          )
+          .array(runtimeChoice)
           .min(1)
-          .max(5)
+          .max(AGENT_LIMITS.runtimes)
           .optional()
-          .describe("The whole chain: the primary first, then fallbacks."),
+          .describe("All its models: they replace the ones it has."),
       },
       annotations: { idempotentHint: true },
     },
@@ -225,12 +182,8 @@ export function registerAgentTools(server: McpServer, ctx: ToolContext): void {
         if (args.instructions !== undefined) patch.instructions = args.instructions;
         if (args.default !== undefined) patch.isDefault = true;
         if (args.runtimes !== undefined) {
-          patch.runtimes = args.runtimes.map((choice) => ({
-            runtime: choice.runtime,
-            model: choice.model,
-            ...(choice.thinking !== undefined && { thinking: choice.thinking }),
-          }));
-          validateRuntimeChain(patch.runtimes, await ctx.client.runtimes());
+          validateRuntimeChain(args.runtimes, await ctx.client.runtimes());
+          patch.runtimes = args.runtimes;
         }
         if (!Object.keys(patch).length) {
           throw new ApexInputError(

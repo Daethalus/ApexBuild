@@ -265,7 +265,7 @@ export type ProviderChoice = { id: "openai" | "opencode-go" | "openai-compatible
 /**
  * Which provider runs `id` here. OpenAI wins a shared id when it has
  * credentials; a model only Go lists goes to Go. Without any credential the
- * run fails up front, before the reply, so the chain falls back.
+ * run fails up front, before the reply, so the agent's next model is tried.
  */
 export async function selectProvider(id: string): Promise<ProviderChoice | undefined> {
   const openai = openAiConfigured();

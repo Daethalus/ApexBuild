@@ -12,24 +12,24 @@ test("create a manager and a worker, edit and delete one", async ({ ada: { page 
   await page.getByLabel("Description").fill("Plans the research.");
   await page.getByLabel("Instructions").fill("You are a meticulous research lead.");
   // The catalog has every runtime; the scripted one only in tests.
-  await page.getByLabel("Primary runtime").click();
+  await page.getByLabel("Model 1 runtime").click();
   for (const name of ["Claude Agent SDK", "Codex SDK", "Pi", "Scripted (test)"]) {
     await expect(page.getByRole("option", { name, exact: true })).toBeVisible();
   }
   // The one with the same models before and after the workers' model check,
   // which ends at any moment: without credentials Codex and Pi then have none.
   await page.getByRole("option", { name: "Claude Agent SDK", exact: true }).click();
-  await page.getByLabel("Primary model").click();
+  await page.getByRole("combobox", { name: "Model 1", exact: true }).click();
   await expect(page.getByRole("option", { name: "Claude Opus 5.6" })).toBeVisible();
   expect(await page.getByRole("option").count()).toBeGreaterThan(2);
   await page.getByRole("option").nth(1).click();
-  await page.getByLabel("Primary runtime").click();
+  await page.getByLabel("Model 1 runtime").click();
   await page.getByRole("option", { name: "Scripted (test)" }).click();
-  await expect(page.getByLabel("Primary model")).toContainText("Scripted");
+  await expect(page.getByRole("combobox", { name: "Model 1", exact: true })).toContainText("Scripted");
   // A second entry must differ from the first.
-  await page.getByRole("button", { name: "Add fallback" }).click();
-  await expect(page.getByLabel("Fallback 1 runtime")).toBeVisible();
-  await page.getByRole("button", { name: "Remove fallback 1" }).click();
+  await page.getByRole("button", { name: "Add model" }).click();
+  await expect(page.getByLabel("Model 2 runtime")).toBeVisible();
+  await page.getByRole("button", { name: "Remove model 2" }).click();
   await page.getByRole("button", { name: "Create agent" }).click();
   await expect(page).toHaveURL(new RegExp(`/${team.slug}/agents$`));
   await expect(page.getByRole("link", { name: /Research lead/ })).toContainText("Plans the research.");
@@ -38,7 +38,7 @@ test("create a manager and a worker, edit and delete one", async ({ ada: { page 
   await expect(page.getByLabel("Name")).toHaveValue("");
   await page.getByLabel("Name").fill("Reader");
   await page.getByRole("group", { name: "Role" }).getByText("Worker", { exact: true }).click();
-  await page.getByLabel("Primary runtime").click();
+  await page.getByLabel("Model 1 runtime").click();
   await page.getByRole("option", { name: "Scripted (test)" }).click();
   await page.getByRole("button", { name: "Create agent" }).click();
   await expect(page.getByRole("region", { name: /Workers/ })).toContainText("Reader");

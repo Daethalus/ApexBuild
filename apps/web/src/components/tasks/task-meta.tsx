@@ -203,7 +203,7 @@ type AvatarAgent = Pick<AgentDefinition, "id" | "name"> & {
 };
 
 /**
- * A round avatar with the logo of the company behind the agent's primary
+ * A round avatar with the logo of the company behind the agent's first
  * model; its initials when no company is known. Dashed and empty when
  * unassigned.
  */

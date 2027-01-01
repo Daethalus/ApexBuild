@@ -37,12 +37,30 @@ export type RuntimeChoice = {
    * Absent: the runtime's default (`defaultLevel`, or the model decides).
    */
   thinking?: string;
+  /**
+   * When the agent uses it, from 1 (first) to `AGENT_LIMITS.priority`: a model
+   * is tried when none with a smaller number could reply. Models with the same
+   * priority take turns. Always set in an answer of the API. Absent in a
+   * request, or in an agent saved before there were priorities: its place in
+   * the list, so a plain list is tried in order.
+   */
+  priority?: number;
 };
+
+/** A choice whose priority is settled. */
+export type PrioritizedChoice = RuntimeChoice & { priority: number };
+
+/** An agent's models by priority, those with the same one in the order of the list. */
+export function byPriority(choices: readonly RuntimeChoice[]): PrioritizedChoice[] {
+  return choices
+    .map((choice, index) => ({ ...choice, priority: choice.priority ?? index + 1 }))
+    .sort((a, b) => a.priority - b.priority);
+}
 
 /**
  * A configuration problem found when the agent is read: the runtime catalog
- * changed after it was saved. `warning`: an entry of the chain is skipped.
- * `error`: no entry is usable, so the agent can't run.
+ * changed after it was saved. `warning`: one of its models is skipped.
+ * `error`: none is usable, so the agent can't run.
  */
 export type AgentIssue = { level: "warning" | "error"; message: string };
 
@@ -60,9 +78,10 @@ export type AgentDefinition = {
    */
   instructions: string;
   /**
-   * Runtimes in the order they are tried: the first is the primary, the rest
-   * are fallbacks, used when the ones before them can't run or fail before
-   * producing any output.
+   * The models it runs on, by priority (see `RuntimeChoice.priority`). The next
+   * one is used when those before it can't run or fail before producing any
+   * output. Models with the same priority take turns: each new session starts
+   * with the next one and then stays with it.
    */
   runtimes: RuntimeChoice[];
   /** The manager the owner's new sessions use. At most one of their agents has it. */
@@ -180,6 +199,8 @@ export const AGENT_LIMITS = {
   name: 60,
   description: 280,
   instructions: 50_000,
-  /** Primary plus fallbacks. */
+  /** Models an agent can have. */
   runtimes: 5,
+  /** The last priority a model can have; the first is 1. */
+  priority: 5,
 } as const;

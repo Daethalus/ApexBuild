@@ -25,7 +25,7 @@ fill them in.
 | Description | One sentence: what the agent does and when to use it. At most 280 characters. `list_agents` shows it to managers, and they choose workers by it. |
 | Role | **Manager**: talks to the user in sessions and coordinates the work. **Worker**: does the work managers hand it, and doesn't appear in the session picker. |
 | Instructions | The system prompt: who the agent is and how it works. |
-| Runtimes | Runtime, model and thinking (effort) level. The first is the primary. The others are fallbacks, tried in order when one can't start or fails before replying. |
+| Models | One to five, each with its runtime, thinking (effort) level and priority. Priority 1 is tried first, and the next priority when a model can't start or fails before replying. Models with the same priority take turns (round robin): each new session or subagent starts with the next one, and a session stays with the model that replied. |
 | Default manager | The manager the owner's new sessions start with. Exactly one of their managers has it. |
 
 In the desktop app, what agents may touch on the computer is no setting of an
@@ -67,8 +67,10 @@ runtimes' catalog (the editor lists them). With Claude:
 | Everyday coding: features, fixes, tests, merge conflicts | Sonnet | medium |
 | Simple, mechanical work: renames, docs, formatting, lookups, summaries | Haiku | low |
 
-- Add a fallback to every agent, such as the same model on the other
-  runtime, or the next model down, so a failing runtime doesn't stop the run.
+- Give every agent a second model with priority 2, such as the same model on
+  the other runtime, or the next model down, so a failing one doesn't stop the run.
+- Give two models the same priority to share the work out, for instance over a
+  Claude and a ChatGPT plan. Choose models that do the job equally well.
 - Don't put the biggest model on everything. It is slower and costs more,
   and simple jobs don't get better results from it.
 - One worker per kind of job is plenty. Several workers with almost the same

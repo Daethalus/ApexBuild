@@ -457,13 +457,13 @@ async function main() {
       }, workdir);
       return { outcome, started: reply.started };
     },
-    onFallback: (runtime, error, next) =>
+    onNextRuntime: (runtime, error, next) =>
       void reportIssue(
         "runtime_failed",
-        `${runtimeLabel(runtime)} failed before replying; falling back to ${runtimeLabel(next)}: ${error}`,
+        `${runtimeLabel(runtime)} failed before replying; trying ${runtimeLabel(next)}: ${error}`,
         { runtime: runtime.id, model: runtime.model.id, next: next.id, error }
       ),
-    onSecretFallback: (runtime, error, secret, next) => {
+    onNextSecret: (runtime, error, secret, next) => {
       tracker.update({ step: "Trying another model secret" });
       void reportIssue(
         "runtime_failed",
@@ -476,7 +476,7 @@ async function main() {
         status: "running",
         runtime: runtime.name,
         model: runtime.model.name,
-        step: index === 0 ? "Starting the agent" : `Falling back to ${runtimeLabel(runtime)}`,
+        step: index === 0 ? "Starting the agent" : `Trying ${runtimeLabel(runtime)}`,
       }),
     signal: stop.signal,
     log,

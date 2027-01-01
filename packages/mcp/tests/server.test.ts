@@ -585,7 +585,7 @@ test("update_agent sends only what changes and shows the result", async () => {
     isDefault: true,
     runtimes: [{ runtime: "claude-agent-sdk", model: "claude-opus-5-5" }],
   });
-  assert.match(text(chain), /1\. claude-agent-sdk \/ claude-opus-5-5/);
+  assert.match(text(chain), /- priority 1: claude-agent-sdk \/ claude-opus-5-5/);
 
   const nothing = (await client.callTool({
     name: "update_agent",
@@ -605,40 +605,34 @@ test("create_agent checks the catalog and registers an agent of your own", async
   const badRuntime = await call({
     name: "Bad runtime",
     role: "worker",
-    runtime: "nope",
-    model: "x",
+    runtimes: [{ runtime: "nope", model: "x" }],
   });
   assert.equal(badRuntime.isError, true);
-  assert.match(text(badRuntime), /Unknown runtime "nope" \(primary\)\. Available runtimes: claude-agent-sdk, codex-sdk, pi-coding-agent/);
+  assert.match(text(badRuntime), /Unknown runtime "nope" \(entry 1\)\. Available runtimes: claude-agent-sdk, codex-sdk, pi-coding-agent/);
 
   const badModel = await call({
     name: "Bad model",
     role: "worker",
-    runtime: "claude-agent-sdk",
-    model: "nope",
+    runtimes: [{ runtime: "claude-agent-sdk", model: "nope" }],
   });
   assert.equal(badModel.isError, true);
-  assert.match(text(badModel), /Claude Agent SDK doesn't offer model "nope" \(primary\)\. It offers: claude-opus-5-5, claude-sonnet-5-5/);
+  assert.match(text(badModel), /Claude Agent SDK doesn't offer model "nope" \(entry 1\)\. It offers: claude-opus-5-5, claude-sonnet-5-5/);
 
   const badEffort = await call({
     name: "Bad effort",
     role: "worker",
-    runtime: "codex-sdk",
-    model: "gpt-6.3-astra",
-    thinking: "turbo",
+    runtimes: [{ runtime: "codex-sdk", model: "gpt-6.3-astra", thinking: "turbo" }],
   });
   assert.equal(badEffort.isError, true);
   assert.match(
     text(badEffort),
-    /GPT-6.3-Astra on Codex SDK has no "turbo" effort level \(primary\)\. Choose one of: low, medium, high, xhigh, max\./
+    /GPT-6.3-Astra on Codex SDK has no "turbo" effort level \(entry 1\)\. Choose one of: low, medium, high, xhigh, max\./
   );
 
   const noLevels = await call({
     name: "No levels",
     role: "worker",
-    runtime: "claude-agent-sdk",
-    model: "claude-opus-5-5",
-    thinking: "high",
+    runtimes: [{ runtime: "claude-agent-sdk", model: "claude-opus-5-5", thinking: "high" }],
   });
   assert.equal(noLevels.isError, true);
   assert.match(text(noLevels), /has no thinking or effort levels to choose from/);
@@ -655,17 +649,20 @@ test("create_agent checks the catalog and registers an agent of your own", async
     role: "manager",
     description: "Ships releases.",
     instructions: "Keep the release train moving.",
-    runtime: "codex-sdk",
-    model: "gpt-6.3-astra",
-    thinking: "xhigh",
+    runtimes: [
+      { runtime: "codex-sdk", model: "gpt-6.3-astra", thinking: "xhigh", priority: 1 },
+      { runtime: "claude-agent-sdk", model: "claude-opus-5-5", priority: 1 },
+      { runtime: "claude-agent-sdk", model: "claude-sonnet-5-5" },
+    ],
     default: true,
-    fallbacks: [{ runtime: "claude-agent-sdk", model: "claude-opus-5-5" }],
   });
   assert.equal(created.isError, undefined, text(created));
   assert.match(text(created), /Created Release manager\./);
   assert.match(text(created), /runs with your account model secrets/);
-  assert.match(text(created), /1\. codex-sdk \/ gpt-6.3-astra \(thinking xhigh\)/);
-  assert.match(text(created), /2\. claude-agent-sdk \/ claude-opus-5-5/);
+  assert.match(text(created), /- priority 1: codex-sdk \/ gpt-6.3-astra \(thinking xhigh\)/);
+  assert.match(text(created), /- priority 1: claude-agent-sdk \/ claude-opus-5-5/);
+  // Without one, its place in the list.
+  assert.match(text(created), /- priority 3: claude-agent-sdk \/ claude-sonnet-5-5/);
   const post = fake.requests.find(
     (request) => request.method === "POST" && request.path === "/api/workspaces/acme/agents"
   );
@@ -675,8 +672,9 @@ test("create_agent checks the catalog and registers an agent of your own", async
     description: "Ships releases.",
     instructions: "Keep the release train moving.",
     runtimes: [
-      { runtime: "codex-sdk", model: "gpt-6.3-astra", thinking: "xhigh" },
-      { runtime: "claude-agent-sdk", model: "claude-opus-5-5" },
+      { runtime: "codex-sdk", model: "gpt-6.3-astra", thinking: "xhigh", priority: 1 },
+      { runtime: "claude-agent-sdk", model: "claude-opus-5-5", priority: 1 },
+      { runtime: "claude-agent-sdk", model: "claude-sonnet-5-5" },
     ],
     isDefault: true,
   });
@@ -716,7 +714,7 @@ test("director settings are readable and writable through MCP", async () => {
   const read = await call("get_director");
   assert.equal(read.isError, undefined, text(read));
   assert.match(text(read), /Director — id 33333333-3333-4333-8333-333333333333/);
-  assert.match(text(read), /1\. claude-agent-sdk \/ claude-opus-5-5/);
+  assert.match(text(read), /- priority 1: claude-agent-sdk \/ claude-opus-5-5/);
   assert.match(text(read), /account model secrets/);
 
   const badChain = await call("update_director", {
@@ -739,7 +737,7 @@ test("director settings are readable and writable through MCP", async () => {
   assert.equal(updated.isError, undefined, text(updated));
   assert.match(text(updated), /Updated your Director\./);
   assert.match(text(updated), /Chief of Staff/);
-  assert.match(text(updated), /1\. codex-sdk \/ gpt-6.3-astra \(thinking xhigh\)/);
+  assert.match(text(updated), /- priority 1: codex-sdk \/ gpt-6.3-astra \(thinking xhigh\)/);
   const patch = fake.requests.find(
     (request) => request.method === "PATCH" && request.path === "/api/director"
   );

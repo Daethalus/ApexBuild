@@ -15,15 +15,18 @@
 //
 // Agents are checked against the current catalog when saved. Entries removed
 // from it later make agents' saved choices stale: `resolveChain` skips those,
-// falling back along the agent's chain, and reports them as issues.
+// so the agent's other models are used, and reports them as issues.
 import { desc, lt, sql } from "drizzle-orm";
 
-import type {
-  AgentIssue,
-  RuntimeChoice,
-  RuntimeInfo,
-  RuntimeModel,
-  RuntimeThinking,
+import {
+  AGENT_LIMITS,
+  type AgentIssue,
+  byPriority,
+  type PrioritizedChoice,
+  type RuntimeChoice,
+  type RuntimeInfo,
+  type RuntimeModel,
+  type RuntimeThinking,
 } from "@apex/protocol/agents";
 import {
   endpointModelId,
@@ -285,13 +288,11 @@ export async function saveRuntimeModels(
 export const findRuntime = (id: string, catalog: RuntimeInfo[]) =>
   catalog.find((runtime) => runtime.id === id);
 
-/** Where an entry sits in the chain, for messages: "primary", "fallback 1", … */
-const position = (index: number) => (index === 0 ? "primary" : `fallback ${index}`);
-
 /**
- * The runtimes a run of the agent tries, in order: its chain minus entries
- * the catalog no longer has. `issues` explains each skipped entry, plus an
- * error when nothing is left.
+ * The models a run of the agent can use, by priority: its chain minus entries
+ * the catalog no longer has. Which of several with the same priority goes first
+ * is decided when a run is queued (`model-turns.ts`). `issues` explains each
+ * skipped entry, plus an error when nothing is left.
  */
 export function resolveChain(
   chain: RuntimeChoice[],
@@ -302,12 +303,13 @@ export function resolveChain(
 } {
   const resolved: AssignedRuntime[] = [];
   const issues: AgentIssue[] = [];
-  for (const [i, choice] of chain.entries()) {
+  for (const choice of byPriority(chain)) {
+    const position = `priority ${choice.priority}`;
     const runtime = findRuntime(choice.runtime, catalog);
     if (!runtime) {
       issues.push({
         level: "warning",
-        message: `Runtime "${choice.runtime}" (${position(i)}) is no longer available, so it is skipped.`,
+        message: `Runtime "${choice.runtime}" (${position}) is no longer available, so it is skipped.`,
       });
       continue;
     }
@@ -315,7 +317,7 @@ export function resolveChain(
     if (!model) {
       issues.push({
         level: "warning",
-        message: `${runtime.name} no longer offers model "${choice.model}" (${position(i)}), so it is skipped.`,
+        message: `${runtime.name} no longer offers model "${choice.model}" (${position}), so it is skipped.`,
       });
       continue;
     }
@@ -326,7 +328,7 @@ export function resolveChain(
     if (!keepsLevel) {
       issues.push({
         level: "warning",
-        message: `${model.name} on ${runtime.name} no longer offers the "${thinking}" ${levelNoun(model)} (${position(i)}), so it runs at the default.`,
+        message: `${model.name} on ${runtime.name} no longer offers the "${thinking}" ${levelNoun(model)} (${position}), so it runs at the default.`,
       });
     }
     resolved.push({
@@ -334,6 +336,7 @@ export function resolveChain(
       name: runtime.name,
       model: { id: model.id, name: model.name },
       ...(keepsLevel && thinking !== undefined && { thinking }),
+      priority: choice.priority,
     });
   }
   if (!resolved.length) {
@@ -345,49 +348,64 @@ export function resolveChain(
   return { runtimes: resolved, issues };
 }
 
+/** Where an entry is in the list a client sent, for messages. */
+const entryAt = (index: number) => `entry ${index + 1}`;
+
 /**
  * Checks a chain sent by a client against the catalog; strict, unlike
- * `resolveChain`. Returns the chain or an error message.
+ * `resolveChain`. Returns the chain by priority, or an error message.
  */
 export function parseChain(
   value: unknown,
   maxLength: number,
   catalog: RuntimeInfo[]
-): RuntimeChoice[] | string {
+): PrioritizedChoice[] | string {
   if (!Array.isArray(value) || value.length === 0) {
     return "`runtimes` must list at least one runtime.";
   }
   if (value.length > maxLength) {
-    return `An agent can have at most ${maxLength} runtimes (primary and fallbacks).`;
+    return `An agent can have at most ${maxLength} models.`;
   }
   const chain: RuntimeChoice[] = [];
   for (const [i, entry] of value.entries()) {
-    const { runtime: id, model: modelId, thinking } = (entry ?? {}) as Record<string, unknown>;
+    const { runtime: id, model: modelId, thinking, priority } = (entry ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || typeof modelId !== "string") {
-      return `Choose a runtime and a model (${position(i)}).`;
+      return `Choose a runtime and a model (${entryAt(i)}).`;
     }
     const runtime = findRuntime(id, catalog);
-    if (!runtime) return `Unknown runtime "${id}" (${position(i)}).`;
+    if (!runtime) return `Unknown runtime "${id}" (${entryAt(i)}).`;
     const model = runtime.models.find((m) => m.id === modelId);
     if (!model) {
-      return `${runtime.name} doesn't offer model "${modelId}" (${position(i)}).`;
+      return `${runtime.name} doesn't offer model "${modelId}" (${entryAt(i)}).`;
     }
     // `null` or absent: the runtime's default level.
     if (thinking !== undefined && thinking !== null) {
-      if (typeof thinking !== "string") return `\`thinking\` must be a string (${position(i)}).`;
+      if (typeof thinking !== "string") return `\`thinking\` must be a string (${entryAt(i)}).`;
       if (!model.thinking?.levels.includes(thinking)) {
         return model.thinking
-          ? `${model.name} on ${runtime.name} has no "${thinking}" ${levelNoun(model)} (${position(i)}). Choose one of: ${model.thinking.levels.join(", ")}.`
-          : `${model.name} on ${runtime.name} has no thinking or effort levels to choose from (${position(i)}).`;
+          ? `${model.name} on ${runtime.name} has no "${thinking}" ${levelNoun(model)} (${entryAt(i)}). Choose one of: ${model.thinking.levels.join(", ")}.`
+          : `${model.name} on ${runtime.name} has no thinking or effort levels to choose from (${entryAt(i)}).`;
       }
     }
     if (chain.some((c) => c.runtime === id && c.model === modelId)) {
-      return `Fallback ${i} repeats an earlier runtime and model.`;
+      return `${model.name} on ${runtime.name} is in the list twice (${entryAt(i)}).`;
     }
-    chain.push({ runtime: id, model: modelId, ...(typeof thinking === "string" && { thinking }) });
+    // `null` or absent: its place in the list (`byPriority`).
+    if (priority !== undefined && priority !== null && !isPriority(priority)) {
+      return `\`priority\` must be a whole number from 1, which goes first, to ${AGENT_LIMITS.priority} (${entryAt(i)}).`;
+    }
+    chain.push({
+      runtime: id,
+      model: modelId,
+      ...(typeof thinking === "string" && { thinking }),
+      ...(isPriority(priority) && { priority }),
+    });
   }
-  return chain;
+  return byPriority(chain);
 }
+
+const isPriority = (value: unknown): value is number =>
+  Number.isInteger(value) && (value as number) >= 1 && (value as number) <= AGENT_LIMITS.priority;
 
 /** "effort level" or "thinking level", as the model's runtime calls it. */
 const levelNoun = (model: RuntimeModel) =>

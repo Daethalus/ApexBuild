@@ -16,7 +16,7 @@ export type DirectorAgent = {
   name: string;
   /** System prompt. */
   instructions: string;
-  /** Runtime/model chain, primary first. */
+  /** The models it runs on, by priority, like an agent's. */
   runtimes: RuntimeChoice[];
   /** Configuration problems with the chain, as the agent editor shows them. */
   issues: AgentIssue[];

@@ -93,7 +93,7 @@ test("a save sends the file when it changed and the reply has started", async ()
   assert.equal(uploads.length, 2, "nothing after the last save");
 });
 
-test("a fallback attempt's transcript replaces the first one's", async () => {
+test("the next runtime's transcript replaces the first one's", async () => {
   const { sync, uploads } = await recordingSync(() => true);
   await sync.begin("claude-agent-sdk");
   await writeFile(sync.file, '{"claude":1}\n');

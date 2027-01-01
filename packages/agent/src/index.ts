@@ -5,8 +5,8 @@
 // An agent only has to generate the reply.
 //
 // Types only. An agent package (a "runtime" in the app's terms) exports
-// `createAgent(): Agent`. When a run's primary runtime fails before writing
-// anything, the worker falls back to the next configured one, so report a
+// `createAgent(): Agent`. When a run's first runtime fails before writing
+// anything, the worker tries the agent's next model, so report a
 // failure that happens up front (bad credentials, unknown model) as
 // `{ status: "failed" }` without touching `context.reply`.
 import type { RuntimeModel } from "@apex/protocol/agents";
@@ -32,7 +32,7 @@ export interface Agent {
    * The confinements this runtime can enforce. Default: ["sandbox"]: a
    * runtime that doesn't say otherwise may only run where the sandbox is the
    * boundary. A run that needs `workdir` treats the runtime as unavailable
-   * and the chain falls back.
+   * and goes on with the agent's next model.
    */
   readonly confinements?: readonly Confinement[];
 
@@ -223,7 +223,7 @@ export interface AgentSteering {
    * one. Give them to the SDK so that the model reads them as soon as it can,
    * without losing the work under way, and report each with
    * `AgentReply.userMessageRead`. One that isn't reported is given to the
-   * runtime the run falls back to, or starts a turn of its own after this run,
+   * runtime the run goes on with, or starts a turn of its own after this run,
    * so nothing is lost when the agent finishes first. Returns the function
    * that stops it: from then on no more messages come.
    */

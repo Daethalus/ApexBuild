@@ -34,8 +34,6 @@ export const roleMeta: Record<
   },
 };
 
-export const chainPosition = (index: number) => (index === 0 ? "Primary" : `Fallback ${index}`);
-
 /** How often a model check in progress is polled. */
 const CHECK_POLL_MS = 2_000;
 
@@ -128,8 +126,8 @@ export function ModelCheckNote({ discovery }: { discovery: ModelDiscovery | null
 }
 
 /**
- * Display names for one chain entry; falls back to the raw ids for entries the
- * catalog lacks. `level` is `null` when the entry uses the runtime's default.
+ * Display names for one of an agent's models; the raw ids for one the catalog
+ * lacks. `level` is `null` when the entry uses the runtime's default.
  */
 export function describeChoice(choice: RuntimeChoice, runtimes: RuntimeInfo[] | null) {
   const runtime = runtimes?.find((r) => r.id === choice.runtime);

@@ -198,9 +198,9 @@ test("an endpoint's models are listed under its address, apart from OpenAI's", a
   }
   await page.route("**/api/runtimes", (route) => route.fulfill({ json: catalog }));
   await page.goto("/acme/agents/new");
-  await page.getByRole("combobox", { name: "Primary runtime" }).click();
+  await page.getByRole("combobox", { name: "Model 1 runtime" }).click();
   await page.getByRole("option", { name: "Pi", exact: true }).click();
-  await page.getByRole("combobox", { name: "Primary provider" }).click();
+  await page.getByRole("combobox", { name: "Model 1 provider" }).click();
   await page.getByRole("option", { name: "api.groq.com/openai/v1" }).click();
-  await expect(page.getByRole("combobox", { name: "Primary model" })).toContainText("Llama 4");
+  await expect(page.getByRole("combobox", { name: "Model 1", exact: true })).toContainText("Llama 4");
 });

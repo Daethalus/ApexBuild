@@ -48,19 +48,15 @@ export const agentTools = {
     const agents = await listAgents({ workspaceId: ctx.workspaceId, userId: ctx.userId }, "worker");
     const limits = await agentLimits(ctx.userId, agents);
     return JSON.stringify({
-      agents: agents.map((agent) => {
-        const first = agent.runtimes[0];
-        return {
-          id: agent.id,
-          name: agent.name,
-          description: agent.description,
-          model: first?.model ?? null,
-          runtime: first?.runtime ?? null,
-          available: !agent.issues.some((issue) => issue.level === "error"),
-          // The plan its model bills: `null` when nothing is known about it.
-          limits: limits.get(agent.id) ?? null,
-        };
-      }),
+      agents: agents.map((agent) => ({
+        id: agent.id,
+        name: agent.name,
+        description: agent.description,
+        models: agent.runtimes.map(({ runtime, model, priority }) => ({ model, runtime, priority })),
+        available: !agent.issues.some((issue) => issue.level === "error"),
+        // The plan its models bill: `null` when nothing is known about it.
+        limits: limits.get(agent.id) ?? null,
+      })),
     });
   },
 

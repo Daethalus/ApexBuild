@@ -269,7 +269,7 @@ describe("packaged app", { timeout: 600_000 }, () => {
 
     await go("/desk/agents/new");
     await page.getByRole("textbox", { name: "Name" }).fill("Scout");
-    await page.getByRole("combobox", { name: "Primary runtime" }).click();
+    await page.getByRole("combobox", { name: "Model 1 runtime" }).click();
     await page.getByRole("option", { name: "Scripted (test)" }).click();
     await page.getByRole("button", { name: "Create agent" }).click();
     await page.getByRole("link", { name: /Scout/ }).first().waitFor();
@@ -458,9 +458,9 @@ describe("packaged app", { timeout: 600_000 }, () => {
 
     await go("/desk/agents/new");
     for (const [runtime, model] of [["Claude Agent SDK", /^Claude /], ["Codex SDK", /^GPT-/], ["Pi", /^Claude /]]) {
-      await page.getByRole("combobox", { name: "Primary runtime" }).click();
+      await page.getByRole("combobox", { name: "Model 1 runtime" }).click();
       await page.getByRole("option", { name: runtime, exact: true }).click();
-      await page.getByRole("combobox", { name: "Primary model" }).click();
+      await page.getByRole("combobox", { name: "Model 1", exact: true }).click();
       const options = page.getByRole("option", { name: model });
       await options.first().waitFor();
       assert.ok((await options.count()) > 1, `${runtime} lists its models`);
