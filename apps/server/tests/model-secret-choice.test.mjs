@@ -7,6 +7,7 @@ import { sql } from "./helpers/sql.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { setTimeout } from "node:timers/promises";
 
 await startTestServer();
 const { chooseRunSecrets, rankSecrets, usageForRun } = await import("../src/server/model-secret-choice.ts");
@@ -120,6 +121,8 @@ const tokens = async (userId, count) => {
   const secrets = [];
   for (let n = 1; n <= count; n++) {
     secrets.push(await addUserModelSecret(userId, { name: "CLAUDE_CODE_OAUTH_TOKEN", value: `sk-ant-oat01-${randomUUID()}` }));
+    // Their order is that of their times, which are in milliseconds.
+    await setTimeout(2);
   }
   return secrets.map(({ id }) => id);
 };

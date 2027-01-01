@@ -314,6 +314,8 @@ test("copies of repositories: a switch of its own, and what they take", async ({
   await copies.check();
   await save(page).click();
   await expect.poll(() => state.sent).toEqual([{ repositoryCopies: true }]);
+  // Until then the form is disabled.
+  await expect(page.getByText("Changes saved").last()).toBeVisible();
   await expect(copies).toBeChecked();
   // Without containers there are none; the choice stays for when they are back.
   await page.getByRole("radio", { name: /This machine/ }).check({ force: true });
