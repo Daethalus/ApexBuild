@@ -1,6 +1,6 @@
 // A fake OpenAI Responses API for the runtime's tests: just enough of the
 // streaming protocol for Codex to take a turn, with or without one tool call.
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -11,6 +11,7 @@ export type RecordedRequest = {
   input: Record<string, unknown>[];
   /** The `Authorization` header, if there was one. */
   authorization?: string;
+  headers: IncomingHttpHeaders;
 };
 
 export type FakeResponses = {
@@ -154,7 +155,7 @@ export async function fakeResponses(scenario: Scenario): Promise<FakeResponses> 
       }
       const body = JSON.parse(raw) as Record<string, unknown>;
       const input = Array.isArray(body.input) ? (body.input as Record<string, unknown>[]) : [];
-      requests.push({ body, input, authorization: req.headers.authorization });
+      requests.push({ body, input, authorization: req.headers.authorization, headers: req.headers });
       const scripted = scenario.kind === "script" ? scenario.next(requests.at(-1)!) : undefined;
       if (scripted && "status" in scripted) {
         res.writeHead(scripted.status, { "content-type": "application/json" });

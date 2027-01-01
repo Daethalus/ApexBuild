@@ -670,6 +670,25 @@ be empty, for a service that wants none.
   (`AgentRequest.endpoint`), not in the runner's environment.
 - A list says little about a model, so these have no choice of thinking level and no
   cost, and Pi sends them text only.
+- **A model can be on one API only.** Command Code says so in `supported_endpoints`,
+  whose answer is kept as `EndpointModel.apis`. Pi then uses the API the model is on,
+  Codex isn't offered what isn't on Responses, and a model on neither is left out.
+
+**Known services.** Command Code and Vercel Token Pass are such services too, but
+providers of their own in Settings, where a user only enters a key. `MODEL_SERVICES`
+(`packages/protocol/src/model-endpoints.ts`) has what ApexBuild knows about them. All
+of the above holds for them, except that the provider's id takes the place of the base
+URL: `RuntimeModel.provider` is `command-code`, and a model's id is
+`command-code#<the service's id>`. The address isn't stored, so it can change without
+touching anybody's agents.
+
+| Service | Peculiarity |
+| --- | --- |
+| Command Code | Refuses requests on a plan without the conversation's id in `CommandCode-Session-Id`, so the runner adds the session's (`AgentRequest.endpoint.headers`), also for a user's own secret with this URL. Claude models are only on Anthropic's API there, so they aren't offered |
+| Vercel Token Pass | The AI Gateway lists hundreds of models and not which ones the pass covers. `models` has the list from Vercel's docs, to be updated when it changes, and only those are kept |
+
+To add another one: an entry in `MODEL_SERVICES`, a provider with the same id in
+`MODEL_PROVIDERS`, and its secret in `model-usage-store.ts`.
 
 ### 5.9 Other devices
 

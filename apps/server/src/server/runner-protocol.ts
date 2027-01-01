@@ -2,7 +2,7 @@
 // runners send. The wire types live in `@apex/protocol/runner`, shared with
 // the runner itself.
 import type { RuntimeThinking } from "@apex/protocol/agents";
-import { ENDPOINT_LIMITS, type EndpointModel, type EndpointReport } from "@apex/protocol/model-endpoints";
+import { ENDPOINT_LIMITS, type EndpointModel, type EndpointReport, isModelEndpointApi } from "@apex/protocol/model-endpoints";
 import { isBranchName, type GitAccessRequest, type GitStateReport } from "@apex/protocol/git";
 import type { AgentSession, ChatSource, ChatTool, RunStats } from "@apex/protocol/sessions";
 import {
@@ -228,10 +228,13 @@ function parseEndpointReport(item: unknown): EndpointReport | null {
     if (!isObject(model) || typeof model.id !== "string" || typeof model.name !== "string") return null;
     if (!model.id || model.id.length > ENDPOINT_LIMITS.modelId || seen.has(model.id)) return null;
     if (!isOptionalSize(model.contextWindow) || !isOptionalSize(model.maxOutputTokens)) return null;
+    const { apis } = model;
+    if (apis !== undefined && !(Array.isArray(apis) && apis.length > 0 && apis.every(isModelEndpointApi))) return null;
     seen.add(model.id);
     models.push({
       id: model.id,
       name: model.name.slice(0, ENDPOINT_LIMITS.modelId),
+      ...(apis !== undefined && { apis: [...new Set(apis)] }),
       ...(model.contextWindow !== undefined && { contextWindow: model.contextWindow }),
       ...(model.maxOutputTokens !== undefined && { maxOutputTokens: model.maxOutputTokens }),
     });

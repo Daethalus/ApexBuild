@@ -189,6 +189,58 @@ test("an OpenAI-compatible API is added with its own URL, and its models are wai
   expect(sent.at(-1)).toEqual({ method: "PATCH", body: { endpoint: { ...endpoint, api: "chat-completions" } } });
 });
 
+test("a known service is added with its key alone, and shown by its name", async ({ page }) => {
+  const list = structuredClone(fixtures["/api/account/model-secrets"]) as { secrets: Record<string, unknown>[] };
+  const sent: Record<string, unknown>[] = [];
+  await page.route("**/api/account/model-secrets", async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: list });
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    const endpoint = { baseUrl: "https://service.example.com/v1", api: "responses", models: 9, error: null };
+    const secret = { id: body.name, name: body.name, label: "API key", hint: "7777", readable: true, updatedAt: new Date().toISOString(), endpoint };
+    list.secrets.push(secret);
+    return route.fulfill({ status: 201, json: { secret } });
+  });
+  await page.goto("/settings/model-secrets");
+  const dialog = page.getByRole("dialog");
+  for (const [provider, search, key, name] of [
+    ["Command Code", "command", "API key", "COMMAND_CODE_API_KEY"],
+    ["Vercel Token Pass", "vercel", "AI Gateway API key", "VERCEL_TOKEN_PASS_API_KEY"],
+  ]) {
+    await page.getByRole("button", { name: "Add secret" }).click();
+    await dialog.getByPlaceholder("Search providers").fill(search);
+    await dialog.getByRole("option", { name: new RegExp(`^${provider}`) }).click();
+    await expect(dialog.getByRole("heading")).toHaveText(`Add a secret for ${provider}`);
+    await expect(dialog.getByLabel("Base URL")).toHaveCount(0);
+    await expect(dialog.getByRole("radio")).toHaveCount(0);
+    await dialog.getByLabel(key, { exact: true }).fill("key-7777");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    expect(sent.at(-1)).toEqual({ name, value: "key-7777" });
+
+    const own = page.getByRole("list", { name: `${provider} secrets` }).getByRole("listitem");
+    await expect(own).toContainText(`${key} ••••7777`);
+    await expect(own).toContainText("9 models to choose in Agents");
+    await expect(own).not.toContainText("service.example.com");
+    await page.getByRole("button", { name: `Remove ${provider} API key` }).click();
+    await expect(dialog).toContainText(`Agents that use a model at ${provider} need another one`);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+  }
+});
+
+test("a known service's models are listed under its name", async ({ page }) => {
+  const catalog = structuredClone(fixtures["/api/runtimes"]) as { runtimes: { id: string; models: object[] }[] };
+  catalog.runtimes
+    .find(({ id }) => id === "pi-coding-agent")!
+    .models.push({ id: "vercel-token-pass#zai/glm-5.4", name: "GLM 5.4", provider: "vercel-token-pass" });
+  await page.route("**/api/runtimes", (route) => route.fulfill({ json: catalog }));
+  await page.goto("/acme/agents/new");
+  await page.getByRole("combobox", { name: "Primary runtime" }).click();
+  await page.getByRole("option", { name: "Pi", exact: true }).click();
+  await page.getByRole("combobox", { name: "Primary provider" }).click();
+  await page.getByRole("option", { name: "Vercel Token Pass" }).click();
+  await expect(page.getByRole("combobox", { name: "Primary model" })).toContainText("GLM 5.4");
+});
+
 test("an endpoint's models are listed under its address, apart from OpenAI's", async ({ page }) => {
   const catalog = structuredClone(fixtures["/api/runtimes"]) as { runtimes: { id: string; models: object[] }[] };
   const baseUrl = "https://api.groq.com/openai/v1";

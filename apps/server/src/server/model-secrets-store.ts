@@ -29,6 +29,7 @@ import {
   type ModelSecretStrategy,
   type ModelSecretValues,
   providerOfSecret,
+  serviceOfSecret,
 } from "@apex/protocol/model-secrets";
 
 import { db, isUuid, type Tx } from "./db/index.ts";
@@ -200,27 +201,39 @@ function sealed(row: Pick<AccountModelSecretRow, "id" | "userId" | "name">, valu
   }
 }
 
-/** Where the row's secret is for, when it is an endpoint's. */
-const endpointOf = ({ baseUrl, api }: Pick<AccountModelSecretRow, "baseUrl" | "api">): ModelEndpoint | null =>
-  baseUrl && api ? { baseUrl, api } : null;
+/** Where an endpoint's secret is for, and the provider of its models in the catalog. */
+type SecretEndpoint = ModelEndpoint & { provider: string };
 
-const toSecret = (row: AccountModelSecretRow): ModelSecret => ({
-  id: row.id,
-  name: row.name as ModelSecretName,
-  label: row.label,
-  hint: row.valueHint,
-  readable: valueOf(row) !== null,
-  updatedAt: row.updatedAt.toISOString(),
-  ...(row.baseUrl &&
-    row.api && {
+/**
+ * Where the row's secret is for, when it is an endpoint's. A known service's
+ * address isn't in the row, so it can change with the app.
+ */
+function endpointOf({ name, baseUrl, api }: Pick<AccountModelSecretRow, "name" | "baseUrl" | "api">): SecretEndpoint | null {
+  if (!isModelSecretName(name)) return null;
+  const service = serviceOfSecret(name);
+  if (service) return { provider: providerOfSecret(name), baseUrl: service.baseUrl, api: service.api };
+  return baseUrl && api ? { provider: baseUrl, baseUrl, api } : null;
+}
+
+function toSecret(row: AccountModelSecretRow): ModelSecret {
+  const endpoint = endpointOf(row);
+  return {
+    id: row.id,
+    name: row.name as ModelSecretName,
+    label: row.label,
+    hint: row.valueHint,
+    readable: valueOf(row) !== null,
+    updatedAt: row.updatedAt.toISOString(),
+    ...(endpoint && {
       endpoint: {
-        baseUrl: row.baseUrl,
-        api: row.api,
+        baseUrl: endpoint.baseUrl,
+        api: endpoint.api,
         models: row.endpointCatalog?.models.length ?? null,
         error: row.endpointCatalog?.error ?? null,
       },
     }),
-});
+  };
+}
 
 /** Refuse a value the user already has: twice the same plan isn't twice the usage. A key may be for two endpoints. */
 function assertNew(rows: AccountModelSecretRow[], name: ModelSecretName, value: string, baseUrl: string | null) {
@@ -363,12 +376,13 @@ export async function saveEndpointReports(userId: string | null, reports: readon
   await db().transaction(async (tx) => {
     const rows = await rowsOf(tx, userId);
     for (const report of reports) {
-      const row = rows.find(({ id, baseUrl }) => id === report.id && baseUrl === report.baseUrl);
+      const row = rows.find((candidate) => candidate.id === report.id && endpointOf(candidate)?.baseUrl === report.baseUrl);
       if (!row) continue;
+      const covered = serviceOfSecret(row.name as ModelSecretName)?.models;
       const catalog: EndpointCatalog =
         "error" in report
           ? { models: row.endpointCatalog?.models ?? [], error: report.error }
-          : { models: report.models };
+          : { models: covered ? report.models.filter(({ id }) => covered.includes(id)) : report.models };
       // Every run reports every minute, nearly always the same.
       if (JSON.stringify(catalog) === JSON.stringify(row.endpointCatalog)) continue;
       await tx.update(accountModelSecrets).set({ endpointCatalog: catalog }).where(eq(accountModelSecrets.id, row.id));
@@ -380,15 +394,16 @@ export async function saveEndpointReports(userId: string | null, reports: readon
 export async function userEndpointCatalogs(
   userId: string,
   tx: Tx | ReturnType<typeof db> = db()
-): Promise<(ModelEndpoint & EndpointCatalog)[]> {
+): Promise<(SecretEndpoint & EndpointCatalog)[]> {
   const rows = await tx
     .select({
+      name: accountModelSecrets.name,
       baseUrl: accountModelSecrets.baseUrl,
       api: accountModelSecrets.api,
       catalog: accountModelSecrets.endpointCatalog,
     })
     .from(accountModelSecrets)
-    .where(and(eq(accountModelSecrets.userId, userId), isNotNull(accountModelSecrets.baseUrl)))
+    .where(and(eq(accountModelSecrets.userId, userId), isNotNull(accountModelSecrets.endpointCatalog)))
     .orderBy(accountModelSecrets.createdAt, accountModelSecrets.id);
   return rows.flatMap(({ catalog, ...row }) => {
     const endpoint = endpointOf(row);
@@ -400,7 +415,7 @@ export async function userEndpointCatalogs(
 export type UserModelSecret = Omit<ModelSecretChoice, "endpoint"> & {
   lastUsedAt: Date | null;
   /** For an endpoint's secret: where it is, and its models as last read. */
-  endpoint: (ModelEndpoint & EndpointCatalog) | null;
+  endpoint: (SecretEndpoint & EndpointCatalog) | null;
 };
 
 /**
@@ -434,7 +449,7 @@ export async function loadUserModelSecrets(tx: Tx, userId: string | null): Promi
 /** The first of `secrets` for each variable. An endpoint's key alone says nothing, so it isn't one. */
 export function modelSecretValues(secrets: readonly Pick<ModelSecretChoice, "name" | "value">[]): ModelSecretValues {
   const values: ModelSecretValues = {};
-  for (const { name, value } of secrets) if (!isEndpointSecret(name)) values[name] ??= value;
+  for (const { name, value } of secrets) if (!isEndpointSecret(name) && !serviceOfSecret(name)) values[name] ??= value;
   return values;
 }
 

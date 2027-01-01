@@ -8,6 +8,8 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 
+import { MODEL_SERVICES } from "@apex/protocol/model-endpoints";
+
 import { startTestServer } from "./helpers/server.mjs";
 import { sql } from "./helpers/sql.mjs";
 
@@ -17,17 +19,34 @@ const { baseUrl } = await startTestServer();
 
 const KEY = "sk-own-service-key-0001";
 const requests = [];
-/** Speaks both APIs at `/v1`, for `KEY`; at `/open/v1` it wants none. */
+/** The models of a service ApexBuild knows, as Command Code lists them. */
+const NAMED_MODELS = [
+  { id: "claude", supported_endpoints: ["/messages"] },
+  { id: "zai/glm-5.3", name: "GLM 5.3", supported_endpoints: ["/chat/completions", "/responses"] },
+  { id: "chat-only", name: "Chat only", supported_endpoints: ["/chat/completions"] },
+];
+/**
+ * Speaks both APIs at `/v1`, for `KEY`; at `/open/v1` it wants none, and at
+ * `/named/v1` it wants the session's id too and has each model on its own APIs.
+ */
 const service = createServer((req, res) => {
   let raw = "";
   req.on("data", (chunk) => (raw += chunk));
   req.on("end", () => {
-    const { authorization } = req.headers;
+    const { authorization, "commandcode-session-id": session } = req.headers;
     const body = raw ? JSON.parse(raw) : undefined;
-    requests.push({ url: req.url, authorization, body });
+    requests.push({ url: req.url, authorization, session, body });
     const json = (status, value) =>
       res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
     if (!req.url.startsWith("/open/") && authorization !== `Bearer ${KEY}`) return json(401, { error: { message: "Bad key" } });
+    if (req.url === "/named/v1/models") return json(200, { data: NAMED_MODELS });
+    if (req.url.startsWith("/named/")) {
+      const api = req.url.slice("/named/v1".length);
+      if (!session) return json(400, { error: { message: "session_id_required" } });
+      if (!NAMED_MODELS.find(({ id }) => id === body.model)?.supported_endpoints.includes(api)) {
+        return json(400, { error: { message: `${body.model} isn't on ${api}` } });
+      }
+    }
     if (req.url.endsWith("/v1/models")) {
       return json(200, {
         data: [{ id: "org/small", name: "Small", context_length: 32_000 }, { id: "org/large" }, { id: "embed", type: "embedding" }],
@@ -121,7 +140,7 @@ const endpointWhen = (label, { secrets }, id, done) =>
 async function runAgent(ada, workspace, runtime, model) {
   const { agent } = await ada.api(`/workspaces/${workspace.slug}/agents`, {
     method: "POST",
-    body: { name: `Own ${runtime}`, role: "manager", isDefault: true, instructions: "Be brief.", runtimes: [{ runtime, model }] },
+    body: { name: `Own ${runtime} ${model.split("#")[1]}`, role: "manager", isDefault: true, instructions: "Be brief.", runtimes: [{ runtime, model }] },
     status: 201,
   });
   assert.deepEqual(agent.issues, []);
@@ -131,7 +150,7 @@ async function runAgent(ada, workspace, runtime, model) {
     const [run] = await sql`select status, error, model_secret_id, assignment from runs where session_id = ${session.id}`;
     return ["completed", "failed"].includes(run?.status) && run;
   });
-  return { run, reply: JSON.stringify((await ada.api(`/sessions/${session.id}`)).session) };
+  return { run, sessionId: session.id, reply: JSON.stringify((await ada.api(`/sessions/${session.id}`)).session) };
 }
 
 test("an endpoint's models are read, offered to its owner and run by Pi", { timeout: 180_000 }, async () => {
@@ -231,4 +250,58 @@ test("what isn't an endpoint is refused, and one key may be for two", async () =
   await ada.add("https://one.example.com/v1", { value: "sk-another-key" });
   assert.match((await ada.add("https://one.example.com/v1/", { status: 409 })).error, /already added this one/);
   assert.deepEqual((await ada.secrets()).map(({ label }) => label), ["one.example.com", "two.example.com", "one.example.com 2"]);
+});
+
+test("a known service needs only a key, and is a provider by name", { timeout: 240_000 }, async (t) => {
+  // The services' real addresses, here on localhost.
+  const addresses = Object.values(MODEL_SERVICES).map((service) => [service, service.baseUrl]);
+  for (const [service] of addresses) service.baseUrl = `${origin}/named/v1`;
+  t.after(() => addresses.forEach(([service, address]) => (service.baseUrl = address)));
+
+  const ada = await signUp();
+  const add = (body, status = 201) => ada.api("/account/model-secrets", { method: "POST", body: { value: KEY, ...body }, status });
+  const { secret } = await add({ name: "COMMAND_CODE_API_KEY" });
+  assert.equal(secret.label, "API key");
+  assert.deepEqual([secret.endpoint.models, secret.endpoint.error], [null, null]);
+  await add({ name: "COMMAND_CODE_API_KEY" }, 409);
+  await add({ name: "COMMAND_CODE_API_KEY", value: "" }, 400);
+  await add({ name: "COMMAND_CODE_API_KEY", value: "other", endpoint: { baseUrl: "https://example.com/v1", api: "responses" } }, 400);
+  const { secret: pass } = await add({ name: "VERCEL_TOKEN_PASS_API_KEY" });
+
+  await endpointWhen("Command Code's models", ada, secret.id, ({ models }) => models === 2);
+  await endpointWhen("the pass's models only", ada, pass.id, ({ models }) => models === 1);
+  const offered = Object.fromEntries(
+    (await ada.api("/runtimes")).runtimes.map(({ id, models }) => [
+      id,
+      models.filter(({ provider }) => Object.hasOwn(MODEL_SERVICES, provider ?? "")).map((model) => model.id),
+    ])
+  );
+  assert.deepEqual(offered, {
+    "claude-agent-sdk": [],
+    "codex-sdk": ["command-code#zai/glm-5.3", "vercel-token-pass#zai/glm-5.3"],
+    "pi-coding-agent": ["command-code#zai/glm-5.3", "command-code#chat-only", "vercel-token-pass#zai/glm-5.3"],
+    scripted: [],
+  });
+
+  const { workspace } = await ada.api("/workspaces", { method: "POST", body: { name: "Named" }, status: 201 });
+  for (const [runtime, model, api, answer] of [
+    ["pi-coding-agent", "zai/glm-5.3", "/responses", /Response from zai\/glm-5\.3\. \*\*\*/],
+    ["pi-coding-agent", "chat-only", "/chat/completions", /Hello from chat-only\. \*\*\*/],
+    ["codex-sdk", "zai/glm-5.3", "/responses", /Response from zai\/glm-5\.3\. \*\*\*/],
+  ]) {
+    const before = requests.length;
+    const { run, sessionId, reply } = await runAgent(ada, workspace, runtime, `command-code#${model}`);
+    if (runtime === "codex-sdk" && run.status === "failed" && /sandbox/.test(run.error)) {
+      t.diagnostic(`Codex wasn't tried: ${run.error}`);
+      continue;
+    }
+    assert.equal(run.status, "completed", `${runtime} ${model}: ${run.error}`);
+    assert.equal(run.model_secret_id, secret.id);
+    assert.match(reply, answer);
+    const asked = requests.slice(before).filter(({ url }) => url !== "/named/v1/models");
+    assert.ok(asked.length > 0);
+    for (const { url, session, authorization } of asked) {
+      assert.deepEqual([url, session, authorization], [`/named/v1${api}`, sessionId, `Bearer ${KEY}`]);
+    }
+  }
 });

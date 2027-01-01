@@ -93,7 +93,7 @@ export type RuntimeModel = {
   name: string;
   /**
    * The provider whose credentials serve the model here, by id: one of the
-   * model secrets' providers (`anthropic`, `openai`, `opencode-go`), the base
+   * model secrets' providers (`anthropic`, `openai`, `command-code`, …), the base
    * URL of an OpenAI-compatible endpoint (`model-endpoints.ts`), or another
    * provider Pi has credentials for. A runtime lists a model once,
    * under the provider its runs use. Runners older than this field leave it

@@ -144,6 +144,10 @@ test("an OpenAI transcript only goes on with the secret it was written with", ()
   assert.equal(canContinueWith(resume, secret("a", "CODEX_AUTH_JSON")), true);
   assert.equal(canContinueWith(resume, secret("b", "CODEX_AUTH_JSON")), false);
   assert.equal(canContinueWith({ ...resume, secretId: undefined }, secret("a", "CODEX_AUTH_JSON")), false);
+  // An endpoint may pass on to OpenAI, whichever provider it is listed as.
+  const endpoint = { baseUrl: "https://example.com/v1", api: "responses" as const };
+  const at = (id: string) => ({ id, name: "COMMAND_CODE_API_KEY" as const, label: id, value: id, endpoint });
+  assert.deepEqual([canContinueWith(resume, at("a")), canContinueWith(resume, at("b"))], [true, false]);
   // Without a choice it is the same sign-in as ever, and Claude's can be read by any account.
   assert.equal(canContinueWith(resume, undefined), true);
   assert.equal(canContinueWith(resume, secret("b", "CLAUDE_CODE_OAUTH_TOKEN")), true);

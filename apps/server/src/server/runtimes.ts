@@ -27,8 +27,8 @@ import type {
 } from "@apex/protocol/agents";
 import {
   endpointModelId,
+  modelApi,
   parseEndpointModelId,
-  runtimeTakesEndpoint,
 } from "@apex/protocol/model-endpoints";
 import type { AssignedRuntime, RuntimeModelsReport } from "@apex/protocol/runner";
 import type { RuntimeAvailability } from "@apex/protocol/workers";
@@ -122,7 +122,7 @@ const codexOpenAiIds = new Set(
 export function reportedProvider(runtimeId: string, model: RuntimeModel): string | undefined {
   if (model.provider) return model.provider;
   const endpoint = parseEndpointModelId(model.id);
-  if (endpoint) return endpoint.baseUrl;
+  if (endpoint) return endpoint.provider;
   const id = model.id.toLowerCase();
   switch (runtimeId) {
     case "claude-agent-sdk":
@@ -183,11 +183,11 @@ export async function getRuntimes(userId: string | null, tx?: Tx): Promise<Runti
   const catalog = await loadCatalog(tx);
   const endpoints = userId ? await userEndpointCatalogs(userId, tx) : [];
   return catalog.map(({ id, name, description, models }) => {
-    const own = endpoints
-      .filter(({ api }) => runtimeTakesEndpoint(id, api))
-      .flatMap(({ baseUrl, models }) =>
-        models.map((model): RuntimeModel => ({ id: endpointModelId(baseUrl, model.id), name: model.name, provider: baseUrl }))
-      );
+    const own = endpoints.flatMap(({ provider, api, models }) =>
+      models
+        .filter((model) => modelApi(id, api, model))
+        .map((model): RuntimeModel => ({ id: endpointModelId(provider, model.id), name: model.name, provider }))
+    );
     // Two keys for one endpoint list the same models.
     return { id, name, description, models: [...models, ...new Map(own.map((model) => [model.id, model])).values()] };
   });

@@ -197,11 +197,14 @@ function configToml(
       ? [
           "",
           "[model_providers.openai-compatible]",
-          `name = "OpenAI-compatible API"`,
+          `name = ${toml(options.endpoint.service ?? "OpenAI-compatible API")}`,
           `base_url = ${toml(options.endpoint.baseUrl)}`,
           // Codex refuses to start when the variable is named but not set.
           ...(options.endpoint.apiKey ? [`env_key = ${toml(ENDPOINT_KEY)}`] : []),
           `wire_api = "responses"`,
+          ...(options.endpoint.headers
+            ? [`http_headers = { ${Object.entries(options.endpoint.headers).map((header) => header.map(toml).join(" = ")).join(", ")} }`]
+            : []),
         ]
       : []),
     ...(bridge

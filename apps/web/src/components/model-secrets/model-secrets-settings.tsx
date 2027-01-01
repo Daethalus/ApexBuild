@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils";
 import { endpointName, type ModelEndpointApi, parseBaseUrl } from "@apex/protocol/model-endpoints";
 import {
   type AddModelSecretInput,
+  isEndpointSecret,
   MODEL_PROVIDERS,
   MODEL_SECRET_LABEL_LIMIT,
   MODEL_SECRET_RUNTIMES,
@@ -60,6 +61,10 @@ const hintOf = (definition: Definition, secret: ModelSecret) => {
   if (secret.hint === "file") return `${definition.label} · a file's contents`;
   return secret.hint ? `${definition.label} ••••${secret.hint}` : "No key";
 };
+
+/** What serves a secret's models: the provider, or the address the user gave. */
+const placeOf = (provider: Provider, { name, endpoint }: ModelSecret) =>
+  endpoint && isEndpointSecret(name) ? endpointName(endpoint.baseUrl) : provider.name;
 
 const ENDPOINT_APIS: { id: ModelEndpointApi; label: string; summary: string }[] = [
   { id: "responses", label: "Responses", summary: "For Codex and Pi. The service must have /responses." },
@@ -316,7 +321,7 @@ export function ModelSecretsSettings({
               <DialogTitle>Remove &quot;{removing.secret.label}&quot;?</DialogTitle>
               <DialogDescription>
                 {removing.secret.endpoint
-                  ? `Agents that use a model at ${endpointName(removing.secret.endpoint.baseUrl)} need another one, unless you have another key for it.`
+                  ? `Agents that use a model at ${placeOf(removing.provider, removing.secret)} need another one, unless you have another key for it.`
                   : secretsOf(removing.provider, secrets).length > 1
                   ? `Runs that start from now on use your other ${removing.provider.name} secrets.`
                   : `Runs that start from now on use the worker's own credentials for ${removing.provider.name}, if it has any.`}
@@ -363,7 +368,9 @@ function ProviderSecrets({
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm">{secret.label}</p>
               <p className="truncate text-muted-foreground text-xs">
-                {secret.endpoint && `${endpointName(secret.endpoint.baseUrl)} · ${apiLabel(secret.endpoint.api)} · `}
+                {secret.endpoint &&
+                  isEndpointSecret(secret.name) &&
+                  `${endpointName(secret.endpoint.baseUrl)} · ${apiLabel(secret.endpoint.api)} · `}
                 {hintOf(definitionOf(provider, secret), secret)} · updated{" "}
                 {new Date(secret.updatedAt).toLocaleDateString()}
               </p>
@@ -585,8 +592,8 @@ function SecretForm({
         const body: AddModelSecretInput = { name, value, ...(label.trim() && { label }), ...(endpoint && { endpoint }) };
         const added = await request<{ secret: ModelSecret }>(API, { method: "POST", body: JSON.stringify(body) });
         await onSaved(
-          endpoint
-            ? `Added "${added.secret.label}". Once its models are read, choose one for an agent in Agents.`
+          added.secret.endpoint
+            ? `Added "${added.secret.label}"${endpoint ? "" : ` to ${provider.name}`}. Once its models are read, choose one for an agent in Agents.`
             : `Added "${added.secret.label}" to ${provider.name}. Runs that start from now on can use it.`
         );
       }

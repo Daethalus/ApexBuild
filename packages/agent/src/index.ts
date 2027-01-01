@@ -73,6 +73,10 @@ export type RequestEndpoint = ModelEndpoint &
     apiKey: string;
     /** The service's own id for the model. */
     model: string;
+    /** What the service is called, for messages, when it is one ApexBuild knows. */
+    service?: string;
+    /** Sent with every request, besides the key. */
+    headers?: Record<string, string>;
   };
 
 export type CompletionRequest = {
