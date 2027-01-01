@@ -288,7 +288,7 @@ export async function selectProvider(id: string): Promise<ProviderChoice | undef
 /** The reasoning levels `id` accepts here, when a catalog knows them. */
 export async function levelsFor(id: string, provider: ProviderChoice): Promise<string[]> {
   if (provider.id === "openai") return openAiLevels(id) ?? [];
-  // An endpoint's list doesn't say, so its models run at their own default.
+  // An endpoint's come with the run (`RequestEndpoint.efforts`).
   if (provider.id === "openai-compatible") return [];
   return cachedGoModel(id)?.levels ?? [];
 }

@@ -157,13 +157,19 @@ function choiceOf({ id, name, label, value, endpoint }: UserModelSecret, runtime
   if (!endpoint) return { id, name, label, value };
   const { baseUrl } = endpoint;
   const api = apiOf(endpoint, runtime) ?? endpoint.api;
-  const { contextWindow, maxOutputTokens } = modelAt(endpoint, runtime.model) ?? {};
+  const { contextWindow, maxOutputTokens, efforts } = modelAt(endpoint, runtime.model) ?? {};
   return {
     id,
     name,
     label,
     value,
-    endpoint: { baseUrl, api, ...(contextWindow && { contextWindow }), ...(maxOutputTokens && { maxOutputTokens }) },
+    endpoint: {
+      baseUrl,
+      api,
+      ...(contextWindow && { contextWindow }),
+      ...(maxOutputTokens && { maxOutputTokens }),
+      ...(efforts && { efforts }),
+    },
   };
 }
 

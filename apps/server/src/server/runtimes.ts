@@ -30,6 +30,7 @@ import {
 } from "@apex/protocol/agents";
 import {
   endpointModelId,
+  endpointThinking,
   modelApi,
   parseEndpointModelId,
 } from "@apex/protocol/model-endpoints";
@@ -189,7 +190,10 @@ export async function getRuntimes(userId: string | null, tx?: Tx): Promise<Runti
     const own = endpoints.flatMap(({ provider, api, models }) =>
       models
         .filter((model) => modelApi(id, api, model))
-        .map((model): RuntimeModel => ({ id: endpointModelId(provider, model.id), name: model.name, provider }))
+        .map((model): RuntimeModel => {
+          const thinking = endpointThinking(id, model.efforts);
+          return { id: endpointModelId(provider, model.id), name: model.name, provider, ...(thinking && { thinking }) };
+        })
     );
     // Two keys for one endpoint list the same models.
     return { id, name, description, models: [...models, ...new Map(own.map((model) => [model.id, model])).values()] };

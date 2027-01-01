@@ -100,13 +100,15 @@ async function planFor(request: AgentRequest, context: Pick<AgentContext, "log">
   if (!provider) {
     return `No ${request.model.name} credentials on this worker. Add an OpenAI key or a ChatGPT sign-in (or an OpenCode Go key) in Settings → Model secrets.`;
   }
-  const levels = await levelsFor(request.model.id, provider);
+  const { endpoint } = request;
+  const levels = endpoint ? (endpoint.efforts ?? []) : await levelsFor(request.model.id, provider);
   let effort: string | undefined;
   if (request.thinking !== undefined) {
     // A Go model's catalog may not have been read yet in this runner; its
     // saved level was valid when it was chosen, so pass a level Codex knows.
     effort =
-      levels.includes(request.thinking) || (levels.length === 0 && KNOWN_EFFORTS.has(request.thinking))
+      levels.some((level) => level === request.thinking) ||
+      (!endpoint && levels.length === 0 && KNOWN_EFFORTS.has(request.thinking))
         ? request.thinking
         : undefined;
     if (!effort) {
@@ -115,7 +117,8 @@ async function planFor(request: AgentRequest, context: Pick<AgentContext, "log">
       );
     }
   }
-  if (effort === undefined && !request.thinking && levels.length) {
+  // An endpoint's model decides itself when no level was chosen.
+  if (effort === undefined && !request.thinking && !endpoint && levels.length) {
     effort = levels.includes(DEFAULT_EFFORT) ? DEFAULT_EFFORT : levels[0];
   }
   return {

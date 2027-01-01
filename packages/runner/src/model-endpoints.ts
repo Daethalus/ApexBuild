@@ -12,7 +12,9 @@ import {
   MODEL_ENDPOINT_APIS,
   type ModelEndpointApi,
   modelService,
+  parseEfforts,
   parseEndpointModelId,
+  type ReasoningEffort,
 } from "@apex/protocol/model-endpoints";
 import type { ModelSecretChoice } from "@apex/protocol/model-secrets";
 import type { AssignedRuntime } from "@apex/protocol/runner";
@@ -54,6 +56,12 @@ function apisOf({ supported_endpoints }: Json): ModelEndpointApi[] | undefined {
   return paths.length ? MODEL_ENDPOINT_APIS.filter((api) => paths.some((path) => path.endsWith(API_PATHS[api]))) : undefined;
 }
 
+/** The efforts a model has, as the AI Gateway says it: `[{ type: "toggle" }, { type: "effort", values: ["none", "low"] }]`. */
+function effortsOf({ reasoning_options }: Json): ReasoningEffort[] | undefined {
+  if (!Array.isArray(reasoning_options)) return undefined;
+  return parseEfforts(reasoning_options.map(record).find(({ type }) => type === "effort")?.values);
+}
+
 /**
  * The models of a `GET /models` answer, or null when it isn't a list of models.
  * OpenAI's own has nothing but ids. Services add a name and sizes under names of
@@ -82,12 +90,14 @@ export function parseEndpointModels(body: unknown): EndpointModel[] | null {
       record(item.metadata).context_length
     );
     const maxOutputTokens = tokens(best.max_completion_tokens, item.max_completion_tokens, item.max_output_tokens);
+    const efforts = effortsOf(item);
     models.set(id, {
       id,
       name: (name ?? id).trim().slice(0, ENDPOINT_LIMITS.modelId),
       ...(apis && apis.length < MODEL_ENDPOINT_APIS.length && { apis }),
       ...(contextWindow && { contextWindow }),
       ...(maxOutputTokens && { maxOutputTokens }),
+      ...(efforts && { efforts }),
     });
     if (models.size === ENDPOINT_LIMITS.models) break;
   }

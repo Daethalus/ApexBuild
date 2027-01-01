@@ -483,8 +483,9 @@ async function runTurn(
     });
     session = created.session;
     before = usageOf(session);
-    // The session clamps the configured level to the model's catalog.
-    progress({ thinking: session.thinkingLevel });
+    // The session clamps the configured level to the model's catalog. A model at
+    // an endpoint that wasn't given one thinks as much as it does by default.
+    progress({ thinking: request.endpoint && !model.reasoning ? "default" : session.thinkingLevel });
     if (created.modelFallbackMessage) log("[pi]", created.modelFallbackMessage);
     for (const error of created.extensionsResult.errors) {
       log("[pi]", `${error.path}: ${error.error}`);
@@ -543,8 +544,8 @@ async function runTurn(
 }
 
 /** The model of a run: at the endpoint it came with, else in Pi's catalog. */
-const modelFor = async (modelRuntime: ModelRuntime, { endpoint, model }: Pick<AgentRequest, "endpoint" | "model">) =>
-  endpoint ? endpointModel(modelRuntime, endpoint) : selectModel(modelRuntime, model.id);
+const modelFor = async (modelRuntime: ModelRuntime, { endpoint, model, thinking }: Pick<AgentRequest, "endpoint" | "model" | "thinking">) =>
+  endpoint ? endpointModel(modelRuntime, endpoint, thinking) : selectModel(modelRuntime, model.id);
 
 /** What a session used since it began, in this run and the ones it continues. */
 function usageOf(session: AgentSession) {

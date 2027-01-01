@@ -676,8 +676,11 @@ be empty, for a service that wants none.
   could have a stored key sent to an address of their own.
 - The URL and the key come to the runtime with the run's request
   (`AgentRequest.endpoint`), not in the runner's environment.
-- A list says little about a model, so these have no choice of thinking level and no
-  cost, and Pi sends them text only.
+- A list says little about a model, so these have no cost, and Pi sends them text only.
+- **A choice of effort only where the list has one**, as the AI Gateway's
+  `reasoning_options` does (`EndpointModel.efforts`). Many services refuse a parameter
+  they don't know, so nothing is asked for unless a level was chosen: the default is
+  the model's own.
 - **A model can be on one API only.** Command Code says so in `supported_endpoints`,
   whose answer is kept as `EndpointModel.apis`. Pi then uses the API the model is on,
   Codex isn't offered what isn't on Responses, and a model on neither is left out.

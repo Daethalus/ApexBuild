@@ -252,7 +252,12 @@ test("a known service's models are listed under its name", async ({ page }) => {
   const catalog = structuredClone(fixtures["/api/runtimes"]) as { runtimes: { id: string; models: object[] }[] };
   catalog.runtimes
     .find(({ id }) => id === "pi-coding-agent")!
-    .models.push({ id: "vercel-token-pass#zai/glm-5.4", name: "GLM 5.4", provider: "vercel-token-pass" });
+    .models.push({
+      id: "vercel-token-pass#zai/glm-5.4",
+      name: "GLM 5.4",
+      provider: "vercel-token-pass",
+      thinking: { kind: "thinking", levels: ["low", "high", "max"] },
+    });
   await page.route("**/api/runtimes", (route) => route.fulfill({ json: catalog }));
   await page.goto("/acme/agents/new");
   await page.getByRole("combobox", { name: "Model 1 runtime" }).click();
@@ -260,6 +265,9 @@ test("a known service's models are listed under its name", async ({ page }) => {
   await page.getByRole("combobox", { name: "Model 1 provider" }).click();
   await page.getByRole("option", { name: "Vercel Token Pass" }).click();
   await expect(page.getByRole("combobox", { name: "Model 1", exact: true })).toContainText("GLM 5.4");
+  const level = page.getByRole("combobox").filter({ hasText: "Default thinking" });
+  await level.click();
+  await expect(page.getByRole("option")).toHaveText(["Default thinking", "Low thinking", "High thinking", "Max thinking"]);
 });
 
 test("an endpoint's models are listed under its address, apart from OpenAI's", async ({ page }) => {

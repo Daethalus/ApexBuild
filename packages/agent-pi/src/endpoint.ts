@@ -4,6 +4,7 @@
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 
 import type { RequestEndpoint } from "@apex/agent";
+import { REASONING_EFFORTS } from "@apex/protocol/model-endpoints";
 
 const PROVIDER = "openai-compatible";
 
@@ -11,11 +12,19 @@ const PROVIDER = "openai-compatible";
 const CONTEXT_WINDOW = 128_000;
 const MAX_OUTPUT_TOKENS = 16_384;
 
+/** Pi's name for an effort. */
+const levelOf = (effort: string) => (effort === "none" ? "off" : effort);
+
 /** Pi's client doesn't work without a key; a service that takes none ignores it. */
 const NO_KEY = "none";
 
-/** Register the endpoint's model in `modelRuntime` and return it. */
-export async function endpointModel(modelRuntime: ModelRuntime, endpoint: RequestEndpoint) {
+/**
+ * Register the endpoint's model in `modelRuntime` and return it. `thinking`:
+ * the level the agent was given, if any.
+ */
+export async function endpointModel(modelRuntime: ModelRuntime, endpoint: RequestEndpoint, thinking?: string) {
+  const { efforts } = endpoint;
+  const asked = efforts?.some((effort) => levelOf(effort) === thinking);
   const contextWindow = endpoint.contextWindow ?? CONTEXT_WINDOW;
   modelRuntime.registerProvider(PROVIDER, {
     name: endpoint.service ?? "OpenAI-compatible API",
@@ -26,9 +35,14 @@ export async function endpointModel(modelRuntime: ModelRuntime, endpoint: Reques
       {
         id: endpoint.model,
         name: endpoint.model,
-        // What the model does by default: the endpoint's list doesn't say which
-        // levels it has, and many refuse a parameter they don't know.
-        reasoning: false,
+        // Without a level, what the model does by default: many services refuse
+        // a parameter they don't know, and Pi would ask for a level of its own.
+        reasoning: !!asked,
+        ...(asked && {
+          thinkingLevelMap: Object.fromEntries(
+            REASONING_EFFORTS.map((effort) => [levelOf(effort), efforts!.includes(effort) ? effort : null])
+          ),
+        }),
         input: ["text"],
         // Not known. The run reports no cost.
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -39,7 +53,7 @@ export async function endpointModel(modelRuntime: ModelRuntime, endpoint: Reques
           endpoint.api === "responses"
             ? // Without a limit of the service's own, the reply isn't cut at a guessed one.
               { supportsMaxOutputTokens: endpoint.maxOutputTokens !== undefined }
-            : { supportsStore: false },
+            : { supportsStore: false, ...(asked && { supportsReasoningEffort: true, thinkingFormat: "openai" as const }) },
       },
     ],
   });

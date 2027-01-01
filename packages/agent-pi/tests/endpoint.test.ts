@@ -73,7 +73,7 @@ after(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-async function run(endpoint: Partial<RequestEndpoint>) {
+async function run(endpoint: Partial<RequestEndpoint>, thinking?: string) {
   requests.length = 0;
   const at: RequestEndpoint = { baseUrl: `${origin}/v1`, api: "responses", apiKey: "sk-own", model: "org/some-model", ...endpoint };
   let text = "";
@@ -86,6 +86,7 @@ async function run(endpoint: Partial<RequestEndpoint>) {
       environment: "",
       model: { id: `${at.baseUrl}#${at.model}`, name: "Some model" },
       endpoint: at,
+      ...(thinking && { thinking }),
       tools: [],
       builtinSubagents: false,
       confinement: "sandbox",
@@ -134,6 +135,21 @@ test("a service's own headers go with every request", async () => {
   for (const api of ["responses", "chat-completions"] as const) {
     await run({ api, service: "Some Service", headers: { "X-Session": "session-1" } });
     assert.deepEqual([requests[0].session, requests[0].authorization], ["session-1", "Bearer sk-own"]);
+  }
+});
+
+test("a chosen level is asked for by the endpoint's name for it, and nothing without one", async () => {
+  const efforts: RequestEndpoint["efforts"] = ["none", "low", "max"];
+  const effort = () => (requests[0].body.reasoning as { effort?: string } | undefined)?.effort ?? requests[0].body.reasoning_effort;
+  for (const api of ["responses", "chat-completions"] as const) {
+    for (const [level, sent] of [["low", "low"], ["max", "max"], ["off", "none"], [undefined, undefined], ["high", undefined]] as const) {
+      const { outcome, stats } = await run({ api, efforts }, level);
+      assert.deepEqual(outcome, { status: "completed" });
+      assert.equal(effort(), sent, `${api}: ${level}`);
+      assert.equal(stats.thinking, sent ? level : "default");
+    }
+    await run({ api }, "low");
+    assert.equal(effort(), undefined, "a service that doesn't say has none");
   }
 });
 

@@ -38,7 +38,7 @@ const at = (baseUrl: string, more: Partial<RequestEndpoint> = {}): RequestEndpoi
 // An id OpenAI has too: the endpoint decides, not the catalog.
 const model = (endpoint: RequestEndpoint) => ({ id: `${endpoint.baseUrl}#${endpoint.model}`, name: "Some model" });
 
-async function run(endpoint: RequestEndpoint): Promise<{ outcome: AgentOutcome; text: string; outputs: string[] }> {
+async function run(endpoint: RequestEndpoint, thinking?: string): Promise<{ outcome: AgentOutcome; text: string; outputs: string[] }> {
   let text = "";
   const outputs: string[] = [];
   const outcome = await createAgent().run(
@@ -50,6 +50,7 @@ async function run(endpoint: RequestEndpoint): Promise<{ outcome: AgentOutcome; 
       model: model(endpoint),
       credential: "OPENAI_COMPATIBLE_API_KEY",
       endpoint,
+      ...(thinking && { thinking }),
       tools: [],
       builtinSubagents: false,
       confinement: "sandbox",
@@ -92,6 +93,18 @@ test("requests go to the endpoint, for its own model and with its key", options,
     assert.equal(fake.requests[0].authorization, "Bearer canary-endpoint-key");
   })
 );
+
+test("a chosen effort is asked for, and nothing without one", options, async () => {
+  const efforts: RequestEndpoint["efforts"] = ["none", "low", "max"];
+  await Promise.all(
+    ([["low", "low"], ["max", "max"], ["none", "none"], [undefined, undefined], ["high", undefined]] as const).map(([level, sent]) =>
+      withFake({ kind: "text", text: "Hello." }, async (fake) => {
+        assert.deepEqual((await run(at(fake.baseUrl, { efforts }), level)).outcome, { status: "completed" });
+        assert.equal((fake.requests[0].body.reasoning as { effort?: string } | null | undefined)?.effort, sent, `${level}`);
+      })
+    )
+  );
+});
 
 test("a service without keys gets none, not another provider's", options, () =>
   withFake({ kind: "text", text: "Hello." }, async (fake) => {

@@ -53,6 +53,15 @@ test("a bare list counts, and models that can't chat are left out", () => {
   for (const body of [undefined, null, "<html>", { error: "no" }, { data: {} }]) assert.equal(parseEndpointModels(body), null);
 });
 
+test("a model's efforts are read where the service lists them", () => {
+  const efforts = (reasoning_options: unknown) => parseEndpointModels([{ id: "m", reasoning_options }])?.[0].efforts;
+  // As Vercel's AI Gateway says it.
+  assert.deepEqual(efforts([{ type: "toggle" }, { type: "effort", values: ["max", "none", "low", "low", "turbo"] }]), ["none", "low", "max"]);
+  for (const none of [undefined, "high", [], [{ type: "toggle" }], [{ type: "effort" }], [{ type: "effort", values: ["turbo", 3] }], [null]]) {
+    assert.equal(efforts(none), undefined);
+  }
+});
+
 test("a model is listed with the APIs it is on, and not at all when an agent has none of them", () => {
   // As Command Code says it.
   const on = (id: string, supported_endpoints: unknown) => ({ id, supported_endpoints });

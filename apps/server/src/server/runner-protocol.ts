@@ -2,7 +2,13 @@
 // runners send. The wire types live in `@apex/protocol/runner`, shared with
 // the runner itself.
 import type { RuntimeThinking } from "@apex/protocol/agents";
-import { ENDPOINT_LIMITS, type EndpointModel, type EndpointReport, isModelEndpointApi } from "@apex/protocol/model-endpoints";
+import {
+  ENDPOINT_LIMITS,
+  type EndpointModel,
+  type EndpointReport,
+  isModelEndpointApi,
+  parseEfforts,
+} from "@apex/protocol/model-endpoints";
 import { isBranchName, type GitAccessRequest, type GitStateReport } from "@apex/protocol/git";
 import type { AgentSession, ChatSource, ChatTool, RunStats } from "@apex/protocol/sessions";
 import {
@@ -230,6 +236,7 @@ function parseEndpointReport(item: unknown): EndpointReport | null {
     if (!isOptionalSize(model.contextWindow) || !isOptionalSize(model.maxOutputTokens)) return null;
     const { apis } = model;
     if (apis !== undefined && !(Array.isArray(apis) && apis.length > 0 && apis.every(isModelEndpointApi))) return null;
+    const efforts = parseEfforts(model.efforts);
     seen.add(model.id);
     models.push({
       id: model.id,
@@ -237,6 +244,7 @@ function parseEndpointReport(item: unknown): EndpointReport | null {
       ...(apis !== undefined && { apis: [...new Set(apis)] }),
       ...(model.contextWindow !== undefined && { contextWindow: model.contextWindow }),
       ...(model.maxOutputTokens !== undefined && { maxOutputTokens: model.maxOutputTokens }),
+      ...(efforts && { efforts }),
     });
   }
   return { id, baseUrl, models, ...(item.planOnly === true && { planOnly: true }) };

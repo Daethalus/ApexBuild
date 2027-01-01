@@ -22,7 +22,7 @@ const requests = [];
 /** The models of a service ApexBuild knows, as Command Code lists them. */
 const NAMED_MODELS = [
   { id: "claude", supported_endpoints: ["/messages"] },
-  { id: "zai/glm-5.3", name: "GLM 5.3", supported_endpoints: ["/chat/completions", "/responses"] },
+  { id: "zai/glm-5.3", name: "GLM 5.3", supported_endpoints: ["/chat/completions", "/responses"], reasoning_options: [{ type: "effort", values: ["none", "high"] }] },
   { id: "chat-only", name: "Chat only", supported_endpoints: ["/chat/completions"] },
 ];
 /**
@@ -137,10 +137,10 @@ const endpointWhen = (label, { secrets }, id, done) =>
   });
 
 /** The ended run of an agent of `ada`'s on `runtime` and `model`, and its session as JSON. */
-async function runAgent(ada, workspace, runtime, model) {
+async function runAgent(ada, workspace, runtime, model, thinking) {
   const { agent } = await ada.api(`/workspaces/${workspace.slug}/agents`, {
     method: "POST",
-    body: { name: `Own ${runtime} ${model.split("#")[1]}`, role: "manager", isDefault: true, instructions: "Be brief.", runtimes: [{ runtime, model }] },
+    body: { name: `Own ${runtime} ${model.split("#")[1]}`, role: "manager", isDefault: true, instructions: "Be brief.", runtimes: [{ runtime, model, thinking }] },
     status: 201,
   });
   assert.deepEqual(agent.issues, []);
@@ -283,6 +283,12 @@ test("a known service needs only a key, and is a provider by name", { timeout: 2
     scripted: [],
   });
 
+  const { runtimes } = await ada.api("/runtimes");
+  const thinking = (runtime, model) => runtimes.find(({ id }) => id === runtime).models.find(({ id }) => id === `command-code#${model}`).thinking;
+  assert.deepEqual(thinking("codex-sdk", "zai/glm-5.3"), { kind: "effort", levels: ["none", "high"] });
+  assert.deepEqual(thinking("pi-coding-agent", "zai/glm-5.3"), { kind: "thinking", levels: ["off", "high"] });
+  assert.equal(thinking("pi-coding-agent", "chat-only"), undefined);
+
   const { workspace } = await ada.api("/workspaces", { method: "POST", body: { name: "Named" }, status: 201 });
   for (const [runtime, model, api, answer] of [
     ["pi-coding-agent", "zai/glm-5.3", "/responses", /Response from zai\/glm-5\.3\. \*\*\*/],
@@ -290,7 +296,7 @@ test("a known service needs only a key, and is a provider by name", { timeout: 2
     ["codex-sdk", "zai/glm-5.3", "/responses", /Response from zai\/glm-5\.3\. \*\*\*/],
   ]) {
     const before = requests.length;
-    const { run, sessionId, reply } = await runAgent(ada, workspace, runtime, `command-code#${model}`);
+    const { run, sessionId, reply } = await runAgent(ada, workspace, runtime, `command-code#${model}`, model === "chat-only" ? undefined : "high");
     if (runtime === "codex-sdk" && run.status === "failed" && /sandbox/.test(run.error)) {
       t.diagnostic(`Codex wasn't tried: ${run.error}`);
       continue;
@@ -298,6 +304,8 @@ test("a known service needs only a key, and is a provider by name", { timeout: 2
     assert.equal(run.status, "completed", `${runtime} ${model}: ${run.error}`);
     assert.equal(run.model_secret_id, secret.id);
     assert.match(reply, answer);
+    const efforts = requests.slice(before).map(({ body }) => body?.reasoning?.effort ?? body?.reasoning_effort);
+    assert.equal(efforts.includes("high"), model !== "chat-only", `${runtime} ${model}: ${efforts}`);
     const asked = requests.slice(before).filter(({ url }) => url !== "/named/v1/models");
     assert.ok(asked.length > 0);
     for (const { url, session, authorization } of asked) {

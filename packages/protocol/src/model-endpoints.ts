@@ -90,8 +90,39 @@ export const MODEL_SERVICES = {
 export const modelService = (provider: string): ModelService | undefined =>
   Object.entries<ModelService>(MODEL_SERVICES).find(([id, { baseUrl }]) => id === provider || baseUrl === provider)?.[1];
 
-/** What an endpoint says about a model's size, in tokens. Absent when it doesn't say. */
-export type EndpointModelLimits = { contextWindow?: number; maxOutputTokens?: number };
+/** The reasoning efforts of OpenAI's APIs, shallowest to deepest; `none` turns reasoning off. */
+export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+
+/** What an endpoint says about a model's size, in tokens, and its efforts. Absent when it doesn't say. */
+export type EndpointModelLimits = {
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  /** The efforts a request may ask for, in the order of `REASONING_EFFORTS`. Never empty. */
+  efforts?: ReasoningEffort[];
+};
+
+/** `values` that are efforts, in order and once each; undefined when there is none. */
+export function parseEfforts(values: unknown): ReasoningEffort[] | undefined {
+  const efforts = Array.isArray(values) ? REASONING_EFFORTS.filter((effort) => values.includes(effort)) : [];
+  return efforts.length ? efforts : undefined;
+}
+
+/**
+ * The choice of levels `runtime` has for an endpoint's model with these
+ * efforts, by its own names: Pi calls them thinking, and no thinking "off".
+ * Without a default: unless one is chosen nothing is asked for, and the model
+ * decides.
+ */
+export function endpointThinking(
+  runtime: string,
+  efforts: readonly ReasoningEffort[] | undefined
+): { kind: "effort" | "thinking"; levels: string[] } | undefined {
+  if (!efforts?.length) return undefined;
+  if (runtime !== "pi-coding-agent") return { kind: "effort", levels: [...efforts] };
+  return { kind: "thinking", levels: efforts.map((effort) => (effort === "none" ? "off" : effort)) };
+}
 
 /** A model an endpoint offers, by the endpoint's own id. */
 export type EndpointModel = {
