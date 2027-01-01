@@ -198,6 +198,12 @@ labels off, as NVIDIA's instructions say). The
 capability is checked by starting a container with it. When the GPU stops
 working the worker has a problem (rule 3), it doesn't go on without.
 
+How busy the GPUs are, for the overview, is what one `nvidia-smi --loop` prints
+(`packages/provider/src/gpu-load.ts`): it goes on for as long as the worker, because each start
+of it can take seconds. A machine that has the command is asked directly, whatever the
+settings are. A worker in a container has none itself, so with the GPU on its provider keeps a helper
+container with it (role `gpu`: no network, no log), which ends with the worker.
+
 **The build cache.** Dockerfile builds fill the engine's own cache, which everybody on
 that engine shares. Docker can't tell whose an entry is, so ApexBuild never prunes it: it
 would delete other people's. Docker does it itself, from Engine 28.2 on without being
@@ -324,10 +330,15 @@ sandbox is on. Who may push to the repository decides what is built there.
 
 ## 5. Session files
 
-A session's working directory outlives its runs: clones, installed packages and
-build output are there for the next message. It is a cache. The conversation,
-the attachments and the pushed branches are on the server, and a run whose
-files are gone clones again.
+A session's working directory is deleted once the session is idle. What it needs to go
+on is on the server: the conversation, the runtime's own transcript (Claude's or Codex's
+session), the attachments and the pushed branches. The next run clones again, from the
+workspace's image (§4) or a copy (below) where there is one. Kept, these files filled a disk
+within a day: a build of a C++ repository is 5 to 8 GB, and every subagent makes its own.
+
+They stay for a while only when a repository of the session may have work that exists
+nowhere else, because the push at the end of the run failed or the run was cut off. Agents are
+told so in every run: what is worth keeping is pushed or sent.
 
 - One volume per session, mounted at `/workspace`. With the sandbox on, a
   directory in the sandboxes' volume (§6). The two aren't shared: after switching, a
@@ -365,19 +376,25 @@ files are gone clones again.
 | The session | Its files |
 | --- | --- |
 | was deleted, or never existed here | are deleted |
-| is done: no run, queued message or subagent it waits for, the last run that worked in these files left them clean (`RunWorkspaceState`), and its branches are merged or it pushed none | are deleted after an hour for a subagent, a day for others |
+| is idle, and the last run that worked in these files left them clean (`RunWorkspaceState`) | are deleted at once |
 | is archived, or idle for `compactAfterHours` | are compacted |
 | is idle for `keepDays` (`subagentKeepDays`) | are deleted |
-| any, while the worker is over `maxGb` | longest idle first: compacted, then deleted, those with work that exists nowhere else last |
+| any, while the worker is over `maxGb` | longest idle first: compacted, then deleted |
+
+**Clean** is about the session's own repositories, which the runner commits and pushes at the
+end of a run: nothing uncommitted, unpushed or stashed in them, on any branch, nor in clones
+inside them that they don't ignore. The same goes for what was moved aside for a new clone
+(`./name.old`). Whatever is beside them doesn't count and goes with the rest: logs, build
+folders, clones and worktrees the agent made for itself. What can't be told counts as work.
 
 So work that was never pushed is deleted in two cases: its session was idle for
 `keepDays` (`subagentKeepDays`), or an admin set `maxGb` and nothing else is left to delete.
 A run that finds its files gone, or a copy older than the session's last run
 (`RunAssignment.filesOutdated`), is told so.
 
-Never one with a queued or running run, a waiting message, subagents whose results are
-still to come (unless it is archived: they don't wake it), or that the worker is
-busy with. The worker carries actions out one at a time and skips a session that had a run
+A session isn't idle, and keeps its files, while it has a queued or running run, a waiting
+message or subagents whose results are still to come (unless it is archived: they don't wake
+it), or while the worker is busy with it. The worker carries actions out one at a time and skips a session that had a run
 since it made the report: packing the ones before may have taken hours. Idle counts from the end of the last run. Over `maxGb`, packing is
 assumed to free half; what is still missing is freed after the next report. When
 the disk has no room for a session's archive, it is deleted instead: packing would

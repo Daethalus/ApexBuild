@@ -64,7 +64,7 @@ const AGENT_TOOLS: PlatformTool[] = [
   {
     name: "list_agents",
     description:
-      "List the worker agents you can delegate to (those of the person this session runs for, with their model secrets), with their model, whether they can run right now, and the plan limits their model provider has left (`limits`: the windows, how much is used, when they reset; `limits.limited` marks an agent whose runs are refused until a window resets).",
+      "List the worker agents you can delegate to (those of the person this session runs for, with their model secrets), with their `models` (priority 1 is used first, and those with the same priority take turns), whether they can run right now, and the plan limits their model provider has left (`limits`: the windows, how much is used, when they reset; `limits.limited` marks an agent whose runs are refused until a window resets).",
     roles: ["manager"],
     level: "workspace",
     input: toolSchemas.list_agents,
@@ -72,9 +72,18 @@ const AGENT_TOOLS: PlatformTool[] = [
     handler: agentTools.listAgents,
   },
   {
+    name: "list_workers",
+    description:
+      "List this workspace's workers: the machines that run sessions and subagents (not the worker agents, which list_agents shows). The first is the one ApexBuild would use first. For each: whether it can take a run now, and if not `why`; its `priority`; how many sessions it runs, here and in all, and its free slots; whether subagents there can use a GPU, which one and how busy it is; the machine's memory and CPU use, and the limits per session (null: none); `runsYou` marks the one that runs you. Also says how many of this workspace's sessions run and wait. Use a worker's `name` as `worker` in spawn_subagents.",
+    roles: ["manager"],
+    level: "workspace",
+    input: toolSchemas.list_workers,
+    handler: agentTools.listWorkers,
+  },
+  {
     name: "spawn_subagents",
     description:
-      "Start 1–5 subagents, each in a working directory of its own, on one async batch. Returns immediately: end your turn after telling the user what you started. You are woken when every subagent in the batch has finished. To give a subagent files from ./attachments/, list their paths in its `files` (up to 10); they land in its own ./attachments/. Files it sends with send_file come back with its report.",
+      "Start 1–5 subagents, each in a working directory of its own, on one async batch. Returns immediately: end your turn after telling the user what you started. You are woken when every subagent in the batch has finished. To give a subagent files from ./attachments/, list their paths in its `files` (up to 10); they land in its own ./attachments/. Files it sends with send_file come back with its report. `worker` (a name from list_workers) runs a subagent on that worker only, for work that needs its GPU, memory or free slots; it waits when that one is full. Leave it out and ApexBuild chooses, by priority and free slots.",
     roles: ["manager"],
     level: "workspace",
     input: toolSchemas.spawn_subagents,
@@ -110,7 +119,7 @@ const AGENT_TOOLS: PlatformTool[] = [
   {
     name: "retry_subagent",
     description:
-      "Run one of this session's failed subagents again, when you judge another try worth it. It continues in its own session, from where it stopped, with its transcript. Use `note` for what it should know or change this time, and `agent` to hand it to another worker agent. Up to 3 attempts per subagent. It rejoins its batch: you are woken when the batch has finished. If it isn't worth retrying, don't call this: carry on without it.",
+      "Run one of this session's failed subagents again, when you judge another try worth it. It continues in its own session, from where it stopped, with its transcript. Use `note` for what it should know or change this time, `agent` to hand it to another worker agent, and `worker` to run it on another worker (\"any\": whichever is free); otherwise it stays on the worker you chose for it. Up to 3 attempts per subagent. It rejoins its batch: you are woken when the batch has finished. If it isn't worth retrying, don't call this: carry on without it.",
     roles: ["manager"],
     input: toolSchemas.retry_subagent,
     handler: agentTools.retrySubagent,
@@ -472,7 +481,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "list_workspace_agents",
     description:
-      "List the user's own manager and worker agents in a workspace (agents belong to one member; each member has their own) with their role, model chain, whether they are the default manager and whether they can run now.",
+      "List the user's own manager and worker agents in a workspace (agents belong to one member; each member has their own) with their role, models and priorities, whether they are the default manager and whether they can run now.",
     roles: ["director"],
     level: "director",
     input: toolSchemas.list_workspace_agents,
@@ -482,7 +491,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "create_workspace_agent",
     description:
-      "Register a manager or worker agent of the user's own in a workspace: it runs with their model secrets. Any member may. Body: name, role, runtimes (1–5 runtime/model choices) and optional instructions (the system prompt); a manager may be their default.",
+      "Register a manager or worker agent of the user's own in a workspace: it runs with their model secrets. Any member may. Body: name, role, runtimes (1–5 runtime/model choices; priority 1 is tried first, the next ones when it fails before replying, and equal priorities take turns) and optional instructions (the system prompt); a manager may be their default.",
     roles: ["director"],
     level: "director",
     input: toolSchemas.create_workspace_agent,
@@ -492,7 +501,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "update_workspace_agent",
     description:
-      "Change one of the user's own agents in a workspace: name, description, instructions (empty clears them), runtime chain or default-manager status.",
+      "Change one of the user's own agents in a workspace: name, description, instructions (empty clears them), runtimes (replaces all its models) or default-manager status.",
     roles: ["director"],
     level: "director",
     input: toolSchemas.update_workspace_agent,
@@ -502,7 +511,7 @@ const DIRECTOR_TOOLS: PlatformTool[] = [
   {
     name: "delete_workspace_agent",
     description:
-      "Delete one of the user's own agents in a workspace. Runs already started keep their configuration; their sessions using it fall back to their default manager.",
+      "Delete one of the user's own agents in a workspace. Runs already started keep their configuration; their sessions using it switch to their default manager.",
     roles: ["director"],
     level: "director",
     input: toolSchemas.delete_workspace_agent,

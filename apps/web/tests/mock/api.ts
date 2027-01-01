@@ -65,17 +65,35 @@ function newSession(target: string, autonomy = "ask_first") {
   };
 }
 
-export type Listed = { id: string; kind: string; pinnedAt: string | null; workspace: Workspace | null };
+export type Listed = {
+  id: string;
+  kind: string;
+  createdAt: string;
+  updatedAt: string;
+  pinnedAt: string | null;
+  activeRun: object | null;
+  lastRun: { status: string } | null;
+  waitingForSubagents: boolean;
+  workspace: Workspace | null;
+};
 
-/** `GET /api/sessions`: the sidebar's (`recent`), or the first `limit` of a workspace's. */
+/** `GET /api/sessions`: the sidebar's (`recent`), or the first `limit` of a workspace's. `sessions` are by last change. */
 export function sessionList(params: URLSearchParams, { sessions }: { sessions: Listed[] } = fixtures["/api/sessions"] as { sessions: Listed[] }) {
   const recent = params.get("recent");
+  const of = params.get("workspace");
+  const found = sessions.filter(
+    ({ kind, workspace }) => !of || (of === "director" ? kind === of : workspace?.slug === of || workspace?.id === of)
+  );
   if (recent) {
-    const last = sessions.filter(({ pinnedAt }) => !pinnedAt).slice(0, Number(recent));
+    const [status, days] = [params.get("status"), params.get("days")];
+    const last = found
+      .filter(({ pinnedAt }) => !pinnedAt)
+      .filter((s) => !status || (s.activeRun || s.waitingForSubagents ? "working" : s.lastRun?.status) === status)
+      .filter(({ updatedAt }) => !days || Date.parse(updatedAt) >= Date.now() - Number(days) * 86_400_000);
+    if (params.get("sort") === "created") last.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    last.splice(Number(recent));
     return { sessions: sessions.filter((session) => session.pinnedAt || last.includes(session) || session.id === params.get("open")) };
   }
-  const of = params.get("workspace");
-  const found = sessions.filter(({ kind, workspace }) => !of || (of === "director" ? kind === of : workspace?.slug === of));
   return { sessions: found.slice(0, Number(params.get("limit") ?? Infinity)), total: found.length };
 }
 

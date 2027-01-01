@@ -66,6 +66,7 @@ const MANAGER_TOOLS = [
   "search_sessions",
   "get_session",
   "list_agents",
+  "list_workers",
   "spawn_subagents",
   "list_subagents",
   "get_subagent",
@@ -386,7 +387,7 @@ test("a member cannot mutate a workspace or its people", async (t) => {
         runtimes: [{ runtime: "x", model: "y" }],
       })
     ),
-    'Unknown runtime "x" (primary).'
+    'Unknown runtime "x" (entry 1).'
   );
   const members = await sql`
     select user_id, role from workspace_members where workspace_id = ${workspaceA.id} order by role`;

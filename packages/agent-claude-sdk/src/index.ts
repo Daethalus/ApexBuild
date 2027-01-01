@@ -49,12 +49,18 @@ import type { RuntimeModel, RuntimeThinking } from "@apex/protocol/agents";
 import { addTokens, NO_TOKENS, type TokenCounts, tokensSince, totalTokens } from "@apex/protocol/sessions";
 
 import { claudeEnv, credentialStaysInEnv, spawnClaude, unsetCredentialsHooks } from "./credentials.ts";
+import { REPLAY_MESSAGES, TurnInput } from "./input.ts";
 import { readTranscript, sessionUsage, TranscriptStore, type SessionUsage } from "./transcript.ts";
 
 /** Stderr kept per attempt to recognise a start that failed for want of a sandbox. */
 const STDERR_TAIL_CHARS = 4_096;
 /** How long model discovery may take before the backend falls back to the last report. */
 const MODEL_DISCOVERY_TIMEOUT_MS = 20_000;
+/**
+ * How long a finished reply waits for commands a message of the user's moved to
+ * the background: the longest they could have run where Claude started them.
+ */
+const MOVED_COMMANDS_TIMEOUT_MS = 10 * 60_000;
 /** Claude Code needs some 50 ms to end. The SDK kills one that takes longer than 2 s. */
 const CLI_EXIT_TIMEOUT_MS = 3_000;
 /**
@@ -204,7 +210,9 @@ function platformServer(tools: AgentTool[], signal: AbortSignal, log: (...parts:
  */
 const BACKGROUND_TASKS = `# Background tasks
 
-Your turn ends when you reply without calling a tool. Whatever still runs in the background then (commands started with \`run_in_background\`, monitors, background agents) is stopped and won't wake you again, whatever the tool descriptions say. Before you reply, wait for anything whose result you need.`;
+Your turn ends when you reply without calling a tool. Whatever still runs in the background then (commands started with \`run_in_background\`, monitors, background agents) is stopped and won't wake you again, whatever the tool descriptions say. Before you reply, wait for anything whose result you need.
+
+The user can send you messages while you work. A command you are waiting for then moves to the background, so that you read the message right away. It goes on there, and you are told when it ends.`;
 
 function systemPrompt(request: AgentRequest) {
   return [request.instructions.trim(), request.environment, BACKGROUND_TASKS]
@@ -540,6 +548,7 @@ function trackWrites(reply: AgentReply, mark: () => void): AgentReply {
     tool: (tool) => (mark(), reply.tool(tool)),
     toolStarted: (id) => reply.toolStarted?.(id),
     toolResult: (id, output, isError) => (mark(), reply.toolResult(id, output, isError)),
+    userMessageRead: (id) => (mark(), reply.userMessageRead?.(id)),
   };
 }
 
@@ -747,6 +756,31 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
    * `background_tasks_changed` level says.
    */
   let background: BackgroundTask[] = [];
+  /** Commands Claude Code runs while the model waits for them, by task id. */
+  const foreground = new Set<string>();
+  /**
+   * Those moved to the background so that the model reads what the user sent.
+   * It didn't choose to leave them running, so the reply waits for them.
+   */
+  const moved = new Set<string>();
+  /** The current attempt's input. */
+  let input: TurnInput | undefined;
+  /** The result of the reply to everything the model has read so far, once it is done. */
+  let answer: SDKResultMessage | undefined;
+
+  /**
+   * Let the model read a message before the command it waits for ends. Claude
+   * Code can only move a command once it says that it runs, some seconds after
+   * its start; a quicker one ends by itself first.
+   */
+  const stepAside = () => {
+    if (!input?.waiting || !foreground.size) return;
+    for (const id of foreground) moved.add(id);
+    foreground.clear();
+    run?.backgroundTasks().catch((err) => {
+      context.log(`[claude] Couldn't move the running commands to the background: ${errorMessage(err)}`);
+    });
+  };
 
   /** Tokens of the run so far: its responses added up, until a result has them all (subagents' too). */
   let used = NO_TOKENS;
@@ -781,11 +815,24 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     return NO_DECISION;
   };
 
+  /** The model answers: it has read what Claude Code took up since its last response. */
+  const readMessages = () => {
+    for (const id of input?.answered() ?? []) {
+      answer = undefined;
+      reply.userMessageRead?.(id);
+    }
+  };
+
   const handle = (message: SDKMessage) => {
+    input?.observe(message);
     switch (message.type) {
       case "system":
         // A level, not edges: each message replaces the whole set.
         if (message.subtype === "background_tasks_changed") background = message.tasks;
+        else if (message.subtype === "task_started") {
+          if (message.is_backgrounded === false && !message.parent_task_id) foreground.add(message.task_id);
+          stepAside();
+        } else if (message.subtype === "task_notification") foreground.delete(message.task_id);
         else if (message.subtype === "status" && message.status === "compacting") {
           progress({ step: "Summarizing the conversation" });
         } else if (message.subtype === "compact_boundary") {
@@ -799,6 +846,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         if (message.parent_tool_use_id) return;
         const event = message.event;
         if (event.type === "message_start") {
+          readMessages();
           currentApiMessageId = event.message.id;
           response = withUsage(NO_TOKENS, event.message.usage);
         } else if (event.type === "message_delta") {
@@ -866,7 +914,7 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       }
 
       case "user": {
-        if (message.parent_tool_use_id) return;
+        if (message.parent_tool_use_id || ("isReplay" in message && message.isReplay)) return;
         const content = message.message.content;
         if (typeof content === "string") return;
         for (const block of content) {
@@ -940,9 +988,11 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       else if (process.getuid?.() === 0) env.IS_SANDBOX = process.env.IS_SANDBOX ?? "1";
 
       result = undefined;
+      answer = undefined;
       apiError = undefined;
       // The level is per CLI process, and each attempt starts a new one.
       background = [];
+      foreground.clear();
       sandboxMissing = false;
       stderrTail = "";
       let failure: unknown;
@@ -950,9 +1000,13 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       store = session.store;
       if (store && !store.resumed) started.push({ id: store.sessionId, cwd: dirs.workdir });
       const confinement = confinementOptions(request, attempt, dirs);
+      const turnInput = new TurnInput(session.prompt);
+      input = turnInput;
+      let stopListening = () => {};
+      let givingUp: ReturnType<typeof setTimeout> | undefined;
       try {
         run = query({
-          prompt: session.prompt,
+          prompt: turnInput.messages(),
           options: {
             ...cliOptions((data) => {
               stderrTail = (stderrTail + data).slice(-STDERR_TAIL_CHARS);
@@ -975,42 +1029,80 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
             ...sessionOptions(store),
             // The prompt is user text: no slash commands or @file expansion.
             verbatimPrompts: true,
+            extraArgs: REPLAY_MESSAGES,
             cwd: dirs.workdir,
             env,
           },
         });
         if (signal.aborted) onAbort();
+        stopListening =
+          context.steering?.listen((message) => {
+            turnInput.push(message);
+            stepAside();
+          }) ?? stopListening;
         // Thinking is adaptive: Claude decides how deep to go, guided by the
         // effort when one is configured. Report it next to the model so the
         // workers page shows what the run is doing.
         progress({ thinking: effort ?? "adaptive" });
         /** The reply is done and the query is being closed: the rest of the stream is ignored. */
         let closing = false;
-        for await (const message of run) {
-          // Nothing produced after a stop is reported.
-          if (signal.aborted) break;
-          if (closing) continue;
-          handle(message);
-          // The reply is done, but Claude Code keeps the query open while
-          // anything it started in the background still runs, and wakes the
-          // model each time one ends: a server left running held the turn
-          // open for up to its two-hour limit. The turn ends with the reply.
-          // The prompt is a string, so Claude Code's input is closed and
-          // `stopTask()` never reaches it; closing the query ends the CLI,
-          // which stops its background tasks as it exits. The stream ends
-          // once it has, so the loop goes on until then.
-          if (message.type === "result" && background.length) {
-            closing = true;
+        // The reply is done, but Claude Code keeps the query open while
+        // anything it started in the background still runs, and wakes the
+        // model each time one ends: a server left running held the turn
+        // open for up to its two-hour limit. The turn ends with the reply:
+        // closing the query ends the CLI, which stops its background tasks
+        // as it exits. The stream ends once it has, so the loop below goes on
+        // until then.
+        const finish = () => {
+          stopListening();
+          turnInput.end();
+          if (closing || (!background.length && !turnInput.unanswered)) return;
+          closing = true;
+          if (background.length) {
             const names = background.map((t) => JSON.stringify(t.description)).join(", ");
             context.log(
               `[claude] The reply is done; stopping ${background.length} background task(s)` +
                 ` still running: ${names}.`
             );
-            run.close();
           }
+          run?.close();
+        };
+        for await (const message of run) {
+          // Nothing produced after a stop is reported.
+          if (signal.aborted) break;
+          if (closing) continue;
+          handle(message);
+          if (message.type !== "result") continue;
+          clearTimeout(givingUp);
+          if (message.subtype !== "success" || message.is_error) {
+            // The reply was done, and only the answer to a later message failed
+            // before it began: that message starts a run of its own.
+            if (answer && turnInput.unanswered) {
+              result = answer;
+              apiError = undefined;
+            }
+            finish();
+            continue;
+          }
+          readMessages();
+          answer = message;
+          // Claude Code goes on with a message it hasn't taken up yet, and
+          // tells the model about a command that ends.
+          if (turnInput.waiting) continue;
+          const running = background.filter((task) => moved.has(task.task_id));
+          if (!running.length) {
+            finish();
+            continue;
+          }
+          progress({ step: running.length === 1 ? "Waiting for a command" : "Waiting for commands" });
+          givingUp = setTimeout(finish, MOVED_COMMANDS_TIMEOUT_MS);
         }
       } catch (err) {
         failure = err;
+      } finally {
+        clearTimeout(givingUp);
+        stopListening();
+        turnInput.end();
       }
       if (signal.aborted) break;
 

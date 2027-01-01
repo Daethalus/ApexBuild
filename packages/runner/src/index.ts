@@ -55,12 +55,14 @@ import { platformTools } from "./platform-tools.ts";
 import { borrowedCopies } from "./git/copies.ts";
 import { GitWorkspace } from "./git/workspace.ts";
 import { applyEnvironmentVariables } from "./environment-variables.ts";
+import { requestEndpoint } from "./model-endpoints.ts";
 import { applyModelSecrets, knownCredentials, useModelSecret } from "./model-secrets.ts";
 import { addCredential, redactEvent, redactJsonLine, setRedactionValues } from "./redact.ts";
 // The agent implementations ("runtimes") the runner can run.
 import { loadRuntime, preloadRuntimes } from "./runtimes.ts";
 import { startTitling, TITLE_GRACE_MS } from "./title.ts";
 import { reportFatalSignals, RUNNER_TITLE, ToolActivity } from "./signals.ts";
+import { Steering } from "./steering.ts";
 import { canContinueWith, restoreTranscript, transcriptDir, TranscriptSync } from "./transcript.ts";
 import { hasEarlierFiles, workdirNote } from "./workdir.ts";
 import { workspaceState } from "./workspace-state.ts";
@@ -193,18 +195,24 @@ async function main() {
   }
   // A model check runs no agent: it only reports the runtimes' models.
   if ("discovery" in assigned) {
-    setRedactionValues([], [token, ...(await knownCredentials(assigned.discovery.modelSecrets))]);
+    setRedactionValues([], [
+      token,
+      ...(await knownCredentials(assigned.discovery.modelSecrets)),
+      ...(assigned.discovery.modelEndpoints ?? []).map(({ apiKey }) => apiKey),
+    ]);
     await runModelCheck(backend, assigned.discovery);
     return;
   }
   const job = assigned.assignment;
   /** The user's secrets to try each runtime with, best first. */
   const choices = job.secretChoices ?? [];
+  const endpoints = job.modelEndpoints ?? [];
   // Mask the run's secret values in everything the runner logs or sends.
   setRedactionValues(Object.values(job.environmentVariables ?? {}), [
     token,
     ...(await knownCredentials(job.modelSecrets)),
     ...choices.flat().map(({ value }) => value),
+    ...endpoints.map(({ apiKey }) => apiKey),
   ]);
   // The workspace's environment variables, before the model credentials and
   // before any runtime reads the environment.
@@ -214,7 +222,7 @@ async function main() {
   const secrets = applyModelSecrets(job.modelSecrets);
   if (secrets.length) log(`Using the session user's ${secrets.join(", ")}.`);
   // Start model discovery alongside the run: it must not delay the reply.
-  const stopModelReporter = startModelReporter(backend);
+  const stopModelReporter = startModelReporter(backend, endpoints);
   const confinement = confinementFor(job);
   const guardedAdvice = confinement === "workdir" && job.fullAccessOffered === true ? GUARDED_ADVICE : undefined;
   log(
@@ -274,9 +282,16 @@ async function main() {
     },
     health: () => health.snapshot(),
   });
+  // What the user writes for the agent while it works. The first may come before
+  // the agent starts: it gets them as soon as it does.
+  const steering = new Steering({
+    restore: (files) => restoreFiles({ files, workdir, backend, log, signal: stop.signal }),
+    log,
+  });
   const commands = new AbortController();
   void backend.listenForCommands((command) => {
     if (command.type === "cancel") stopWith("cancel");
+    else if (command.type === "message") steering.receive(command.message);
   }, commands.signal);
 
   const emit = (event: RunnerEventBody) => {
@@ -287,7 +302,7 @@ async function main() {
   };
   const tracker = new AgentTracker(job.agent.name, emit);
   /** The current attempt's reply; each runtime tried starts a fresh one. */
-  let reply = new ReplyWriter(emit);
+  let reply = new ReplyWriter(emit, (id) => steering.read(id));
   // Nothing the agent produces after a stop is reported.
   stop.signal.addEventListener("abort", () => reply.finish(), { once: true });
   emit({ type: "run-started" });
@@ -309,7 +324,7 @@ async function main() {
   const gitTools = gitWorkspace?.tools() ?? [];
   // Then the session's files, into ./attachments/. One that fails is skipped
   // and the agent is told.
-  const { missing, restored } = await restoreFiles({
+  const { missing } = await restoreFiles({
     files: job.files ?? [],
     workdir,
     backend,
@@ -376,10 +391,11 @@ async function main() {
   // as soon as it arrives.
   const titling = job.generateTitle
     ? startTitling(job.agent.runtimes, job.prompt, {
+        sessionId: job.sessionId,
         load: loadRuntime,
         log,
         saveSecret,
-        credential: (index) => choices[index]?.[0]?.name,
+        secret: (index) => choices[index]?.[0],
         report: (title) => emit({ type: "session-title", title }),
       })
     : undefined;
@@ -391,11 +407,16 @@ async function main() {
     guardedAdvice,
     secrets: (index) => choices[index] ?? [],
     run: async (agent, runtime, secret) => {
+      const endpoint = requestEndpoint(runtime, secret, job.sessionId);
+      if (endpoint && "error" in endpoint) {
+        return { outcome: { status: "failed", error: endpoint.error }, started: false };
+      }
       if (secret) {
-        useModelSecret(secret);
+        // An endpoint's key goes with the request, not into the environment.
+        if (!secret.endpoint) useModelSecret(secret);
         log(`${runtimeLabel(runtime)} uses the model secret "${secret.label}" (${secret.name}).`);
       }
-      reply = new ReplyWriter(emit);
+      reply = new ReplyWriter(emit, (id) => steering.read(id));
       tracker.beginAttempt();
       // Stopped while the runtime was loading: the abort listener closed the old reply.
       if (stop.signal.aborted) reply.finish();
@@ -418,6 +439,7 @@ async function main() {
         model: runtime.model,
         ...(runtime.thinking && { thinking: runtime.thinking }),
         ...(secret && { credential: secret.name }),
+        ...(endpoint && { endpoint }),
         tools: [...platformTools(job.tools ?? [], backend), ...gitTools, ...fileTools],
         builtinSubagents: (job.role ?? "manager") === "worker",
         confinement,
@@ -428,6 +450,7 @@ async function main() {
         reply,
         progress: (update) => tracker.update(update),
         transcript: transcript.file,
+        steering,
         signal: stop.signal,
         log,
         saveSecret,
@@ -435,13 +458,13 @@ async function main() {
       }, workdir);
       return { outcome, started: reply.started };
     },
-    onFallback: (runtime, error, next) =>
+    onNextRuntime: (runtime, error, next) =>
       void reportIssue(
         "runtime_failed",
-        `${runtimeLabel(runtime)} failed before replying; falling back to ${runtimeLabel(next)}: ${error}`,
+        `${runtimeLabel(runtime)} failed before replying; trying ${runtimeLabel(next)}: ${error}`,
         { runtime: runtime.id, model: runtime.model.id, next: next.id, error }
       ),
-    onSecretFallback: (runtime, error, secret, next) => {
+    onNextSecret: (runtime, error, secret, next) => {
       tracker.update({ step: "Trying another model secret" });
       void reportIssue(
         "runtime_failed",
@@ -454,7 +477,7 @@ async function main() {
         status: "running",
         runtime: runtime.name,
         model: runtime.model.name,
-        step: index === 0 ? "Starting the agent" : `Falling back to ${runtimeLabel(runtime)}`,
+        step: index === 0 ? "Starting the agent" : `Trying ${runtimeLabel(runtime)}`,
       }),
     signal: stop.signal,
     log,
@@ -487,8 +510,8 @@ async function main() {
   if (outcome.status === "completed" && !stopReason) await titling?.settle(TITLE_GRACE_MS);
   titling?.cancel();
 
-  // The server keeps or deletes the session's files by this.
-  const workspace = reporter.closed ? undefined : await workspaceState(workdir, restored);
+  // The server keeps or deletes the working directory by this.
+  const workspace = reporter.closed ? undefined : await workspaceState(workdir, (await gitWorkspace?.folders()) ?? []);
   // And the worker's copies of repositories by this.
   const copies = workspace && (await borrowedCopies(workdir));
   if (copies) workspace.copies = copies;

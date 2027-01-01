@@ -125,3 +125,24 @@ test("a worker's problem, sessions of others and unknown numbers are said", asyn
   await page.keyboard.press("Escape");
   await expect(card(page, "build-box")).toHaveCount(0);
 });
+
+test("a worker with a GPU says how much of it is in use, of several the average", async ({ page }) => {
+  const worker = (id: string, gpu: boolean, gpuPercents?: number[]): OverviewWorker => ({
+    ...builtIn,
+    id,
+    builtIn: false,
+    load: { ...builtIn.load, ...(gpuPercents && { gpuPercents }) },
+    settings: { ...builtIn.settings, gpu },
+  });
+  await serve(page, worker("one", true, [62]), worker("several", false, [100, 3, 0]), worker("silent", true), worker("none", false));
+  await page.goto("/");
+  const gpu = (name: string) => card(page, name).getByRole("meter", { name: "GPU" });
+  await expect(gpu("one")).toHaveAttribute("aria-valuenow", "62");
+  await expect(card(page, "one")).toContainText("GPU62%");
+  await expect(gpu("several")).toHaveAttribute("aria-valuenow", "34");
+  await expect(card(page, "several").getByTitle("3 GPUs: 100%, 3%, 0%")).toHaveText("GPU34%");
+  // Its runs get a GPU, so that the number is missing is said.
+  await expect(card(page, "silent").getByTitle("Not known")).toHaveText("GPU–");
+  await expect(card(page, "none")).toContainText("Memory");
+  await expect(card(page, "none").getByText("GPU")).toHaveCount(0);
+});

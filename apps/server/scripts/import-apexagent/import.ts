@@ -110,7 +110,14 @@ class Import {
       },
     },
     account_model_secrets: {
-      added: { id: () => null, label: () => null, last_used_at: () => null },
+      added: {
+        id: () => null,
+        label: () => null,
+        last_used_at: () => null,
+        base_url: () => null,
+        api: () => null,
+        endpoint_catalog: () => null,
+      },
       change: (row) => this.modelSecret(row),
     },
     git_credentials: { gone: ["workspace_id"] },
@@ -152,7 +159,7 @@ class Import {
       },
     },
     run_transcripts: { added: { model_secret_id: () => null } },
-    subagents: { gone: ["stats"] },
+    subagents: { gone: ["stats"], added: { worker: () => null } },
   };
 
   /** ApexBuild binds a value to the secret's id, which ApexAgent hasn't got, and gives each a name. */

@@ -227,6 +227,8 @@ export type Subagent = {
   step: string;
   model?: string;
   runtime?: string;
+  /** The worker its manager chose for it (`WorkerInfo.id`). Absent: any takes it. */
+  worker?: string;
   task: { id: string; number: number } | null;
   error?: string;
   /** Its runs, one per attempt, oldest first. */
@@ -450,6 +452,11 @@ export type RunStatus = "queued" | "running" | "completed" | "cancelled" | "fail
  * before it ends, it becomes a user message and a run of its own, in queue
  * order. The composer shows the queue above its input, so people can see what
  * waits and take a message back before it starts.
+ *
+ * One sent into the running reply (`ChatRequest.steer`, `POST …/queue/:messageId`)
+ * waits here too, `steering`, until the agent reads it: then it joins the
+ * conversation and the same run goes on with it. If the run ends first, it
+ * starts its own like any other.
  */
 export type QueuedMessage = {
   /** The id the user message gets, which is also how the queue is addressed. */
@@ -462,6 +469,8 @@ export type QueuedMessage = {
   agentId?: string;
   /** ISO 8601 */
   createdAt?: string;
+  /** On its way to the agent that is replying now, which hasn't read it yet. It can't be taken back. */
+  steering?: true;
 };
 
 /** How a run was started: by a person, by the platform continuing a session, by a manager spawning a subagent, or by a workflow's agent node. */
@@ -588,6 +597,11 @@ export type ChatRequest =
        * `ChatOptions.files.maxPerMessage`.
        */
       attachments?: string[];
+      /**
+       * Don't wait for the reply in progress to end: give the message to the
+       * agent while it works. Without a reply in progress it changes nothing.
+       */
+      steer?: boolean;
       regenerate?: false;
     }
   | { regenerate: true; agentId?: string };
@@ -602,6 +616,9 @@ export type StartRunResponse = {
   /** Where the message waits, when it didn't start a run. */
   queued?: QueuedMessage;
 };
+
+/** Returned by `POST /api/sessions/:id/queue/:messageId`: the message, on its way to the agent if a reply is in progress. */
+export type SendQueuedResponse = { queued: QueuedMessage };
 
 /**
  * Events on a session's event log, streamed by `GET /api/sessions/:id/events`
@@ -666,6 +683,37 @@ export type AccountSession = SessionSummary & {
   workspace: WorkspaceRef | null;
   /** Directors use it. */
   autonomy: SessionAutonomy;
+};
+
+/**
+ * What a session is doing or how its last run ended, as the icon beside its
+ * title says it. `working`: a run is queued or running, or it waits for its
+ * subagents.
+ */
+export const SESSION_STATUSES = ["working", "completed", "failed", "cancelled"] as const;
+export type SessionStatus = (typeof SESSION_STATUSES)[number];
+
+/** `null` for a session that never ran. The server's `hasStatus` is the same in SQL. */
+export function sessionStatus(
+  session: Pick<SessionSummary, "activeRun" | "lastRun" | "waitingForSubagents">
+): SessionStatus | null {
+  if (session.activeRun || session.waitingForSubagents) return "working";
+  const ended = session.lastRun?.status;
+  return SESSION_STATUSES.find((status) => status === ended) ?? null;
+}
+
+/** The time a list takes the newest sessions by: the last change, or when they were started. */
+export const RECENT_SESSION_ORDERS = ["updated", "created"] as const;
+
+/** `GET /api/sessions?recent=`: which sessions are the recent ones. Pinned ones are listed whatever it says. */
+export type RecentSessionsQuery = {
+  /** Only a workspace's, by its slug or id, or the `director`'s. */
+  workspace?: string;
+  status?: SessionStatus;
+  /** Only the ones changed in the last so many times 24 hours. */
+  days?: number;
+  /** `updated` when left out. */
+  sort?: (typeof RECENT_SESSION_ORDERS)[number];
 };
 
 export type AccountSessionsResponse = {

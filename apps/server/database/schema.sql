@@ -8,6 +8,9 @@ CREATE TABLE `account_model_secrets` (
 	`label` text NOT NULL,
 	`value_ciphertext` text NOT NULL,
 	`value_hint` text NOT NULL,
+	`base_url` text,
+	`api` text,
+	`endpoint_catalog` text,
 	`last_used_at` integer,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
@@ -29,6 +32,7 @@ CREATE TABLE `agents` (
 	`full_access` integer DEFAULT false NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
+	`model_turns` text DEFAULT '[]' NOT NULL,
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
 );
@@ -153,6 +157,7 @@ CREATE TABLE `director_agents` (
 	`runtimes` text NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
+	`model_turns` text DEFAULT '[]' NOT NULL,
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
 );
 
@@ -474,6 +479,7 @@ CREATE TABLE `queued_messages` (
 	`agent_id` text,
 	`text` text NOT NULL,
 	`created_at` integer NOT NULL,
+	`steer_run_id` text,
 	FOREIGN KEY (`session_id`) REFERENCES `sessions`(`id`) ON UPDATE no action ON DELETE cascade
 );
 
@@ -733,6 +739,7 @@ CREATE TABLE `subagents` (
 	`title` text NOT NULL,
 	`prompt` text NOT NULL,
 	`task_id` text,
+	`worker` text,
 	`run_id` text NOT NULL,
 	`attempts` integer DEFAULT 1 NOT NULL,
 	`status` text DEFAULT 'queued' NOT NULL,

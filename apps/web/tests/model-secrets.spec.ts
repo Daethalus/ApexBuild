@@ -119,3 +119,140 @@ test("an agent's provider list has each provider once", async ({ page }) => {
   expect(names.length).toBeGreaterThan(0);
   expect(new Set(names).size).toBe(names.length);
 });
+
+test("an OpenAI-compatible API is added with its own URL, and its models are waited for", async ({ page }) => {
+  const list = structuredClone(fixtures["/api/account/model-secrets"]) as { secrets: Record<string, unknown>[] };
+  const sent: { method: string; body: Record<string, unknown> }[] = [];
+  let loads = 0;
+  await page.route("**/api/account/model-secrets", async (route) => {
+    if (route.request().method() === "GET") {
+      const own = list.secrets.find(({ id }) => id === "own");
+      // The model check takes a moment.
+      if (own && ++loads > 1) Object.assign(own.endpoint as object, { models: 12 });
+      return route.fulfill({ json: list });
+    }
+    const body = route.request().postDataJSON();
+    sent.push({ method: "POST", body });
+    const secret = {
+      id: "own",
+      name: body.name,
+      label: "openrouter.ai",
+      hint: "7777",
+      readable: true,
+      updatedAt: new Date().toISOString(),
+      endpoint: { ...body.endpoint, models: null, error: null },
+    };
+    list.secrets.push(secret);
+    return route.fulfill({ status: 201, json: { secret } });
+  });
+  await page.route("**/api/account/model-secrets/own", async (route) => {
+    const body = route.request().postDataJSON();
+    sent.push({ method: "PATCH", body });
+    const own = list.secrets.find(({ id }) => id === "own")!;
+    own.endpoint = { ...body.endpoint, models: null, error: "The service refused the key (401)." };
+    return route.fulfill({ json: { secret: own } });
+  });
+  await page.goto("/settings/model-secrets");
+  await page.getByRole("button", { name: "Add secret" }).click();
+  const dialog = page.getByRole("dialog");
+  // Found by the name of a service, too.
+  await dialog.getByPlaceholder("Search providers").fill("openrouter");
+  await dialog.getByRole("option", { name: /OpenAI-compatible API/ }).click();
+  const save = dialog.getByRole("button", { name: "Save" });
+  await expect(save).toBeDisabled();
+
+  await dialog.getByLabel("Base URL").fill("https://openrouter.ai/api/v1/chat/completions");
+  await save.click();
+  await expect(dialog.getByRole("alert")).toContainText('Leave "/chat/completions" out');
+  await dialog.getByLabel("Base URL").fill("https://openrouter.ai/api/v1/");
+  await expect(dialog.getByRole("radio", { name: /^Responses/ })).toBeChecked();
+  await dialog.getByLabel(/^API key/).fill("sk-or-7777");
+  await save.click();
+
+  const own = page.getByRole("list", { name: "OpenAI-compatible API secrets" }).getByRole("listitem");
+  await expect(own).toContainText("openrouter.ai/api/v1 · Responses · API key ••••7777");
+  await expect(own).toContainText("Reading its models…");
+  await expect(own).toContainText("12 models to choose in Agents");
+  const endpoint = { baseUrl: "https://openrouter.ai/api/v1", api: "responses" };
+  expect(sent).toEqual([{ method: "POST", body: { name: "OPENAI_COMPATIBLE_API_KEY", value: "sk-or-7777", endpoint } }]);
+
+  // The key goes to another address only when it is entered again; another API is the same address.
+  await page.getByRole("button", { name: "Edit OpenAI-compatible API openrouter.ai" }).click();
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel("Base URL").fill("https://other.example.com/v1");
+  await expect(save).toBeDisabled();
+  await expect(dialog.getByPlaceholder("Enter the key for the new base URL")).toBeVisible();
+  await dialog.getByLabel("Base URL").fill("https://openrouter.ai/api/v1");
+  await dialog.getByText("Chat Completions", { exact: true }).click();
+  await save.click();
+  await expect(own).toContainText("The service refused the key (401).");
+  expect(sent.at(-1)).toEqual({ method: "PATCH", body: { endpoint: { ...endpoint, api: "chat-completions" } } });
+});
+
+test("a known service is added with its key alone, and shown by its name", async ({ page }) => {
+  const list = structuredClone(fixtures["/api/account/model-secrets"]) as { secrets: Record<string, unknown>[] };
+  const sent: Record<string, unknown>[] = [];
+  await page.route("**/api/account/model-secrets", async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: list });
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    const endpoint = { baseUrl: "https://service.example.com/v1", api: "responses", models: 9, error: null };
+    const secret = { id: body.name, name: body.name, label: "API key", hint: "7777", readable: true, updatedAt: new Date().toISOString(), endpoint };
+    list.secrets.push(secret);
+    return route.fulfill({ status: 201, json: { secret } });
+  });
+  await page.goto("/settings/model-secrets");
+  const dialog = page.getByRole("dialog");
+  for (const [provider, search, key, name] of [
+    ["Command Code", "command", "API key", "COMMAND_CODE_API_KEY"],
+    ["Vercel Token Pass", "vercel", "AI Gateway API key", "VERCEL_TOKEN_PASS_API_KEY"],
+  ]) {
+    await page.getByRole("button", { name: "Add secret" }).click();
+    await dialog.getByPlaceholder("Search providers").fill(search);
+    await dialog.getByRole("option", { name: new RegExp(`^${provider}`) }).click();
+    await expect(dialog.getByRole("heading")).toHaveText(`Add a secret for ${provider}`);
+    await expect(dialog.getByLabel("Base URL")).toHaveCount(0);
+    await expect(dialog.getByRole("radio")).toHaveCount(0);
+    await dialog.getByLabel(key, { exact: true }).fill("key-7777");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    expect(sent.at(-1)).toEqual({ name, value: "key-7777" });
+
+    const own = page.getByRole("list", { name: `${provider} secrets` }).getByRole("listitem");
+    await expect(own).toContainText(`${key} ••••7777`);
+    await expect(own).toContainText("9 models to choose in Agents");
+    await expect(own).not.toContainText("service.example.com");
+    await page.getByRole("button", { name: `Remove ${provider} API key` }).click();
+    await expect(dialog).toContainText(`Agents that use a model at ${provider} need another one`);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+  }
+});
+
+test("a known service's models are listed under its name", async ({ page }) => {
+  const catalog = structuredClone(fixtures["/api/runtimes"]) as { runtimes: { id: string; models: object[] }[] };
+  catalog.runtimes
+    .find(({ id }) => id === "pi-coding-agent")!
+    .models.push({ id: "vercel-token-pass#zai/glm-5.4", name: "GLM 5.4", provider: "vercel-token-pass" });
+  await page.route("**/api/runtimes", (route) => route.fulfill({ json: catalog }));
+  await page.goto("/acme/agents/new");
+  await page.getByRole("combobox", { name: "Primary runtime" }).click();
+  await page.getByRole("option", { name: "Pi", exact: true }).click();
+  await page.getByRole("combobox", { name: "Primary provider" }).click();
+  await page.getByRole("option", { name: "Vercel Token Pass" }).click();
+  await expect(page.getByRole("combobox", { name: "Primary model" })).toContainText("GLM 5.4");
+});
+
+test("an endpoint's models are listed under its address, apart from OpenAI's", async ({ page }) => {
+  const catalog = structuredClone(fixtures["/api/runtimes"]) as { runtimes: { id: string; models: object[] }[] };
+  const baseUrl = "https://api.groq.com/openai/v1";
+  for (const runtime of catalog.runtimes) {
+    if (runtime.id === "claude-agent-sdk") continue;
+    runtime.models.push({ id: `${baseUrl}#meta-llama/llama-4`, name: "Llama 4", provider: baseUrl });
+  }
+  await page.route("**/api/runtimes", (route) => route.fulfill({ json: catalog }));
+  await page.goto("/acme/agents/new");
+  await page.getByRole("combobox", { name: "Model 1 runtime" }).click();
+  await page.getByRole("option", { name: "Pi", exact: true }).click();
+  await page.getByRole("combobox", { name: "Model 1 provider" }).click();
+  await page.getByRole("option", { name: "api.groq.com/openai/v1" }).click();
+  await expect(page.getByRole("combobox", { name: "Model 1", exact: true })).toContainText("Llama 4");
+});

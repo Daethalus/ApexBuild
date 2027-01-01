@@ -56,7 +56,11 @@ export type WorkerSettings = {
   sessionData: SessionDataSettings;
 };
 
-/** How long a session's files stay on the worker between its runs. Null: never, or no limit. */
+/**
+ * How long the files of a session stay on the worker when its repositories may
+ * have work that couldn't be pushed. All others are deleted once the session is
+ * idle. Null: never, or no limit.
+ */
 export type SessionDataSettings = {
   /** Pack the files of a session that was idle this long into one compressed archive. */
   compactAfterHours: number | null;
@@ -218,4 +222,6 @@ export type WorkerLoad = {
   memory?: { usedBytes: number; totalBytes: number };
   /** Of all its disks together, on average since the last heartbeat. Whole numbers. */
   disk?: { readBytesPerSecond: number; writtenBytesPerSecond: number };
+  /** 0 to 100 for each NVIDIA GPU, on average over the last seconds. Never empty. */
+  gpuPercents?: number[];
 };

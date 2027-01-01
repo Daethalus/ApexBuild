@@ -14,6 +14,7 @@ export const PLATFORM_TOOLS = [
   "search_sessions",
   "get_session",
   "list_agents",
+  "list_workers",
   "spawn_subagents",
   "list_subagents",
   "get_subagent",
@@ -126,6 +127,46 @@ export type GetSessionInput = {
 
 export type ListAgentsInput = Record<string, never>;
 
+export type ListWorkersInput = Record<string, never>;
+
+/** What `list_workers` returns: the workers that take the workspace's work, the one that goes first at the top. */
+export type WorkspaceWorkerList = {
+  /** The workspace's own sessions, on all of them. */
+  workspace: { sessionsRunning: number; sessionsWaiting: number };
+  workers: WorkerListing[];
+};
+
+/** A worker as a manager chooses by it. What the worker hasn't said is absent. */
+export type WorkerListing = {
+  /** Its id; `local` for the built-in one. */
+  name: string;
+  /** A run of this workspace can start there, once a slot is free. */
+  available: boolean;
+  /** Why not. */
+  why?: string;
+  /** It runs the manager that asks. */
+  runsYou?: true;
+  /** `WorkerSettings.priority`. */
+  priority: number;
+  /** `running` and `free` count every workspace's. */
+  sessions: { running: number; inThisWorkspace: number; max: number; free: number };
+  /** `machine`: directly on it, with full access; `machine-restricted`: guarded (architecture.md §10). */
+  runsIn: "container" | "vm" | "machine" | "machine-restricted";
+  /** E.g. "linux x64". */
+  system?: string;
+  gpu: {
+    /** Subagents there can use it. */
+    usable: boolean;
+    name?: string;
+    /** 0 to 100 for each GPU. */
+    usedPercent?: number[];
+    note?: string;
+  };
+  /** The machine's, in GiB. `perSessionGb` null: no limit of its own. */
+  memory: { totalGb?: number; freeGb?: number; perSessionGb: number | null };
+  cpu: { usedPercent?: number; perSession: number | null };
+};
+
 export type SpawnSubagentsInput = {
   subagents: {
     agent: string;
@@ -134,6 +175,8 @@ export type SpawnSubagentsInput = {
     task?: TaskRef;
     /** Session files to give the subagent, by path ("attachments/report.pdf") or id. */
     files?: string[];
+    /** The only worker to run it, a name from `list_workers`. Left out or "any": any. */
+    worker?: string;
   }[];
 };
 
@@ -150,6 +193,8 @@ export type RetrySubagentInput = {
   note?: string;
   /** Another worker agent to run it (id or name). Its own agent by default. */
   agent?: string;
+  /** Another worker to run it on, or "any". By default the one chosen for it. */
+  worker?: string;
 };
 
 export type ListRepositoriesInput = { query?: string };

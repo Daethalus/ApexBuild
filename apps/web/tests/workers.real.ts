@@ -135,7 +135,7 @@ test("a server admin adds a worker, starts it with the shown command and removes
   await row.getByRole("button", { name: "Remove build-box" }).click();
   const exited = new Promise((resolve) => worker.once("exit", resolve));
   await dialog.getByRole("button", { name: "Remove worker" }).click();
-  await expect(page.getByText("build-box was removed. 2 runs it was working on failed.")).toBeVisible();
+  await expect(page.getByText("build-box was removed. 2 of its runs failed.")).toBeVisible();
   await expect(row).toHaveCount(0);
   expect(await exited).toBe(1);
 });

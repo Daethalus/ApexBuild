@@ -89,6 +89,7 @@ import type {
 } from "@apex/protocol/workflows";
 import type { OrganizationRole } from "../../lib/organizations/types.ts";
 import type { WorkspaceRole } from "../../lib/workspaces/types.ts";
+import { type EndpointCatalog, MODEL_ENDPOINT_APIS } from "@apex/protocol/model-endpoints";
 import { MODEL_SECRET_STRATEGIES } from "@apex/protocol/model-secrets";
 import type { KnowledgeLevel } from "@apex/protocol/knowledge";
 
@@ -115,12 +116,14 @@ const enumColumn = <const T extends readonly [string, ...string[]]>(values: T) =
  */
 export type StoredRunAssignment = Omit<
   RunAssignment,
-  "isolation" | "fullAccessOffered" | "git" | "modelSecrets" | "secretChoices" | "environmentVariables"
+  "isolation" | "fullAccessOffered" | "git" | "modelSecrets" | "secretChoices" | "modelEndpoints" | "environmentVariables"
 >;
 
 export const sessionKind = enumColumn(["chat", "subagent", "workflow", "task", "director"]);
 
 export const modelSecretStrategy = enumColumn(MODEL_SECRET_STRATEGIES);
+
+const modelEndpointApi = enumColumn(MODEL_ENDPOINT_APIS);
 
 /**
  * Accounts that can sign in. A user signs in with a password, an OAuth
@@ -171,10 +174,12 @@ export const directorAgents = sqliteTable(
     name: text("name").notNull().default("Director"),
     /** System prompt: how the user wants their director to work. */
     instructions: text("instructions").notNull(),
-    /** Runtime/model chain, primary first (same shape as an agent's). */
+    /** The models it runs on (same shape as an agent's). */
     runtimes: jsonb("runtimes").$type<RuntimeChoice[]>().notNull(),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
     updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
+    /** As in `agents`. */
+    modelTurns: jsonb("model_turns").$type<string[]>().notNull().default([]),
   },
   (t) => [uniqueIndex("director_agents_user_idx").on(t.userId)]
 );
@@ -201,6 +206,11 @@ export const accountModelSecrets = sqliteTable(
     valueCiphertext: text("value_ciphertext").notNull(),
     /** The value's last 4 characters, for settings. */
     valueHint: text("value_hint").notNull(),
+    /** For an OpenAI-compatible endpoint: its base URL and which API it speaks. Null for every other secret. */
+    baseUrl: text("base_url"),
+    api: modelEndpointApi("api"),
+    /** The endpoint's models as a runner last read them. Null: not since the endpoint or its key changed. */
+    endpointCatalog: jsonb("endpoint_catalog").$type<EndpointCatalog>(),
     /** When a run last started with it. Null: never. */
     lastUsedAt: timestamptz("last_used_at"),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
@@ -1190,6 +1200,12 @@ export const queuedMessages = sqliteTable(
     /** What the person wrote. Empty when the message only carries files. */
     text: text("text").notNull(),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
+    /**
+     * The run whose agent is to read it while it works. It leaves the queue
+     * when the runner says the agent read it; if the run ends first, it is a
+     * message like any other here. Not a FK: a run that is over means nothing.
+     */
+    steerRunId: text("steer_run_id"),
   },
   (t) => [
     uniqueIndex("queued_messages_session_message_idx").on(t.sessionId, t.messageId),
@@ -1804,7 +1820,7 @@ export const agents = sqliteTable(
     description: text("description").notNull().default(""),
     role: agentRole("role").notNull(),
     instructions: text("instructions").notNull(),
-    /** Primary runtime first, then fallbacks. Checked against the catalog on write. */
+    /** The models it runs on, with their priorities. Checked against the catalog on write. */
     runtimes: jsonb("runtimes").$type<RuntimeChoice[]>().notNull(),
     isDefault: boolean("is_default").notNull().default(false),
     /**
@@ -1815,6 +1831,11 @@ export const agents = sqliteTable(
     fullAccess: boolean("full_access").notNull().default(false),
     createdAt: timestamptz("created_at").notNull().$defaultFn(now),
     updatedAt: timestamptz("updated_at").notNull().$defaultFn(now),
+    /**
+     * Whose turn it is among models with the same priority: those that had
+     * one, the latest last, as `<runtime>/<model>` (`model-turns.ts`).
+     */
+    modelTurns: jsonb("model_turns").$type<string[]>().notNull().default([]),
   },
   (t) => [
     // Names are unique among one member's agents, ignoring case.
@@ -1958,6 +1979,11 @@ export const subagents = sqliteTable(
     title: text("title").notNull(),
     prompt: text("prompt").notNull(),
     taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    /**
+     * The worker its manager chose: no other takes its runs (`servesRun`). Null:
+     * any. Not a FK: a worker can be removed.
+     */
+    worker: text("worker"),
     /**
      * The subagent's current run (on `sessionId`). `retry_subagent` replaces
      * it with a new run on the same session.

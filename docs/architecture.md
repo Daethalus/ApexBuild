@@ -433,8 +433,8 @@ caller may not open it says only that there is one, also to an admin. The settin
 and what is installed on the machine.
 
 **Heartbeats.** A worker reports every 5 seconds: the sandboxes it holds, and as
-far as it has them its capabilities, its status, its machine's CPU, memory and
-disk use (the last report only, there is no history), its images and, at most once a
+far as it has them its capabilities, its status, its machine's CPU, memory, disk and
+GPU use (the last report only, there is no history), its images and, at most once a
 minute, the session files and copies of repositories it keeps. A malformed optional part is dropped, never
 the heartbeat, which keeps the lease. The answer names the sandboxes to destroy,
 this installation and the worker, the worker's settings, the images it should
@@ -462,6 +462,20 @@ restart, whoever is back first takes what is queued. A run that has started
 stays where it is. A session whose worker is full or off goes on with another, which
 clones its repositories again.
 
+**A manager's choice.** `list_workers` tells a manager which workers take its
+workspace's work (`workspace-workers.ts`): for each whether it can start a run now and
+why not, its priority, sessions and free slots, whether agents there get the GPU, the
+machine's memory and CPU use and the limits per session. That is more than the overview
+says, to every member: the GPU's name and the limits, which an agent there could see
+itself. `spawn_subagents` takes one of them as a subagent's `worker`
+(`subagents.worker`). Then no other takes its runs, whatever the priorities; a retry
+stays there unless the manager names another, or `any`. A choice that can't work
+(unknown, offline, turned off, a problem, no containers for the workspace's image) is
+refused, so the manager can make another. One that is full, or getting ready, is taken,
+and the answer says that the subagent waits. When the worker goes away later the
+subagent waits too, and its session says for what; when it is removed, the subagent
+fails, which wakes its manager.
+
 A claimed run has 2 minutes until its runner starts. While heartbeats list it as
 `creating` that is extended, up to 15 minutes after the claim: unpacking session
 files or a large image takes that long. While nobody may claim a run, its session
@@ -473,7 +487,7 @@ says why, with the worker's or the build's own message (`queue-notice.ts`).
 | `PATCH /api/workers/:id/settings` | `WorkerSettingsPatch` → the worker, which gets them with its next heartbeat. Needs a browser session: an agent with an API key could turn its own sandbox off |
 | `POST /api/workers` | `{ name, organizationId? }` → `{ worker, token }`. The only time the token is shown. Needs a browser session: an API key can't create one |
 | `POST /api/workers/:id/organization` | `{ organizationId }`, null for public → the worker |
-| `DELETE /api/workers/:id` | Revokes the token at once. The worker's runs are handled as if it had gone silent |
+| `DELETE /api/workers/:id` | Revokes the token at once. The worker's runs are handled as if it had gone silent; a subagent that was to run only there fails |
 
 A name is the worker's id: up to 64 letters, digits, `.`, `_` and `-`, starting
 with a letter or digit, and not `local`.
@@ -591,9 +605,9 @@ row of its own with a name. Adding one never changes another.
 | | |
 | --- | --- |
 | `GET /api/account/model-secrets` | `{ secrets, strategy, developmentKey }`, never a value |
-| `POST /api/account/model-secrets` | `{ name, value, label? }` adds one; `name` is the variable |
+| `POST /api/account/model-secrets` | `{ name, value, label?, endpoint? }` adds one; `name` is the variable |
 | `PATCH /api/account/model-secrets` | `{ strategy }` |
-| `PATCH`, `DELETE /api/account/model-secrets/:id` | `{ value?, label? }` changes one, or removes it |
+| `PATCH`, `DELETE /api/account/model-secrets/:id` | `{ value?, label?, endpoint? }` changes one, or removes it |
 
 Agents know nothing of this: they choose a provider's model, and the pickers
 list each provider once. A run's secret is chosen when its runner fetches it
@@ -619,7 +633,7 @@ at all when there is nothing to choose.
 
 What is known can be minutes old, so the runner gets all the candidates in order.
 When a runtime fails before it wrote any of the reply, the runner tries it with
-the next secret, and only then the agent's next runtime. A plan that runs out in
+the next secret, and only then the agent's next model (§5.11). A plan that runs out in
 the middle of a reply still ends the run; trying again chooses anew.
 
 Two things follow a secret by its id. A ChatGPT sign-in Codex refreshed goes back
@@ -627,6 +641,54 @@ to the secret it came from. And a transcript of an OpenAI model is continued onl
 with the secret that wrote it, because OpenAI encrypts the reasoning in it for
 that account and refuses another's; with another secret the session goes on from
 its text.
+
+**OpenAI-compatible APIs.** Many services speak OpenAI's inference API at a URL of
+their own: OpenRouter, Groq, vLLM, Ollama, a company's gateway. A secret named
+`OPENAI_COMPATIBLE_API_KEY` is for one of them and has an
+`endpoint: { baseUrl, api }` (`packages/protocol/src/model-endpoints.ts`). Its key may
+be empty, for a service that wants none.
+
+| `api` | Runtimes |
+| --- | --- |
+| `responses` | Codex and Pi. The service must have `/responses`; Codex speaks nothing else |
+| `chat-completions` | Pi |
+
+- **Each base URL is a provider of its own.** It is `RuntimeModel.provider`, and a
+  model's id is `<base URL>#<the service's id>`, so the same model at two services
+  stays apart. Keys for the same URL share its runs as described above.
+- **The runner reads the models**, from `GET <base URL>/models`, because only it is
+  where the agents run: `localhost` is the sandbox there, or the computer in local
+  mode without one. The model check after a change reads them, and every run does
+  again. The server never calls the URL. It keeps the list, or why it couldn't be
+  read, with the secret (`endpoint_catalog`), and Settings shows it. A read that
+  fails keeps the last list. A service without `/models` offers nothing.
+- **Only the owner's catalog has them** (`getRuntimes(userId)`), unlike the models the
+  runtimes report, which are the same for everybody.
+- **A new base URL needs the key again.** Otherwise somebody at an unlocked browser
+  could have a stored key sent to an address of their own.
+- The URL and the key come to the runtime with the run's request
+  (`AgentRequest.endpoint`), not in the runner's environment.
+- A list says little about a model, so these have no choice of thinking level and no
+  cost, and Pi sends them text only.
+- **A model can be on one API only.** Command Code says so in `supported_endpoints`,
+  whose answer is kept as `EndpointModel.apis`. Pi then uses the API the model is on,
+  Codex isn't offered what isn't on Responses, and a model on neither is left out.
+
+**Known services.** Command Code and Vercel Token Pass are such services too, but
+providers of their own in Settings, where a user only enters a key. `MODEL_SERVICES`
+(`packages/protocol/src/model-endpoints.ts`) has what ApexBuild knows about them. All
+of the above holds for them, except that the provider's id takes the place of the base
+URL: `RuntimeModel.provider` is `command-code`, and a model's id is
+`command-code#<the service's id>`. The address isn't stored, so it can change without
+touching anybody's agents.
+
+| Service | Peculiarity |
+| --- | --- |
+| Command Code | Refuses requests on a plan without the conversation's id in `CommandCode-Session-Id`, so the runner adds the session's (`AgentRequest.endpoint.headers`), also for a user's own secret with this URL. Claude models are only on Anthropic's API there, so they aren't offered |
+| Vercel Token Pass | The AI Gateway lists hundreds of models and not which ones the pass covers. `models` has the list from Vercel's docs, to be updated when it changes, and only those are kept |
+
+To add another one: an entry in `MODEL_SERVICES`, a provider with the same id in
+`MODEL_PROVIDERS`, and its secret in `model-usage-store.ts`.
 
 ### 5.9 Other devices
 
@@ -748,6 +810,31 @@ update itself, and why, before anything is stopped. So do `APEX_IMAGE`, a worker
 `ghcr.io/daethalus/apexbuild` and a name that looks like a build's. Otherwise whoever breaks into the
 server could run anything as root on every worker's machine.
 
+### 5.11 An agent's models
+
+An agent has 1 to 5 models, each with the runtime that runs it, a thinking level
+and a **priority** from 1, which goes first, to 5 (`RuntimeChoice` in
+`packages/protocol/src/agents.ts`; the field is still called `runtimes`). A request
+may leave the priority out: then it is the model's place in the list. Agents saved
+before there were priorities are read the same way, so they keep their order.
+
+- The next priority is used when the models before it can't run or fail before they
+  wrote any of the reply (`packages/runner/src/chain.ts`).
+- Models with the same priority take turns (round robin). `queueRun` decides the
+  order with `apps/server/src/server/model-turns.ts` and stores it in the run's
+  assignment, so the runner only follows a list. Whose turn it is stays in the
+  agent's row (`model_turns`: the models that had one, the latest last). Runs are
+  queued one at a time, so subagents started together are shared out too.
+- Each priority has turns of its own, and a run takes one in all of them: which
+  ones it will need isn't known when it is queued.
+- **A session keeps its model.** Among models with the same priority, the one that
+  wrote the session's last reply goes first and no turn is taken. Another model has
+  none of the prompt cached, and another runtime can't read the transcript. So turns
+  are taken by new sessions and subagents, not by every message.
+
+Turns don't look at how much of a plan is used. A model whose plan is used up is
+refused before it replies, and the run goes on with the next one.
+
 ## 6. Web contract
 
 A static single-page app: Vite, React, React Router (history mode), Tailwind 4.
@@ -760,6 +847,9 @@ Same origin as the API, so requests use relative URLs.
   says otherwise.
 - Nothing is loaded from another host: fonts, icons, syntax highlighting, math
   and diagrams are bundled.
+- The server sends the app's files and the API's JSON with gzip
+  (`apps/server/src/http/app.ts`), except to the browser on its own computer in
+  `local` mode. Event streams, users' files and the runners' API go as they are.
 - `vite dev` proxies `/api` and `/mcp` to the server on port 3000.
 - `npm run test:e2e -w apps/web` builds everything and tests it as users use it
   (`apps/web/tests/e2e`): the built server with its worker and real runners on
@@ -1020,7 +1110,7 @@ reader and subagents all go through.
   permissions it was saved with.
 - Before the model is asked, a probe in the same sandbox has to show that it
   starts and hides `CODEX_HOME`. If it doesn't, the run fails with the reason and
-  the chain falls back to the agent's next runtime.
+  the run goes on with the agent's next model.
 - `.git`, `.codex`, `.agents` and `.aws` directly in the working directory are
   read-only, so `git init` fails there. Repositories in folders below it work.
 - On Windows its sandboxes either can't deny reads, can't block loopback, or need
@@ -1124,7 +1214,8 @@ other processes and files of the same user, so with full access or in a containe
 it can still read:
 
 - the run's `CODEX_HOME/auth.json`, when Codex signs in with ChatGPT;
-- `/proc/<pid>/environ` of Codex (its one key), of Claude Code with
+- `/proc/<pid>/environ` of Codex (its one key, except an OpenAI API key, which it
+  gets over its protocol and keeps in memory), of Claude Code with
   `ANTHROPIC_AUTH_TOKEN`, and of the runner and the server (the credentials they
   were started with, not the workspace's model secrets, which come over HTTP);
 - the user's own sign-ins (`~/.claude`, `~/.codex`, `~/.pi`, the keychain), the
@@ -1183,6 +1274,12 @@ workspace itself still names it, because that is what the page is about.
   sessions follows (New session, which stays in place while the rest scrolls,
   then Pinned, Recent, View all). New session, a
   session's row and View all are marked while their page is shown.
+- The menu beside Recent narrows it to a workspace or the director, to a status
+  and to the last days, groups it (by workspace, date or status) and sorts it
+  (by last activity, date started or title). This browser remembers it, and the
+  button stays marked while a filter is set. The filters are the server's, so
+  the list has the last 20 that pass them, not what they leave of the last 20.
+  Pinned sessions stay whatever is chosen.
 - Workspace sidebar, one list: General, Tasks, Workflows, Agents, Knowledge,
   Repositories, Connectors, Environment variables, Image, Members, Account home.
   Settings the user may not open are left out. The app's texts name a page
@@ -1264,7 +1361,8 @@ Where this is in `apps/web/src`:
   the tasks shown, the list is read again every few seconds.
 - `components/sessions/sessions-provider.tsx`: what the sidebar shows of the
   sessions, not all of them: the pinned ones, the last 20 others and, for its
-  header, the one whose page is open. `/sessions/all` reads its own list, 50
+  header, the one whose page is open. `lib/sessions/recent-view.ts` has the
+  choices of Recent's menu and applies them to what is loaded too. `/sessions/all` reads its own list, 50
   more with each "Show more"; "Select all" ticks the ones shown, and says so.
 - `components/chat/drafts.ts`: what is written in a session and not sent, text
   and files, in memory. It outlives the page, of which only the last few are
@@ -1283,6 +1381,13 @@ Where this is in `apps/web/src`:
 - `components/chat/chat-screen.tsx`: the screen of every session.
   `use-chat-session.ts` loads and follows it, `chat-composer.tsx` and
   `chat-header.tsx` are its parts.
+- `components/chat/conversation-messages.tsx`: the messages, here and on a
+  task's page. They render with every key in the composer and every word that
+  streams in, so each message and each segment of a reply is memoized. A prop
+  that is new each time (a function, a set, the clock) undoes that for all.
+- `components/chat/earlier-messages.tsx`: a session opens with its last 60
+  segments on the page. The ones before follow, 60 at a time, as the reader
+  scrolls up, and all of them with Ctrl+F or ⌘F, for the browser's search.
 
 `WorkspacesProvider` reads the workspaces again when a request for one of them,
 a session, a task or a run answers 404, and when `GET /api/inbox`, which the app
@@ -1317,12 +1422,14 @@ issues or escalations: they count in the totals of its owner's overview.
 | `GET /api/sessions?workspace=&archived=` | `AccountSessionsResponse`: the caller's chats and director sessions, by last change. `workspace`: a slug or id, or `director`. `archived=true`: only the archived ones, last archived first |
 | `GET /api/sessions?limit=&workspace=&archived=` | the first `limit` of the same, and `total`: how many there are |
 | `GET /api/sessions?recent=&open=` | what the sidebar shows, by last change: every pinned session, the last `recent` others, and the session `open` when it is in the caller's list |
+| `GET /api/sessions?recent=&open=&workspace=&status=&days=&sort=` | the same, with the last `recent` of those that `RecentSessionsQuery` leaves. `status`: `working`, `completed`, `failed` or `cancelled`. `days`: changed in the last so many times 24 hours. `sort=created`: the last ones started, instead of changed. The pinned ones and `open` are there regardless |
 | `POST /api/sessions` | `CreateAccountSessionRequest` → 201 `{ session: AccountSession }` |
 | `POST /api/sessions/bulk` | `BulkSessionsRequest` → `BulkSessionsResponse`, across workspaces |
 | `GET /api/sessions/:id` | `{ session: AccountSessionDetail }` |
 | `PATCH /api/sessions/:id` | `AccountSessionPatch`, one field at a time → 204. Replaces `/archive` and `/pin` |
 | `DELETE /api/sessions/:id` | 204 |
 | `…/:id/{events,files,progress,pull-requests,pull-requests/merge,queue/:messageId,runs,stop,subagents/:subId/cancel}` | as under a workspace before, for every kind of session that has it |
+| `POST …/:id/queue/:messageId` | 202 `SendQueuedResponse`: the message goes to the agent that is replying (§11.5). 404 when it isn't queued. `DELETE` takes it back; 409 once it is on its way to the agent |
 | `POST /api/runs/:id/cancel`, `GET /api/files/:id` | as under a workspace before |
 | `GET /api/tasks?archived=` | `AccountTasksResponse`: the tasks assigned to the caller, and their workspaces' labels, each with its `workspaceId`. `archived` as on the board |
 | `GET /api/tasks/:id` | `AccountTaskDetailResponse` |
@@ -1348,7 +1455,7 @@ issues or escalations: they count in the totals of its owner's overview.
 - Archiving stops the session's run, a director's too. Pinned sessions are not
   first in the list: `pinnedAt` says which they are.
 - `workspace` naming one the caller can't open is a 404; an unknown value of
-  `archived` is a 400. `GET /api/tasks` is ordered by last change.
+  `archived`, `status` or `sort` is a 400. `GET /api/tasks` is ordered by last change.
 - These stay under `/api/workspaces/:workspace`: `chat/options`, `tasks` (list
   and create), `tasks/archive`, `tasks/labels/…`, and everything else.
   `/api/director` keeps the director's settings.
@@ -1358,3 +1465,47 @@ issues or escalations: they count in the totals of its owner's overview.
   one without, or for one under the old addresses.
 - Every link the server writes (tool results, escalations, inbox, the watchdog,
   built-in articles and instructions) is `/sessions/:id` or `/tasks/:id`.
+
+### 11.5 Messages while an agent replies
+
+What someone writes in a chat or a task's conversation while a run works is
+stored in `queued_messages`, apart from the conversation. There are two ways on
+from there:
+
+- **Queued** (Enter): it joins the conversation when the run ends and starts a
+  run of its own. Until then it can be taken back.
+- **Sent to the agent** (Ctrl+Enter or ⌘+Enter, "Send now" on a queued one, or
+  `steer: true` in `POST …/:id/runs`): the agent of the run in progress reads it
+  between two steps of its reply. Until it has, the message is `steering` in the
+  queue, and can't be taken back.
+
+Ctrl+Enter with nothing written sends all that is queued, in order.
+
+How a sent message gets to the agent:
+
+1. The server notes the run on the message (`steer_run_id`) and sends the runner
+   a `message` command, on `GET /api/runner/runs/:id/commands`. A runner that
+   connects late or again gets all its agent hasn't read; it knows them by their id.
+2. The runner downloads the message's files, then gives it to the runtime
+   (`AgentContext.steering`).
+3. When the model has read it, that is when its first output after the message
+   begins, the runner ends the reply's current message and reports
+   `user-message-read`. Only then does the server take it out of the queue and into the
+   conversation, after what the agent had written until then. What the agent
+   writes next is a new message of the same run.
+
+**Nothing sent is lost.** A message no runtime reported as read is still in the
+queue when its run ends, however it ended, and starts the next one. The
+others sent to the ended run are then sent to that one. A run being
+stopped takes no messages. The runtime of the agent's next model gets the
+ones the one before it didn't read, and once one is read there is no change of
+runtime any more, as after the first text.
+
+| Runtime | How it takes a message |
+| --- | --- |
+| Claude | Streaming input of the Agent SDK. A command that runs in the foreground is moved to the background, so that the message doesn't wait for it; the run waits for that command at the end, up to 10 minutes |
+| Codex | `turn/steer` of `codex app-server`, which the adapter runs its turns with: `codex exec`, and so the Codex SDK, take nothing during a turn. It reads after the running command |
+| Pi | `session.steer`. It reads after the running tool calls |
+
+A director has no queue: a message to it while it works is a 409. Transcripts
+of subagents and workflows are read-only.

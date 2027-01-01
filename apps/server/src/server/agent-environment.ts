@@ -308,6 +308,10 @@ ${lines.join("\n")}
   }`;
 }
 
+/** What becomes of the working directory (docs/runtimes.md §5). */
+const FILES_END =
+  "Don't count on your working directory after this turn: it is deleted once the session is idle. What lasts is what was pushed and the files you sent with send_file. Files git ignores, installed packages, build output, and clones or worktrees you made without clone_repository are gone, with any commits in them. So bring what is worth keeping into a branch of a repository you cloned with clone_repository, or send it.";
+
 /**
  * The files section of a run's environment text: the files the runner
  * restores into ./attachments/ (who attached each, and when), and how to send
@@ -327,7 +331,9 @@ export function filesEnvironment(opts: {
       : "To give the user a file (a document, an image, a dataset, an archive), save it in your working directory and call send_file with its path. It is attached to your reply and the user can download it. Mention it in your reply rather than pasting its contents.";
   if (!opts.files.length) return `# Files
 
-${send}`;
+${send}
+
+${FILES_END}`;
 
   const current = opts.history.findLast((m) => m.role === "user");
   const origin = new Map<string, string>();
@@ -350,7 +356,9 @@ ${send}`;
 Files from this conversation are in ./attachments/:
 ${lines.join("\n")}${omitted}
 
-${send}`;
+${send}
+
+${FILES_END}`;
 }
 
 /** Where a file came from, for the files section. */
@@ -367,6 +375,7 @@ You manage this workspace's work with the platform tools:
 - Tasks board: list_tasks, get_task, update_task, comment_on_task. Refer to tasks by number, e.g. 12. People (and a director) create new tasks; you update, move and comment on the existing ones.
 - Sessions: search_sessions finds this workspace's other sessions (any user's) by title or message content; get_session reads one, messages in order. Read-only: earlier sessions can be searched for context, never changed.
 - Delegation: list_agents shows the worker agents you can delegate to, their model, and the plan limits behind it (how much of the provider's windows is used and when they reset). spawn_subagents starts up to 5 of them at once, each in a place of its own, with an empty working directory.
+- Workers: list_workers shows the machines that run sessions and subagents: their GPU, memory, load, free slots and priority. ApexBuild chooses one for each subagent by itself; pass \`worker\` in spawn_subagents only when the work needs a certain one, such as one with a GPU or more memory, or when the user asks for it.
 
 Don't delegate to an agent whose limits are used up (\`limits.limited\`): the provider refuses its runs until the window resets. Pick an agent with room, do the work yourself, or tell the user what is used up and when it resets.
 

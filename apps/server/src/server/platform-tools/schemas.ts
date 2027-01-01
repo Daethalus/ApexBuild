@@ -9,6 +9,7 @@
 import { z } from "zod";
 
 import { AGENT_LIMITS } from "@apex/protocol/agents";
+import { ENDPOINT_LIMITS } from "@apex/protocol/model-endpoints";
 
 // The workspace limits (`lib/workspaces/types.ts`), kept literal here so this
 // module round-trips under plain `node --test` (no `@/` alias).
@@ -38,11 +39,19 @@ const labelNames = z.array(z.string().min(1).max(64)).max(20);
 const workspaceRef = z.string().min(1).max(200);
 const organizationRef = z.string().min(1).max(200);
 
-/** One runtime/model/thinking choice of an agent's chain. */
+/** One of an agent's models. */
 const runtimeChoice = z.object({
   runtime: z.string().min(1).max(100),
-  model: z.string().min(1).max(200),
+  // The longest: a model at an endpoint of the user's own.
+  model: z.string().min(1).max(ENDPOINT_LIMITS.baseUrl + 1 + ENDPOINT_LIMITS.modelId),
   thinking: z.string().min(1).max(100).optional(),
+  priority: z
+    .number()
+    .int()
+    .min(1)
+    .max(AGENT_LIMITS.priority)
+    .optional()
+    .describe("1 is tried first. Models with the same priority take turns (round robin). Omit: its place in the list."),
 });
 
 export const toolSchemas = {
@@ -83,6 +92,7 @@ export const toolSchemas = {
     limit: z.number().int().min(1).max(200).optional(),
   }),
   list_agents: z.object({}),
+  list_workers: z.object({}),
   spawn_subagents: z.object({
     subagents: z
       .array(
@@ -93,6 +103,8 @@ export const toolSchemas = {
           task: taskRef.optional(),
           // Paths ("attachments/report.pdf") or ids of this run's files.
           files: z.array(z.string().min(1).max(300)).max(10).optional(),
+          // A worker's name from list_workers. Left out or "any": any.
+          worker: z.string().min(1).max(64).optional(),
         })
       )
       .min(1)
@@ -105,6 +117,8 @@ export const toolSchemas = {
     id: z.string().min(1).max(64),
     note: z.string().max(4_000).optional(),
     agent: z.string().min(1).max(200).optional(),
+    // "any" drops the choice: a nullable field would need a type union.
+    worker: z.string().min(1).max(64).optional(),
   }),
   list_repositories: z.object({ query: z.string().max(200).optional() }),
   // A branch is identified by its repository's name and its own; an unknown

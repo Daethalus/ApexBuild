@@ -2,9 +2,10 @@
 // the table in docs/runtimes.md §5, as a function of what the worker reported
 // and what the database knows (`session-files-store.ts`).
 //
-// The files are a cache: the conversation, the attachments and the pushed
-// branches are on the server. Still, a session may have work in them that was
-// never pushed, so only a session that is done loses its files early.
+// What a session needs to go on is on the server: the conversation, the agent's
+// own transcript, the attachments and the pushed branches. So its files are
+// deleted once it is idle. They stay a while only when its repositories may have
+// work that couldn't be pushed.
 import type { SessionDataAction, SessionDataItem, SessionDataReport } from "@apex/protocol/dispatch";
 import type { SessionDataSettings } from "@apex/protocol/worker-settings";
 
@@ -22,19 +23,15 @@ export type SessionFacts = {
   /** When its last run ended, in ms. */
   idleSince: number;
   /**
-   * The last run that worked in these files left nothing that exists nowhere
-   * else. Not the session's last run: that may have worked in another copy.
+   * The last run that worked in these files left nothing in the session's
+   * repositories that exists nowhere else. Not the session's last run: that may
+   * have worked in another copy.
    */
   clean: boolean;
-  /** Every branch it pushed was merged, or it pushed none. */
-  merged: boolean;
 };
 
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
-/** How long a session that is done keeps its files, in case it goes on after all. */
-const DONE_SUBAGENT_MS = HOUR_MS;
-const DONE_MS = DAY_MS;
 /** The GB people see, as in `formatBytes`. */
 const GB = 1024 ** 3;
 /**
@@ -52,9 +49,8 @@ function byItself(
   settings: SessionDataSettings,
   now: number
 ): SessionDataAction["action"] | null {
-  if (!facts) return "delete";
+  if (!facts || facts.clean) return "delete";
   const idleMs = now - facts.idleSince;
-  if (facts.clean && facts.merged && idleMs >= (facts.subagent ? DONE_SUBAGENT_MS : DONE_MS)) return "delete";
   if (longerThan(idleMs, facts.subagent ? settings.subagentKeepDays : settings.keepDays, DAY_MS)) return "delete";
   if (item.state === "ready" && (facts.archived || longerThan(idleMs, settings.compactAfterHours, HOUR_MS))) {
     return "compact";
@@ -90,7 +86,7 @@ export function decideSessionFiles(
 
 /**
  * The table's last row: pack, then delete, the longest idle first, until enough
- * is on its way out. Work that was never pushed is deleted after all the rest.
+ * is on its way out.
  */
 function makeRoom(
   report: SessionDataReport,
@@ -120,7 +116,7 @@ function makeRoom(
     actions.set(item, "compact");
     over -= item.bytes! * PACKING_FREES;
   }
-  for (const { item } of left.toSorted((a, b) => Number(b.clean) - Number(a.clean))) {
+  for (const { item } of left) {
     if (over <= 0) return;
     if (actions.has(item)) continue;
     actions.set(item, "delete");

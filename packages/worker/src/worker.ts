@@ -9,6 +9,7 @@ import { MAX_RUN_ISSUE_OUTPUT_CHARS } from "@apex/protocol/run-issues";
 import { WORKER_CONNECTED } from "@apex/protocol/updates";
 import type { WorkerStatus } from "@apex/protocol/worker-settings";
 import type { Sandbox, SandboxExitInfo } from "@apex/provider";
+import type { GpuLoad } from "@apex/provider/gpu-load";
 
 import {
   errorMessage,
@@ -93,6 +94,8 @@ export type WorkerOptions = ProviderSource & {
   onFatal?: (err: Error) => void;
   /** Lets the server update this worker. Absent for one that wasn't published, and for the server's own. */
   selfUpdate?: SelfUpdate;
+  /** How busy this machine's GPUs are. Absent, or where it finds no way to tell: the provider is asked. */
+  gpuLoad?: GpuLoad;
   heartbeatMs?: number;
   /** Shorter times, for tests. */
   times?: Pick<RuntimesOptions, "detectMs" | "retryMinMs" | "retryMaxMs"> &
@@ -329,6 +332,7 @@ export class SandboxWorker {
     const closed = this.#runtimes.stop();
     this.#useStores(null);
     const left = this.#left.stop();
+    const gpu = this.#options.gpuLoad?.close();
     await this.#loop;
     await this.#heartbeat;
 
@@ -343,7 +347,7 @@ export class SandboxWorker {
     const waited = new Promise<"late">((resolve) => {
       late = setTimeout(() => resolve("late"), STOP_CLOSE_MS);
     });
-    if ((await Promise.race([Promise.all([closed, left, this.#imagesBefore]), waited])) === "late") {
+    if ((await Promise.race([Promise.all([closed, left, this.#imagesBefore, gpu]), waited])) === "late") {
       this.#options.log("Not everything could be cleaned up in time; the next start does the rest.");
     }
     clearTimeout(late);
@@ -595,6 +599,12 @@ export class SandboxWorker {
     return { ...status, state: "preparing", message };
   }
 
+  /** What this machine says itself. A worker in a container can't ask it, but its provider may. */
+  #gpuPercents(): number[] | undefined {
+    const { gpuLoad } = this.#options;
+    return gpuLoad && !gpuLoad.missing ? gpuLoad.read() : this.#runtimes.current?.provider.gpuPercents?.();
+  }
+
   /** One heartbeat, or the one in flight. `null` when it failed. */
   heartbeat(): Promise<HeartbeatResponse | null> {
     this.#heartbeat ??= this.#sendHeartbeat().finally(() => {
@@ -616,6 +626,7 @@ export class SandboxWorker {
     // Before there is a provider, or between two: that of the runs, or the
     // weakest claim. Claims say what counts.
     const provider = current?.provider ?? this.tracked[0]?.runtime.provider ?? { name: "none", isolation: "none" };
+    const gpuPercents = this.#gpuPercents();
     const files = this.#stores?.files ?? null;
     const repositories = this.#stores?.repositories;
     const sessionData = files?.report;
@@ -636,7 +647,7 @@ export class SandboxWorker {
           })),
           ...(capabilities && { capabilities }),
           ...(status && { status }),
-          load: this.#load.read(),
+          load: { ...this.#load.read(), ...(gpuPercents && { gpuPercents }) },
           ...(images && { images }),
           ...(sessionData && { sessionData }),
           ...(this.#updater && { version: this.#updater.version }),

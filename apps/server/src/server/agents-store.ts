@@ -14,6 +14,7 @@ import { and, asc, desc, eq, type SQL, sql } from "drizzle-orm";
 import {
   AGENT_LIMITS,
   type AgentDefinition,
+  byPriority,
   type WorkspaceAgentRole,
   type RuntimeInfo,
 } from "@apex/protocol/agents";
@@ -54,7 +55,7 @@ const toDefinition = (row: AgentRow, catalog: RuntimeInfo[]): AgentDefinition =>
   description: row.description,
   role: row.role,
   instructions: row.instructions,
-  runtimes: row.runtimes,
+  runtimes: byPriority(row.runtimes),
   isDefault: row.isDefault,
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
@@ -67,7 +68,7 @@ const toDefinition = (row: AgentRow, catalog: RuntimeInfo[]): AgentDefinition =>
  */
 export async function listAgents(owner: AgentOwner, role?: WorkspaceAgentRole): Promise<AgentDefinition[]> {
   const [catalog, rows] = await Promise.all([
-    getRuntimes(),
+    getRuntimes(owner.userId),
     db()
       .select()
       .from(agents)
@@ -82,7 +83,7 @@ export async function getAgent(id: string, owner: AgentOwner): Promise<AgentDefi
   if (!isUuid(id)) return null;
   const [[row], catalog] = await Promise.all([
     db().select().from(agents).where(and(eq(agents.id, id), ownedBy(owner))),
-    getRuntimes(),
+    getRuntimes(owner.userId),
   ]);
   return row ? toDefinition(row, catalog) : null;
 }
@@ -95,7 +96,7 @@ export async function createAgent(
   body: unknown,
   owner: AgentOwner
 ): Promise<AgentDefinition> {
-  const catalog = await getRuntimes();
+  const catalog = await getRuntimes(owner.userId);
   const input = parseInput(body, null, catalog);
   const agent = await writeAgents(async (tx) => {
     if (input.isDefault) await clearDefault(tx, owner);
@@ -118,7 +119,7 @@ export async function updateAgent(
   owner: AgentOwner
 ): Promise<AgentDefinition | null> {
   if (!isUuid(id)) return null;
-  const catalog = await getRuntimes();
+  const catalog = await getRuntimes(owner.userId);
   return writeAgents(async (tx) => {
     const [current] = await tx.select().from(agents).where(and(eq(agents.id, id), ownedBy(owner)));
     if (!current) return null;
@@ -140,7 +141,7 @@ export async function updateAgent(
  */
 export async function deleteAgent(id: string, owner: AgentOwner): Promise<boolean> {
   if (!isUuid(id)) return false;
-  const catalog = await getRuntimes();
+  const catalog = await getRuntimes(owner.userId);
   let deleted = false;
   await writeAgents(async (tx) => {
     const rows = await tx.delete(agents).where(and(eq(agents.id, id), ownedBy(owner))).returning({ id: agents.id });
@@ -172,7 +173,7 @@ export async function managerForRun(
 ): Promise<ManagerForRun> {
   if (!owner.userId) return { ok: false, status: 409, error: NO_OWNER };
   const mine = ownedBy({ workspaceId: owner.workspaceId, userId: owner.userId });
-  const catalog = await getRuntimes(tx);
+  const catalog = await getRuntimes(owner.userId, tx);
   if (requestedId !== undefined) {
     if (!isUuid(requestedId)) return { ok: false, status: 400, error: "Unknown agent." };
     const [row] = await tx.select().from(agents).where(and(eq(agents.id, requestedId), mine));
@@ -247,7 +248,7 @@ export async function agentForRun(
   agentId: string,
   owner: AgentOwner
 ): Promise<AgentForRun> {
-  const catalog = await getRuntimes(tx);
+  const catalog = await getRuntimes(owner.userId, tx);
   if (!isUuid(agentId)) return { ok: false, error: "Unknown agent." };
   const [row] = await tx.select().from(agents).where(and(eq(agents.id, agentId), ownedBy(owner)));
   if (!row) {
@@ -280,7 +281,7 @@ export async function firstWorkerAgentFor(
   owner: { workspaceId: string; userId: string | null }
 ): Promise<{ agent: AssignedAgent; row: AgentRow } | null> {
   if (!owner.userId) return null;
-  const catalog = await getRuntimes(tx);
+  const catalog = await getRuntimes(owner.userId, tx);
   const workers = await tx
     .select()
     .from(agents)
@@ -304,7 +305,7 @@ export async function workerAgentsForRun(
   refs: unknown[],
   owner: { workspaceId: string; userId: string | null }
 ): Promise<WorkerAgentForRun[]> {
-  const catalog = await getRuntimes(tx);
+  const catalog = await getRuntimes(owner.userId, tx);
   const workers = owner.userId
     ? await tx
         .select()

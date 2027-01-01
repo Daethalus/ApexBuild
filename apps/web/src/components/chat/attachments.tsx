@@ -1,4 +1,6 @@
 import {
+  CheckIcon,
+  CopyIcon,
   DownloadIcon,
   FileArchiveIcon,
   FileCodeIcon,
@@ -11,7 +13,7 @@ import {
 import { useEffect, useState } from "react";
 
 import { usePromptInputAttachments } from "@/components/ai-elements/prompt-input";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -20,6 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { canCopyImages, copyImage } from "@/lib/copy-image";
 import { fileUrl } from "@/lib/sessions/client";
 import { cn } from "@/lib/utils";
 import {
@@ -248,18 +251,47 @@ export function MessageAttachments({
               <span className="self-center text-muted-foreground text-xs">
                 {formatBytes(viewing.size)}
               </span>
-              <a
-                className={buttonVariants({ variant: "outline", size: "sm" })}
-                download
-                href={fileUrl(viewing.id, { download: true })}
-              >
-                <DownloadIcon className="size-3.5" />
-                Download
-              </a>
+              <div className="flex gap-2 max-sm:*:flex-1">
+                {canCopyImages() && <CopyImageButton url={fileUrl(viewing.id)} />}
+                <a
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                  download
+                  href={fileUrl(viewing.id, { download: true })}
+                >
+                  <DownloadIcon className="size-3.5" />
+                  Download
+                </a>
+              </div>
             </DialogFooter>
           </DialogContent>
         )}
       </Dialog>
     </>
+  );
+}
+
+/** The desktop app has no "Copy image" of a browser's right-click menu. */
+function CopyImageButton({ url }: { url: string }) {
+  const [result, setResult] = useState<"copied" | "failed" | null>(null);
+
+  useEffect(() => {
+    if (!result) return;
+    const timer = setTimeout(() => setResult(null), 1500);
+    return () => clearTimeout(timer);
+  }, [result]);
+
+  const copy = () =>
+    copyImage(url).then(
+      () => setResult("copied"),
+      () => setResult("failed")
+    );
+
+  return (
+    <Button onClick={() => void copy()} size="sm" variant="outline">
+      {result === "copied" ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+      <span aria-live="polite">
+        {result === "copied" ? "Copied" : result === "failed" ? "Couldn't copy" : "Copy image"}
+      </span>
+    </Button>
   );
 }

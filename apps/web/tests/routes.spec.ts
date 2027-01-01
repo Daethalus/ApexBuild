@@ -27,8 +27,8 @@ const pages: [path: string, text: string | RegExp, tab: string][] = [
   ["/acme/knowledge/new", /new article/i, "New article · Acme"],
   ["/acme/knowledge/how-we-release", /Bump the version/, "How we release · Acme"],
   ["/acme/agents", "Reviewer", "Agents · Acme"],
-  ["/acme/agents/new", "Add fallback", "New agent · Acme"],
-  [`/acme/agents/${ids.agent}`, "Add fallback", "Lead · Acme"],
+  ["/acme/agents/new", "Add model", "New agent · Acme"],
+  [`/acme/agents/${ids.agent}`, "Add model", "Lead · Acme"],
   ["/acme/general", "Payments platform team", "General · Acme"],
   ["/acme/repositories", /hello-world/i, "Repositories · Acme"],
   ["/acme/connectors", "Docs search", "Connectors · Acme"],
@@ -40,7 +40,7 @@ const pages: [path: string, text: string | RegExp, tab: string][] = [
   [`/settings/organizations/${ids.organization}`, "Grace Hopper", "Settings"],
   ["/settings/model-secrets", /API key ••••/, "Settings"],
   ["/settings/git-access", "Git access", "Settings"],
-  ["/settings/director", "Add a fallback", "Settings"],
+  ["/settings/director", "Add model", "Settings"],
   ["/settings/notifications", "Notifications", "Settings"],
   ["/settings/api-keys", "CI script", "Settings"],
   ["/settings/archived-sessions", "Old spike", "Settings"],
@@ -64,6 +64,20 @@ for (const [path, text, tab] of pages) {
     await expect(page.locator("body")).not.toContainText(
       /ApexAgent|Deployments|Artifacts|Executor\b|Sandbox images?|Shared worker/
     );
+  });
+}
+
+/** Pages in the app's frame with hidden labels or inputs far down. The window is short, so that they are below it. */
+for (const path of ["/sessions/all", "/acme/general", "/acme/image", `/acme/agents/${ids.agent}`]) {
+  test(`only the content of ${path} scrolls, not the document`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 420 });
+    await page.goto(path);
+    await page.waitForLoadState("networkidle");
+    const heights = await page.evaluate(() => ({
+      document: document.documentElement.scrollHeight - document.documentElement.clientHeight,
+      content: [...document.querySelectorAll("main .overflow-y-auto")].some((e) => e.scrollHeight > e.clientHeight),
+    }));
+    expect(heights).toEqual({ document: 0, content: true });
   });
 }
 

@@ -350,6 +350,7 @@ test("a title is masked before it is shortened", async () => {
     [{ id: "x", name: "X", model: { id: "m", name: "M" } }] as Parameters<typeof generateTitle>[0],
     "hi",
     {
+      sessionId: "s",
       load: async () => ({
         status: "ok",
         agent: { listModels: async () => [], run: async () => ({ status: "completed" }), complete: async () => `Use ${KEY}` },

@@ -496,6 +496,52 @@ test("the panel says when the session's context is nearly full", async ({ page }
   await expect(panel.getByText("Compacted")).toHaveCount(0);
 });
 
+test("a session shows which workers its manager saw and where it put its subagents", async ({ page }) => {
+  const { session } = fixtures[`/api/sessions/${ids.subagents}`] as { session: { subagents: { title: string }[]; messages: object[] } };
+  const [first, second] = session.subagents;
+  const machine = { runsIn: "container", memory: { perSessionGb: null }, cpu: { perSession: null } };
+  const tools = [
+    {
+      name: "list_workers",
+      output: {
+        workspace: { sessionsRunning: 3, sessionsWaiting: 0 },
+        workers: [
+          { ...machine, name: "gpu-box", available: true, priority: 10, sessions: { running: 2, inThisWorkspace: 1, max: 4, free: 2 }, gpu: { usable: true } },
+          { ...machine, name: "local", available: false, why: "It is turned off.", priority: 0, sessions: { running: 0, inThisWorkspace: 0, max: 4, free: 4 }, gpu: { usable: false } },
+        ],
+      },
+    },
+    {
+      name: "spawn_subagents",
+      output: {
+        batchId: "b",
+        subagents: [
+          { id: "1", sessionId: "1", agent: "Developer", title: "Train it", task: null, worker: "gpu-box" },
+          { id: "2", sessionId: "2", agent: "Reviewer", title: "Read it", task: null },
+        ],
+      },
+    },
+  ].map(({ name, output }) => ({ id: name, name, input: {}, state: "output-available", output: JSON.stringify(output) }));
+  const message = { id: "msg-w", role: "assistant", versions: ["Started."], blocks: tools.map((tool) => ({ ...tool, type: "tool" })), tools };
+  const json = {
+    session: { ...session, messages: [session.messages[0], message], subagents: [{ ...first, worker: "gpu-box" }, { ...second, worker: "local" }] },
+  };
+  await page.route(`**/api/sessions/${ids.subagents}`, (route) => route.fulfill({ json }));
+  await page.goto(`/sessions/${ids.subagents}`);
+
+  await expect(page.getByText("Looked at 2 workers").filter(visible)).toBeVisible();
+  await expect(page.getByText("gpu-box: 2 of 4 slots in use · GPU · priority 10").filter(visible)).toBeVisible();
+  await expect(page.getByText("Built-in worker: It is turned off.").filter(visible)).toBeVisible();
+  await expect(page.getByText("Developer: Train it · on gpu-box").filter(visible)).toBeVisible();
+  await expect(page.getByText("Reviewer: Read it", { exact: true }).filter(visible)).toBeVisible();
+
+  const panel = page.getByRole("complementary", { name: "Session details" }).filter(visible);
+  const row = (title: string) => panel.getByRole("listitem").filter({ hasText: title });
+  await expect(row(first.title).getByTitle("The worker its manager chose for it")).toHaveText("gpu-box");
+  await expect(row(second.title).getByTitle("The worker its manager chose for it")).toHaveText("Built-in worker");
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+});
+
 test("links to a session in an agent's message open in the app", async ({ page }) => {
   const recorded = fixtures[`/api/sessions/${ids.lab}`] as { session: { messages: object[] } };
   const text = `See [the audit](/sessions/${ids.subagents}) and [the task](/tasks/${ids.task}).`;

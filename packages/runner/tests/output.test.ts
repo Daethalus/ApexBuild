@@ -76,3 +76,59 @@ test("a tool call is timed from its start to its result", (t) => {
   assert.equal(latest.get("cut-off")?.errorText, "Interrupted.");
   assert.equal(latest.get("cut-off")?.durationMs, 300);
 });
+
+test("a message the agent reads while it works splits the reply", () => {
+  const events: RunnerEventBody[] = [];
+  const read: string[] = [];
+  const reply = new ReplyWriter((event) => events.push(event), (id) => read.push(id));
+  const call = (id: string) => reply.tool({ id, name: "Bash", state: "input-available", input: {} });
+  /** Each message's events, by the order the messages came in. */
+  const story = () => {
+    const names = new Map<string, string>();
+    return events.map((event) => {
+      if (event.type === "user-message-read") return `read ${event.messageId}`;
+      assert.ok("messageId" in event);
+      const name = names.get(event.messageId) ?? `reply ${names.size + 1}`;
+      names.set(event.messageId, name);
+      if (event.type === "text-delta") return `${name}: ${event.delta}`;
+      if (event.type === "tool-updated") return `${name}: ${event.tool.id} ${event.tool.state}`;
+      return `${name}: ${event.type}`;
+    });
+  };
+
+  reply.text("Before.");
+  call("slow");
+  reply.userMessageRead("one");
+  reply.userMessageRead("two");
+  assert.deepEqual(read, ["one", "two"]);
+  reply.text("After.");
+  reply.toolResult("slow", "done", false);
+  call("cut-off");
+  reply.finish();
+  reply.userMessageRead("late");
+  assert.deepEqual(read, ["one", "two"], "nothing is read after the end");
+
+  assert.deepEqual(story(), [
+    "reply 1: message-start",
+    "reply 1: Before.",
+    "reply 1: slow input-available",
+    "reply 1: message-finish",
+    "read one",
+    "read two",
+    "reply 2: message-start",
+    "reply 2: After.",
+    "reply 1: slow output-available",
+    "reply 2: cut-off input-available",
+    "reply 2: cut-off output-error",
+    "reply 2: message-finish",
+  ]);
+});
+
+test("reading a message before writing anything counts as a start", () => {
+  const events: RunnerEventBody[] = [];
+  const reply = new ReplyWriter((event) => events.push(event));
+  assert.equal(reply.started, false);
+  reply.userMessageRead("one");
+  assert.equal(reply.started, true, "another runtime must not start over: the message is in the conversation");
+  assert.deepEqual(events, [{ type: "user-message-read", messageId: "one" }], "no empty message is left behind");
+});

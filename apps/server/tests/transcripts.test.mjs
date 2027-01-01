@@ -6,13 +6,13 @@ import { test } from "node:test";
 
 import { chooseResume } from "../src/server/transcripts.ts";
 
-const candidate = (runId, status, historyIds, replyIds, error = null) => ({
+const candidate = (runId, status, historyIds, addedIds, error = null) => ({
   runId,
   runtime: "claude-agent-sdk",
   status,
   error,
   historyIds,
-  replyIds,
+  addedIds,
 });
 
 test("the next turn continues the last run, with only the new message new", () => {
@@ -65,6 +65,21 @@ test("a new message after a failed reply continues the failed run as a normal tu
     runId: "run-2",
     runtime: "claude-agent-sdk",
     covered: 4,
+  });
+});
+
+test("what the user sent while the run worked is part of its transcript", () => {
+  const runs = [candidate("run-1", "completed", ["u1"], ["a1", "u2", "a2"])];
+  assert.equal(chooseResume(runs, ["u1", "a1", "u2", "a2", "u3"])?.covered, 4);
+  // Its last reply was removed for another try. A finished run's transcript
+  // holds that reply, so it doesn't fit; one that stopped goes on.
+  const stopped = [candidate("run-1", "failed", ["u1"], ["a1", "u2"], "boom")];
+  assert.equal(chooseResume([candidate("run-1", "completed", ["u1"], ["a1", "u2"])], ["u1", "a1", "u2"]), undefined);
+  assert.deepEqual(chooseResume(stopped, ["u1", "a1", "u2"]), {
+    runId: "run-1",
+    runtime: "claude-agent-sdk",
+    covered: 3,
+    retry: { error: "boom" },
   });
 });
 

@@ -13,6 +13,9 @@
 // A model id both providers serve runs on OpenAI when OpenAI credentials are
 // configured, like Pi prefers Anthropic, so an agent that picks GPT keeps it
 // on the subscription or API account; Go serves the models only it has.
+//
+// A model at one of the user's own endpoints isn't listed or chosen here: the
+// run says so and brings the endpoint with it (`AgentRequest.endpoint`).
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -257,12 +260,12 @@ export async function listModels(): Promise<RuntimeModel[]> {
 }
 
 /** The provider that serves a run's model. */
-export type ProviderChoice = { id: "openai" | "opencode-go"; context?: number };
+export type ProviderChoice = { id: "openai" | "opencode-go" | "openai-compatible"; context?: number };
 
 /**
  * Which provider runs `id` here. OpenAI wins a shared id when it has
  * credentials; a model only Go lists goes to Go. Without any credential the
- * run fails up front, before the reply, so the chain falls back.
+ * run fails up front, before the reply, so the agent's next model is tried.
  */
 export async function selectProvider(id: string): Promise<ProviderChoice | undefined> {
   const openai = openAiConfigured();
@@ -285,5 +288,7 @@ export async function selectProvider(id: string): Promise<ProviderChoice | undef
 /** The reasoning levels `id` accepts here, when a catalog knows them. */
 export async function levelsFor(id: string, provider: ProviderChoice): Promise<string[]> {
   if (provider.id === "openai") return openAiLevels(id) ?? [];
+  // An endpoint's list doesn't say, so its models run at their own default.
+  if (provider.id === "openai-compatible") return [];
   return cachedGoModel(id)?.levels ?? [];
 }

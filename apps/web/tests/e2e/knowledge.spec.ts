@@ -78,7 +78,7 @@ test("the director: choose its model, chat, change how it asks", async ({ ada: {
   await api.agent(team.slug, "Lead");
   await page.goto("/settings/director");
   await page.getByLabel("Name").fill("Chief");
-  await page.getByRole("combobox", { name: "Primary runtime" }).click();
+  await page.getByRole("combobox", { name: "Model 1 runtime" }).click();
   await page.getByRole("option", { name: "Scripted (test)" }).click();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Saved your director.").first()).toBeVisible();

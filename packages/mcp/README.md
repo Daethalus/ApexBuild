@@ -137,12 +137,12 @@ All tools act as the API key's user. Workspace tools accept `workspace` (slug or
 | `comment_on_task` | Add a comment to a task. |
 | `delete_task` | Delete a task for good. |
 | `list_agents` | Your manager and worker agents in the workspace (each member owns theirs and runs with their account model secrets). |
-| `get_agent` | One of your agents: instructions, runtime chain and configuration issues. |
-| `create_agent` | Register one of your manager or worker agents: name, role, description, instructions, primary runtime/model/thinking and optional fallbacks. Runtime, model and effort/thinking are checked against `list_runtimes`; it runs with your account model secrets. |
-| `update_agent` | Change one of your agents' name, description, instructions, runtime chain, or make it your default manager. |
-| `delete_agent` | Delete one of your agents for good. Runs already started keep their configuration; your sessions fall back to your default manager. |
-| `get_director` | Read your account's Director settings: name, instructions, runtime/model chain and configuration issues. |
-| `update_director` | Change your account's Director: name, instructions or runtime/model chain, validated against the runtime catalog. |
+| `get_agent` | One of your agents: instructions, models with their priorities and configuration issues. |
+| `create_agent` | Register one of your manager or worker agents: name, role, description, instructions and `runtimes`, its 1–5 models (runtime, model, thinking, priority). Priority 1 is tried first, and models with the same priority take turns. Runtime, model and effort/thinking are checked against `list_runtimes`; it runs with your account model secrets. |
+| `update_agent` | Change one of your agents' name, description, instructions, models, or make it your default manager. |
+| `delete_agent` | Delete one of your agents for good. Runs already started keep their configuration; your sessions switch to your default manager. |
+| `get_director` | Read your account's Director settings: name, instructions, models with their priorities and configuration issues. |
+| `update_director` | Change your account's Director: name, instructions or models, validated against the runtime catalog. |
 | `list_workflows` | The workspace's workflows, triggers and last run. |
 | `get_workflow` | One workflow's trigger and graph. |
 | `create_workflow` | Create a workflow with a trigger (manual, schedule, webhook, task event, session event) or a whole graph. Workspace admins. |

@@ -12,7 +12,9 @@ Agent credentials may be in the server's environment; the local provider passes 
 
 Users can bring their own model credentials instead (Settings → Model secrets: a Claude Code OAuth token or Anthropic API key, an OpenAI API key or ChatGPT sign-in, an OpenCode Go key). They come with the run's assignment, and the runner sets them in its environment before any runtime runs. (It loads the runtimes' code before it fetches the job, because importing them can take a while and fetching the job starts the run's lease; the SDKs read credentials per request, not at import.) For each provider a workspace configured, the runner first clears its own credentials for that provider (`replaces` in `protocol/src/model-secrets.ts`), so the workspace's always win; other providers keep the runner's.
 
-A user can have several secrets for a provider. The assignment then has all those each runtime can use, best first (`secretChoices`), and the runner tries a runtime with the next one when it fails before replying ([Model secrets](../../docs/architecture.md#58-model-secrets)).
+A user can have several secrets for a provider. The assignment then has all those each runtime can use, best first (`secretChoices`), and the runner tries a runtime with the next one when it fails before replying ([Model secrets](../../docs/architecture.md#58-model-secrets)). After the last one it goes on with the agent's next model; the assignment has them in the order to try them ([An agent's models](../../docs/architecture.md#511-an-agents-models)).
+
+A secret can also be for an OpenAI-compatible service at a URL of its own. Those don't go into the environment: the one a run's model is at goes to the runtime with the request (`AgentRequest.endpoint`), and the assignment has all of the user's in `modelEndpoints`. The runner reads their models (`GET <base URL>/models`, `src/model-endpoints.ts`) and reports them apart from the runtimes' (`endpoints`), for their owner only. Command Code and Vercel Token Pass work the same way, at addresses ApexBuild knows (`MODEL_SERVICES`); the runner adds what such a service wants in every request, like the session's id for Command Code.
 
 ## Protocol
 
@@ -35,7 +37,7 @@ The wire types live in the shared `@apex/protocol` package (`protocol/src/runner
 
 The runner reports the models each runtime offers as soon as it starts and then once a minute. The backend combines the fresh reports from all runners and serves them from `GET /api/runtimes`, so the agent model pickers follow the runners' environment (SDK version, credentials and configured providers) instead of a hard-coded list. A runtime without a fresh report keeps its last reported models, or its built-in models if it was never reported.
 
-A runner only runs for a job, so the backend also dispatches **model checks**: `GET /api/runner/runs/:id` answers `{ discovery: { discoveryId, modelSecrets } }` instead of `{ assignment }`, and the runner sets the workspace's model secrets, reports every runtime's models once and exits without running an agent. Checks fill the catalog before the first run and after a model secret changes.
+A runner only runs for a job, so the backend also dispatches **model checks**: `GET /api/runner/runs/:id` answers `{ discovery: { discoveryId, modelSecrets, modelEndpoints? } }` instead of `{ assignment }`, and the runner sets the workspace's model secrets, reports every runtime's models and the endpoints' once and exits without running an agent. Checks fill the catalog before the first run and after a model secret changes.
 
 Started as `model-usage <provider>` the runner has no job, backend or token: it reads the plan limits of this computer's own sign-in for the desktop app's server and answers over IPC (`src/computer-usage.ts`, [Local mode](../../docs/architecture.md#53-local-mode)).
 

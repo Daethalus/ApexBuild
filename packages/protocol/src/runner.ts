@@ -28,6 +28,7 @@ import type { SandboxIsolation } from "./dispatch.ts";
 import type { AssignedFile } from "./files.ts";
 import type { GitAuth } from "./git.ts";
 import type { AgentRole, RuntimeModel } from "./agents.ts";
+import type { AssignedEndpoint, EndpointReport } from "./model-endpoints.ts";
 import type { ModelSecretChoice, ModelSecretValues } from "./model-secrets.ts";
 import type { RunnerHealth } from "./run-issues.ts";
 import type { AgentSession, ChatMessage, ChatSource, ChatTool } from "./sessions.ts";
@@ -40,6 +41,12 @@ import type { AgentSession, ChatMessage, ChatSource, ChatTool } from "./sessions
  */
 export type RuntimeModelsReport = {
   runtimes: RuntimeModelsEntry[];
+  /**
+   * The models of the user's own endpoints (`modelEndpoints`), or why they
+   * couldn't be read. They aren't in `runtimes`: the backend offers them to
+   * the endpoint's owner only. Absent from an older runner.
+   */
+  endpoints?: EndpointReport[];
 };
 
 export type RuntimeModelsEntry = {
@@ -65,6 +72,8 @@ export type DiscoveryAssignment = {
   discoveryId: string;
   /** The workspace's model credentials, as in `RunAssignment.modelSecrets`. */
   modelSecrets: ModelSecretValues;
+  /** As in `RunAssignment.modelEndpoints`. */
+  modelEndpoints?: AssignedEndpoint[];
 };
 
 /** What a runner fetches when it starts. */
@@ -131,6 +140,12 @@ export type RunAssignment = {
    * Absent from an older backend: `modelSecrets` is all there is.
    */
   secretChoices?: ModelSecretChoice[][];
+  /**
+   * All of the user's OpenAI-compatible endpoints, for the model report. The
+   * one the run's model is at comes with its secret in `secretChoices`. Absent
+   * when there are none.
+   */
+  modelEndpoints?: AssignedEndpoint[];
   /**
    * The workspace's environment variables (Workspace → Environment variables),
    * by name, decrypted for the runner. The
@@ -232,8 +247,8 @@ export type AssignedAgent = {
   name: string;
   instructions: string;
   /**
-   * Runtimes to try, in order (never empty). The runner moves on to the next
-   * one when a runtime isn't available in the runner, or fails before
+   * Runtimes to try, in order (never empty): by priority, and among models with
+   * the same one, whose turn it is first. The runner moves on to the next one when a runtime isn't available in the runner, or fails before
    * writing any of the reply. Once the reply has started, a failure fails
    * the run.
    */
@@ -250,6 +265,11 @@ export type AssignedRuntime = {
    * Absent: the runtime's default.
    */
   thinking?: string;
+  /**
+   * `RuntimeChoice.priority`, which the backend orders them by. Absent in a run
+   * queued before there were priorities.
+   */
+  priority?: number;
 };
 
 export type RunnerEventBody =
@@ -275,6 +295,13 @@ export type RunnerEventBody =
    * `message-start`.
    */
   | { type: "file-attached"; messageId: string; fileId: string }
+  /**
+   * The agent read a message the user sent while it was working (the `message`
+   * command). The backend moves it from the queue into the conversation, after
+   * what the run wrote before; the runner ends the message it was writing
+   * first, and what the agent writes next is a new one.
+   */
+  | { type: "user-message-read"; messageId: string }
   | {
       type: "run-finished";
       status: "completed" | "cancelled" | "failed";
@@ -284,12 +311,12 @@ export type RunnerEventBody =
     };
 
 /**
- * Whether a run's working directory holds anything that exists nowhere else
- * (docs/runtimes.md §5). Ignored files in a clone and output that can be made
- * again outside one (`node_modules`, build directories) don't count.
+ * Whether the session's repositories in a run's working directory hold work that
+ * exists nowhere else (docs/runtimes.md §5). Files they ignore don't count, and
+ * nothing beside them does: the directory is deleted after the run.
  */
 export type RunWorkspaceState = {
-  /** Nothing to lose: every clone is committed, pushed and without a stash, and nothing else is there. */
+  /** Nothing to lose: each of the session's clones is committed, pushed and without a stash. */
   clean: boolean;
   /** Why not, at most `MAX_WORKSPACE_DIRT` entries. Absent when clean. */
   dirty?: RunWorkspaceDirt[];
@@ -302,9 +329,9 @@ export type RunWorkspaceState = {
 };
 
 export type RunWorkspaceDirt = {
-  /** Relative to the working directory: a clone, or the file outside any clone. Max 4096 chars. */
+  /** Relative to the working directory: a clone. Max 4096 chars. */
   path: string;
-  /** `outside`: a file in no clone. `error`: the check failed or took too long, which counts as dirty. */
+  /** `error`: the check failed or took too long, which counts as dirty. `outside`: a file in no clone, from older runners. */
   kind: "uncommitted" | "untracked" | "unpushed" | "stash" | "outside" | "error";
   /** E.g. "3 files" or "2 commits". Max 200 chars. */
   detail?: string;
@@ -321,7 +348,22 @@ export type RunnerEvent = RunnerEventBody & {
   seq: number;
 };
 
-export type RunnerCommand = { type: "cancel" };
+/**
+ * `message`: something the user wrote for the agent to read while it works.
+ * Sent again when the runner reconnects, until it reports `user-message-read`:
+ * the runner skips ids it already has. One it never reports starts a run of
+ * its own when this one ends. Older runners ignore the command.
+ */
+export type RunnerCommand = { type: "cancel" } | { type: "message"; message: SteeredMessage };
+
+/** A message for an agent that is already working. */
+export type SteeredMessage = {
+  /** The id the user message gets in the conversation. */
+  id: string;
+  text: string;
+  /** Files it carries, to download into the working directory before the agent gets it. */
+  files?: AssignedFile[];
+};
 
 /**
  * Body of `POST /api/runner/runs/:id/events`. `health` rides along at most

@@ -9,23 +9,36 @@
 // what fills the catalog before the first run. Until a runner reports a
 // runtime, its built-in model list is used.
 //
+// The models at a user's own OpenAI-compatible endpoints aren't in those lists,
+// which everyone sees. They are kept with the user's model secret and added to
+// the runtimes that can call the endpoint, for that user only (`getRuntimes`).
+//
 // Agents are checked against the current catalog when saved. Entries removed
 // from it later make agents' saved choices stale: `resolveChain` skips those,
-// falling back along the agent's chain, and reports them as issues.
+// so the agent's other models are used, and reports them as issues.
 import { desc, lt, sql } from "drizzle-orm";
 
-import type {
-  AgentIssue,
-  RuntimeChoice,
-  RuntimeInfo,
-  RuntimeModel,
-  RuntimeThinking,
+import {
+  AGENT_LIMITS,
+  type AgentIssue,
+  byPriority,
+  type PrioritizedChoice,
+  type RuntimeChoice,
+  type RuntimeInfo,
+  type RuntimeModel,
+  type RuntimeThinking,
 } from "@apex/protocol/agents";
+import {
+  endpointModelId,
+  modelApi,
+  parseEndpointModelId,
+} from "@apex/protocol/model-endpoints";
 import type { AssignedRuntime, RuntimeModelsReport } from "@apex/protocol/runner";
 import type { RuntimeAvailability } from "@apex/protocol/workers";
 
 import { db, type Tx } from "./db/index.ts";
 import { runtimeModels } from "./db/schema.ts";
+import { userEndpointCatalogs } from "./model-secrets-store.ts";
 
 /**
  * A Codex model with its reasoning (effort) levels. Codex's catalog also has
@@ -111,6 +124,8 @@ const codexOpenAiIds = new Set(
  */
 export function reportedProvider(runtimeId: string, model: RuntimeModel): string | undefined {
   if (model.provider) return model.provider;
+  const endpoint = parseEndpointModelId(model.id);
+  if (endpoint) return endpoint.provider;
   const id = model.id.toLowerCase();
   switch (runtimeId) {
     case "claude-agent-sdk":
@@ -161,13 +176,24 @@ const isRuntimeModel = (value: unknown): value is RuntimeModel =>
   ((value as RuntimeModel).thinking === undefined || isRuntimeThinking((value as RuntimeModel).thinking));
 
 /**
- * The current catalog: the built-in runtime metadata, with the models workers
- * report. Fresh reports from all workers are combined, so a model is offered
+ * The current catalog for `userId`: the built-in runtime metadata, with the
+ * models workers report and those at the user's own endpoints. Without a user
+ * only what everyone has. Fresh reports from all workers are combined, so a model is offered
  * when any active worker can run it. A runtime without a fresh report keeps
  * its last reported models, or the built-in list if it was never reported.
  */
-export async function getRuntimes(tx?: Tx): Promise<RuntimeInfo[]> {
-  return (await loadCatalog(tx)).map(({ id, name, description, models }) => ({ id, name, description, models }));
+export async function getRuntimes(userId: string | null, tx?: Tx): Promise<RuntimeInfo[]> {
+  const catalog = await loadCatalog(tx);
+  const endpoints = userId ? await userEndpointCatalogs(userId, tx) : [];
+  return catalog.map(({ id, name, description, models }) => {
+    const own = endpoints.flatMap(({ provider, api, models }) =>
+      models
+        .filter((model) => modelApi(id, api, model))
+        .map((model): RuntimeModel => ({ id: endpointModelId(provider, model.id), name: model.name, provider }))
+    );
+    // Two keys for one endpoint list the same models.
+    return { id, name, description, models: [...models, ...new Map(own.map((model) => [model.id, model])).values()] };
+  });
 }
 
 /** The catalog of `getRuntimes`, saying where each runtime's model list comes from. */
@@ -262,13 +288,11 @@ export async function saveRuntimeModels(
 export const findRuntime = (id: string, catalog: RuntimeInfo[]) =>
   catalog.find((runtime) => runtime.id === id);
 
-/** Where an entry sits in the chain, for messages: "primary", "fallback 1", … */
-const position = (index: number) => (index === 0 ? "primary" : `fallback ${index}`);
-
 /**
- * The runtimes a run of the agent tries, in order: its chain minus entries
- * the catalog no longer has. `issues` explains each skipped entry, plus an
- * error when nothing is left.
+ * The models a run of the agent can use, by priority: its chain minus entries
+ * the catalog no longer has. Which of several with the same priority goes first
+ * is decided when a run is queued (`model-turns.ts`). `issues` explains each
+ * skipped entry, plus an error when nothing is left.
  */
 export function resolveChain(
   chain: RuntimeChoice[],
@@ -279,12 +303,13 @@ export function resolveChain(
 } {
   const resolved: AssignedRuntime[] = [];
   const issues: AgentIssue[] = [];
-  for (const [i, choice] of chain.entries()) {
+  for (const choice of byPriority(chain)) {
+    const position = `priority ${choice.priority}`;
     const runtime = findRuntime(choice.runtime, catalog);
     if (!runtime) {
       issues.push({
         level: "warning",
-        message: `Runtime "${choice.runtime}" (${position(i)}) is no longer available, so it is skipped.`,
+        message: `Runtime "${choice.runtime}" (${position}) is no longer available, so it is skipped.`,
       });
       continue;
     }
@@ -292,7 +317,7 @@ export function resolveChain(
     if (!model) {
       issues.push({
         level: "warning",
-        message: `${runtime.name} no longer offers model "${choice.model}" (${position(i)}), so it is skipped.`,
+        message: `${runtime.name} no longer offers model "${choice.model}" (${position}), so it is skipped.`,
       });
       continue;
     }
@@ -303,7 +328,7 @@ export function resolveChain(
     if (!keepsLevel) {
       issues.push({
         level: "warning",
-        message: `${model.name} on ${runtime.name} no longer offers the "${thinking}" ${levelNoun(model)} (${position(i)}), so it runs at the default.`,
+        message: `${model.name} on ${runtime.name} no longer offers the "${thinking}" ${levelNoun(model)} (${position}), so it runs at the default.`,
       });
     }
     resolved.push({
@@ -311,6 +336,7 @@ export function resolveChain(
       name: runtime.name,
       model: { id: model.id, name: model.name },
       ...(keepsLevel && thinking !== undefined && { thinking }),
+      priority: choice.priority,
     });
   }
   if (!resolved.length) {
@@ -322,49 +348,64 @@ export function resolveChain(
   return { runtimes: resolved, issues };
 }
 
+/** Where an entry is in the list a client sent, for messages. */
+const entryAt = (index: number) => `entry ${index + 1}`;
+
 /**
  * Checks a chain sent by a client against the catalog; strict, unlike
- * `resolveChain`. Returns the chain or an error message.
+ * `resolveChain`. Returns the chain by priority, or an error message.
  */
 export function parseChain(
   value: unknown,
   maxLength: number,
   catalog: RuntimeInfo[]
-): RuntimeChoice[] | string {
+): PrioritizedChoice[] | string {
   if (!Array.isArray(value) || value.length === 0) {
     return "`runtimes` must list at least one runtime.";
   }
   if (value.length > maxLength) {
-    return `An agent can have at most ${maxLength} runtimes (primary and fallbacks).`;
+    return `An agent can have at most ${maxLength} models.`;
   }
   const chain: RuntimeChoice[] = [];
   for (const [i, entry] of value.entries()) {
-    const { runtime: id, model: modelId, thinking } = (entry ?? {}) as Record<string, unknown>;
+    const { runtime: id, model: modelId, thinking, priority } = (entry ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || typeof modelId !== "string") {
-      return `Choose a runtime and a model (${position(i)}).`;
+      return `Choose a runtime and a model (${entryAt(i)}).`;
     }
     const runtime = findRuntime(id, catalog);
-    if (!runtime) return `Unknown runtime "${id}" (${position(i)}).`;
+    if (!runtime) return `Unknown runtime "${id}" (${entryAt(i)}).`;
     const model = runtime.models.find((m) => m.id === modelId);
     if (!model) {
-      return `${runtime.name} doesn't offer model "${modelId}" (${position(i)}).`;
+      return `${runtime.name} doesn't offer model "${modelId}" (${entryAt(i)}).`;
     }
     // `null` or absent: the runtime's default level.
     if (thinking !== undefined && thinking !== null) {
-      if (typeof thinking !== "string") return `\`thinking\` must be a string (${position(i)}).`;
+      if (typeof thinking !== "string") return `\`thinking\` must be a string (${entryAt(i)}).`;
       if (!model.thinking?.levels.includes(thinking)) {
         return model.thinking
-          ? `${model.name} on ${runtime.name} has no "${thinking}" ${levelNoun(model)} (${position(i)}). Choose one of: ${model.thinking.levels.join(", ")}.`
-          : `${model.name} on ${runtime.name} has no thinking or effort levels to choose from (${position(i)}).`;
+          ? `${model.name} on ${runtime.name} has no "${thinking}" ${levelNoun(model)} (${entryAt(i)}). Choose one of: ${model.thinking.levels.join(", ")}.`
+          : `${model.name} on ${runtime.name} has no thinking or effort levels to choose from (${entryAt(i)}).`;
       }
     }
     if (chain.some((c) => c.runtime === id && c.model === modelId)) {
-      return `Fallback ${i} repeats an earlier runtime and model.`;
+      return `${model.name} on ${runtime.name} is in the list twice (${entryAt(i)}).`;
     }
-    chain.push({ runtime: id, model: modelId, ...(typeof thinking === "string" && { thinking }) });
+    // `null` or absent: its place in the list (`byPriority`).
+    if (priority !== undefined && priority !== null && !isPriority(priority)) {
+      return `\`priority\` must be a whole number from 1, which goes first, to ${AGENT_LIMITS.priority} (${entryAt(i)}).`;
+    }
+    chain.push({
+      runtime: id,
+      model: modelId,
+      ...(typeof thinking === "string" && { thinking }),
+      ...(isPriority(priority) && { priority }),
+    });
   }
-  return chain;
+  return byPriority(chain);
 }
+
+const isPriority = (value: unknown): value is number =>
+  Number.isInteger(value) && (value as number) >= 1 && (value as number) <= AGENT_LIMITS.priority;
 
 /** "effort level" or "thinking level", as the model's runtime calls it. */
 const levelNoun = (model: RuntimeModel) =>

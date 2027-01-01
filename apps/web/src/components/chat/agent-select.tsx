@@ -27,7 +27,7 @@ import { AgentModelLogo } from "../agents/model-icon";
 const cannotRun = (agent: AgentDefinition) => agent.issues.some((i) => i.level === "error");
 
 /**
- * The manager a message goes to, by the same fallback the server applies: the
+ * The manager a message goes to, by the same rule the server applies: the
  * chosen one if it can run, else the default, else any that can.
  */
 export const runnableAgent = (managers: AgentDefinition[], chosen: string | null) =>
@@ -35,8 +35,8 @@ export const runnableAgent = (managers: AgentDefinition[], chosen: string | null
   managers.find((a) => a.isDefault && !cannotRun(a)) ??
   managers.find((a) => !cannotRun(a));
 
-/** First runtime of the agent's chain, e.g. "Claude Opus 5.5" (model id if unknown). */
-const primaryModel = (agent: AgentDefinition, names: Map<string, string>) => {
+/** The agent's first model, e.g. "Claude Opus 5.5" (its id if unknown). */
+const firstModel = (agent: AgentDefinition, names: Map<string, string>) => {
   const first = agent.runtimes[0];
   return first ? (names.get(`${first.runtime}/${first.model}`) ?? first.model) : "";
 };
@@ -128,14 +128,14 @@ export function AgentSelect({
                     </div>
                     <p className="truncate text-muted-foreground text-xs">
                       {broken
-                        ? "Can't run: fix its runtimes in Agents"
-                        : m.description || primaryModel(m, modelNames)}
+                        ? "Can't run: fix its models in Agents"
+                        : m.description || firstModel(m, modelNames)}
                     </p>
                   </div>
                   {!broken && (
                     <span className="hidden shrink-0 text-muted-foreground text-xs sm:inline">
-                      {primaryModel(m, modelNames)}
-                      {m.runtimes.length > 1 && ` +${m.runtimes.length - 1} fallback`}
+                      {firstModel(m, modelNames)}
+                      {m.runtimes.length > 1 && ` +${m.runtimes.length - 1}`}
                     </span>
                   )}
                   {m.id === agent?.id && <CheckIcon className="size-4 shrink-0" />}

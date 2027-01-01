@@ -25,8 +25,10 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { request } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
+import { endpointName, type ModelEndpointApi, parseBaseUrl } from "@apex/protocol/model-endpoints";
 import {
   type AddModelSecretInput,
+  isEndpointSecret,
   MODEL_PROVIDERS,
   MODEL_SECRET_LABEL_LIMIT,
   MODEL_SECRET_RUNTIMES,
@@ -55,8 +57,28 @@ const secretsOf = (provider: Provider, secrets: ModelSecret[]) =>
   secrets.filter((secret) => provider.secrets.some((definition) => definition.name === secret.name));
 
 /** "API key ••••1234", or what a pasted file is. */
-const hintOf = (definition: Definition, secret: ModelSecret) =>
-  secret.hint === "file" ? `${definition.label} · a file's contents` : `${definition.label} ••••${secret.hint}`;
+const hintOf = (definition: Definition, secret: ModelSecret) => {
+  if (secret.hint === "file") return `${definition.label} · a file's contents`;
+  return secret.hint ? `${definition.label} ••••${secret.hint}` : "No key";
+};
+
+/** What serves a secret's models: the provider, or the address the user gave. */
+const placeOf = (provider: Provider, { name, endpoint }: ModelSecret) =>
+  endpoint && isEndpointSecret(name) ? endpointName(endpoint.baseUrl) : provider.name;
+
+const ENDPOINT_APIS: { id: ModelEndpointApi; label: string; summary: string }[] = [
+  { id: "responses", label: "Responses", summary: "For Codex and Pi. The service must have /responses." },
+  { id: "chat-completions", label: "Chat Completions", summary: "For Pi only. Nearly every service has it." },
+];
+
+const apiLabel = (api: ModelEndpointApi) => ENDPOINT_APIS.find(({ id }) => id === api)?.label ?? api;
+
+/** Whether an endpoint's models are still to be read, by the model check that saving it started. */
+const unread = ({ endpoint }: ModelSecret) => Boolean(endpoint && endpoint.models === null && !endpoint.error);
+
+/** How often the list is loaded again while a model check reads an endpoint, and how many times at most. */
+const READ_POLL_MS = 3_000;
+const READ_POLLS = 40;
 
 const STRATEGIES: { id: ModelSecretStrategy; label: string; summary: string }[] = [
   {
@@ -144,6 +166,17 @@ export function ModelSecretsSettings({
       cancelled = true;
     };
   }, [apply]);
+
+  // A model check reads a new endpoint's models in a few seconds, if a worker is online.
+  const [polls, setPolls] = useState(0);
+  const waiting = secrets.some(unread) && polls < READ_POLLS;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => {
+      request<ModelSecretList>(API).then(apply, () => {}).finally(() => setPolls((count) => count + 1));
+    }, READ_POLL_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, polls, apply]);
 
   const changeStrategy = async (next: ModelSecretStrategy) => {
     const previous = strategy;
@@ -238,6 +271,7 @@ export function ModelSecretsSettings({
                   onRemove={(secret) => setRemoving({ provider, secret })}
                   provider={provider}
                   secrets={secretsOf(provider, secrets)}
+                  waiting={waiting}
                 />
               ))
             )}
@@ -270,6 +304,7 @@ export function ModelSecretsSettings({
             onSaved={async (message) => {
               setEditing(null);
               setNotice(message);
+              setPolls(0);
               window.dispatchEvent(new Event(MODEL_SECRETS_CHANGE));
               await load();
             }}
@@ -285,7 +320,9 @@ export function ModelSecretsSettings({
             <DialogHeader>
               <DialogTitle>Remove &quot;{removing.secret.label}&quot;?</DialogTitle>
               <DialogDescription>
-                {secretsOf(removing.provider, secrets).length > 1
+                {removing.secret.endpoint
+                  ? `Agents that use a model at ${placeOf(removing.provider, removing.secret)} need another one, unless you have another key for it.`
+                  : secretsOf(removing.provider, secrets).length > 1
                   ? `Runs that start from now on use your other ${removing.provider.name} secrets.`
                   : `Runs that start from now on use the worker's own credentials for ${removing.provider.name}, if it has any.`}
               </DialogDescription>
@@ -307,11 +344,14 @@ export function ModelSecretsSettings({
 function ProviderSecrets({
   provider,
   secrets,
+  waiting,
   onEdit,
   onRemove,
 }: {
   provider: Provider;
   secrets: ModelSecret[];
+  /** Endpoints without models are expected to get them any moment. */
+  waiting: boolean;
   onEdit: (secret: ModelSecret) => void;
   onRemove: (secret: ModelSecret) => void;
 }) {
@@ -328,9 +368,13 @@ function ProviderSecrets({
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm">{secret.label}</p>
               <p className="truncate text-muted-foreground text-xs">
+                {secret.endpoint &&
+                  isEndpointSecret(secret.name) &&
+                  `${endpointName(secret.endpoint.baseUrl)} · ${apiLabel(secret.endpoint.api)} · `}
                 {hintOf(definitionOf(provider, secret), secret)} · updated{" "}
                 {new Date(secret.updatedAt).toLocaleDateString()}
               </p>
+              {secret.endpoint && <EndpointModels endpoint={secret.endpoint} waiting={waiting} />}
               {!secret.readable && (
                 <p className="text-destructive text-xs">Can&apos;t be read with the current key. Replace it.</p>
               )}
@@ -355,6 +399,35 @@ function ProviderSecrets({
         ))}
       </ul>
     </div>
+  );
+}
+
+/** What reading an endpoint's models led to. */
+function EndpointModels({
+  endpoint: { models, error },
+  waiting,
+}: {
+  endpoint: NonNullable<ModelSecret["endpoint"]>;
+  waiting: boolean;
+}) {
+  if (error) {
+    return (
+      <p className="text-destructive text-xs">
+        {error}
+        {models ? ` Agents are still offered the ${models} it had before.` : ""}
+      </p>
+    );
+  }
+  if (models !== null) {
+    return <p className="text-muted-foreground text-xs">{models === 1 ? "1 model" : `${models} models`} to choose in Agents</p>;
+  }
+  return waiting ? (
+    <p className="flex items-center gap-1.5 text-muted-foreground text-xs">
+      <Spinner className="size-3" />
+      Reading its models…
+    </p>
+  ) : (
+    <p className="text-muted-foreground text-xs">Its models are read when a worker is online.</p>
   );
 }
 
@@ -482,23 +555,47 @@ function SecretForm({
   const [error, setError] = useState<string | null>(null);
   const definition = provider.secrets.find((candidate) => candidate.name === name) ?? provider.secrets[0];
   const multiline = "multiline" in definition && definition.multiline === true;
+  const isEndpoint = "endpoint" in definition && definition.endpoint === true;
+  const [baseUrl, setBaseUrl] = useState(secret?.endpoint?.baseUrl ?? "");
+  const [speaks, setSpeaks] = useState<ModelEndpointApi>(secret?.endpoint?.api ?? "responses");
+  const parsed = parseBaseUrl(baseUrl);
+  // The server wants the key again for another address.
+  const moved = Boolean(secret?.endpoint) && "baseUrl" in parsed && parsed.baseUrl !== secret?.endpoint?.baseUrl;
+  const needsKey = moved && secret?.hint !== "";
+  const changedEndpoint = isEndpoint && (moved || speaks !== secret?.endpoint?.api);
   const renamed = label.trim() !== "" && label.trim() !== secret?.label;
-  const ready = secret ? Boolean(value.trim()) || renamed : Boolean(value.trim());
+  const ready = isEndpoint
+    ? Boolean(baseUrl.trim()) &&
+      (!secret || (needsKey ? Boolean(value.trim()) : Boolean(value.trim()) || renamed || changedEndpoint || "problem" in parsed))
+    : Boolean(value.trim()) || (Boolean(secret) && renamed);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (saving || !ready) return;
+    if (isEndpoint && "problem" in parsed) {
+      setError(parsed.problem);
+      return;
+    }
+    const endpoint = isEndpoint && "baseUrl" in parsed ? { baseUrl: parsed.baseUrl, api: speaks } : undefined;
     setSaving(true);
     setError(null);
     try {
       if (secret) {
-        const body: UpdateModelSecretInput = { ...(value.trim() && { value }), ...(renamed && { label }) };
+        const body: UpdateModelSecretInput = {
+          ...(value.trim() && { value }),
+          ...(renamed && { label }),
+          ...(changedEndpoint && { endpoint }),
+        };
         await request(`${API}/${secret.id}`, { method: "PATCH", body: JSON.stringify(body) });
         await onSaved(`Saved "${label.trim() || secret.label}".`);
       } else {
-        const body: AddModelSecretInput = { name, value, ...(label.trim() && { label }) };
+        const body: AddModelSecretInput = { name, value, ...(label.trim() && { label }), ...(endpoint && { endpoint }) };
         const added = await request<{ secret: ModelSecret }>(API, { method: "POST", body: JSON.stringify(body) });
-        await onSaved(`Added "${added.secret.label}" to ${provider.name}. Runs that start from now on can use it.`);
+        await onSaved(
+          added.secret.endpoint
+            ? `Added "${added.secret.label}"${endpoint ? "" : ` to ${provider.name}`}. Once its models are read, choose one for an agent in Agents.`
+            : `Added "${added.secret.label}" to ${provider.name}. Runs that start from now on can use it.`
+        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save it.");
@@ -512,11 +609,13 @@ function SecretForm({
     disabled: saving,
     id: "model-secret-value",
     maxLength: MODEL_SECRET_VALUE_LIMIT,
-    placeholder: secret
-      ? secret.hint === "file"
-        ? "Leave blank to keep the stored value"
-        : `••••${secret.hint} (leave blank to keep)`
-      : definition.placeholder,
+    placeholder: needsKey
+      ? "Enter the key for the new base URL"
+      : secret?.hint
+        ? secret.hint === "file"
+          ? "Leave blank to keep the stored value"
+          : `••••${secret.hint} (leave blank to keep)`
+        : definition.placeholder,
     spellCheck: false,
     value,
   };
@@ -552,10 +651,56 @@ function SecretForm({
             </div>
           </fieldset>
         )}
+        {isEndpoint && (
+          <>
+            <div className="space-y-1.5 text-sm">
+              <label className="block font-medium" htmlFor="model-secret-base-url">
+                Base URL
+              </label>
+              <Input
+                aria-describedby="model-secret-base-url-description"
+                autoComplete="off"
+                className="font-mono"
+                disabled={saving}
+                id="model-secret-base-url"
+                inputMode="url"
+                onChange={(event) => {
+                  setBaseUrl(event.target.value);
+                  setError(null);
+                }}
+                placeholder="https://openrouter.ai/api/v1"
+                spellCheck={false}
+                value={baseUrl}
+              />
+              <p className="text-muted-foreground text-xs" id="model-secret-base-url-description">
+                Usually ends in <code className="font-mono">/v1</code>. It has to be reachable from where your agents
+                run: in a container, <code className="font-mono">localhost</code> is the container itself.
+              </p>
+            </div>
+            <fieldset>
+              <legend className="mb-1.5 font-medium text-sm">API</legend>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {ENDPOINT_APIS.map(({ id, label, summary }) => (
+                  <RadioCard
+                    checked={speaks === id}
+                    disabled={saving}
+                    key={id}
+                    label={label}
+                    name="model-secret-api"
+                    onSelect={() => setSpeaks(id)}
+                  >
+                    {summary}
+                  </RadioCard>
+                ))}
+              </div>
+            </fieldset>
+          </>
+        )}
         <div className="space-y-1.5 text-sm">
           <div className="flex items-baseline gap-2">
             <label className="font-medium" htmlFor={field.id}>
               {definition.label}
+              {isEndpoint && !secret && <span className="font-normal text-muted-foreground"> (optional)</span>}
             </label>
             <code className="min-w-0 flex-1 truncate font-mono text-muted-foreground text-xs">{definition.name}</code>
           </div>

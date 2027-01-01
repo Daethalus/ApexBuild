@@ -25,7 +25,7 @@ fill them in.
 | Description | One sentence: what the agent does and when to use it. At most 280 characters. `list_agents` shows it to managers, and they choose workers by it. |
 | Role | **Manager**: talks to the user in sessions and coordinates the work. **Worker**: does the work managers hand it, and doesn't appear in the session picker. |
 | Instructions | The system prompt: who the agent is and how it works. |
-| Runtimes | Runtime, model and thinking (effort) level. The first is the primary. The others are fallbacks, tried in order when one can't start or fails before replying. |
+| Models | One to five, each with its runtime, thinking (effort) level and priority. Priority 1 is tried first, and the next priority when a model can't start or fails before replying. Models with the same priority take turns (round robin): each new session or subagent starts with the next one, and a session stays with the model that replied. |
 | Default manager | The manager the owner's new sessions start with. Exactly one of their managers has it. |
 
 In the desktop app, what agents may touch on the computer is no setting of an
@@ -67,8 +67,10 @@ runtimes' catalog (the editor lists them). With Claude:
 | Everyday coding: features, fixes, tests, merge conflicts | Sonnet | medium |
 | Simple, mechanical work: renames, docs, formatting, lookups, summaries | Haiku | low |
 
-- Add a fallback to every agent, such as the same model on the other
-  runtime, or the next model down, so a failing runtime doesn't stop the run.
+- Give every agent a second model with priority 2, such as the same model on
+  the other runtime, or the next model down, so a failing one doesn't stop the run.
+- Give two models the same priority to share the work out, for instance over a
+  Claude and a ChatGPT plan. Choose models that do the job equally well.
 - Don't put the biggest model on everything. It is slower and costs more,
   and simple jobs don't get better results from it.
 - One worker per kind of job is plenty. Several workers with almost the same
@@ -96,6 +98,11 @@ Tips:
   in `limits`. An agent whose provider's window is used up (`limits.limited`)
   has its runs refused until the window resets: pick a worker with room, do
   the work yourself, or tell the user when the agent can run again.
+- ApexBuild chooses the worker (the machine) each subagent runs on, by
+  priority and free slots. When the work needs a certain one, such as one with
+  a GPU or more free memory, call `list_workers` and pass its name as `worker`.
+  The subagent then runs only there, and waits when it is full, so leave
+  `worker` out otherwise.
 - Give parts that don't touch the same files to different workers, or their
   branches will conflict when they're merged.
 - When the work builds on your pushed branch, tell the subagent to start
@@ -112,7 +119,8 @@ of its batch. ApexBuild never retries it by itself: the manager decides.
 
 - **Retry** with `retry_subagent` when the error looks temporary or fixable.
   It runs again in its own session and carries on from where it stopped.
-  `note` tells it what to change, and `agent` hands it to another worker. A
+  `note` tells it what to change, `agent` hands it to another worker agent,
+  and `worker` moves it to another machine (`any`: whichever is free). A
   subagent gets at most 3 runs.
 - **Give up** when a retry can't succeed: the same error again, something
   only a person can provide, or work that is no longer needed. Don't retry,

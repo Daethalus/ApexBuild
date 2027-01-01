@@ -2,7 +2,8 @@
 // organization takes only what that organization's workspaces queue: runs and
 // model checks. One without an organization is public and takes everybody's;
 // the built-in worker always is. A workspace can choose among the workers that
-// are there for it, and then no other takes its work.
+// are there for it, and then no other takes its work. And a manager can choose
+// one of those for a subagent.
 //
 // Every place that hands out work or explains why it waits asks these
 // conditions, so they can't disagree.
@@ -88,6 +89,15 @@ export const servesOwner = (worker: ServingWorker, owner: { userId: string; work
 /** A run queued for an account's director. */
 export const isDirectorRun = sql`${runs.assignment} ->> 'role' = 'director'`;
 
+/** The run's session is no subagent whose manager chose another worker. `local` mode has only one. */
+const placedOn = (worker: ServingWorker) =>
+  isLocalMode()
+    ? sql`true`
+    : sql`not exists (
+    select 1 from subagents placed
+    where placed.session_id = ${sessions.id} and placed.worker <> ${worker.id}
+  )`;
+
 /**
  * The worker takes the run in `runs`, joined to `sessions`. A director works
  * for its user across all their workspaces, not for the one its session
@@ -98,7 +108,7 @@ export const isDirectorRun = sql`${runs.assignment} ->> 'role' = 'director'`;
 export const servesRun = (worker: ServingWorker) =>
   sql`case when ${isDirectorRun}
       then ${serves(worker.organizationId, (org) => sql`${userIn(sessions.userId, org)} and not ${worksElsewhere(sessions.userId, org)}`)}
-      else ${servesWorkspace(worker, sessions.workspaceId)} end`;
+      else ${servesWorkspace(worker, sessions.workspaceId)} and ${placedOn(worker)} end`;
 
 /**
  * The worker takes the check in `model_discoveries`. One asked for in account

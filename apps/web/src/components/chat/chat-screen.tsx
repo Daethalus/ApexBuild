@@ -16,6 +16,7 @@ import { WorkspaceSelect } from "@/components/workspaces/workspace-select";
 import { useWorkspaces } from "@/components/workspaces/workspaces-provider";
 import { directorApi } from "@/lib/director/client";
 import Link from "@/lib/link";
+import { mobileApp } from "@/lib/mobile";
 import { useRouter } from "@/lib/navigation";
 import { sessionsApi } from "@/lib/sessions/client";
 import { sessionHref, sessionsHref, workspaceHref } from "@/lib/workspaces/links";
@@ -39,7 +40,7 @@ import { ChatComposer, DirectorIssue } from "./chat-composer";
 import { ChatBanners, ChatHeader } from "./chat-header";
 import { ConversationMessages } from "./conversation-messages";
 import { useDraft } from "./drafts";
-import { QueuedMessages } from "./queued-messages";
+import { QueuedMessages, SendWhileWorkingHint } from "./queued-messages";
 import { newMessageId, useChatSession } from "./use-chat-session";
 
 /**
@@ -136,7 +137,7 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
   }, []);
 
   // A run in progress doesn't block a send: the message waits in the session's
-  // queue (docs/queued-messages.md). The director has none.
+  // queue, or goes to the agent that is replying. The director has neither.
   const ready =
     loadState === "ready" &&
     !submitting &&
@@ -201,8 +202,8 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
     }
   };
 
-  /** Rejects when the message didn't go out. */
-  const send = async (text: string, parts: FileUIPart[]) => {
+  /** Rejects when the message didn't go out. `now`: to the agent that is replying, if one is. */
+  const send = async (text: string, parts: FileUIPart[], now = false) => {
     const trimmed = text.trim();
     if ((!trimmed && parts.length === 0) || !ready || (isDirector && parts.length > 0)) {
       throw new Error("The composer isn't ready to send");
@@ -225,7 +226,7 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
       setError(err instanceof Error ? err.message : "Failed to upload a file");
       throw err;
     }
-    const sent = await chat.startTurn(chatId, { ...prompt, attachments });
+    const sent = await chat.startTurn(chatId, { ...prompt, attachments }, now);
     if (!sent) throw new Error("The run didn't start");
   };
 
@@ -233,11 +234,11 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
    * Send what the composer holds. Throwing keeps its files: `PromptInput` only
    * clears them when the promise resolves.
    */
-  const sendInput = async (text: string, parts: FileUIPart[]) => {
+  const sendInput = async (text: string, parts: FileUIPart[], now: boolean) => {
     if (!ready) throw new Error("The composer isn't ready to send");
     setInput("");
     try {
-      await send(text, parts);
+      await send(text, parts, now);
     } catch (err) {
       setInput(text.trim());
       throw err;
@@ -245,11 +246,11 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
   };
 
   /** Send a confirmation card's reply without touching a draft in the composer. */
-  const confirm = useStable((reply: string) => {
+  const confirm = (reply: string) => {
     void send(reply, []).catch((err) => {
       setError(err instanceof Error ? err.message : "Failed to send the confirmation");
     });
-  });
+  };
 
   if (loadState === "not-found" || loadState === "error") {
     return <SessionUnavailable failure={loadState} onRetry={chat.retry} />;
@@ -257,6 +258,8 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
 
   const messages = session?.messages ?? [];
   const waiting = session?.activeRun?.waiting;
+  const working = !!session?.activeRun;
+  const queued = session?.queued ?? [];
 
   return (
     <WorkspaceScope workspace={workspace}>
@@ -350,9 +353,11 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
             <>
               {isDirector && <DirectorIssue director={director} />}
               <QueuedMessages
+                busy={chat.queueBusy}
+                onSendNow={(messageId) => void chat.sendQueued([messageId])}
                 onWithdraw={(messageId) => void chat.withdrawQueued(messageId)}
-                queued={session?.queued ?? []}
-                withdrawing={chat.withdrawing}
+                queued={queued}
+                working={working}
               />
               <ChatComposer
                 attachments={[files, setFiles]}
@@ -379,10 +384,13 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
                     : null
                 }
                 files={options?.files}
-                hasQueued={!!session?.queued?.length}
+                hasQueued={queued.length > 0}
                 onChange={setInput}
                 onError={setError}
                 onSend={sendInput}
+                onSendQueued={() =>
+                  void chat.sendQueued(queued.filter((m) => !m.steering).map((m) => m.messageId))
+                }
                 onStop={chat.stop}
                 ready={ready}
                 status={status}
@@ -415,7 +423,11 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
             </p>
           ) : (
             <p className="text-center text-muted-foreground text-xs">
-              Agents can make mistakes. Check important information.
+              {working && !readOnly && !isDirector && !mobileApp() ? (
+                <SendWhileWorkingHint />
+              ) : (
+                "Agents can make mistakes. Check important information."
+              )}
             </p>
           )}
         </div>
@@ -463,15 +475,6 @@ function useDirector(wanted: boolean): DirectorAgent | null {
     if (wanted) directorApi.get().then(setDirector, () => {});
   }, [wanted]);
   return director;
-}
-
-/** A function that never changes and calls the latest `fn`. */
-function useStable<A extends unknown[]>(fn: (...args: A) => void) {
-  const latest = useRef(fn);
-  useEffect(() => {
-    latest.current = fn;
-  });
-  return useCallback((...args: A) => latest.current(...args), []);
 }
 
 /** The page of a session that isn't there (for this user), or didn't load. */

@@ -10,7 +10,8 @@
 //
 // - It holds the conversation up to some message and nothing the
 //   conversation no longer has: the usual next turn. The messages after it
-//   are new to it (`covered`).
+//   are new to it (`covered`). What the user sent the agent while it worked is
+//   part of it, between the replies it wrote before and after reading it.
 // - Its run's reply was removed to try the same prompt again (regenerate):
 //   a run that stopped before finishing (failed, cancelled, lost) is
 //   continued where it stopped (`retry`), so a retry doesn't redo the work;
@@ -38,8 +39,11 @@ export type TranscriptCandidate = {
   error: string | null;
   /** The messages the run was given (its assignment's history), in order. */
   historyIds: string[];
-  /** The assistant messages it wrote that are still in the session, in order. */
-  replyIds: string[];
+  /**
+   * The messages it added that are still in the session, in order: its replies
+   * and what the user sent it while it worked.
+   */
+  addedIds: string[];
 };
 
 const startsWith = (ids: string[], prefix: string[]) =>
@@ -53,16 +57,17 @@ export function resumePoint(
   candidate: TranscriptCandidate,
   historyIds: string[]
 ): Pick<AssignedResume, "covered" | "retry"> | null {
-  const covered = [...candidate.historyIds, ...candidate.replyIds];
+  const covered = [...candidate.historyIds, ...candidate.addedIds];
   // At least the prompt is new.
   if (covered.length < historyIds.length && startsWith(historyIds, covered)) {
     return { covered: covered.length };
   }
-  // Its reply was removed to answer the same prompt again.
+  // Its reply was removed to answer the same prompt again: the one it was
+  // given, or the last one the user sent it while it worked.
   if (
     candidate.status !== "completed" &&
-    candidate.historyIds.length === historyIds.length &&
-    startsWith(historyIds, candidate.historyIds)
+    covered.length === historyIds.length &&
+    startsWith(historyIds, covered)
   ) {
     const error = candidate.status === "cancelled" ? "it was stopped" : candidate.error;
     return { covered: historyIds.length, retry: error ? { error } : {} };
@@ -107,13 +112,13 @@ export async function resumeForRun(
     .where(and(eq(runTranscripts.sessionId, sessionId), inArray(runTranscripts.runtime, runtimeIds)))
     .orderBy(desc(runs.createdAt));
   if (!rows.length) return undefined;
-  const replies = await tx
+  // With the user's messages it was given: their `runId` is the run's too.
+  const written = await tx
     .select({ id: messages.id, runId: messages.runId })
     .from(messages)
     .where(
       and(
         eq(messages.sessionId, sessionId),
-        eq(messages.role, "assistant"),
         inArray(
           messages.runId,
           rows.map((row) => row.runId)
@@ -122,11 +127,16 @@ export async function resumeForRun(
     )
     .orderBy(messages.position);
   return chooseResume(
-    rows.map((row) => ({
-      ...row,
-      historyIds: JSON.parse(row.historyIds) as string[],
-      replyIds: replies.filter((reply) => reply.runId === row.runId).map((reply) => reply.id),
-    })),
+    rows.map((row) => {
+      const given = JSON.parse(row.historyIds) as string[];
+      return {
+        ...row,
+        historyIds: given,
+        addedIds: written
+          .filter((message) => message.runId === row.runId && !given.includes(message.id))
+          .map((message) => message.id),
+      };
+    }),
     historyIds
   );
 }

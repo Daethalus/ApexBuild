@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
+import { filesEnvironment } from "../src/server/agent-environment.ts";
 import { decideSessionFiles } from "../src/server/session-files.ts";
 import { parseWorkspaceState } from "../src/server/runner-protocol.ts";
 import { copyKey, parseSessionData } from "../src/server/worker-report.ts";
@@ -21,7 +22,7 @@ const GB = 1024 ** 3;
 const now = 1_000 * 24 * HOUR;
 const DEFAULTS = { compactAfterHours: 24, keepDays: 30, subagentKeepDays: 3, maxGb: null };
 const facts = (idleHours, more = {}) => ({
-  subagent: false, archived: false, active: false, clean: false, merged: true, idleSince: now - idleHours * HOUR, ...more,
+  subagent: false, archived: false, active: false, clean: false, idleSince: now - idleHours * HOUR, ...more,
 });
 /** The action for each `[item, facts]`, by position; null for none. */
 function decide(list, settings = {}, freeBytes) {
@@ -41,15 +42,13 @@ test("a session that doesn't exist: deleted, unless it is busy", () => {
   assert.equal(one({ busy: true }, null), null);
 });
 
-test("a session that is done: deleted after an hour for a subagent, a day for others", () => {
-  const off = { compactAfterHours: null };
-  assert.equal(one({}, facts(0.9, { clean: true, subagent: true }), off), null);
-  assert.equal(one({}, facts(1, { clean: true, subagent: true }), off), "delete");
-  assert.equal(one({}, facts(23, { clean: true }), off), null);
-  assert.equal(one({}, facts(24, { clean: true }), off), "delete");
-  assert.equal(one({ state: "compacted" }, facts(24, { clean: true }), off), "delete");
-  assert.equal(one({}, facts(24, { clean: true, merged: false }), off), null, "not merged yet");
-  assert.equal(one({}, facts(24, { clean: false }), off), null, "something was left there");
+test("idle with everything pushed: deleted at once", () => {
+  const forever = { compactAfterHours: null, keepDays: null, subagentKeepDays: null };
+  for (const subagent of [false, true]) {
+    assert.equal(one({}, facts(0, { clean: true, subagent }), forever), "delete");
+    assert.equal(one({ state: "compacted" }, facts(0, { clean: true, subagent }), forever), "delete");
+    assert.equal(one({}, facts(0, { subagent })), null, "something was left there");
+  }
 });
 
 test("archived, or idle for a while: compacted, once", () => {
@@ -90,12 +89,10 @@ test("over the limit: the longest idle first, packed and then deleted, until eno
   assert.deepEqual(decide(packed, { maxGb: 14 }), [null, null, null, "compact"]);
   assert.deepEqual(decide(packed, { maxGb: 11 }), [null, "delete", null, "compact"]);
 
-  // What was never pushed goes last, also when it is idle longer.
-  const half = packed.map(([item], i) => [{ ...item, state: "compacted" }, facts([1, 9, 5, 3][i], { clean: i === 3, merged: false })]);
-  assert.deepEqual(decide(half, { maxGb: 14 }), [null, null, null, "delete"]);
-  assert.deepEqual(decide(half, { maxGb: 11 }), [null, "delete", null, "delete"]);
-
   // What the other rules free already counts.
+  const pushed = packed.map(([item], i) => [{ ...item, state: "compacted" }, facts([1, 9, 5, 3][i], { clean: i === 3 })]);
+  assert.deepEqual(decide(pushed, { maxGb: 12 }), [null, null, null, "delete"]);
+  assert.deepEqual(decide(pushed, { maxGb: 11 }), [null, "delete", null, "delete"]);
   const gone = [[{ bytes: 4 * GB }, null], ...all];
   assert.deepEqual(decide(gone, { maxGb: 16 }), ["delete", null, null, null, null]);
   const archived = [[{ bytes: 4 * GB }, facts(1, { archived: true })], ...all];
@@ -119,6 +116,15 @@ test("two copies of one session are decided each by itself, and the action names
   assert.deepEqual(decideSessionFiles({ items }, known, { ...DEFAULTS, compactAfterHours: 48 }, now), [
     { sessionId: "s", engine: "podman", isolation: "container", action: "delete" },
   ]);
+});
+
+test("agents are told that their files go, with and without attachments", () => {
+  const file = { id: "f", name: "a.txt", path: "attachments/a.txt", contentType: "text/plain", size: 1 };
+  for (const files of [[], [file]]) {
+    for (const role of ["manager", "worker"]) {
+      assert.match(filesEnvironment({ files, history: [], omitted: 0, role }), /\n\nDon't count on your working directory after this turn: it is deleted .*, or send it\.$/);
+    }
+  }
 });
 
 test("a report is read as far as it can be", () => {
@@ -182,10 +188,10 @@ test("over HTTP: the answer follows the database and the worker's settings", asy
     return run.sessionId;
   };
   const clean = { workspace: { clean: true } };
-  const done = await session(25, clean);
-  const unmerged = await session(25, clean);
+  const done = await session(0, clean);
+  const unpushed = await session(25, { workspace: { clean: false, dirty: [{ path: "app", kind: "unpushed" }] } });
   const malformed = await session(25, { workspace: { clean: true, dirty: "x" } });
-  const recent = await session(1, clean);
+  const recent = await session(1);
   const archived = await session(1);
   const waiting = await session(25, clean);
   const continued = await session(9_999, clean);
@@ -197,15 +203,11 @@ test("over HTTP: the answer follows the database and the worker's settings", asy
   assert.equal(dropped.status, "completed", "the event itself counts");
   assert.equal(dropped.workspace_state, null);
 
-  const repositoryId = randomUUID();
-  await sql`insert into repositories (id, workspace_id, name, url, default_branch) values (${repositoryId}, ${workspace.id}, 'app', 'https://x.example/app', 'main')`;
-  await sql`insert into session_repositories (session_id, repository_id, branch, base_branch, pushed_sha) values (${unmerged}, ${repositoryId}, 'b', 'main', 'abcdef0')`;
-  await sql`insert into session_repositories (session_id, repository_id, branch, base_branch, pushed_sha, auto_merge_state) values (${done}, ${repositoryId}, 'b', 'main', 'abcdef0', 'merged')`;
   await sql`update sessions set archived_at = ${Date.now()} where id = ${archived}`;
   await sql`insert into queued_messages (session_id, message_id, text) values (${waiting}, 'm', 'x')`;
   await send(workspace, continued);
 
-  const ids = [done, unmerged, malformed, recent, archived, waiting, continued, unknown];
+  const ids = [done, unpushed, malformed, recent, archived, waiting, continued, unknown];
   const report = { items: ids.map((sessionId) => ({ sessionId, state: "ready", bytes: 10 })), freeBytes: 5 };
   const answer = async () =>
     Object.fromEntries((await worker.beat({ sessionData: report })).sessionData.map((a) => [ids.indexOf(a.sessionId), a.action]));

@@ -1,13 +1,17 @@
 // A fake OpenAI Responses API for the runtime's tests: just enough of the
 // streaming protocol for Codex to take a turn, with or without one tool call.
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 
 export type RecordedRequest = {
   /** The parsed JSON body. */
   body: Record<string, unknown>;
   /** The `input` items, as the model saw them. */
   input: Record<string, unknown>[];
+  /** The `Authorization` header, if there was one. */
+  authorization?: string;
+  headers: IncomingHttpHeaders;
 };
 
 export type FakeResponses = {
@@ -48,10 +52,20 @@ const MODELS = {
 };
 
 /** One tool call the fake model makes. */
-export type ToolCall = { name: string; namespace?: string; arguments: Record<string, unknown> };
+export type ToolCall = {
+  name: string;
+  namespace?: string;
+  arguments: Record<string, unknown>;
+  /** Default: one of its own. */
+  callId?: string;
+};
+
+/** What a scripted model answers to one request: a call, text (which may take a while to write), or an error. */
+export type Answer = ToolCall | { text: string; forMs?: number } | { status: number };
 
 /** What the fake model does on a turn. */
 export type Scenario =
+  | { kind: "script"; next: (request: RecordedRequest) => Answer }
   /** One call per request, in order, then the answer. */
   | { kind: "calls"; calls: ToolCall[]; answer: string }
   | { kind: "text"; text?: string; reasoning?: string }
@@ -93,17 +107,22 @@ const responseOf = (id: string, model: string, status: string, output: unknown[]
   tools: [],
 });
 
-function send(res: ServerResponse, events: unknown[]) {
-  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+function write(res: ServerResponse, events: unknown[]) {
+  if (!res.headersSent) res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
   for (const event of events) {
     res.write(`event: ${(event as { type: string }).type}\ndata: ${JSON.stringify(event)}\n\n`);
   }
+}
+
+function send(res: ServerResponse, events: unknown[]) {
+  write(res, events);
   res.end();
 }
 
 function callsOf(scenario: Scenario): ToolCall[] {
   switch (scenario.kind) {
     case "text":
+    case "script":
       return [];
     case "tool":
       return [{ name: "exec_command", arguments: { cmd: scenario.command } }];
@@ -123,7 +142,7 @@ export async function fakeResponses(scenario: Scenario): Promise<FakeResponses> 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     let raw = "";
     req.on("data", (chunk) => (raw += chunk));
-    req.on("end", () => {
+    req.on("end", async () => {
       if (req.method === "GET" && req.url === "/v1/models") {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(MODELS));
@@ -136,13 +155,19 @@ export async function fakeResponses(scenario: Scenario): Promise<FakeResponses> 
       }
       const body = JSON.parse(raw) as Record<string, unknown>;
       const input = Array.isArray(body.input) ? (body.input as Record<string, unknown>[]) : [];
-      requests.push({ body, input });
-      const next = callsOf(scenario)[requests.length - 1];
+      requests.push({ body, input, authorization: req.headers.authorization, headers: req.headers });
+      const scripted = scenario.kind === "script" ? scenario.next(requests.at(-1)!) : undefined;
+      if (scripted && "status" in scripted) {
+        res.writeHead(scripted.status, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Scripted failure", type: "invalid_request_error" } }));
+        return;
+      }
+      const next = scripted && "name" in scripted ? scripted : callsOf(scenario)[requests.length - 1];
       const id = `resp_${requests.length}`;
       const base = responseOf(id, String(body.model), "in_progress", []);
 
       if (next) {
-        const callId = `call_${requests.length}`;
+        const callId = next.callId ?? `call_${requests.length}`;
         const input_tokens = (scenario.kind === "tool" && scenario.inputTokens) || 10;
         const call = {
           id: callId,
@@ -170,7 +195,14 @@ export async function fakeResponses(scenario: Scenario): Promise<FakeResponses> 
         return;
       }
 
-      const text = scenario.kind === "text" ? (scenario.text ?? "Hello from the fake model.") : scenario.answer;
+      const text =
+        scripted && "text" in scripted
+          ? scripted.text
+          : scenario.kind === "text"
+            ? (scenario.text ?? "Hello from the fake model.")
+            : scenario.kind === "script"
+              ? ""
+              : scenario.answer;
       const reasoning = scenario.kind === "text" ? (scenario.reasoning ?? "Thinking about the message.") : "";
       const reasoningId = `reasoning_${requests.length}`;
       const msgId = `msg_${requests.length}`;
@@ -236,6 +268,14 @@ export async function fakeResponses(scenario: Scenario): Promise<FakeResponses> 
           }
         ),
       });
+      if (scripted && "text" in scripted && scripted.forMs) {
+        // The text is there, and the response goes on for a while.
+        write(res, events.slice(0, 3));
+        await sleep(scripted.forMs);
+        write(res, events.slice(3));
+        res.end();
+        return;
+      }
       send(res, events);
     });
   });

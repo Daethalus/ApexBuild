@@ -15,7 +15,7 @@ import {
   RefreshCcwIcon,
 } from "lucide-react";
 import Link from "@/lib/link";
-import { useState } from "react";
+import { memo, useState } from "react";
 
 import {
   Message,
@@ -46,6 +46,7 @@ import {
 } from "@/components/ai-elements/tool";
 import { Badge } from "@/components/ui/badge";
 import { blocksOf } from "@/lib/sessions/reducer";
+import { useStable } from "@/lib/use-stable";
 import { sessionHref } from "@/lib/workspaces/links";
 import { confirmedCodes } from "@apex/protocol/director";
 import type {
@@ -56,12 +57,18 @@ import type {
 } from "@apex/protocol/sessions";
 
 import { MessageAttachments } from "./attachments";
+import { EarlierMessages, KeepPlace, useEarlierMessages } from "./earlier-messages";
 import { useNow } from "./elapsed";
-import { MessageTime } from "./message-time";
+import { MessageClock, MessageTime } from "./message-time";
 import { hasPlatformSummary, isSendFile, PlatformTool, SendFileTool } from "./platform-tool";
 import { confirmationRequestOf, ToolConfirmationCard } from "./tool-confirmation";
 
-/** A conversation's messages, in order: people's, the platform's and the agent's replies. */
+/**
+ * A conversation's messages, in order: people's, the platform's and the
+ * agent's replies. This renders on every key in the composer and every word
+ * that streams in, so each message and segment is memoized: the reducer keeps
+ * those that didn't change, and what else they get must stay the same too.
+ */
 export function ConversationMessages({
   messages,
   canRegenerate,
@@ -79,10 +86,14 @@ export function ConversationMessages({
   director?: boolean;
 }) {
   const now = useNow(30_000);
+  const regenerate = useStable(onRegenerate);
+  const confirm = useStable((reply: string) => onConfirm?.(reply));
+  const { hidden, first, skip, scrollRef, showMore } = useEarlierMessages(messages);
 
-  // The codes the user confirmed after each message, for its confirmation cards.
-  const confirmedAfter: ReadonlySet<string>[] = [];
-  let later = new Set<string>();
+  // The codes the user confirmed after each message, for its confirmation
+  // cards. Joined, so that the same codes are the same prop.
+  const confirmedAfter: string[] = [];
+  let later = "";
   for (let i = messages.length - 1; i >= 0; i--) {
     confirmedAfter[i] = later;
     const message = messages[i];
@@ -90,48 +101,63 @@ export function ConversationMessages({
       message.role === "user" && !message.kind
         ? confirmedCodes(message.versions[0] ?? "")
         : null;
-    if (codes) later = new Set([...later, ...codes]);
+    if (codes) later = [later, ...codes].join(" ");
   }
 
-  return messages.map((message, index) =>
-    message.role === "user" ? (
-      message.kind === "subagent-report" ? (
-        <SubagentReportMessage key={message.id} message={message} now={now} />
-      ) : message.kind === "task-assignment" ? (
-        <TaskAssignmentMessage key={message.id} message={message} now={now} />
-      ) : message.kind === "ci-failure" ? (
-        <CiFailureMessage key={message.id} message={message} now={now} />
-      ) : (
-        <Message className="relative" from="user" key={message.id}>
-          {message.attachments && message.attachments.length > 0 && (
-            <MessageAttachments align="end" attachments={message.attachments} />
-          )}
-          {message.versions[0] && <MessageContent>{message.versions[0]}</MessageContent>}
-          {/* In the gap below the message, so showing it moves nothing. */}
-          <MessageTime className="absolute top-full right-0 pt-1" message={message} now={now} />
-        </Message>
-      )
-    ) : (
-      <AssistantMessage
-        canRegenerate={canRegenerate}
-        confirmed={confirmedAfter[index]}
-        director={director}
-        isLast={index === messages.length - 1}
-        key={message.id}
-        message={message}
-        now={now}
-        onConfirm={onConfirm}
-        onRegenerate={onRegenerate}
-      />
-    )
+  return (
+    <MessageClock value={now}>
+      <EarlierMessages hidden={hidden} onShowMore={showMore} scrollRef={scrollRef} />
+      <KeepPlace hidden={hidden} scrollRef={scrollRef}>
+        {messages.slice(first).map((message, i) => {
+          if (message.role === "user") {
+            switch (message.kind) {
+              case "subagent-report":
+                return <SubagentReportMessage key={message.id} message={message} />;
+              case "task-assignment":
+                return <TaskAssignmentMessage key={message.id} message={message} />;
+              case "ci-failure":
+                return <CiFailureMessage key={message.id} message={message} />;
+              default:
+                return <UserMessage key={message.id} message={message} />;
+            }
+          }
+          const index = first + i;
+          return (
+            <AssistantMessage
+              canRegenerate={canRegenerate && index === messages.length - 1}
+              confirmed={confirmedAfter[index]}
+              director={director}
+              key={message.id}
+              message={message}
+              onConfirm={onConfirm && confirm}
+              onRegenerate={regenerate}
+              skip={i === 0 ? skip : 0}
+            />
+          );
+        })}
+      </KeepPlace>
+    </MessageClock>
   );
 }
+
+const UserMessage = memo(function UserMessage({ message }: { message: ChatMessage }) {
+  return (
+    <Message className="relative" from="user">
+      {message.attachments && message.attachments.length > 0 && (
+        <MessageAttachments align="end" attachments={message.attachments} />
+      )}
+      {message.versions[0] && <MessageContent>{message.versions[0]}</MessageContent>}
+      {/* In the gap below the message, so showing it moves nothing. */}
+      <MessageTime className="absolute top-full right-0 pt-1" message={message} />
+    </Message>
+  );
+});
 
 /**
  * The brief a manager gets when a task is assigned to it or started
  * (docs/task-sessions.md): written by the platform, not typed by a person.
  */
-function TaskAssignmentMessage({ message, now }: { message: ChatMessage; now: number | null }) {
+const TaskAssignmentMessage = memo(function TaskAssignmentMessage({ message }: { message: ChatMessage }) {
   const text = message.versions[0] ?? "";
   // The brief is written for the manager ("assigned to you by Alice"); say it
   // for the people reading along (`taskAssignmentPrompt`).
@@ -148,7 +174,7 @@ function TaskAssignmentMessage({ message, now }: { message: ChatMessage; now: nu
       <div className="flex items-center gap-2">
         <ClipboardListIcon className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 font-medium">{summary}</span>
-        <MessageTime className="ml-auto" message={message} now={now} />
+        <MessageTime className="ml-auto" message={message} />
       </div>
       {note && (
         <p className="mt-2 whitespace-pre-wrap rounded-md bg-background px-2 py-1.5 text-[13px]">
@@ -158,26 +184,26 @@ function TaskAssignmentMessage({ message, now }: { message: ChatMessage; now: nu
       <ReceivedText text={text} />
     </div>
   );
-}
+});
 
-export function AssistantMessage({
+const AssistantMessage = memo(function AssistantMessage({
   message,
-  now,
-  isLast,
+  skip,
   canRegenerate,
   onRegenerate,
   confirmed,
   onConfirm,
-  director = false,
+  director,
 }: {
   message: ChatMessage;
-  now: number | null;
-  isLast: boolean;
+  /** Segments at its start that aren't mounted yet (`useEarlierMessages`). */
+  skip: number;
   canRegenerate: boolean;
   onRegenerate: () => void;
-  confirmed: ReadonlySet<string>;
+  /** The codes confirmed after it, separated by spaces. */
+  confirmed: string;
   onConfirm?: (reply: string) => void;
-  director?: boolean;
+  director: boolean;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -195,7 +221,7 @@ export function AssistantMessage({
   // tool calls and answer text interleaved. Replies written before blocks
   // existed only have the flat fields, which `blocksOf` arranges in that
   // order (all thinking, then the tools, then the text).
-  const blocks = blocksOf(message);
+  const blocks = blocksOf(message).slice(skip);
 
   return (
     <Message from="assistant">
@@ -237,7 +263,7 @@ export function AssistantMessage({
                 <CopyIcon className="size-4" />
               )}
             </MessageAction>
-            {isLast && canRegenerate && (
+            {canRegenerate && (
               <MessageAction
                 label="Regenerate"
                 onClick={onRegenerate}
@@ -246,16 +272,16 @@ export function AssistantMessage({
                 <RefreshCcwIcon className="size-4" />
               </MessageAction>
             )}
-            <MessageTime className="ml-1" message={message} now={now} />
+            <MessageTime className="ml-1" message={message} />
           </MessageActions>
         </MessageToolbar>
       )}
     </Message>
   );
-}
+});
 
 /** One segment of an assistant reply, in the position it was produced. */
-function ReplySegment({
+const ReplySegment = memo(function ReplySegment({
   block,
   isAnimating,
   confirmed,
@@ -264,7 +290,7 @@ function ReplySegment({
 }: {
   block: ChatBlock;
   isAnimating: boolean;
-  confirmed: ReadonlySet<string>;
+  confirmed: string;
   onConfirm?: (reply: string) => void;
   director: boolean;
 }) {
@@ -282,7 +308,7 @@ function ReplySegment({
       if (request) {
         return (
           <ToolConfirmationCard
-            confirmed={confirmed.has(request.code)}
+            confirmed={confirmed.split(" ").includes(request.code)}
             expiredText={`This confirmation expired. Ask the ${director ? "director" : "manager"} again if it is still needed.`}
             // What needs one: GitHub for the director, the knowledge base for a manager.
             heading={director ? "Confirm a GitHub call" : "Confirm a knowledge base change"}
@@ -312,16 +338,10 @@ function ReplySegment({
         <MessageResponse isAnimating={isAnimating}>{block.text}</MessageResponse>
       );
   }
-}
+});
 
 /** A platform-written report of finished subagents, not a user message. */
-export function SubagentReportMessage({
-  message,
-  now,
-}: {
-  message: ChatMessage;
-  now: number | null;
-}) {
+const SubagentReportMessage = memo(function SubagentReportMessage({ message }: { message: ChatMessage }) {
   const report: SubagentReport | undefined = message.report;
   const n = report?.subagents.length ?? 0;
   // A failure reported before the rest of its batch finished.
@@ -348,7 +368,7 @@ export function SubagentReportMessage({
         {report && !report.continued && (
           <Badge variant="outline">Needs a reply</Badge>
         )}
-        <MessageTime className="ml-auto" message={message} now={now} />
+        <MessageTime className="ml-auto" message={message} />
       </div>
       {report && n > 0 && (
         <ul className="mt-2 space-y-1">
@@ -385,10 +405,10 @@ export function SubagentReportMessage({
       <ReceivedText text={message.versions[0] ?? ""} />
     </div>
   );
-}
+});
 
 /** GitHub Actions workflows that failed on what the session pushed, not a user message. */
-function CiFailureMessage({ message, now }: { message: ChatMessage; now: number | null }) {
+const CiFailureMessage = memo(function CiFailureMessage({ message }: { message: ChatMessage }) {
   const { ci } = message;
   const n = ci?.failures.length ?? 0;
   return (
@@ -399,7 +419,7 @@ function CiFailureMessage({ message, now }: { message: ChatMessage; now: number 
           {n > 1 ? `${n} GitHub Actions workflows failed` : "A GitHub Actions workflow failed"}
         </span>
         {ci && !ci.continued && <Badge variant="outline">Needs a reply</Badge>}
-        <MessageTime className="ml-auto" message={message} now={now} />
+        <MessageTime className="ml-auto" message={message} />
       </div>
       {ci && (
         <ul className="mt-2 space-y-1">
@@ -429,7 +449,7 @@ function CiFailureMessage({ message, now }: { message: ChatMessage; now: number 
       <ReceivedText text={message.versions[0] ?? ""} />
     </div>
   );
-}
+});
 
 /** The whole text of a platform message, folded. */
 function ReceivedText({ text }: { text: string }) {

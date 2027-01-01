@@ -10,6 +10,7 @@ import {
   type RunRow,
   runs,
   sessions,
+  subagents,
   type WorkerImageRow,
   workerImages,
   workers,
@@ -77,9 +78,18 @@ async function chosenWorkers(tx: Tx, run: RunRow): Promise<string[] | null> {
   return row?.workers ?? null;
 }
 
+const nameOf = (id: string) => (id === BUILT_IN_WORKER ? "the built-in worker" : `"${id}"`);
+
+/** The only worker the run's manager lets take it, or null: it is no subagent's, or any may. */
+async function placeOf(tx: Tx, run: RunRow): Promise<string | null> {
+  if (isLocalMode()) return null;
+  const [row] = await tx.select({ worker: subagents.worker }).from(subagents).where(eq(subagents.sessionId, run.sessionId));
+  return row?.worker ?? null;
+}
+
 /** None of them is online, or there any more for the workspace. */
 function chosenAway(chosen: string[]): string {
-  const names = chosen.map((id) => (id === BUILT_IN_WORKER ? "the built-in worker" : `"${id}"`));
+  const names = chosen.map(nameOf);
   const one = names.length === 1;
   const which = one
     ? `${names[0]}, which isn't available`
@@ -113,7 +123,11 @@ export async function queueNotice(tx: Tx, run: RunRow, userId: string | null): P
       const settings = toSettings(worker.settings);
       return { ...worker, runtime: settings.value.runtime, readiness: readinessOf(settings, worker.status) };
     });
+  const place = await placeOf(tx, run);
   if (!online.length) {
+    if (place) {
+      return `The manager chose ${nameOf(place)} for this subagent, which isn't available. This run is queued and starts as soon as it is. To run it elsewhere, stop it and ask the manager to start it on another worker.`;
+    }
     const chosen = await chosenWorkers(tx, run);
     if (chosen) return chosenAway(chosen);
     return run.assignment.role === "director" && userId && (await directorNeedsPublicWorker(tx, userId))
@@ -165,7 +179,8 @@ export async function queueNotice(tx: Tx, run: RunRow, userId: string | null): P
   const active = able.reduce((sum, worker) => sum + worker.active, 0);
   const queue = ahead ? `, ${ahead} ${ahead === 1 ? "run is" : "runs are"} ahead of it` : "";
   if (active >= slots) {
-    return `All ${slots} worker ${slots === 1 ? "slot is" : "slots are"} in use${queue}. This run is queued and starts as soon as one frees up.`;
+    const which = place ? `${slots === 1 ? "slot" : "slots"} of ${nameOf(place)}, which the manager chose for this subagent,` : `worker ${slots === 1 ? "slot" : "slots"}`;
+    return `All ${slots} ${which} ${slots === 1 ? "is" : "are"} in use${queue}. This run is queued and starts as soon as one frees up.`;
   }
   return ahead
     ? `Waiting for a free worker slot: ${ahead} ${ahead === 1 ? "run is" : "runs are"} ahead of it.`

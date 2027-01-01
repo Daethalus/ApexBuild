@@ -5,27 +5,22 @@
 // `/api/director` routes the Settings → Director page uses. Director sessions
 // are started in the app.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { AGENT_LIMITS, type RuntimeChoice } from "@apex/protocol/agents";
+import { AGENT_LIMITS } from "@apex/protocol/agents";
 import type { DirectorAgent, UpdateDirectorRequest } from "@apex/protocol/director";
 import { z } from "zod";
 
 import { ApexInputError } from "../client.ts";
-import { clip, ok, runTool, validateRuntimeChain, type ToolContext } from "./common.ts";
+import { clip, ok, runTool, runtimeChoice, runtimeLines, validateRuntimeChain, type ToolContext } from "./common.ts";
 
-/** The account's director, with its runtime chain and configuration issues. */
+/** The account's director, with its models and configuration issues. */
 function directorText(director: DirectorAgent): string {
   const runtimes = director.runtimes.length
-    ? director.runtimes.map(
-        (choice, index) =>
-          `${index + 1}. ${choice.runtime} / ${choice.model}${
-            choice.thinking ? ` (thinking ${choice.thinking})` : ""
-          }`
-      )
+    ? runtimeLines(director.runtimes)
     : ["(none — set one with update_director)"];
   return [
     `${director.name} — id ${director.id} · account-level director`,
     "Runs with your account model secrets (Settings → Model secrets) in every workspace you can open.",
-    "Runtimes, in order:",
+    "Models:",
     ...runtimes,
     ...(director.issues.length
       ? ["", "Issues:", ...director.issues.map((issue) => `- ${issue.level}: ${issue.message}`)]
@@ -36,19 +31,13 @@ function directorText(director: DirectorAgent): string {
   ].join("\n");
 }
 
-const runtimeChoice = z.object({
-  runtime: z.string().min(1).describe("Runtime id from list_runtimes."),
-  model: z.string().min(1).describe("Model id from that runtime's catalog."),
-  thinking: z.string().min(1).optional().describe("Thinking/effort level; omit for the default."),
-});
-
 export function registerDirectorTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "get_director",
     {
       title: "Read your Director",
       description:
-        "Read your account's Director settings: name, instructions, runtime/model chain and configuration issues. A director is account-level (one per user), not tied to a workspace; it runs with your account model secrets. Created with defaults on first read if you have none yet.",
+        "Read your account's Director settings: name, instructions, models with their priorities and configuration issues. A director is account-level (one per user), not tied to a workspace; it runs with your account model secrets. Created with defaults on first read if you have none yet.",
       annotations: { readOnlyHint: true },
     },
     async () =>
@@ -60,7 +49,7 @@ export function registerDirectorTools(server: McpServer, ctx: ToolContext): void
     {
       title: "Change your Director",
       description:
-        "Change your account's Director: its name, instructions (must not be empty) or runtime/model chain (primary first, then fallbacks; list_runtimes has the ids). Send only what changes. The runtime, model and thinking/effort level are checked against the runtime catalog. The director runs with your account model secrets (Settings → Model secrets).",
+        "Change your account's Director: its name, instructions (must not be empty) or models (list_runtimes has the ids). Send only what changes. The runtime, model and thinking/effort level are checked against the runtime catalog. The director runs with your account model secrets (Settings → Model secrets).",
       inputSchema: {
         name: z.string().min(1).max(AGENT_LIMITS.name).optional(),
         instructions: z
@@ -74,7 +63,7 @@ export function registerDirectorTools(server: McpServer, ctx: ToolContext): void
           .min(1)
           .max(AGENT_LIMITS.runtimes)
           .optional()
-          .describe("The whole chain: the primary first, then fallbacks."),
+          .describe("All its models: they replace the ones it has."),
       },
       annotations: { idempotentHint: true },
     },
@@ -84,13 +73,8 @@ export function registerDirectorTools(server: McpServer, ctx: ToolContext): void
         if (args.name !== undefined) patch.name = args.name;
         if (args.instructions !== undefined) patch.instructions = args.instructions;
         if (args.runtimes !== undefined) {
-          const chain: RuntimeChoice[] = args.runtimes.map((choice) => ({
-            runtime: choice.runtime,
-            model: choice.model,
-            ...(choice.thinking !== undefined && { thinking: choice.thinking }),
-          }));
-          validateRuntimeChain(chain, await ctx.client.runtimes());
-          patch.runtimes = chain;
+          validateRuntimeChain(args.runtimes, await ctx.client.runtimes());
+          patch.runtimes = args.runtimes;
         }
         if (!Object.keys(patch).length) {
           throw new ApexInputError(

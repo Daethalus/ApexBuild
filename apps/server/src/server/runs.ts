@@ -20,7 +20,7 @@
 // and no lock order is needed.
 import { createHash, timingSafeEqual } from "node:crypto";
 
-import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 
 import {
   type ChatMessage,
@@ -33,6 +33,7 @@ import {
   type RunStatus,
   type RunTrigger,
   type SessionEvent,
+  type QueuedMessage,
   type StartRunResponse,
 } from "@apex/protocol/sessions";
 import type { AgentRole } from "@apex/protocol/agents";
@@ -45,6 +46,7 @@ import type {
   RunnerCommand,
   RunnerEvent,
   RunnerEventsResponse,
+  SteeredMessage,
 } from "@apex/protocol/runner";
 import { isSandboxIsolation, type SandboxIsolation } from "@apex/protocol/dispatch";
 
@@ -93,6 +95,7 @@ import { loadGitAssignment } from "./git-store.ts";
 import { builtinArticles } from "./knowledge/builtin.ts";
 import { workspaceArticleTitles } from "./knowledge/store.ts";
 import { chooseRunSecrets, usageForRun } from "./model-secret-choice.ts";
+import { withModelTurns } from "./model-turns.ts";
 import { loadRunEnvValues, loadWorkspaceEnvValues, openRunEnvValues, sealRunEnvValues } from "./env-vars-store.ts";
 import { redactSecrets, redactSecretsIn } from "./secrets.ts";
 import {
@@ -109,8 +112,10 @@ import {
   lockSession,
   messageTitleSource,
   newMessageId,
+  loadQueuedMessages,
   publishQueue,
   queuedMessageFiles,
+  unreadSteeredMessages,
   withdrawQueuedMessage,
 } from "./sessions-store.ts";
 import { canWrite, taskAssigneeOf } from "./session-access.ts";
@@ -119,6 +124,7 @@ import { notifyRunFailedInTx } from "./inbox-produce.ts";
 import { finishSubagentRun, mirrorSubagentProgress, prepareReportDelivery, reconcileWakes } from "./subagents.ts";
 import { signal, watch } from "./signals.ts";
 import { resumeForRun } from "./transcripts.ts";
+import { saveEndpointReports } from "./model-secrets-store.ts";
 import { saveRuntimeModels } from "./runtimes.ts";
 import { MAX_DISPATCH_ATTEMPTS, QUEUE_CHECK_MS, WORKER_LEASE_MS, sweepLostWorkers } from "./dispatch.ts";
 import { hasFullAccess } from "./worker-settings-store.ts";
@@ -233,6 +239,7 @@ export async function queueRun(
     agentId: opts.agent.id,
     trigger: opts.trigger,
   };
+  const agent = await withModelTurns(tx, opts.agent, opts.role, opts.session.id);
   await appendEvents(
     tx,
     opts.session.id,
@@ -246,14 +253,14 @@ export async function queueRun(
     tx,
     opts.session.id,
     history.map((m) => m.id),
-    opts.agent.runtimes.map((runtime) => runtime.id)
+    agent.runtimes.map((runtime) => runtime.id)
   );
   const assignment: StoredRunAssignment = {
     runId,
     sessionId: opts.session.id,
     prompt: opts.prompt,
     history,
-    agent: opts.agent,
+    agent,
     role: opts.role,
     environment:
       opts.environment ??
@@ -430,12 +437,15 @@ export async function startRun(
               429
             );
           }
+          const steerRunId = body.steer === true ? await steerableRun(tx, session) : undefined;
           const queued = await enqueueMessage(tx, session, {
             messageId: id,
             text,
             agentId: manager.agent.id,
             attachments,
+            ...(steerRunId && { steerRunId }),
           });
+          if (steerRunId) await signal(tx, { topic: `run:${steerRunId}`, type: "message" });
           // Messages waiting with no run behind them (a run ended before they
           // were written) start now, oldest first.
           if (!session.activeRun) await startNextQueuedMessage(tx, session);
@@ -609,6 +619,12 @@ export async function startNextQueuedMessage(
       .set({ delivery: "delivered", deliveredInRunId: run.id })
       .where(inArray(subagents.id, delivery.ids));
   }
+  // The others the last run's agent never got to read go to this one's: they
+  // were sent to be read right away, not one reply at a time.
+  await tx
+    .update(queuedMessages)
+    .set({ steerRunId: run.id })
+    .where(and(eq(queuedMessages.sessionId, session.id), isNotNull(queuedMessages.steerRunId)));
   // A user message starts a fresh automatic-continuation budget.
   await tx.update(sessions).set({ autoWakes: 0 }).where(eq(sessions.id, session.id));
   await publishQueue(tx, session.id);
@@ -621,8 +637,70 @@ export async function startNextQueuedMessage(
 }
 
 /**
+ * The session's run, if its agent can still be given a message to read while it
+ * works. One that no worker has claimed yet can: it reads the message as it starts.
+ */
+async function steerableRun(tx: Tx, session: SessionRow): Promise<string | undefined> {
+  const run = session.activeRun && (await lockRun(tx, session.activeRun.id));
+  return run && isActive(run.status) && !run.cancelRequested ? run.id : undefined;
+}
+
+/** The session behind a request on its queue, locked, or null when it isn't the user's to change. */
+async function lockQueue(
+  tx: Tx,
+  { sessionId, workspaceId, userId }: { sessionId: string; workspaceId: string; userId: string }
+): Promise<SessionRow | null> {
+  const session = await lockSession(tx, sessionId);
+  if (!session || session.workspaceId !== workspaceId || !isManagerSessionKind(session.kind)) {
+    return null;
+  }
+  const [writer] =
+    session.kind === "task"
+      ? await tx
+          .select({ taskAssigneeId: taskAssigneeOf })
+          .from(sessions)
+          .where(eq(sessions.id, session.id))
+      : [];
+  return canWrite({ ...session, taskAssigneeId: writer?.taskAssigneeId ?? null }, userId) ? session : null;
+}
+
+/**
+ * Give a queued message to the agent that is working now instead of starting a
+ * run with it afterwards. Without a run that can take it, the message
+ * stays where it is and starts its own. Null when it isn't queued.
+ */
+export async function steerQueuedMessage(
+  sessionId: string,
+  messageId: string,
+  workspaceId: string,
+  userId: string
+): Promise<QueuedMessage | null> {
+  if (!isUuid(sessionId)) return null;
+  return db().transaction(async (tx) => {
+    const session = await lockQueue(tx, { sessionId, workspaceId, userId });
+    if (!session) return null;
+    const runId = await steerableRun(tx, session);
+    if (runId) {
+      await tx
+        .update(queuedMessages)
+        .set({ steerRunId: runId })
+        .where(and(eq(queuedMessages.sessionId, sessionId), eq(queuedMessages.messageId, messageId)));
+    }
+    const queued = await loadQueuedMessages(tx, sessionId);
+    const message = queued.find((m) => m.messageId === messageId);
+    if (!message) return null;
+    if (runId) {
+      await publishQueue(tx, sessionId);
+      await signal(tx, { topic: `run:${runId}`, type: "message" });
+    }
+    return message;
+  });
+}
+
+/**
  * Take a message back out of a session's queue before its turn starts. `false` when it isn't queued (its turn already
- * started, or it never existed).
+ * started, or it never existed). Throws `RunError` (409) for one the agent is
+ * being given now: it may already have read it.
  */
 export async function withdrawQueuedTurn(
   sessionId: string,
@@ -632,19 +710,11 @@ export async function withdrawQueuedTurn(
 ): Promise<boolean> {
   if (!isUuid(sessionId)) return false;
   const dropped = await db().transaction(async (tx) => {
-    const session = await lockSession(tx, sessionId);
-    if (!session || session.workspaceId !== workspaceId || !isManagerSessionKind(session.kind)) {
-      return null;
-    }
-    const [writer] =
-      session.kind === "task"
-        ? await tx
-            .select({ taskAssigneeId: taskAssigneeOf })
-            .from(sessions)
-            .where(eq(sessions.id, session.id))
-        : [];
-    if (!canWrite({ ...session, taskAssigneeId: writer?.taskAssigneeId ?? null }, userId)) {
-      return null;
+    const session = await lockQueue(tx, { sessionId, workspaceId, userId });
+    if (!session) return null;
+    const queued = await loadQueuedMessages(tx, sessionId);
+    if (queued.some((message) => message.messageId === messageId && message.steering)) {
+      throw new RunError("The agent is already getting this message. Stop the reply to take it back.", 409);
     }
     return withdrawQueuedMessage(tx, session, messageId);
   });
@@ -852,7 +922,7 @@ export async function getAssignment(
       .select({ workspaceId: sessions.workspaceId, userId: sessions.userId })
       .from(sessions)
       .where(eq(sessions.id, run.sessionId));
-    const { modelSecrets, secretChoices, resumeSecretId } = await chooseRunSecrets(
+    const { modelSecrets, secretChoices, modelEndpoints, resumeSecretId } = await chooseRunSecrets(
       tx,
       run,
       session?.userId ?? null,
@@ -909,6 +979,7 @@ export async function getAssignment(
         git,
         modelSecrets,
         secretChoices,
+        ...(modelEndpoints.length && { modelEndpoints }),
         ...(resume && { resume: { ...resume, ...(resumeSecretId && { secretId: resumeSecretId }) } }),
         environmentVariables,
         environment: withEnvironment(
@@ -1029,6 +1100,10 @@ export async function reportRuntimeModels(
   if (!run) return { status: "not-found" };
   if (!isActive(run.status)) return { status: "closed" };
   await saveRuntimeModels(runId, report);
+  if (report.endpoints) {
+    const [session] = await db().select({ userId: sessions.userId }).from(sessions).where(eq(sessions.id, run.sessionId));
+    await saveEndpointReports(session?.userId ?? null, report.endpoints);
+  }
   return { status: "ok", value: null };
 }
 
@@ -1156,6 +1231,8 @@ export async function ingestEvents(
     let lastAgent: AgentSession | undefined;
     /** A run titles its session once. */
     let titled = false;
+    /** What the user sent the agent while it worked, and it has read now. */
+    const read: ChatMessage[] = [];
     const out: SessionEvent[] = [];
     for (const event of storedEvents) {
       if (finish) break;
@@ -1251,6 +1328,18 @@ export async function ingestEvents(
           break;
         }
 
+        case "user-message-read": {
+          const message = await takeSteeredMessage(tx, run, event.messageId);
+          if (!message) break;
+          taken.add(message.id);
+          read.push(message);
+          out.push(
+            { type: "message-added", message },
+            { type: "queue-updated", queued: await loadQueuedMessages(tx, run.sessionId) }
+          );
+          break;
+        }
+
         case "run-finished":
           finish = {
             // A runner that was asked to cancel reports "cancelled"; trust only that.
@@ -1284,6 +1373,21 @@ export async function ingestEvents(
       })
       .where(eq(runs.id, run.id));
     await appendEvents(tx, run.sessionId, out, run.id);
+    if (read.length) {
+      // A user message starts a fresh automatic-continuation budget.
+      const [session] = await tx
+        .update(sessions)
+        .set({ autoWakes: 0 })
+        .where(eq(sessions.id, run.sessionId))
+        .returning();
+      for (const message of read) {
+        await dispatchPromptSent(tx, session, {
+          text: message.versions[0],
+          attachments: (message.attachments ?? []).map((file) => file.name),
+          title: null,
+        });
+      }
+    }
     // The child session is locked now; mirroring locks the parent second.
     if (subagentStarted || lastAgent) {
       await mirrorSubagentProgress(tx, run, {
@@ -1311,10 +1415,54 @@ export async function ingestEvents(
   });
 }
 
+/** Take a message the run's agent has read out of the queue: it is part of the conversation now. */
+async function takeSteeredMessage(tx: Tx, run: RunRow, messageId: string): Promise<ChatMessage | null> {
+  const [row] = await tx
+    .delete(queuedMessages)
+    .where(
+      and(
+        eq(queuedMessages.sessionId, run.sessionId),
+        eq(queuedMessages.messageId, messageId),
+        eq(queuedMessages.steerRunId, run.id)
+      )
+    )
+    .returning();
+  if (!row) return null;
+  const attachments = await queuedMessageFiles(tx, run.sessionId, row.messageId);
+  return {
+    id: row.messageId,
+    role: "user",
+    sentAt: row.createdAt.toISOString(),
+    versions: [row.text],
+    ...(attachments.length && { attachments }),
+  };
+}
+
+/** What the run's agent is to read while it works and hasn't read yet, as the runner gets it. */
+async function steeredMessages(run: RunRow): Promise<SteeredMessage[]> {
+  return db().transaction(async (tx) => {
+    const rows = await unreadSteeredMessages(tx, run);
+    if (!rows.length) return [];
+    // Named as the next run will find them: after the conversation's files, in its order.
+    const conversation = await loadMessages(tx, run.sessionId);
+    for (const row of rows) {
+      const attachments = await queuedMessageFiles(tx, run.sessionId, row.messageId);
+      conversation.push({ id: row.messageId, role: "user", versions: [row.text], attachments });
+    }
+    const files = assignFiles(conversation);
+    return rows.map((row) => {
+      const ids = conversation.find((message) => message.id === row.messageId)?.attachments ?? [];
+      const own = files.filter((file) => ids.some(({ id }) => id === file.id));
+      return { id: row.messageId, text: row.text || FILES_ONLY_PROMPT, ...(own.length && { files: own }) };
+    });
+  });
+}
+
 /**
  * `GET /api/runner/runs/:id/commands`: deliver commands to the runner as they
  * happen. A cancel requested earlier is delivered
- * before this returns. Returns the unsubscribe function.
+ * before this returns, and so are the messages its agent hasn't read yet.
+ * Returns the unsubscribe function.
  */
 export async function subscribeCommands(
   runId: string,
@@ -1322,6 +1470,10 @@ export async function subscribeCommands(
   listener: CommandListener
 ): Promise<RunnerAccess<() => void>> {
   let authorized = false;
+  let run: RunRow | null;
+  const sendMessages = async (run: RunRow) => {
+    for (const message of await steeredMessages(run)) listener.onCommand({ type: "message", message });
+  };
 
   // Watch first, then read, so a cancel or close that lands in between is
   // seen by the read. Signals before the token is checked are dropped.
@@ -1329,10 +1481,11 @@ export async function subscribeCommands(
     onSignal: (type) => {
       if (!authorized) return;
       if (type === "cancel") listener.onCommand({ type: "cancel" });
-      else listener.onClose();
+      else if (type === "message") {
+        void sendMessages(run!).catch((err) => console.error(`[runs] Sending ${runId} its messages failed:`, err));
+      } else listener.onClose();
     },
   });
-  let run: RunRow | null;
   try {
     run = await authorize(null, runId, token);
   } catch (err) {
@@ -1349,6 +1502,12 @@ export async function subscribeCommands(
   }
   authorized = true;
   if (run.cancelRequested) listener.onCommand({ type: "cancel" });
+  try {
+    await sendMessages(run);
+  } catch (err) {
+    unwatch();
+    throw err;
+  }
   return { status: "ok", value: unwatch };
 }
 

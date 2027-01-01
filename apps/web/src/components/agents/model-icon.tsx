@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 
 import { ClaudeLogo, OpenAILogo } from "../provider-logos";
 import type { RuntimeChoice } from "@apex/protocol/agents";
+import { parseEndpointModelId } from "@apex/protocol/model-endpoints";
 
 type LogoProps = { className?: string };
 
@@ -134,19 +135,20 @@ export function modelCompany(
 ): ModelCompany | null {
   for (const value of values) {
     if (!value) continue;
-    const text = value.toLowerCase();
+    // An endpoint's address says nothing about whose model it is: many end in "/openai/v1".
+    const text = (parseEndpointModelId(value)?.model ?? value).toLowerCase();
     const company = COMPANIES.find((candidate) => candidate.match.test(text));
     if (company) return company;
   }
   return null;
 }
 
-/** The company behind the first entry of an agent's chain: its primary model. */
+/** The company behind an agent's first model. */
 export function agentCompany(
   agent: { runtimes?: readonly RuntimeChoice[] } | null | undefined
 ): ModelCompany | null {
-  const primary = agent?.runtimes?.[0];
-  return primary ? modelCompany(primary.model, primary.runtime) : null;
+  const first = agent?.runtimes?.[0];
+  return first ? modelCompany(first.model, first.runtime) : null;
 }
 
 /** A model's company logo, or `fallback` for a model no company is known for. */
@@ -166,7 +168,7 @@ export function ModelLogo({
   return <company.Logo className={cn("shrink-0", company.color, className)} />;
 }
 
-/** The logo of an agent's primary model, or `fallback` when that isn't known. */
+/** The logo of an agent's first model, or `fallback` when that isn't known. */
 export function AgentModelLogo({
   agent,
   className,
@@ -176,13 +178,13 @@ export function AgentModelLogo({
   className?: string;
   fallback?: ReactNode;
 }) {
-  const primary = agent?.runtimes?.[0];
+  const first = agent?.runtimes?.[0];
   return (
     <ModelLogo
       className={className}
       fallback={fallback}
-      model={primary?.model}
-      runtime={primary?.runtime}
+      model={first?.model}
+      runtime={first?.runtime}
     />
   );
 }

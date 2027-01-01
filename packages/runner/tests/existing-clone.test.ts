@@ -64,6 +64,8 @@ async function setup(t: TestContext) {
     }),
     reportGitState: async () => true,
   } as unknown as Backend;
+  /** The session's folders, as the last run saw them. */
+  let folders: string[] = [];
   /** One run: restore, and what the agent is told. */
   const run = async (finalize = false) => {
     if (offline) git(root, "config", "--file", path.join(bare, "config"), "core.repositoryformatversion", "99");
@@ -80,6 +82,7 @@ async function setup(t: TestContext) {
     });
     await workspace.restore(AbortSignal.timeout(60_000));
     if (finalize) await workspace.finalize();
+    folders = await workspace.folders();
     await workspace.close();
     return workspace.environmentNote();
   };
@@ -87,7 +90,8 @@ async function setup(t: TestContext) {
   const branch = () => git(web, "rev-parse", "--abbrev-ref", "HEAD");
   const files = () => readdirSync(web).filter((name) => name !== ".git").sort();
   const write = (name: string, text = "mine") => writeFileSync(path.join(web, name), text);
-  return { root, bare, other, workdir, web, push, run, branch, files, write, goOffline: () => (offline = true) };
+  const state = () => workspaceState(workdir, folders);
+  return { root, bare, other, workdir, web, push, run, state, branch, files, write, goOffline: () => (offline = true) };
 }
 
 test("a clean clone follows the remote: new commits, a rewritten branch, a deleted one", async (t) => {
@@ -113,7 +117,7 @@ test("a clean clone follows the remote: new commits, a rewritten branch, a delet
 });
 
 test("uncommitted changes and unpushed commits stay, and the agent hears of them", async (t) => {
-  const { push, run, files, write, web, workdir } = await setup(t);
+  const { push, run, state, files, write, web } = await setup(t);
   write("draft");
   write("hello", "changed");
   push(WORK, "two");
@@ -131,7 +135,9 @@ test("uncommitted changes and unpushed commits stay, and the agent hears of them
   const head = git(web, "rev-parse", "HEAD");
   assert.match(await run(), /1 commit that weren't pushed.*The remote branch has 1 commit/);
   assert.equal(git(web, "rev-parse", "HEAD"), head);
-  assert.equal((await workspaceState(workdir, [])).dirty?.[0].kind, "unpushed");
+  assert.equal((await state()).dirty?.[0].kind, "unpushed");
+  await run(true);
+  assert.equal((await state()).clean, false, "the remote has a commit it doesn't, so it couldn't be pushed");
 });
 
 test("commits of a branch that was deleted on the remote stay when they were never pushed", async (t) => {
@@ -199,12 +205,14 @@ test("half a clone never counts as deleted files", async (t) => {
 });
 
 test("what is no usable clone is moved aside, not deleted, and cloned again", async (t) => {
-  const { run, web, files, workdir, write } = await setup(t);
+  const { run, state, web, files, workdir, write } = await setup(t);
+  assert.deepEqual(await state(), { clean: true });
   write("draft");
   rmSync(path.join(web, ".git/objects"), { recursive: true });
   assert.match(await run(), /moved to \.\/web\.old and the repository is cloned again\. Nothing in it was deleted/);
   assert.deepEqual(files(), ["hello", "one"]);
   assert.ok(existsSync(path.join(workdir, "web.old/draft")));
+  assert.equal((await state()).clean, false, "what was moved aside may have work in it");
 
   rmSync(web, { recursive: true });
   mkdirSync(web);
@@ -214,12 +222,13 @@ test("what is no usable clone is moved aside, not deleted, and cloned again", as
 });
 
 test("a clone with settings that could run code is left alone, and the agent hears why", async (t) => {
-  const { run, web, write, workdir } = await setup(t);
+  const { run, state, web, write, workdir } = await setup(t);
   git(web, "config", "core.sshCommand", "touch /tmp/x");
   write("draft");
   assert.match(await run(true), /wasn't updated and can't be pushed as it is: .*core\.sshcommand\. Remove them/);
   assert.ok(existsSync(path.join(web, "draft")));
   assert.deepEqual(readdirSync(workdir), ["web"]);
+  assert.equal((await state()).clean, false);
 });
 
 test("a clone with husky's hooks path goes on: updated and pushed, and none of its hooks runs here", async (t) => {

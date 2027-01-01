@@ -13,8 +13,10 @@ import {
 } from "@/components/ui/collapsible";
 import { sessionHref, taskHref, workspaceHref } from "@/lib/workspaces/links";
 import { useWorkspaceSlug } from "@/lib/workspaces/use-workspace";
+import { workerName } from "@/lib/workers/state";
 import { connectorSlugOf, isConnectorToolName } from "@apex/protocol/connectors";
 import type { ChatTool } from "@apex/protocol/sessions";
+import type { WorkerListing, WorkspaceWorkerList } from "@apex/protocol/tools";
 
 import { Tool, ToolContent, ToolDuration, ToolInput, ToolOutput } from "../ai-elements/tool";
 
@@ -25,6 +27,7 @@ const SUMMARIZED = new Set<string>([
   "create_workspace_task",
   "update_task",
   "comment_on_task",
+  "list_workers",
   "spawn_subagents",
   "cancel_subagent",
   "retry_subagent",
@@ -46,7 +49,7 @@ export const hasPlatformSummary = (name: string) => SUMMARIZED.has(name) || isCo
 
 type TaskView = { number: number; id: string; title: string };
 type SpawnView = {
-  subagents: { id: string; sessionId?: string; agent: string; title: string }[];
+  subagents: { id: string; sessionId?: string; agent: string; title: string; worker?: string }[];
 };
 type UpdateView = { task: TaskView; changes: string[] };
 type RetryView = {
@@ -55,6 +58,7 @@ type RetryView = {
   title: string;
   attempt: number;
   maxAttempts: number;
+  worker?: string;
 };
 type KnowledgeSearchView = { results: { article: string; title: string }[]; more?: boolean };
 type KnowledgeReadView = { article: string; title: string; url?: string };
@@ -241,6 +245,23 @@ function summarize(tool: ChatTool, workspace: string): Summary {
             ? tool.output
             : "Commenting on a task",
       };
+    case "list_workers": {
+      if (tool.state !== "output-available") {
+        return {
+          title:
+            tool.state === "output-error" || tool.state === "output-denied"
+              ? "Couldn't look at the workers"
+              : "Looking at the workers",
+        };
+      }
+      const listed = (output as WorkspaceWorkerList | null)?.workers;
+      // A long listing reaches the chat cut short and no longer parses.
+      if (!Array.isArray(listed)) return { title: "Looked at the workers" };
+      return {
+        title: `Looked at ${listed.length} worker${listed.length === 1 ? "" : "s"}`,
+        items: listed.map((worker) => ({ key: worker.name, text: workerLine(worker) })),
+      };
+    }
     case "spawn_subagents": {
       const spawned = output as SpawnView | null;
       if (spawned?.subagents?.length) {
@@ -252,7 +273,7 @@ function summarize(tool: ChatTool, workspace: string): Summary {
             href: s.sessionId
               ? sessionHref(s.sessionId)
               : undefined,
-            text: `${s.agent}: ${s.title}`,
+            text: `${s.agent}: ${s.title}${onWorker(s.worker)}`,
           })),
         };
       }
@@ -272,7 +293,7 @@ function summarize(tool: ChatTool, workspace: string): Summary {
       const retried = output as RetryView | null;
       if (retried?.sessionId) {
         return {
-          title: `Retrying ${retried.agent}: ${retried.title} (attempt ${retried.attempt} of ${retried.maxAttempts})`,
+          title: `Retrying ${retried.agent}: ${retried.title}${onWorker(retried.worker)} (attempt ${retried.attempt} of ${retried.maxAttempts})`,
           link: {
             href: sessionHref(retried.sessionId),
             label: "Open transcript",
@@ -445,6 +466,18 @@ function summarize(tool: ChatTool, workspace: string): Summary {
       }
       return { title: tool.name };
   }
+}
+
+/** Where a subagent was put, when its manager chose. */
+const onWorker = (worker: string | undefined) => (worker ? ` · on ${workerName(worker)}` : "");
+
+/** E.g. "gpu-box: 2 of 4 slots in use · GPU · priority 10". */
+function workerLine({ name, available, why, sessions, gpu, priority }: WorkerListing): string {
+  return [
+    `${workerName(name)}: ${available ? `${sessions.running} of ${sessions.max} slots in use` : (why ?? "not available")}`,
+    ...(gpu.usable ? ["GPU"] : []),
+    ...(priority ? [`priority ${priority}`] : []),
+  ].join(" · ");
 }
 
 /** A connector tool's call (docs/connectors.md §8): which tool, on which connector. */

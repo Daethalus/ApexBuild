@@ -51,7 +51,7 @@ test("the board: add, drag, filter, label, list, archive", async ({ ada: { page 
   await expect(page.getByText("1 task", { exact: true })).toBeVisible();
   await expect(card(page, "Second task")).toHaveCount(0);
   await page.getByRole("button", { name: "Clear" }).click();
-  await page.getByRole("button", { name: "Filter" }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.getByRole("menuitemcheckbox", { name: "docs" }).click();
   await page.keyboard.press("Escape");
   await expect(card(page, "Write the changelog")).toBeVisible();
@@ -123,6 +123,30 @@ test("a task's page: edit, properties, comments, delete", async ({ ada, team }) 
   await page.getByRole("dialog").getByRole("button", { name: "Delete task" }).click();
   await expect(page).toHaveURL(new RegExp(`/${team.slug}/tasks$`));
   await expect(page.getByText("No tasks yet")).toBeVisible();
+});
+
+test("the manager reads what is sent from the task's page while it works", async ({ ada, team }) => {
+  const { page, api } = ada;
+  await api.agent(team.slug, "Lead");
+  const description = script({ reply: "On it." }, { waitForMessage: true }, { waitForMessage: true }, { reply: "Done." });
+  const task = await createTask(api, team.slug, { title: "Check the docs", status: "todo", description });
+  await page.goto(`/tasks/${task.id}`);
+  await page.getByRole("tab", { name: "Agent" }).click();
+  await page.getByRole("button", { name: "Assign to me and start Lead" }).click();
+  await expect(page.getByText("On it.", { exact: true })).toBeVisible();
+
+  const box = page.getByLabel("Message Lead");
+  await box.fill("Later");
+  await box.press("Enter");
+  await expect(page.getByText("1 message queued")).toBeVisible();
+  await box.fill("The new docs too");
+  await box.press("Control+Enter");
+  await expect(page.getByText("Read: The new docs too", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 message queued")).toBeVisible();
+  await page.getByRole("button", { name: 'Send "Later" now' }).click();
+  await expect(page.getByText("Read: Later", { exact: true })).toBeVisible();
+  await expect(page.getByText("Done.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Hand over again" })).toBeVisible();
 });
 
 test("a manager works on a task in a session of its own", async ({ ada, team, person }) => {

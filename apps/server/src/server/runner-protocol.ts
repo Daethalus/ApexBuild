@@ -2,6 +2,7 @@
 // runners send. The wire types live in `@apex/protocol/runner`, shared with
 // the runner itself.
 import type { RuntimeThinking } from "@apex/protocol/agents";
+import { ENDPOINT_LIMITS, type EndpointModel, type EndpointReport, isModelEndpointApi } from "@apex/protocol/model-endpoints";
 import { isBranchName, type GitAccessRequest, type GitStateReport } from "@apex/protocol/git";
 import type { AgentSession, ChatSource, ChatTool, RunStats } from "@apex/protocol/sessions";
 import {
@@ -24,6 +25,8 @@ const MAX_ID_LENGTH = 128;
 /** Bounds for a runner's model report. Generous, but not unbounded. */
 const MAX_REPORTED_RUNTIMES = 50;
 const MAX_REPORTED_MODELS = 500;
+/** A user can have `MAX_SECRETS_PER_PROVIDER` of them. */
+const MAX_REPORTED_ENDPOINTS = 20;
 const MAX_THINKING_LEVELS = 16;
 const MAX_LEVEL_LENGTH = 32;
 
@@ -42,6 +45,7 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 const isId = (v: unknown): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= MAX_ID_LENGTH;
 const isOptionalString = (v: unknown) => v === undefined || typeof v === "string";
+const isOptionalSize = (v: unknown): v is number | undefined => v === undefined || (Number.isSafeInteger(v) && (v as number) > 0);
 const isOptionalDuration = (v: unknown) => v === undefined || (Number.isFinite(v) && (v as number) >= 0);
 /** A file id: the `files` table's uuid. */
 const isUuid = (v: unknown): v is string =>
@@ -201,7 +205,41 @@ export function parseRuntimeModelsReport(raw: unknown): RuntimeModelsReport | nu
     }
     runtimes.push({ id: item.id, models });
   }
-  return { runtimes };
+  if (raw.endpoints === undefined) return { runtimes };
+  if (!Array.isArray(raw.endpoints) || raw.endpoints.length > MAX_REPORTED_ENDPOINTS) return null;
+  const endpoints: EndpointReport[] = [];
+  for (const item of raw.endpoints) {
+    const endpoint = parseEndpointReport(item);
+    if (!endpoint) return null;
+    endpoints.push(endpoint);
+  }
+  return { runtimes, endpoints };
+}
+
+/** What a runner read from one of the user's endpoints, or why it couldn't. */
+function parseEndpointReport(item: unknown): EndpointReport | null {
+  if (!isObject(item) || !isUuid(item.id) || typeof item.baseUrl !== "string") return null;
+  const { id, baseUrl } = item;
+  if (typeof item.error === "string") return { id, baseUrl, error: item.error.slice(0, ENDPOINT_LIMITS.error) };
+  if (!Array.isArray(item.models) || item.models.length > ENDPOINT_LIMITS.models) return null;
+  const models: EndpointModel[] = [];
+  const seen = new Set<string>();
+  for (const model of item.models) {
+    if (!isObject(model) || typeof model.id !== "string" || typeof model.name !== "string") return null;
+    if (!model.id || model.id.length > ENDPOINT_LIMITS.modelId || seen.has(model.id)) return null;
+    if (!isOptionalSize(model.contextWindow) || !isOptionalSize(model.maxOutputTokens)) return null;
+    const { apis } = model;
+    if (apis !== undefined && !(Array.isArray(apis) && apis.length > 0 && apis.every(isModelEndpointApi))) return null;
+    seen.add(model.id);
+    models.push({
+      id: model.id,
+      name: model.name.slice(0, ENDPOINT_LIMITS.modelId),
+      ...(apis !== undefined && { apis: [...new Set(apis)] }),
+      ...(model.contextWindow !== undefined && { contextWindow: model.contextWindow }),
+      ...(model.maxOutputTokens !== undefined && { maxOutputTokens: model.maxOutputTokens }),
+    });
+  }
+  return { id, baseUrl, models };
 }
 
 const DIRT_KINDS: readonly unknown[] = [
@@ -292,6 +330,8 @@ export function parseRunnerEvent(raw: unknown): RunnerEvent | null {
     case "file-attached":
       if (!isId(e.messageId) || !isUuid(e.fileId)) return null;
       return { type: e.type, seq: e.seq, messageId: e.messageId, fileId: e.fileId };
+    case "user-message-read":
+      return isId(e.messageId) ? { type: e.type, seq: e.seq, messageId: e.messageId } : null;
     case "run-finished": {
       if (
         !["completed", "cancelled", "failed"].includes(e.status as string) ||

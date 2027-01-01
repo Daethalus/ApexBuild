@@ -174,7 +174,8 @@ export function AllSessionsScreen() {
         </Link>
       </PageHeader>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      {/* `relative`: the rows' `sr-only` labels are absolute, and would make the whole document as tall as the list. */}
+      <div className="relative min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-4xl space-y-4 px-4 py-6">
           <p className="max-w-2xl text-muted-foreground text-sm">
             Every session of your workspaces and your director, newest first. The sidebar lists the last 20 recent

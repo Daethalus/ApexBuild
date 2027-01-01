@@ -13,6 +13,7 @@ import type {
   RuntimeModel,
   RuntimeThinking,
 } from "@apex/protocol/agents";
+import { endpointName, parseEndpointModelId } from "@apex/protocol/model-endpoints";
 import { MODEL_PROVIDERS } from "@apex/protocol/model-secrets";
 
 export const roleMeta: Record<
@@ -32,8 +33,6 @@ export const roleMeta: Record<
     summary: "Takes on tasks handed out by managers. Not selectable in sessions.",
   },
 };
-
-export const chainPosition = (index: number) => (index === 0 ? "Primary" : `Fallback ${index}`);
 
 /** How often a model check in progress is polled. */
 const CHECK_POLL_MS = 2_000;
@@ -127,15 +126,15 @@ export function ModelCheckNote({ discovery }: { discovery: ModelDiscovery | null
 }
 
 /**
- * Display names for one chain entry; falls back to the raw ids for entries the
- * catalog lacks. `level` is `null` when the entry uses the runtime's default.
+ * Display names for one of an agent's models; the raw ids for one the catalog
+ * lacks. `level` is `null` when the entry uses the runtime's default.
  */
 export function describeChoice(choice: RuntimeChoice, runtimes: RuntimeInfo[] | null) {
   const runtime = runtimes?.find((r) => r.id === choice.runtime);
   const model = runtime?.models.find((m) => m.id === choice.model);
   return {
     runtime: runtime?.name ?? choice.runtime,
-    model: model?.name ?? choice.model,
+    model: model?.name ?? parseEndpointModelId(choice.model)?.model ?? choice.model,
     level: choice.thinking ? levelLabel(choice.thinking, model?.thinking?.kind) : null,
     known: !runtimes || Boolean(model),
   };
@@ -146,7 +145,8 @@ export const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.
 /**
  * Display names of the providers runtimes report (`RuntimeModel.provider`):
  * those model secrets configure, then other providers Pi can reach with a
- * runner's own credentials. Any other id is shown title-cased.
+ * runner's own credentials. An endpoint of the user's is shown by its address,
+ * any other id title-cased.
  */
 const PROVIDER_NAMES: Record<string, string> = {
   ...Object.fromEntries(MODEL_PROVIDERS.map((provider) => [provider.id, provider.name])),
@@ -177,7 +177,7 @@ export const providerOf = (model: RuntimeModel) => model.provider || NO_PROVIDER
 
 /** A provider's display name. */
 export const providerName = (id: string) =>
-  id === NO_PROVIDER ? "Other" : (PROVIDER_NAMES[id] ?? id.split("-").map(capitalize).join(" "));
+  id === NO_PROVIDER ? "Other" : (PROVIDER_NAMES[id] ?? endpointName(id) ?? id.split("-").map(capitalize).join(" "));
 
 /**
  * The providers a runtime's models come from: the ones the workers have

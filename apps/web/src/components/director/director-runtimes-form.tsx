@@ -1,17 +1,11 @@
-// The welcome setup's "Runtimes and model" step: choose the runtime and model
-// the signed-in user's director starts with. It saves each valid change as
-// it is made (docs/directors.md §9); the director's name and instructions
+// The welcome setup's "Models" step: choose the models the signed-in user's
+// director starts with. It saves each valid change as it is made; the director's name and instructions
 // stay in Settings → Director.
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { IssueList } from "@/components/agents/shared";
-import {
-  type ChainRow,
-  choicesFromRows,
-  isChainReady,
-  rowsFromChoices,
-  RuntimeChainEditor,
-} from "@/components/director/runtime-chain";
+import { choicesFromRows, type ModelRow, rowsFromChoices } from "@/components/agents/model-priority";
+import { isChainReady, RuntimeChainEditor } from "@/components/director/runtime-chain";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { agentsApi } from "@/lib/agents/client";
@@ -30,7 +24,7 @@ export function DirectorRuntimesForm({
   onConfiguredChange?: (configured: boolean) => void;
 } = {}) {
   const [catalog, setCatalog] = useState<RuntimeInfo[]>([]);
-  const [rows, setRows] = useState<ChainRow[]>([]);
+  const [rows, setRows] = useState<ModelRow[]>([]);
   const [director, setDirector] = useState<DirectorAgent | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -60,7 +54,7 @@ export function DirectorRuntimesForm({
       apply(loaded, runtimes);
     } catch (err) {
       setLoadError(
-        err instanceof Error ? err.message : "Could not load your director's runtimes."
+        err instanceof Error ? err.message : "Could not load your director's models."
       );
     } finally {
       setLoading(false);
@@ -78,7 +72,7 @@ export function DirectorRuntimesForm({
       (err) => {
         if (cancelled) return;
         setLoadError(
-          err instanceof Error ? err.message : "Could not load your director's runtimes."
+          err instanceof Error ? err.message : "Could not load your director's models."
         );
         setLoading(false);
       }
@@ -88,7 +82,7 @@ export function DirectorRuntimesForm({
     };
   }, [apply]);
 
-  const changeRows = (next: ChainRow[]) => {
+  const changeRows = (next: ModelRow[]) => {
     setRows(next);
     setSaveError(null);
     setNotice(null);
@@ -104,14 +98,14 @@ export function DirectorRuntimesForm({
           const updated = await directorApi.update({ runtimes });
           if (seq !== saveSeq.current) return;
           setDirector(updated);
-          setNotice("Saved your director's runtime and model.");
+          setNotice("Saved your director's models.");
           onConfiguredChange?.(configured(updated));
         } catch (err) {
           if (seq !== saveSeq.current) return;
           setSaveError(
             err instanceof Error
               ? err.message
-              : "Could not save your director's runtime and model."
+              : "Could not save your director's models."
           );
         } finally {
           if (seq === saveSeq.current) setSaving(false);
@@ -143,7 +137,7 @@ export function DirectorRuntimesForm({
     return (
       <p className="flex items-center gap-2 text-muted-foreground text-sm">
         <Spinner />
-        Loading your director&apos;s runtimes…
+        Loading your director&apos;s models…
       </p>
     );
   }

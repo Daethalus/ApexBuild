@@ -10,7 +10,8 @@ import type { RouteContext } from "../../../../../http/route.ts";
 const NOT_FOUND = { error: "Model secret not found" };
 
 /**
- * Change one of the signed-in user's model secrets: `{ value?, label? }`. The
+ * Change one of the signed-in user's model secrets: `{ value?, label?,
+ * endpoint? }`. Another base URL needs the value again. The
  * response never contains the value. Runs that start afterwards use the new
  * value, and a model check is queued to update the model pickers.
  */
@@ -22,7 +23,8 @@ export const PATCH = withApi(
     try {
       const secret = await updateUserModelSecret(user.id, id, input);
       if (!secret) return Response.json(NOT_FOUND, { status: 404 });
-      if ((input as { value?: unknown }).value !== undefined) await checkModels(user.id);
+      const { value, endpoint } = input as { value?: unknown; endpoint?: unknown };
+      if (value !== undefined || endpoint !== undefined) await checkModels(user.id);
       return Response.json({ secret });
     } catch (error) {
       if (error instanceof ModelSecretsError) {

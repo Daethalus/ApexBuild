@@ -116,7 +116,7 @@ describe("a repository the image has ready", { skip: process.platform === "win32
     assert.deepEqual((await readdir(path.join(clone, "src"))).sort(), ["b.txt", "new.txt"]);
     assert.equal(git(clone, "status", "--porcelain"), "");
     assert.equal(git(clone, "rev-parse", "--is-shallow-repository"), "false", "the history is the new clone's");
-    assert.deepEqual(await workspaceState(workdir, []), { clean: true });
+    assert.deepEqual(await workspaceState(workdir, ["web"]), { clean: true });
 
     await writeFile(path.join(clone, "mine.txt"), "mine\n");
     await writeFile(path.join(clone, "build/web.o"), "newer\n");
@@ -233,7 +233,7 @@ describe("a repository the image has ready", { skip: process.platform === "win32
     assert.deepEqual(await readdir(path.join(clone, "third/changed")), []);
     assert.deepEqual((await readdir(path.join(clone, "third"))).sort(), ["changed", "same"]);
     assert.equal(git(clone, "status", "--porcelain"), "");
-    assert.deepEqual(await workspaceState(workdir, []), { clean: true });
+    assert.deepEqual(await workspaceState(workdir, ["web"]), { clean: true });
     assert.match((await tool("fetch_repository")).text, /up to date/);
     await workspace.finalize();
     assert.equal(git(clone, "log", "--oneline", "origin/main..").trim(), "", "nothing to commit");

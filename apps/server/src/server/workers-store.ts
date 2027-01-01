@@ -15,9 +15,9 @@ import {
 
 import { isLocalMode, publicUrl } from "./config.ts";
 import { db, isUniqueViolation, type Tx } from "./db/index.ts";
-import { externalWorkers, organizations, runs, type WorkerRow, workers, workerSettings, workspaces } from "./db/schema.ts";
+import { externalWorkers, organizations, runs, subagents, type WorkerRow, workers, workerSettings, workspaces } from "./db/schema.ts";
 import { listServerOrganizations } from "./organizations-store.ts";
-import { settleWorkerInTx } from "./runs.ts";
+import { finishRun, lockRun, settleWorkerInTx } from "./runs.ts";
 import { signal } from "./signals.ts";
 import { forgetWorkerImages } from "./worker-images.ts";
 import { WORKER_LEASE_MS } from "./worker-lease.ts";
@@ -178,7 +178,7 @@ export async function setWorkerOrganization(id: string, organizationId: string |
 
 /**
  * Remove an external worker: from this commit on its token is refused, and its
- * runs are settled as lost. The process hears so on its next request and ends
+ * runs are settled as lost, also those that only wait for it. The process hears so on its next request and ends
  * what it still runs; the runners hear that their runs are over.
  */
 export async function removeWorker(id: string): Promise<RemoveWorkerResponse> {
@@ -186,6 +186,7 @@ export async function removeWorker(id: string): Promise<RemoveWorkerResponse> {
   return db().transaction(async (tx) => {
     const removed = await tx.delete(externalWorkers).where(eq(externalWorkers.id, id)).returning();
     if (!removed.length) throw new WorkerError("Worker not found", 404);
+    const unstarted = await failRunsPlacedOn(tx, id);
     const settled = await settleWorkerInTx(tx, id, {
       failed: `The worker "${id}" was removed while this run was working.`,
       requeued: "The worker was removed before the run started.",
@@ -199,6 +200,27 @@ export async function removeWorker(id: string): Promise<RemoveWorkerResponse> {
     await tx.update(runs).set({ engine: null }).where(eq(runs.workerId, id));
     // Ends the claim it may be waiting in.
     await signal(tx, { topic: "dispatch", type: "queued" });
-    return settled;
+    return { ...settled, failed: settled.failed + unstarted };
   });
+}
+
+/**
+ * End the runs that wait for this worker alone, because a manager chose it for
+ * a subagent. They would wait forever; so their managers are woken, and can
+ * choose another. Returns how many failed.
+ */
+async function failRunsPlacedOn(tx: Tx, id: string): Promise<number> {
+  const waiting = await tx
+    .select({ id: runs.id })
+    .from(subagents)
+    .innerJoin(runs, eq(runs.id, subagents.runId))
+    .where(and(eq(subagents.worker, id), eq(runs.status, "queued"), eq(runs.attached, false), eq(runs.cancelRequested, false)));
+  for (const { id: runId } of waiting) {
+    const run = await lockRun(tx, runId);
+    if (!run) continue;
+    await finishRun(tx, run, "failed", `The worker "${id}", which was chosen for this subagent, was removed before it started.`, {
+      kind: "worker_removed",
+    });
+  }
+  return waiting.length;
 }

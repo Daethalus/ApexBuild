@@ -5,11 +5,12 @@
 // An agent only has to generate the reply.
 //
 // Types only. An agent package (a "runtime" in the app's terms) exports
-// `createAgent(): Agent`. When a run's primary runtime fails before writing
-// anything, the worker falls back to the next configured one, so report a
+// `createAgent(): Agent`. When a run's first runtime fails before writing
+// anything, the worker tries the agent's next model, so report a
 // failure that happens up front (bad credentials, unknown model) as
 // `{ status: "failed" }` without touching `context.reply`.
 import type { RuntimeModel } from "@apex/protocol/agents";
+import type { EndpointModelLimits, ModelEndpoint } from "@apex/protocol/model-endpoints";
 import type { ChatTool, RunStats } from "@apex/protocol/sessions";
 import type { RunAssignment } from "@apex/protocol/runner";
 
@@ -31,7 +32,7 @@ export interface Agent {
    * The confinements this runtime can enforce. Default: ["sandbox"]: a
    * runtime that doesn't say otherwise may only run where the sandbox is the
    * boundary. A run that needs `workdir` treats the runtime as unavailable
-   * and the chain falls back.
+   * and goes on with the agent's next model.
    */
   readonly confinements?: readonly Confinement[];
 
@@ -65,6 +66,19 @@ export interface Agent {
   complete?(request: CompletionRequest, context: CompletionContext): Promise<string>;
 }
 
+/** The service of the user's choice that serves a run's model, for a runtime that can call it. */
+export type RequestEndpoint = ModelEndpoint &
+  EndpointModelLimits & {
+    /** Empty when the service takes no key. */
+    apiKey: string;
+    /** The service's own id for the model. */
+    model: string;
+    /** What the service is called, for messages, when it is one ApexBuild knows. */
+    service?: string;
+    /** Sent with every request, besides the key. */
+    headers?: Record<string, string>;
+  };
+
 export type CompletionRequest = {
   /** The system prompt: what to produce and how. */
   instructions: string;
@@ -75,6 +89,8 @@ export type CompletionRequest = {
   maxTokens: number;
   /** As in `AgentRequest`. */
   credential?: string;
+  /** As in `AgentRequest`. */
+  endpoint?: RequestEndpoint;
 };
 
 export type CompletionContext = Pick<AgentContext, "signal" | "log" | "saveSecret">;
@@ -100,6 +116,12 @@ export type AgentRequest = Pick<RunAssignment, "prompt" | "history"> & {
    * runtime's own order.
    */
   credential?: string;
+  /**
+   * The OpenAI-compatible endpoint that serves the model, for one of the
+   * user's own. `model.id` is then the catalog's id, not the endpoint's. Its
+   * key is only here, not in the environment.
+   */
+  endpoint?: RequestEndpoint;
   /** Platform tools to offer next to the runtime's own tools. */
   tools: AgentTool[];
   /**
@@ -186,11 +208,34 @@ export type AgentContext = {
    * runner knows: one the runtime found or refreshed itself.
    */
   maskSecret?(value: string): void;
+  /**
+   * What the user writes for the agent to read while it works. A runtime whose
+   * SDK can take input during a turn subscribes; without that, the messages
+   * start turns of their own after this one. Absent: there can be none.
+   */
+  steering?: AgentSteering;
   /** Aborted when the run must stop: cancelled, out of time, or abandoned by the backend. */
   signal: AbortSignal;
   /** Diagnostics for whoever operates the worker; never shown to the user. */
   log(...args: unknown[]): void;
 };
+
+export interface AgentSteering {
+  /**
+   * Get the messages the agent hasn't read: `take` is called right away with
+   * those that wait, in the order they were written, and then with each new
+   * one. Give them to the SDK so that the model reads them as soon as it can,
+   * without losing the work under way, and report each with
+   * `AgentReply.userMessageRead`. One that isn't reported is given to the
+   * runtime the run goes on with, or starts a turn of its own after this run,
+   * so nothing is lost when the agent finishes first. Returns the function
+   * that stops it: from then on no more messages come.
+   */
+  listen(take: (message: SteeredText) => void): () => void;
+}
+
+/** A message for the agent, its files already in the working directory and named in the text. */
+export type SteeredText = { id: string; text: string };
 
 /**
  * What changed since the last report. The statistics are running totals of this
@@ -210,7 +255,8 @@ export type AgentProgress = RunStats & {
 /**
  * The run's assistant message, written as it streams. Reasoning, text and
  * tool calls may come in any order; the writer separates text blocks and
- * times the reasoning and the tool calls.
+ * times the reasoning and the tool calls. When the agent reads a message the
+ * user sent meanwhile (`userMessageRead`), what follows is a new one.
  */
 export interface AgentReply {
   /** Reasoning started. Its duration counts from here, even if no reasoning text is shown. */
@@ -236,6 +282,12 @@ export interface AgentReply {
   toolStarted?(id: string): void;
   /** Record the result of tool call `id`. Long output is shortened for display. */
   toolResult(id: string, output: string, isError: boolean): void;
+  /**
+   * The model goes on having read message `id` of `AgentContext.steering`.
+   * Call it when the first of the model's output after the message starts, not when the SDK
+   * accepts the message: a request that fails must leave it unread.
+   */
+  userMessageRead?(id: string): void;
 }
 
 export type AgentOutcome =

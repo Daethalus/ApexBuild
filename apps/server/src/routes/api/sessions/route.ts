@@ -3,7 +3,9 @@ import {
   type AccountSessionsResponse,
   DEFAULT_SESSION_AUTONOMY,
   isSessionAutonomy,
+  RECENT_SESSION_ORDERS,
   SESSION_AUTONOMY_LEVELS,
+  SESSION_STATUSES,
 } from "@apex/protocol/sessions";
 
 import { ApiError, jsonBody, requireUser, requireWorkspace, withApi } from "../../../server/auth-guard.ts";
@@ -24,20 +26,42 @@ function wholeNumber(params: URLSearchParams, name: string): number | undefined 
   return Number(value);
 }
 
+/** A query parameter that is one of `values`; `undefined` when left out. */
+function oneOf<T extends string>(params: URLSearchParams, name: string, values: readonly T[]): T | undefined {
+  const value = params.get(name);
+  if (value === null) return undefined;
+  const found = values.find((allowed) => allowed === value);
+  if (!found) throw new ApiError(`\`${name}\` must be one of: ${values.join(", ")}`, 400);
+  return found;
+}
+
 /**
  * The caller's chats of every workspace they can open and their director
  * sessions, by last change. `?workspace=` (a slug, an id or `director`) shows
  * one kind only; `?archived=true` the archived ones, last archived first;
  * `?limit=` the first ones, with the `total`. `?recent=` is the sidebar's list
- * instead: see `listSidebarSessions`.
+ * instead, whose recent ones `RecentSessionsQuery` narrows: see
+ * `listSidebarSessions`.
  */
 export const GET = withApi(async (request: Request) => {
   const user = await requireUser();
   const params = new URL(request.url).searchParams;
+  const workspace = params.get("workspace");
+  const of =
+    workspace === null || workspace === "director"
+      ? workspace
+      : { workspaceId: (await requireWorkspace(workspace)).workspaceId };
   const recent = wholeNumber(params, "recent");
   if (recent !== undefined) {
     return Response.json({
-      sessions: await listSidebarSessions(user.id, { recent, open: params.get("open") ?? undefined }),
+      sessions: await listSidebarSessions(user.id, {
+        recent,
+        open: params.get("open") ?? undefined,
+        ...(of && { of }),
+        status: oneOf(params, "status", SESSION_STATUSES),
+        days: wholeNumber(params, "days"),
+        sort: oneOf(params, "sort", RECENT_SESSION_ORDERS),
+      }),
     } satisfies AccountSessionsResponse);
   }
   const limit = wholeNumber(params, "limit");
@@ -45,11 +69,6 @@ export const GET = withApi(async (request: Request) => {
   if (archived !== "true" && archived !== "false") {
     throw new ApiError("`archived` must be `true` or `false`", 400);
   }
-  const workspace = params.get("workspace");
-  const of =
-    workspace === null || workspace === "director"
-      ? workspace
-      : { workspaceId: (await requireWorkspace(workspace)).workspaceId };
   const filter: AccountSessionFilter = { archived: archived === "true", ...(of && { of }) };
   return Response.json({
     sessions: await listAccountSessions(user.id, { ...filter, limit }),

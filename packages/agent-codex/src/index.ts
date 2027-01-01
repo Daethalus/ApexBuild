@@ -1,19 +1,13 @@
-// Apex agent built on the OpenAI Codex SDK. Runs one chat turn with
-// `Codex.startThread()` / `runStreamed()` and translates the thread's event
-// stream into the reply: streamed reasoning and text, and the tool calls made
-// along the way (shell commands, patches, web searches, MCP tools).
+// Apex agent built on OpenAI Codex. Runs one chat turn on a thread of Codex's
+// app-server (`./app-server.ts`) and translates what it reports into the
+// reply: streamed reasoning and text, and the tool calls made along the way
+// (shell commands, patches, web searches, MCP tools).
 //
-// The SDK embeds the Codex agent harness the way the Claude Agent SDK embeds
-// Claude Code: it starts the Codex binary that ships with `@openai/codex` and
-// speaks its JSONL event protocol. The runner never calls `codex` itself.
-import {
-  Codex,
-  type ModelReasoningEffort,
-  type ThreadEvent,
-  type ThreadItem,
-  type ThreadOptions,
-  type Usage,
-} from "@openai/codex-sdk";
+// The Codex binary is the one that comes with the OpenAI Codex SDK. The SDK
+// itself only runs a turn from start to end, so it writes the session titles
+// here, and a reply goes through the app-server, which takes what the user
+// sends while the turn goes on.
+import { Codex, type ModelReasoningEffort, type Usage } from "@openai/codex-sdk";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -25,9 +19,20 @@ import type {
   AgentRequest,
   CompletionContext,
   CompletionRequest,
+  RequestEndpoint,
+  SteeredText,
 } from "@apex/agent";
 import { buildPrompt, buildResumePrompt } from "@apex/agent/history";
 
+import {
+  AppServer,
+  type Notification,
+  type Notifications,
+  textInput,
+  type ThreadItem,
+  type ThreadParams,
+  type TurnError,
+} from "./app-server.ts";
 import {
   codexBinary,
   codexInstalled,
@@ -43,6 +48,7 @@ import {
   codexEnv,
   createCodexHome,
   keepRefreshedSignIn,
+  openAiKey,
   removeCodexHome,
   watchAuth,
   type CodexHome,
@@ -59,6 +65,9 @@ import {
 /** The reasoning levels Codex accepts, for a model whose catalog isn't known here. */
 const KNOWN_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
 
+/** How long a stopped turn gets to end its commands before Codex is closed. */
+const INTERRUPT_TIMEOUT_MS = 1_000;
+
 /** The throwaway working directory a one-shot completion (a title) runs in. */
 const ONCE_WORKDIR_PREFIX = "apex-codex-once-";
 
@@ -67,6 +76,16 @@ export { chatGptSignIn, openAiKey } from "./home.ts";
 export function createAgent(): Agent {
   return { confinements: ["sandbox", "workdir"], listModels, run: runTurn, complete };
 }
+
+/** The provider of a run's model: the endpoint it came with, else the one the catalog has it at. */
+async function providerFor({ endpoint, model }: Pick<AgentRequest, "endpoint" | "model">): Promise<ProviderChoice | undefined> {
+  if (!endpoint) return selectProvider(model.id);
+  const { contextWindow } = endpoint;
+  return { id: "openai-compatible", ...(contextWindow !== undefined && { context: contextWindow }) };
+}
+
+/** The model's id at its provider. */
+const modelId = ({ endpoint, model }: Pick<AgentRequest, "endpoint" | "model">) => endpoint?.model ?? model.id;
 
 /** What a run needs from the model catalog and the auth mode. */
 type Plan = {
@@ -77,7 +96,7 @@ type Plan = {
 
 /** Resolve the run's provider and effort, or explain why it can't run. */
 async function planFor(request: AgentRequest, context: Pick<AgentContext, "log">): Promise<Plan | string> {
-  const provider = await selectProvider(request.model.id);
+  const provider = await providerFor(request);
   if (!provider) {
     return `No ${request.model.name} credentials on this worker. Add an OpenAI key or a ChatGPT sign-in (or an OpenCode Go key) in Settings → Model secrets.`;
   }
@@ -105,33 +124,66 @@ async function planFor(request: AgentRequest, context: Pick<AgentContext, "log">
   };
 }
 
-function threadOptions(request: AgentRequest, plan: Plan, workdir: string): ThreadOptions {
-  return {
-    model: request.model.id,
-    // A guarded run's sandbox is the permission profile in its config.toml,
-    // which Codex ignores when it is given a mode.
-    ...(request.confinement === "sandbox" && { sandboxMode: "danger-full-access" as const }),
-    workingDirectory: workdir,
-    skipGitRepoCheck: true,
-    approvalPolicy: "never",
-    modelReasoningEffort: plan.effort,
-    webSearchMode: plan.provider.id === "openai" ? "live" : "disabled",
-  };
-}
-
-/** The Codex client for a run: this CODEX_HOME, and the API key when there is one. */
+/** The Codex SDK's client for a one-shot answer: this CODEX_HOME, and the API key when there is one. */
 function codexFor(home: CodexHome, plan: Plan): Codex {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   const file = codexPath();
   return new Codex({
     ...(file && { codexPathOverride: file }),
     env: codexEnv(home, plan.provider.id),
-    // On the command line too: a resumed thread keeps the permissions it was
-    // saved with (another run's paths, or none at all) unless they are given there.
-    ...(home.guard && { config: { default_permissions: PROFILE } }),
     // `CODEX_API_KEY` wins over auth.json, so a run with a sign-in gets none.
     ...(plan.provider.id === "openai" && apiKey && !home.signIn ? { apiKey } : {}),
   });
+}
+
+/** The settings a turn's thread starts or goes on with, beside those in config.toml. */
+function threadParams(request: AgentRequest, plan: Plan, home: CodexHome, workdir: string): ThreadParams {
+  return {
+    model: modelId(request),
+    cwd: workdir,
+    approvalPolicy: "never",
+    // A guarded run's sandbox is the permission profile in its config.toml,
+    // which Codex ignores when it is given a mode. Named here too: a resumed
+    // thread keeps the permissions it was saved with (another run's paths, or
+    // none at all) unless they are given again.
+    ...(home.guard ? {} : { sandbox: "danger-full-access" as const }),
+    config: {
+      ...(home.guard && { default_permissions: PROFILE }),
+      ...(plan.effort && { model_reasoning_effort: plan.effort }),
+    },
+  };
+}
+
+/** Start Codex for a turn, signed in. */
+async function startCodex(
+  home: CodexHome,
+  plan: Plan,
+  onNotification: (notification: Notification) => void
+): Promise<AppServer> {
+  const env = codexEnv(home, plan.provider.id);
+  // Codex only reads it from there in `codex exec`, so it is told. It keeps
+  // the key in its memory: neither a file nor its environment has it.
+  delete env.CODEX_API_KEY;
+  const apiKey = plan.provider.id === "openai" && !home.signIn ? openAiKey() : undefined;
+  const codex = new AppServer({
+    file: codexBinary(),
+    env,
+    config: [
+      ...(home.guard ? [`default_permissions = ${JSON.stringify(PROFILE)}`] : []),
+      ...(apiKey ? [`cli_auth_credentials_store = "ephemeral"`] : []),
+    ],
+    onNotification,
+  });
+  try {
+    await codex.initialize();
+    if (apiKey) await codex.request("account/login/start", { type: "apiKey", apiKey });
+    const { account, requiresOpenaiAuth } = await codex.request("account/read", { refreshToken: false });
+    if (!account && requiresOpenaiAuth) throw new Error("Not logged in.");
+    return codex;
+  } catch (err) {
+    await codex.close();
+    throw err;
+  }
 }
 
 async function runTurn(request: AgentRequest, context: AgentContext): Promise<AgentOutcome> {
@@ -155,29 +207,40 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
   if (signal.aborted) return { status: "aborted" };
 
   let home: CodexHome | undefined;
+  let codex: AppServer | undefined;
   let writer: TranscriptWriter | undefined;
-  /** Why the turn failed, from `turn.failed` or a thrown error. */
+  /** Why the turn failed, from its end or a thrown error. */
   let failure: string | undefined;
-  /** The turn completed (`turn.completed` arrived). */
+  /** The reply to everything the model has read is done. */
   let completed = false;
   let lastError: string | undefined;
   /** What a resumed thread had used before this run. */
   let before: Usage | undefined;
   let rollout: RolloutReader | undefined;
   let compactions = 0;
+  /**
+   * The ids of the items under way, by Codex's. That is a call's id from the
+   * model, and some number theirs anew in every response.
+   */
+  const itemIds = new Map<string, string>();
+  let items = 0;
   /** How much of each item's text has been written to the reply. */
-  const written = new Map<string, { text: number; reasoning: number }>();
+  const written = new Map<string, number>();
+  /** The part of its summary each reasoning item is at. */
+  const summaryPart = new Map<string, number>();
   /** Tool calls already added, so a later update doesn't add the block again. */
   const announced = new Set<string>();
 
-  /** The state for an item that streams text or reasoning. */
-  const state = (id: string) => {
-    const existing = written.get(id);
-    if (existing) return existing;
-    const created = { text: 0, reasoning: 0 };
-    written.set(id, created);
-    return created;
-  };
+  let threadId: string | undefined;
+  /** The turn that goes on now, which takes what the user sends. */
+  let turnId: string | undefined;
+  /** What the user sent that isn't in the thread yet, in the order it was written. */
+  const unread = new Map<string, SteeredText>();
+  /** In the thread, but the model hasn't answered since. */
+  let taken: string[] = [];
+  /** Messages given to the turn, until Codex says whether it takes them. */
+  const steering = new Set<Promise<void>>();
+  let onTurnEnd: (turn: Notifications["turn/completed"]["turn"]) => void = () => {};
 
   /** What this run used, given what its thread did. */
   const statsOf = (total: Usage) => turnStats(plan.provider.id, request.model.id, usageSince(total, before));
@@ -199,100 +262,164 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
       // The turn goes on without its numbers.
       .catch((err: unknown) => log("[codex]", `Couldn't read the rollout: ${errorMessage(err)}`)));
 
-  const handle = (event: ThreadEvent) => {
-    switch (event.type) {
-      case "thread.started":
-        return;
-      case "turn.started":
+  /** Give the turn a message. Codex adds it to the next request, once the tool calls under way have ended. */
+  const steer = (message: SteeredText) => {
+    if (!codex || !threadId || !turnId) return;
+    const sent = codex
+      .request("turn/steer", {
+        threadId,
+        expectedTurnId: turnId,
+        input: textInput(message.text),
+        clientUserMessageId: message.id,
+      })
+      .then(
+        () => {},
+        // The turn has just ended: the message starts the next one.
+        (err: unknown) => log("[codex]", `The turn didn't take a message: ${errorMessage(err)}`)
+      )
+      .finally(() => steering.delete(sent));
+    steering.add(sent);
+  };
+
+  /** The model answers: it has read the messages in the thread. */
+  const readMessages = () => {
+    if (!taken.length) return;
+    completed = false;
+    for (const id of taken) reply.userMessageRead?.(id);
+    taken = [];
+  };
+
+  const handle = ({ method, params }: Notification) => {
+    // Other threads are Codex's own subagents.
+    if ("threadId" in params && params.threadId && params.threadId !== threadId) return;
+    switch (method) {
+      case "turn/started":
+        turnId = params.turn.id;
         progress({ step: "Thinking" });
         return;
-      case "turn.completed":
-        completed = true;
-        progress(statsOf(event.usage));
-        return;
-      case "turn.failed":
-        failure = event.error.message;
+      case "turn/completed":
+        turnId = undefined;
+        onTurnEnd(params.turn);
         return;
       case "error":
-        // Stream errors include the reconnects Codex retries itself; the turn
-        // either completes or ends with a `turn.failed` that says why.
-        lastError = event.message;
-        log("[codex]", event.message);
+        // Mostly the reconnects Codex retries itself; the turn either
+        // completes or ends with the error that says why.
+        lastError = errorText(params.error);
+        log("[codex]", lastError);
         return;
-      case "item.started":
-      case "item.updated":
-      case "item.completed":
-        handleItem(event.item, event.type);
-        if (event.type !== "item.updated") void followRollout();
+      case "warning":
+        // Codex reports an unknown model's missing metadata this way; it is
+        // expected for Go models and not a failed call.
+        if (!/Model metadata for .* not found/i.test(params.message)) lastError = params.message;
+        log("[codex]", params.message);
         return;
+      case "configWarning":
+        log("[codex]", [params.summary, params.details].filter(Boolean).join(" "));
+        return;
+      case "turn/plan/updated":
+        readMessages();
+        announceTool({ id: `plan-${params.turnId}`, name: "update_plan", input: { plan: params.plan } });
+        return;
+      case "item/agentMessage/delta":
+        readMessages();
+        writeText(itemId(params.itemId), params.delta);
+        return;
+      case "item/reasoning/summaryTextDelta": {
+        readMessages();
+        const id = itemId(params.itemId);
+        const part = summaryPart.get(id) ?? params.summaryIndex;
+        summaryPart.set(id, params.summaryIndex);
+        writeReasoning(id, part === params.summaryIndex ? params.delta : `\n\n${params.delta}`);
+        return;
+      }
+      case "item/started":
+      case "item/completed": {
+        const done = method === "item/completed";
+        handleItem({ ...params.item, id: itemId(params.item.id) }, done);
+        if (done) itemIds.delete(params.item.id);
+        void followRollout();
+        return;
+      }
     }
   };
 
-  const handleItem = (item: ThreadItem, phase: "item.started" | "item.updated" | "item.completed") => {
+  const itemId = (id: string) => {
+    const known = itemIds.get(id) ?? `item_${items++}`;
+    itemIds.set(id, known);
+    return known;
+  };
+
+  const writeText = (id: string, text: string) => {
+    if (!text) return;
+    if (!written.has(id)) reply.beginText();
+    written.set(id, (written.get(id) ?? 0) + text.length);
+    reply.text(text);
+    progress({ step: "Writing the reply" });
+  };
+
+  const writeReasoning = (id: string, text: string) => {
+    if (!text) return;
+    if (!written.has(id)) reply.beginThinking();
+    written.set(id, (written.get(id) ?? 0) + text.length);
+    reply.thinking(text);
+    progress({ step: "Thinking" });
+  };
+
+  const handleItem = (item: ThreadItem, done: boolean) => {
+    if (item.type === "userMessage") {
+      // Codex repeats a message when it adds it to the thread.
+      if (item.clientId && unread.delete(item.clientId)) taken.push(item.clientId);
+      return;
+    }
+    readMessages();
     switch (item.type) {
-      case "agent_message": {
-        const itemState = state(item.id);
-        if (item.text.length > itemState.text) {
-          if (itemState.text === 0) reply.beginText();
-          reply.text(item.text.slice(itemState.text));
-          itemState.text = item.text.length;
-          progress({ step: "Writing the reply" });
-        }
-        if (phase === "item.completed") reply.endBlock?.();
+      case "agentMessage":
+        if (!done) return;
+        // What wasn't streamed, if anything.
+        writeText(item.id, item.text.slice(written.get(item.id) ?? 0));
+        reply.endBlock?.();
         return;
-      }
-      case "reasoning": {
-        const itemState = state(item.id);
-        if (itemState.reasoning === 0 && phase === "item.started") {
+      case "reasoning":
+        if (!done) {
           reply.beginThinking();
           progress({ step: "Thinking" });
+          return;
         }
-        if (item.text.length > itemState.reasoning) {
-          if (itemState.reasoning === 0) {
-            reply.beginThinking();
-            progress({ step: "Thinking" });
-          }
-          reply.thinking(item.text.slice(itemState.reasoning));
-          itemState.reasoning = item.text.length;
+        if (!written.has(item.id)) {
+          writeReasoning(item.id, (item.summary.length ? item.summary : item.content).join("\n\n"));
         }
-        if (phase === "item.completed") reply.endBlock?.();
+        reply.endBlock?.();
         return;
-      }
-      case "command_execution":
-        if (phase === "item.completed") {
-          announceTool({ id: item.id, name: "shell", input: { command: item.command } });
-          reply.toolResult(item.id, item.aggregated_output, item.status === "failed");
+      case "commandExecution":
+        announceTool({ id: item.id, name: "shell", input: { command: item.command } });
+        if (done) {
+          reply.toolResult(item.id, item.aggregatedOutput ?? "", item.status !== "completed");
           progress({ step: "Reading the results" });
         } else {
-          announceTool({ id: item.id, name: "shell", input: { command: item.command } });
           reply.toolStarted?.(item.id);
         }
         return;
-      case "file_change": {
-        const changes = item.changes.map((change) => ({
-          path: change.path,
-          kind: change.kind,
-        }));
+      case "fileChange": {
+        const changes = item.changes.map((change) => ({ path: change.path, kind: change.kind.type }));
         announceTool({ id: item.id, name: "apply_patch", input: { changes } });
-        if (phase === "item.completed") {
-          const text = item.changes
+        if (done) {
+          const text = changes
             .map(
               (change) =>
                 `${change.kind === "add" ? "Added" : change.kind === "delete" ? "Deleted" : "Updated"} ${change.path}`
             )
             .join("\n");
-          reply.toolResult(item.id, text || "Patch applied.", item.status === "failed");
+          reply.toolResult(item.id, text || "Patch applied.", item.status !== "completed");
         } else {
           reply.toolStarted?.(item.id);
         }
         return;
       }
-      case "mcp_tool_call": {
+      case "mcpToolCall": {
         const name = item.server === "apex" ? item.tool : `mcp__${item.server}__${item.tool}`;
         announceTool({ id: item.id, name, input: toRecord(item.arguments) });
-        if (phase === "item.completed") {
-          // Codex reports `error: null` on success, not an absent field.
-          const failed = item.status === "failed";
+        if (done) {
+          const failed = item.status !== "completed";
           const text = item.error?.message ?? (failed ? "The tool call failed." : mcpResultText(item.result));
           reply.toolResult(item.id, text, failed || Boolean(item.error));
           progress({ step: "Reading the results" });
@@ -301,30 +428,10 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         }
         return;
       }
-      case "web_search":
+      case "webSearch":
         announceTool({ id: item.id, name: "web_search", input: { query: item.query } });
-        if (phase === "item.completed") {
-          reply.toolResult(item.id, `Searched the web for "${item.query}".`, false);
-        } else {
-          reply.toolStarted?.(item.id);
-        }
-        return;
-      case "todo_list":
-        announceTool({
-          id: item.id,
-          name: "update_plan",
-          input: { plan: item.items.map((entry) => ({ step: entry.text, status: entry.completed ? "completed" : "pending" })) },
-        });
-        return;
-      case "error":
-        // Codex reports an unknown model's missing metadata this way; it is
-        // expected for Go models and not a failed call.
-        if (/Model metadata for .* not found/i.test(item.message)) {
-          log("[codex]", item.message);
-        } else {
-          lastError = item.message;
-          log("[codex]", item.message);
-        }
+        if (done) reply.toolResult(item.id, `Searched the web for "${item.query}".`, false);
+        else reply.toolStarted?.(item.id);
         return;
     }
   };
@@ -340,15 +447,26 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     progress({ step: `Running ${tool.name}` });
   };
 
+  let stopListening = () => {};
+  // Interrupting the turn ends the commands it runs; closing Codex, which a
+  // stop does either way, is all that matters if that doesn't work.
+  const onAbort = () => {
+    if (codex && threadId && turnId) codex.request("turn/interrupt", { threadId, turnId }).catch(() => {});
+    setTimeout(() => void codex?.close(), INTERRUPT_TIMEOUT_MS).unref();
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+
   try {
     home = await createCodexHome({
       provider: plan.provider.id,
-      model: request.model.id,
+      ...(request.endpoint && { endpoint: request.endpoint }),
+      model: modelId(request),
       instructions: [request.instructions.trim(), request.environment].filter(Boolean).join("\n\n"),
       builtinSubagents: request.builtinSubagents,
       tools: request.tools,
       signal,
       ...(request.credential && { credential: request.credential }),
+      workdir: context.workdir,
       ...(guarded && { guardedWorkdir: context.workdir }),
       ...(plan.provider.context !== undefined && { contextWindow: plan.provider.context }),
     });
@@ -365,24 +483,20 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
     // The working directory as the sandbox knows it.
     const workdir = home.guard?.workdir ?? context.workdir;
 
-    const prompt = request.resume
-      ? buildResumePrompt(request, request.resume)
-      : buildPrompt(request);
-
     // Continue the saved thread when there is one; a transcript Codex can't
     // use starts a new thread with the text history, as if it weren't there.
-    let threadId: string | undefined;
+    let resumed: string | undefined;
     let savedFile: string | undefined;
     if (request.resume) {
       try {
         const saved = await readTranscript(request.resume.transcript, workdir);
         const file = await restoreSession(saved, home.dir);
-        threadId = saved.threadId;
+        resumed = saved.threadId;
         before = rolloutUsage(saved.lines).total;
-        rollout = new RolloutReader(home.dir, threadId);
+        rollout = new RolloutReader(home.dir, resumed);
         await rollout.skip(file);
         savedFile = saved.sessionFile;
-        log("[codex]", `Continuing thread ${threadId} (${saved.lines.length} entries).`);
+        log("[codex]", `Continuing thread ${resumed} (${saved.lines.length} entries).`);
       } catch (err) {
         log(
           "[codex]",
@@ -390,36 +504,73 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
         );
       }
     }
-
-    const codex = codexFor(home, plan);
-    const options = threadOptions(request, plan, workdir);
-    const thread = threadId ? codex.resumeThread(threadId, options) : codex.startThread(options);
     writer = new TranscriptWriter({
       file: context.transcript,
       home: home.dir,
       cwd: workdir,
     });
-    if (threadId) writer.start(threadId, savedFile);
 
-    progress({ thinking: plan.effort ?? "default" });
-    const { events } = await thread.runStreamed(prompt, { signal });
-    for await (const event of events) {
-      if (signal.aborted) break;
+    const server = await startCodex(home, plan, (notification) => {
+      // Nothing produced after a stop is reported.
+      if (signal.aborted && notification.method !== "turn/completed") return;
       // Before anything of this event is shown.
       maskRefreshed();
-      if (event.type === "thread.started" && !threadId) {
-        // A new thread: from here on the transcript follows its rollout.
-        writer.start(event.thread_id);
-        rollout = new RolloutReader(home.dir, event.thread_id);
+      handle(notification);
+    });
+    codex = server;
+    if (signal.aborted) return { status: "aborted" };
+    const params = threadParams(request, plan, home, workdir);
+    const { thread } = resumed
+      ? await server.request("thread/resume", { ...params, threadId: resumed, excludeTurns: true })
+      : await server.request("thread/start", params);
+    threadId = thread.id;
+    // From here on the transcript follows the thread's rollout.
+    writer.start(thread.id, savedFile);
+    rollout ??= new RolloutReader(home.dir, thread.id);
+
+    progress({ thinking: plan.effort ?? "default" });
+    stopListening =
+      context.steering?.listen((message) => {
+        unread.set(message.id, message);
+        steer(message);
+      }) ?? stopListening;
+
+    let next: { text: string; id?: string } | undefined = {
+      text: request.resume ? buildResumePrompt(request, request.resume) : buildPrompt(request),
+    };
+    while (next && !signal.aborted) {
+      const ended = new Promise<Notifications["turn/completed"]["turn"]>((resolve) => (onTurnEnd = resolve));
+      const { id, text } = next;
+      const started = await server.request("turn/start", {
+        threadId: thread.id,
+        input: textInput(text),
+        ...(id && { clientUserMessageId: id }),
+      });
+      turnId = started.turn.id;
+      // The rest of what was sent before the turn began goes on into it.
+      for (const message of unread.values()) if (message.id !== id) steer(message);
+      const turn = await Promise.race([ended, server.gone]);
+      // Codex may have refused what was sent just as the turn ended.
+      await Promise.all(steering);
+      if (turn.status !== "completed") {
+        // The reply was done, and only the answer to a later message failed
+        // before it began: that message starts a run of its own.
+        if (!completed) failure = turn.error ? errorText(turn.error) : "Codex stopped before finishing its turn.";
+        break;
       }
-      handle(event);
+      readMessages();
+      completed = true;
+      next = unread.values().next().value;
     }
   } catch (err) {
     if (!signal.aborted) {
-      failure = errorMessage(err);
+      failure ??= errorMessage(err);
       log("[codex]", `The Codex run failed: ${failure}`);
     }
   } finally {
+    signal.removeEventListener("abort", onAbort);
+    stopListening();
+    await codex?.close();
     await writer?.stop().catch(() => {});
     // The last response's, and all there is for a turn that was stopped or failed.
     await followRollout();
@@ -430,15 +581,19 @@ async function runTurn(request: AgentRequest, context: AgentContext): Promise<Ag
   }
 
   if (signal.aborted) return { status: "aborted" };
-  if (failure) return { status: "failed", error: describeError(failure) };
+  if (failure) return { status: "failed", error: describeError(failure, request.endpoint) };
   if (!completed) {
     return {
       status: "failed",
-      error: describeError(lastError ?? "Codex stopped before finishing its turn."),
+      error: describeError(lastError ?? "Codex stopped before finishing its turn.", request.endpoint),
     };
   }
   return { status: "completed" };
 }
+
+/** An error of Codex's, with what it says about the cause. */
+const errorText = ({ message, additionalDetails }: TurnError) =>
+  additionalDetails ? `${message} (${additionalDetails})` : message;
 
 /**
  * One short answer, for session titles: a one-shot thread in a throwaway
@@ -450,7 +605,7 @@ async function complete(request: CompletionRequest, context: CompletionContext):
   const { signal, log } = context;
   if (signal.aborted) throw new Error("Aborted.");
   if (!codexInstalled()) throw new Error("Codex isn't installed in this runner.");
-  const provider = await selectProvider(request.model.id);
+  const provider = await providerFor(request);
   if (!provider) throw new Error(`The worker has no credentials for ${request.model.name}.`);
   let home: CodexHome | undefined;
   const workdir = await mkdtemp(path.join(tmpdir(), ONCE_WORKDIR_PREFIX));
@@ -462,7 +617,8 @@ async function complete(request: CompletionRequest, context: CompletionContext):
   try {
     home = await createCodexHome({
       provider: provider.id,
-      model: request.model.id,
+      ...(request.endpoint && { endpoint: request.endpoint }),
+      model: modelId(request),
       instructions: request.instructions,
       builtinSubagents: false,
       once: true,
@@ -471,7 +627,7 @@ async function complete(request: CompletionRequest, context: CompletionContext):
     });
     const codex = codexFor(home, { provider });
     const thread = codex.startThread({
-      model: request.model.id,
+      model: modelId(request),
       sandboxMode: "read-only",
       workingDirectory: workdir,
       skipGitRepoCheck: true,
@@ -492,6 +648,9 @@ async function complete(request: CompletionRequest, context: CompletionContext):
         streamError ??= event.message;
       }
     }
+  } catch (err) {
+    // As in a run: the exit says less than the failure before it.
+    if (!signal.aborted) failure ??= errorMessage(err);
   } finally {
     if (home) {
       await keepRefreshedSignIn(home, context);
@@ -500,17 +659,15 @@ async function complete(request: CompletionRequest, context: CompletionContext):
     await rm(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
   }
   if (signal.aborted) throw new Error("Aborted.");
-  if (failure) throw new Error(describeError(failure));
-  if (!completed) throw new Error(describeError(streamError ?? "Codex stopped before answering."));
+  if (failure) throw new Error(describeError(failure, request.endpoint));
+  if (!completed) throw new Error(describeError(streamError ?? "Codex stopped before answering.", request.endpoint));
   const answer = text.trim();
   if (!answer) throw new Error("Codex gave no answer.");
   return answer;
 }
 
-type McpResult = Extract<ThreadItem, { type: "mcp_tool_call" }>["result"];
-
 /** The text of an MCP tool result, for the reply's tool block. */
-function mcpResultText(value: McpResult): string {
+function mcpResultText(value: Extract<ThreadItem, { type: "mcpToolCall" }>["result"]): string {
   if (!value) return "";
   if (Array.isArray(value.content)) {
     return value.content
@@ -523,13 +680,24 @@ function mcpResultText(value: McpResult): string {
       })
       .join("\n");
   }
-  if (value.structured_content !== undefined) return JSON.stringify(value.structured_content);
+  if (value.structuredContent) return JSON.stringify(value.structuredContent);
   return "";
 }
 
 /** A missing or rejected credential points at the settings page. */
-export function describeError(message: string): string {
+export function describeError(message: string, endpoint?: RequestEndpoint): string {
   const first = message.split("\n")[0].trim().replace(/\.$/, "");
+  if (endpoint) {
+    if (/\b40[13]\b|unauthorized|forbidden|api key/i.test(message)) {
+      return endpoint.service
+        ? `${first}. Check your ${endpoint.service} plan, and its key in Settings → Model secrets.`
+        : `${first}. Check the key for ${endpoint.baseUrl} in Settings → Model secrets.`;
+    }
+    if (/\b40[45]\b/.test(message)) {
+      if (endpoint.service) return `${first}. ${endpoint.service} may no longer have "${endpoint.model}"; choose another model.`;
+      return `${first}. Either ${endpoint.baseUrl} has no model "${endpoint.model}", or it doesn't speak the Responses API, which Codex needs. In that case choose Chat Completions for it in Settings → Model secrets and run its models with Pi.`;
+    }
+  }
   if (/not logged in|run [`']?codex login|missing.*api key|no api key|401 unauthorized|invalid api key|could not be refreshed|log in again/i.test(message)) {
     return `${first}. Add the OpenAI API key or a ChatGPT sign-in in Settings → Model secrets.`;
   }

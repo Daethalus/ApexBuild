@@ -34,11 +34,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
+import { groupRecent, isFiltered, useRecentView } from "@/lib/sessions/recent-view";
 import { usePreference } from "@/lib/use-preference";
 import { cn } from "@/lib/utils";
 import { allSessionsHref, sessionHref, sessionsHref } from "@/lib/workspaces/links";
 import type { AccountSession } from "@apex/protocol/sessions";
 
+import { RecentMenu } from "./recent-menu";
 import { SessionOrigin } from "./session-origin";
 import { sessionState } from "./session-state";
 import { sidebarSessions, useSessions } from "./sessions-provider";
@@ -60,7 +62,9 @@ const CURRENT = "bg-sidebar-accent font-medium text-sidebar-accent-foreground";
 export function SidebarSessions() {
   const pathname = usePathname();
   const router = useRouter();
-  const { sessions, error, archiveSession, pinSession, deleteSession, refresh } = useSessions();
+  const { sessions, outdated, error, archiveSession, pinSession, deleteSession, refresh } =
+    useSessions();
+  const { view, clearFilters } = useRecentView();
   /** The session whose pin, archive or delete request is in flight. */
   const [busy, setBusy] = useState<string | null>(null);
   /** The session the user asked to delete for good; the dialog confirms it. */
@@ -101,8 +105,11 @@ export function SidebarSessions() {
     leaving.current = false;
   }, [pathname]);
 
-  const { pinned, recent } = sidebarSessions(sessions ?? []);
-  const total = sessions?.length ?? 0;
+  const { pinned, recent } = sidebarSessions(sessions ?? [], view);
+  const groups = groupRecent(recent, view);
+  const filtered = isFiltered(view);
+  /** There are none at all. With a filter nobody knows, and its menu has to stay. */
+  const none = sessions?.length === 0 && !filtered && !outdated;
 
   /** The session left this list: leave its page too if it is the one shown. */
   const leaveIfOpen = (id: string) => {
@@ -206,7 +213,7 @@ export function SidebarSessions() {
         {!sessions && !error && (
           <p className="px-2 text-muted-foreground text-xs">Loading sessions…</p>
         )}
-        {sessions && total === 0 && (
+        {none && (
           <p className="px-2 text-muted-foreground text-xs">No sessions yet.</p>
         )}
 
@@ -220,23 +227,54 @@ export function SidebarSessions() {
           </div>
         )}
 
-        {sessions && total > 0 && (
+        {sessions && !none && (
           <div className="space-y-1">
             <Collapsible
               onOpenChange={(open) => setRecentView(open ? "open" : "closed")}
               open={recentOpen}
             >
-              <CollapsibleTrigger className="flex w-full items-center gap-1 rounded-md px-2 pb-1 font-medium text-muted-foreground text-xs transition-colors hover:text-foreground">
-                <ChevronRightIcon
-                  className={cn("size-3 shrink-0 transition-transform", recentOpen && "rotate-90")}
-                />
-                Recent
-              </CollapsibleTrigger>
+              <div className="flex items-center gap-1 pr-1 pb-1">
+                <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-1 font-medium text-muted-foreground text-xs transition-colors hover:text-foreground">
+                  <ChevronRightIcon
+                    className={cn("size-3 shrink-0 transition-transform", recentOpen && "rotate-90")}
+                  />
+                  Recent
+                </CollapsibleTrigger>
+                <RecentMenu />
+              </div>
               <CollapsibleContent>
                 {recent.length === 0 ? (
-                  <p className="px-2 py-1 text-muted-foreground text-xs">
-                    No recent sessions.
-                  </p>
+                  outdated ? (
+                    !error && (
+                      <p className="px-2 py-1 text-muted-foreground text-xs">Loading sessions…</p>
+                    )
+                  ) : filtered ? (
+                    <p className="px-2 py-1 text-muted-foreground text-xs">
+                      No sessions match the filters.{" "}
+                      <button
+                        className="underline underline-offset-2 hover:text-foreground"
+                        onClick={clearFilters}
+                        type="button"
+                      >
+                        Clear filters
+                      </button>
+                    </p>
+                  ) : (
+                    <p className="px-2 py-1 text-muted-foreground text-xs">No recent sessions.</p>
+                  )
+                ) : groups ? (
+                  <div className="space-y-3">
+                    {groups.map(({ id, label, sessions: grouped }) => (
+                      <div key={id}>
+                        <p className="truncate px-2 pb-1 text-muted-foreground text-xs" title={label}>
+                          {label}
+                        </p>
+                        <ul aria-label={label} className="space-y-0.5">
+                          {grouped.map(row)}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
                 ) : (
                   <ul className="space-y-0.5">{recent.map(row)}</ul>
                 )}

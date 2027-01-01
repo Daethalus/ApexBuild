@@ -10,8 +10,7 @@
 // agent-environment.ts).
 import { and, eq, sql } from "drizzle-orm";
 
-import type { RuntimeChoice, RuntimeInfo } from "@apex/protocol/agents";
-import { AGENT_LIMITS } from "@apex/protocol/agents";
+import { AGENT_LIMITS, byPriority, type RuntimeChoice, type RuntimeInfo } from "@apex/protocol/agents";
 import type { DirectorAgent } from "@apex/protocol/director";
 import type { AssignedAgent } from "@apex/protocol/runner";
 import {
@@ -79,7 +78,7 @@ How to work:
 
 Your replies are rendered as GitHub-flavored Markdown on this session's page.`;
 
-/** The runtime chain a new director starts with: the catalog's first runtime and model. */
+/** The models a new director starts with: the catalog's first one. */
 function defaultRuntimes(catalog: RuntimeInfo[]): RuntimeChoice[] {
   for (const runtime of catalog) {
     const model = runtime.models[0];
@@ -96,7 +95,7 @@ function toDirector(row: DirectorAgentRow, catalog: RuntimeInfo[]): DirectorAgen
     id: row.id,
     name: row.name,
     instructions: row.instructions,
-    runtimes: row.runtimes,
+    runtimes: byPriority(row.runtimes),
     issues: resolveChain(row.runtimes, catalog).issues,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -108,7 +107,7 @@ function toDirector(row: DirectorAgentRow, catalog: RuntimeInfo[]): DirectorAgen
  * prompt and the catalog's first runnable model. One per account.
  */
 export async function getOrCreateDirector(userId: string): Promise<DirectorAgent> {
-  const catalog = await getRuntimes();
+  const catalog = await getRuntimes(userId);
   const [existing] = await db()
     .select()
     .from(directorAgents)
@@ -187,7 +186,7 @@ function parseDirectorInput(body: unknown, catalog: RuntimeInfo[]): DirectorInpu
 
 /** Apply a `UpdateDirectorRequest` body to the user's director. */
 export async function updateDirector(userId: string, body: unknown): Promise<DirectorAgent> {
-  const catalog = await getRuntimes();
+  const catalog = await getRuntimes(userId);
   const input = parseDirectorInput(body, catalog);
   // Settings edits the row its GET created; this also covers a PATCH that
   // arrives first.
@@ -323,7 +322,7 @@ export async function startDirectorRun(
         .select()
         .from(directorAgents)
         .where(eq(directorAgents.userId, userId));
-      const agent = row ? assignDirector(row, await getRuntimes(tx)) : null;
+      const agent = row ? assignDirector(row, await getRuntimes(userId, tx)) : null;
       if (!agent) {
         throw new DirectorError(
           "Your director can't run: choose a runtime and model in Settings → Director.",

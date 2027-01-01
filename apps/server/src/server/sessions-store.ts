@@ -12,7 +12,7 @@
 // each batch shrinks to a few events. Without this a long reply could fill the
 // log's retention window by itself (forcing every reconnecting client into a
 // `reset`) and would cost one row per token.
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 
 import { applySessionEvent, endedAgent, type SessionState } from "../lib/sessions/reducer.ts";
 import {
@@ -23,11 +23,13 @@ import {
   isManagerSessionKind,
   isTerminalRunStatus,
   type QueuedMessage,
+  type RecentSessionsQuery,
   type RunInfo,
   type SessionDetail,
   type SessionEvent,
   type SessionEventEnvelope,
   type SessionRun,
+  type SessionStatus,
   type SessionSummary,
   type Subagent,
 } from "@apex/protocol/sessions";
@@ -39,6 +41,7 @@ import {
   type MessageRow,
   messages,
   queuedMessages,
+  type RunRow,
   runs,
   sessionEvents,
   type SessionRow,
@@ -216,22 +219,48 @@ export async function countAccountSessions(userId: string, filter: AccountSessio
   return row.total;
 }
 
+/** `sessionStatus` of the protocol, as a condition. */
+const hasStatus = (status: SessionStatus) => {
+  const working = sql`(${sessions.activeRun} is not null or ${waitingForSubagents})`;
+  return status === "working"
+    ? working
+    : and(sql`not ${working}`, sql`${sessions.lastRun}->>'status' = ${status}`);
+};
+
+const DAY_MS = 24 * 60 * 60_000;
+
 /**
  * What the sidebar shows, by last change: every pinned session and the last
- * `recent` others. `open`, the session of the page being shown, is there too
- * when it is one of the user's lists, however old it is.
+ * `recent` others, of those the other options leave. `open`, the session of
+ * the page being shown, is there too when it is one of the user's lists,
+ * however old it is and whatever the options say.
  */
 export async function listSidebarSessions(
   userId: string,
-  { recent, open }: { recent: number; open?: string }
+  {
+    recent,
+    open,
+    of: place,
+    status,
+    days,
+    sort = "updated",
+  }: { recent: number; open?: string } & Pick<AccountSessionFilter, "of"> & Omit<RecentSessionsQuery, "workspace">
 ): Promise<AccountSession[]> {
+  const isRecent = and(
+    inFilter(userId, { of: place }),
+    isNull(sessions.pinnedAt),
+    status && hasStatus(status),
+    days === undefined ? undefined : gte(sessions.updatedAt, new Date(Math.max(0, Date.now() - days * DAY_MS)))
+  );
   // One snapshot, so a session unpinned meanwhile is not missed by both parts.
   const rows = await db().transaction(
     async (tx) => {
       const of = (where: SQL) => accountSessions(tx, userId, and(inFilter(userId, {}), where));
       return [
         ...(await of(isNotNull(sessions.pinnedAt))),
-        ...(await of(isNull(sessions.pinnedAt)).orderBy(desc(sessions.updatedAt), asc(sessions.id)).limit(recent)),
+        ...(await accountSessions(tx, userId, isRecent)
+          .orderBy(desc(sort === "created" ? sessions.createdAt : sessions.updatedAt), asc(sessions.id))
+          .limit(recent)),
         ...(open && isSessionId(open) ? await of(eq(sessions.id, open)) : []),
       ];
     },
@@ -419,6 +448,7 @@ export function toSubagent(row: SubagentRow, itsRuns: SessionRun[], taskNumber?:
     step: row.step,
     ...(row.model && { model: row.model }),
     ...(row.runtime && { runtime: row.runtime }),
+    ...(row.worker && { worker: row.worker }),
     task: row.taskId && taskNumber != null ? { id: row.taskId, number: taskNumber } : null,
     ...(row.error && { error: row.error }),
     runs: itsRuns,
@@ -729,8 +759,13 @@ export async function loadMessages(tx: Tx, sessionId: string): Promise<ChatMessa
  */
 export async function loadQueuedMessages(tx: Tx, sessionId: string): Promise<QueuedMessage[]> {
   const rows = await tx
-    .select()
+    .select({
+      ...getTableColumns(queuedMessages),
+      // Only while that run works: after it, the message waits like the others.
+      steering: sql<number>`${queuedMessages.steerRunId} is not null and ${queuedMessages.steerRunId} is ${sessions.activeRun} ->> '$.id'`,
+    })
     .from(queuedMessages)
+    .innerJoin(sessions, eq(sessions.id, queuedMessages.sessionId))
     .where(eq(queuedMessages.sessionId, sessionId))
     .orderBy(asc(queuedMessages.id));
   if (!rows.length) return [];
@@ -749,6 +784,7 @@ export async function loadQueuedMessages(tx: Tx, sessionId: string): Promise<Que
     text: row.text,
     createdAt: row.createdAt.toISOString(),
     ...(row.agentId && { agentId: row.agentId }),
+    ...(row.steering && { steering: true as const }),
     ...(() => {
       const own = attachments.filter((file) => file.messageId === row.messageId);
       return own.length ? { attachments: own.map(toAttachment) } : {};
@@ -803,6 +839,8 @@ export async function enqueueMessage(
     text: string;
     agentId?: string | null;
     attachments: FileAttachment[];
+    /** The run whose agent is to read it while it works. */
+    steerRunId?: string;
   }
 ): Promise<QueuedMessage> {
   const [row] = await tx
@@ -812,6 +850,7 @@ export async function enqueueMessage(
       messageId: input.messageId,
       text: input.text,
       agentId: input.agentId ?? null,
+      steerRunId: input.steerRunId ?? null,
     })
     .returning();
   await markAttached(
@@ -826,7 +865,17 @@ export async function enqueueMessage(
     createdAt: row.createdAt.toISOString(),
     ...(row.agentId && { agentId: row.agentId }),
     ...(input.attachments.length && { attachments: input.attachments }),
+    ...(input.steerRunId && { steering: true as const }),
   };
+}
+
+/** The messages a run's agent is to read while it works and hasn't yet, in the order they were written. */
+export function unreadSteeredMessages(tx: Tx | ReturnType<typeof db>, run: Pick<RunRow, "id" | "sessionId">) {
+  return tx
+    .select()
+    .from(queuedMessages)
+    .where(and(eq(queuedMessages.sessionId, run.sessionId), eq(queuedMessages.steerRunId, run.id)))
+    .orderBy(asc(queuedMessages.id));
 }
 
 /**
