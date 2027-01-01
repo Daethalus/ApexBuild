@@ -115,8 +115,8 @@ test("a second secret of a provider is added next to the first", async ({ page }
 test("an agent's provider list has each provider once", async ({ page }) => {
   await page.goto("/acme/agents/new");
   await page.getByRole("combobox", { name: /provider/i }).first().click();
+  await expect(page.getByRole("option").first()).toBeVisible();
   const names = await page.getByRole("option").allTextContents();
-  expect(names.length).toBeGreaterThan(0);
   expect(new Set(names).size).toBe(names.length);
 });
 

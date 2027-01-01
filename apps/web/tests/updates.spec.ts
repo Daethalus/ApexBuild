@@ -90,7 +90,8 @@ test("busy workers can be told to update now", async ({ page }) => {
   await expect(button(page, "Update now")).toHaveCount(0);
   expect(state.sent.map(({ path }) => path)).toEqual(["/api/updates/start", "/api/updates/start"]);
   state.updates = { ...state.updates, workers: [worker("working", { version: { build: CURRENT.id, updatable: true } })] };
-  await expect(page.getByText("Same version as the server")).toBeVisible({ timeout: 10_000 });
+  // The page reads again 10 seconds after it last did.
+  await expect(page.getByText("Same version as the server")).toBeVisible({ timeout: 15_000 });
 });
 
 test("the time is saved in UTC and shown as the browser's", async ({ page }) => {

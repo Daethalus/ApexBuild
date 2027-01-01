@@ -88,6 +88,8 @@ test.describe("the user's tasks", () => {
 
   test("have their workspace's whole name, cut short where it is too long", async ({ page }) => {
     const long = "The workspace with the very long name of the whole platform team";
+    // The tasks' year: in another one their dates say it, which takes room from the name.
+    await page.clock.setFixedTime("2026-12-28T12:00:00Z");
     await page.route("**/api/tasks", async (route) => {
       const response = await route.fetch();
       const body = await response.json();
