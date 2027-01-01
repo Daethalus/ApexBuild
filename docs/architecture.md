@@ -230,6 +230,10 @@ everything it started, and it ends with the server.
 | Codex | `OPENAI_API_KEY` or `CODEX_API_KEY` (billed per token), `CODEX_AUTH_JSON`, `~/.codex/auth.json` | With its access token, which is never refreshed here. An expired one is renewed by the next run or `codex` |
 | OpenCode Go | Pi's login, `OPENCODE_API_KEY` | With the key Pi's SDK resolves |
 
+Vercel Token Pass is only ever a model secret, and its icon only shows with one. Its
+month and 5-hour window are in `token_pass` of the AI Gateway's `GET /credits`, which
+Vercel's docs don't mention.
+
 Claude Code asks for no limits while `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
 is set, as it is for runs, and answers as if there were none. So this session
 turns off telemetry, error reports, updates and feature flags one by one instead.
@@ -662,6 +666,10 @@ be empty, for a service that wants none.
   again. The server never calls the URL. It keeps the list, or why it couldn't be
   read, with the secret (`endpoint_catalog`), and Settings shows it. A read that
   fails keeps the last list. A service without `/models` offers nothing.
+- **A worker behind the server's build may not know of them.** While a worker with
+  the server's build waits for work, it gets the model checks, whatever the priorities
+  (`claimantsBefore`). A check whose report leaves the endpoints out says so in
+  Settings. Endpoints without models are read again by the next automatic check.
 - **Only the owner's catalog has them** (`getRuntimes(userId)`), unlike the models the
   runtimes report, which are the same for everybody.
 - **A new base URL needs the key again.** Otherwise somebody at an unlocked browser

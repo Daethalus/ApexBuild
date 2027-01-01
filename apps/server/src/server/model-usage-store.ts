@@ -11,13 +11,14 @@ import { createHash } from "node:crypto";
 
 import { providerOfSecret } from "@apex/protocol/model-secrets";
 import {
+  type ComputerUsageProviderId,
   type ModelUsageList,
   type ProviderUsage,
   USAGE_PROVIDERS,
   type UsageProviderId,
 } from "@apex/protocol/model-usage";
 
-import { readClaudeUsage, readCodexUsage, readOpenCodeGoUsage } from "@apex/runner/model-usage";
+import { readClaudeUsage, readCodexUsage, readOpenCodeGoUsage, readTokenPassUsage } from "@apex/runner/model-usage";
 
 import { readComputerUsage } from "./computer-usage.ts";
 import { isLocalMode } from "./config.ts";
@@ -75,9 +76,10 @@ function secretReader({ name, value }: UserModelSecret): Reader {
       return plain(() => readCodexUsage(undefined, value));
     case "OPENCODE_API_KEY":
       return plain(() => readOpenCodeGoUsage(value));
+    case "VERCEL_TOKEN_PASS_API_KEY":
+      return plain(() => readTokenPassUsage(value));
     case "OPENAI_COMPATIBLE_API_KEY":
     case "COMMAND_CODE_API_KEY":
-    case "VERCEL_TOKEN_PASS_API_KEY":
       // Not one of `USAGE_PROVIDERS`, so nothing asks for it.
       throw new Error("An endpoint has no plan to read.");
   }
@@ -106,15 +108,17 @@ const claudeTokenReader = (oauthToken: string): Reader => {
 const missingReader = (id: UsageProviderId): Reader => ({
   fingerprint: "none",
   read: async () => {
-    const usage =
-      id === "anthropic"
-        ? (await readClaudeUsage({})).usage
-        : id === "openai"
-          ? await readCodexUsage(undefined, undefined)
-          : await readOpenCodeGoUsage(undefined);
+    const usage = await MISSING[id]();
     return { usage, freshMs: FRESH_MS };
   },
 });
+
+const MISSING: Record<UsageProviderId, () => Promise<ProviderUsage>> = {
+  anthropic: async () => (await readClaudeUsage({})).usage,
+  openai: () => readCodexUsage(undefined, undefined),
+  "opencode-go": () => readOpenCodeGoUsage(undefined),
+  "vercel-token-pass": () => readTokenPassUsage(undefined),
+};
 
 /** One entry per secret of each provider, in the user's order; the computer's sign-in or nothing without one. */
 async function credentialReads(userId: string, providers: readonly UsageProviderId[], refresh: boolean) {
@@ -123,7 +127,7 @@ async function credentialReads(userId: string, providers: readonly UsageProvider
     const own = secrets.filter((secret) => providerOfSecret(secret.name) === id);
     // Any secret of a provider replaces all of the computer's credentials for it, as in a run.
     if (!own.length) {
-      const reader = isLocalMode() ? computerReader(id) : missingReader(id);
+      const reader = isLocalMode() && id !== "vercel-token-pass" ? computerReader(id) : missingReader(id);
       return [{ entry: cached(`${userId}:${id}`, reader, refresh), secret: undefined }];
     }
     return own.map((secret) => ({
@@ -191,7 +195,7 @@ export async function userSecretUsage(
   }
 }
 
-const computerReader = (id: UsageProviderId): Reader => ({
+const computerReader = (id: ComputerUsageProviderId): Reader => ({
   fingerprint: "computer",
   read: async () => {
     const { usage, probed } = await readComputerUsage(id);

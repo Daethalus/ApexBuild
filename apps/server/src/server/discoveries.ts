@@ -5,10 +5,10 @@
 //
 // A check runs with one user's model secrets, the
 // ones that user's runs get. It is queued when the catalog was never reported
-// (or its last report is old, or a worker started since) and someone opens a
-// page with model lists, when a user's model secrets change, and when someone
-// asks for one. Workers claim checks like
-// runs, after the runs, and the dispatch rules are the same: a token per
+// (or its last report is old, or a worker started since, or the models at one of
+// the user's endpoints aren't read) and someone opens a page with model lists or
+// with the secrets, when a user's model secrets change, and when someone asks
+// for one. Workers claim checks like runs, after the runs, and the dispatch rules are the same: a token per
 // claim, a lease per phase, requeues, and heartbeat cleanup. Only
 // `dispatch.ts` and the runner API branch on `isDiscoveryId`; the worker and
 // the providers can't tell a check from a run.
@@ -31,7 +31,14 @@ import {
   stillCreating,
   WORKER_LEASE_MS,
 } from "./dispatch.ts";
-import { assignedEndpoints, loadUserModelSecrets, modelSecretValues, saveEndpointReports } from "./model-secrets-store.ts";
+import {
+  assignedEndpoints,
+  hasUnreadEndpoint,
+  loadUserModelSecrets,
+  modelSecretValues,
+  saveEndpointReports,
+  saveEndpointsNotRead,
+} from "./model-secrets-store.ts";
 import { isActive, leaseFor, type RunnerAccess } from "./runs.ts";
 import { catalogNeedsDiscovery, saveRuntimeModels } from "./runtimes.ts";
 import { signal } from "./signals.ts";
@@ -104,9 +111,10 @@ export type DiscoveryOwner = { userId: string; workspaceId: string | null };
  * - `secrets`: a running check may have the old secrets, so another is
  *   queued, if a worker is online.
  * - `auto`: only when the catalog needs one (a runtime never reported, or its
- *   last report is old or predates an online worker's start), a worker is
- *   online, and the user had no check in the last `AUTO_RETRY_MS` unless a
- *   worker started after it.
+ *   last report is old or predates an online worker's start) or the models at
+ *   one of the user's endpoints are still to be read, a worker is online, and
+ *   the user had no check in the last `AUTO_RETRY_MS` unless a worker started
+ *   after it.
  */
 export async function requestDiscovery(
   owner: DiscoveryOwner,
@@ -132,7 +140,8 @@ export async function requestDiscovery(
       const started = await lastWorkerStart(tx, owner);
       const restarted = !!started && !!latest && latest.row.createdAt < started;
       if (latest?.recent && !restarted) return current;
-      if (!(await catalogNeedsDiscovery(tx, MAX_REPORT_AGE_MS, started))) return current;
+      const needed = (await catalogNeedsDiscovery(tx, MAX_REPORT_AGE_MS, started)) || (await hasUnreadEndpoint(tx, userId));
+      if (!needed) return current;
     }
     // Only a person asking waits for a worker to come up; the check fails
     // after the queue timeout if none does.
@@ -200,7 +209,7 @@ export async function claimDiscoveries(
   tx: Tx,
   worker: ServingWorker & { id: string },
   slots: number,
-  /** Workers that go first (`worker-claims.ts`): what they would take is theirs. */
+  /** Workers that go first (`claimantsBefore`): what they would take is theirs. */
   before: ServingWorker[]
 ): Promise<ClaimedRun[]> {
   if (slots <= 0) return [];
@@ -408,6 +417,15 @@ export async function checkModels(userId: string): Promise<void> {
   }
 }
 
+/** The user looks at endpoints whose models aren't read: queue an automatic check, which doesn't repeat itself. Never throws. */
+export async function checkUnreadModels(userId: string): Promise<void> {
+  try {
+    await requestDiscovery({ userId, workspaceId: null }, "auto");
+  } catch (error) {
+    console.error(`[model-secrets] Couldn't queue a model check for user ${userId}:`, error);
+  }
+}
+
 /** `GET /api/runner/runs/:id` for a check: the runner starts it. */
 export async function getDiscoveryAssignment(
   id: string,
@@ -451,6 +469,8 @@ export async function reportDiscoveryModels(
   if (!isActive(check.status)) return { status: "closed" };
   const saved = await saveRuntimeModels(id, report);
   if (report.endpoints) await saveEndpointReports(check.userId, report.endpoints);
+  // A runner that knows of endpoints reports them when it was given any.
+  else await saveEndpointsNotRead(check.userId, check.claimedAt);
   await db().transaction(async (tx) => {
     const locked = await lockDiscovery(tx, id);
     if (!locked || !isActive(locked.status)) return;

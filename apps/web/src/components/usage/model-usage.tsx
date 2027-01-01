@@ -2,7 +2,7 @@ import { RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
 import Link from "@/lib/link";
 import { type ComponentType, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
-import { ClaudeLogo, OpenAILogo, OpenCodeLogo } from "@/components/provider-logos";
+import { ClaudeLogo, OpenAILogo, OpenCodeLogo, VercelLogo } from "@/components/provider-logos";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Meter } from "@/components/ui/meter";
@@ -32,12 +32,18 @@ const CRITICAL_PERCENT = 90;
 
 type Level = "normal" | "warning" | "critical";
 
-type ProviderMeta = { name: string; Logo: ComponentType<{ className?: string }> };
+type ProviderMeta = {
+  name: string;
+  Logo: ComponentType<{ className?: string }>;
+  /** It has no icon until the account has a secret for it. */
+  optional?: boolean;
+};
 
 const PROVIDERS: Record<UsageProviderId, ProviderMeta> = {
   anthropic: { name: "Claude", Logo: ClaudeLogo },
   "opencode-go": { name: "OpenCode Go", Logo: OpenCodeLogo },
   openai: { name: "Codex", Logo: OpenAILogo },
+  "vercel-token-pass": { name: "Vercel Token Pass", Logo: VercelLogo, optional: true },
 };
 
 export const level = (limit: Pick<UsageWindow, "percent"> & { limited?: boolean }): Level =>
@@ -100,10 +106,13 @@ export const FILL: Record<Level, string> = {
  */
 export function ModelUsage() {
   const { usage, error, refreshing, refresh } = useModelUsage();
+  const shown = USAGE_PROVIDERS.filter(
+    (id) => !PROVIDERS[id].optional || usage[id]?.some(({ state }) => state !== "not-configured")
+  );
 
   return (
-    <div aria-label="Model usage" className="flex items-center gap-1 px-0.5 pb-1.5" role="group">
-      {USAGE_PROVIDERS.map((id) => (
+    <div aria-label="Model usage" className="flex flex-wrap items-center gap-1 px-0.5 pb-1.5" role="group">
+      {shown.map((id) => (
         <UsageIndicator
           canConfigure
           error={usage[id] ? null : error}

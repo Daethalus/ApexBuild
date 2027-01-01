@@ -262,6 +262,16 @@
     "windows": [],
     "message": "Add a ChatGPT sign-in in Settings → Model secrets to see Codex limits.",
     "checkedAt": "2026-12-27T15:31:10.768Z"
+   },
+   {
+    "provider": "vercel-token-pass",
+    "name": "Vercel Token Pass",
+    "plan": null,
+    "windows": [],
+    "message": "You have no Vercel AI Gateway key. Add one in Settings → Model secrets to see your pass's limits.",
+    "checkedAt": "2026-12-27T15:31:10.768Z",
+    "source": "secret",
+    "state": "not-configured"
    }
   ]
  },

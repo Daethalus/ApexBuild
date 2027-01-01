@@ -12,7 +12,9 @@ import {
   parseOpenCodeGoUsage,
   readClaudeUsage,
   readCodexUsage,
+  parseTokenPassUsage,
   readOpenCodeGoUsage,
+  readTokenPassUsage,
 } from "@apex/runner/model-usage";
 
 const NOW = new Date("2026-11-18T12:00:00.000Z");
@@ -249,6 +251,49 @@ test("OpenCode Go errors explain themselves", async () => {
   }
   const offline = await readOpenCodeGoUsage("sk-go", { fetch: fakeFetch({}).fetch, now });
   assert.match(offline.message, /Couldn't reach OpenCode/);
+});
+
+const CREDITS_URL = "GET https://ai-gateway.vercel.sh/v1/credits";
+// As the AI Gateway answered on 2027-01-01, with some of it used.
+const credits = (pass) => ({ balance: "0", total_used: "0", ...(pass && { token_pass: pass }) });
+const PASS = {
+  granted: "5",
+  remaining: "3.75",
+  resets_at: "2027-02-01T08:00:00.000Z",
+  window: { limit: "1", resets_at: null, started_at: null, used: "0" },
+};
+
+test("a Vercel Token Pass has its 5-hour window and its month", async () => {
+  const { fetch, calls } = fakeFetch({ [CREDITS_URL]: () => json(200, credits(PASS)) });
+  const usage = await readTokenPassUsage("vck_secret", { fetch, now });
+  assert.equal(calls[0].headers.get("authorization"), "Bearer vck_secret");
+  assert.deepEqual([usage.provider, usage.state, usage.plan], ["vercel-token-pass", "ok", "Token Pass"]);
+  assert.deepEqual(usage.windows, [
+    { id: "window", label: "5-hour", percent: 0, resetsAt: null, limited: false },
+    { id: "monthly", label: "Monthly", percent: 25, resetsAt: "2027-02-01T08:00:00.000Z", limited: false },
+  ]);
+  // Token Pass Plus has no 5-hour window.
+  const plus = parseTokenPassUsage(credits({ ...PASS, remaining: "0", window: null }));
+  assert.deepEqual(plus.map(({ id, percent, limited }) => [id, percent, limited]), [["monthly", 100, true]]);
+  assert.equal((await readTokenPassUsage(undefined, { fetch, now })).state, "not-configured");
+  assert.equal(calls.length, 1);
+});
+
+test("a Vercel key without a pass bills credits, and errors explain themselves", async () => {
+  for (const [answer, state, message] of [
+    [() => json(200, credits()), "no-limits", /no Token Pass/],
+    [() => json(401, {}), "error", /refused the AI Gateway key/],
+    [() => json(500, {}), "error", /HTTP 500/],
+    [() => json(200, { token_pass: { granted: "x" } }), "error", /no usage in it/],
+    [() => new Response("<!doctype html>", { status: 200 }), "error", /no usage in it/],
+  ]) {
+    const { fetch } = fakeFetch({ [CREDITS_URL]: answer });
+    const usage = await readTokenPassUsage("vck_secret", { fetch, now });
+    assert.equal(usage.state, state);
+    assert.match(usage.message, message);
+  }
+  const offline = await readTokenPassUsage("vck_secret", { fetch: fakeFetch({}).fetch, now });
+  assert.match(offline.message, /Couldn't reach Vercel/);
 });
 
 const codexRoute = "GET https://chatgpt.com/backend-api/wham/usage";

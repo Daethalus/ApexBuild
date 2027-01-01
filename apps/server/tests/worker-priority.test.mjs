@@ -144,6 +144,36 @@ test("model checks go by priority too", async () => {
   assert.equal(first.length, 1);
 });
 
+test("a worker with the server's build gets the model checks before one that is behind", async (t) => {
+  const OWN = "sha-000000000002";
+  Object.assign(process.env, { APEX_BUILD: OWN, APEX_BUILT_AT: "2026-12-02T05:00:00.000Z" });
+  t.after(() => {
+    delete process.env.APEX_BUILD;
+    delete process.env.APEX_BUILT_AT;
+  });
+  const [current, behind] = [await worker(0), await worker(50)];
+  const version = (build) => ({ version: { build, updatable: false } });
+  await current.beat(version(OWN));
+  await behind.beat(version("sha-000000000001"));
+  const queueCheck = async () => {
+    const id = `discovery-${randomUUID()}`;
+    await sql`
+      insert into model_discoveries (id, workspace_id, user_id, status, trigger, lease_expires_at)
+      values (${id}, ${workspace.id}, ${admin.id}, 'queued', 'manual', ${new Date(Date.now() + 3_600_000)})`;
+    return id;
+  };
+  const claims = [waiting(current), waiting(behind)];
+  await settled();
+  const check = await queueCheck();
+  const { runId } = await queueRun(workspace);
+  assert.deepEqual(await claims[1].answer, [runId], "its priority still counts for runs");
+  assert.deepEqual(await claims[0].answer, [check]);
+  // Alone it does them: what it can read is better than nothing.
+  await sleep(1_000);
+  const second = await queueCheck();
+  assert.deepEqual(await waiting(behind).answer, [second]);
+});
+
 test("the priority is a whole number from -100 to 100, and no reason to prepare anew", async () => {
   const one = await worker(0);
   for (const priority of [101, -101, 1.5, "5", null]) await settings(admin, one.name, { priority }, 400);

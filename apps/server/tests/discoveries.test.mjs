@@ -351,6 +351,58 @@ test("model checks", { timeout: 180_000 }, async (t) => {
       }
     });
 
+    await t.test("an older runner that says nothing about endpoints is told apart from a slow one", async () => {
+      const ws = await workspace();
+      await allWorkersOffline();
+      const worker = identity();
+      await heartbeat(worker);
+      // One that runs when the secret is added has nothing to say about it.
+      const { discovery: before } = await api("/runtimes/discovery", { workspace: ws.slug, method: "POST", body: { force: true } });
+      const { token: early } = await claimCheck(worker, before.id);
+      assert.equal((await runner(before.id, "", { token: early })).data.discovery.modelEndpoints, undefined);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const { secret } = await api("/account/model-secrets", {
+        method: "POST",
+        body: { name: "VERCEL_TOKEN_PASS_API_KEY", value: `vck_${randomUUID()}` },
+        status: 201,
+      });
+      const endpoint = async () => (await api("/account/model-secrets")).secrets.find(({ id }) => id === secret.id).endpoint;
+      const { runtimes } = await api("/runtimes");
+      const report = { runtimes: runtimes.map(({ id, models }) => ({ id, models })) };
+      assert.equal((await runner(before.id, "/runtimes", { token: early, method: "POST", body: report })).status, 204);
+      assert.deepEqual([(await endpoint()).models, (await endpoint()).error], [null, null]);
+      const answer = async (check, body) => {
+        const { token } = await claimCheck(worker, check.id);
+        const job = await runner(check.id, "", { token });
+        assert.equal(job.data.discovery.modelEndpoints[0].id, secret.id);
+        assert.equal((await runner(check.id, "/runtimes", { token, method: "POST", body })).status, 204);
+        return job.data.discovery.modelEndpoints[0];
+      };
+      const anHourLater = () => sql`update model_discoveries set created_at = created_at - 3600000 where user_id = ${userIds.at(-1)}`;
+
+      const { discovery } = await api("/runtimes/discovery", { workspace: ws.slug });
+      const { baseUrl: url } = await answer(discovery, report);
+      const unread = await endpoint();
+      assert.equal(unread.models, 0);
+      assert.match(unread.error, /older version of ApexBuild/);
+
+      // Not again at once, but later, although the catalog is fresh: also by looking at Settings.
+      assert.equal((await api("/runtimes/discovery", { workspace: ws.slug })).discovery.id, discovery.id);
+      await anHourLater();
+      await sql`update workers set started_at = now() - 7200000`;
+      await endpoint();
+      const { discovery: next } = await api("/runtimes/discovery", { workspace: ws.slug });
+      assert.notEqual(next.id, discovery.id);
+      assert.equal(next.trigger, "auto");
+      await answer(next, { ...report, endpoints: [{ id: secret.id, baseUrl: url, models: [{ id: "zai/glm-5.4", name: "GLM 5.4" }] }] });
+      assert.deepEqual(await endpoint(), { baseUrl: url, api: "responses", models: 1, error: null });
+
+      // Everything is read: nothing to do.
+      await anHourLater();
+      const idle = await api("/runtimes/discovery", { workspace: ws.slug, method: "POST", body: {} });
+      assert.equal(idle.discovery.id, next.id);
+    });
+
     await t.test("a check no worker claims fails after the queue timeout", { skip: QUEUE_TIMEOUT_MS > 10_000 }, async () => {
       const ws = await workspace();
       await allWorkersOffline();

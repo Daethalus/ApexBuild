@@ -20,6 +20,15 @@ export function OpenCodeLogo({ className }: { className?: string }) {
   );
 }
 
+/** Vercel's triangle. */
+export function VercelLogo({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden className={className} fill="currentColor" viewBox="0 0 24 24">
+      <path d="M12 1.6 24 22.4H0z" />
+    </svg>
+  );
+}
+
 /** OpenAI mark from models.dev. */
 export function OpenAILogo({ className }: { className?: string }) {
   return (

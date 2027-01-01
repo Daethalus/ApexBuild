@@ -390,6 +390,30 @@ export async function saveEndpointReports(userId: string | null, reports: readon
   });
 }
 
+const OLDER_WORKER =
+  "The worker that looked runs an older version of ApexBuild, which can't read these models. They are read again once a worker has this server's version.";
+
+/**
+ * A model check ended without a word about the user's endpoints: its runner is
+ * older than they are. Said where no models were ever read, which would
+ * otherwise look as if they were still being read. Only of secrets older than
+ * `since`, when the check was claimed: it may not have been given a newer one.
+ */
+export async function saveEndpointsNotRead(userId: string | null, since: Date | null): Promise<void> {
+  if (!userId || !since) return;
+  await db().transaction(async (tx) => {
+    for (const row of await rowsOf(tx, userId)) {
+      if (row.endpointCatalog || !endpointOf(row) || row.updatedAt > since) continue;
+      const endpointCatalog: EndpointCatalog = { models: [], error: OLDER_WORKER };
+      await tx.update(accountModelSecrets).set({ endpointCatalog }).where(eq(accountModelSecrets.id, row.id));
+    }
+  });
+}
+
+/** Whether the models at one of the user's endpoints were never read, or couldn't be the last time. */
+export const hasUnreadEndpoint = async (tx: Tx, userId: string): Promise<boolean> =>
+  (await rowsOf(tx, userId)).some((row) => endpointOf(row) && (!row.endpointCatalog || row.endpointCatalog.error));
+
 /** The models of the user's endpoints, as last read, in the order the endpoints were added. */
 export async function userEndpointCatalogs(
   userId: string,

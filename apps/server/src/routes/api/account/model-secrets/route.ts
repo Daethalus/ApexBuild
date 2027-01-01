@@ -2,7 +2,7 @@ import type { ModelSecretList } from "@apex/protocol/model-secrets";
 
 import { requireUser, withApi } from "../../../../server/auth-guard.ts";
 import { db } from "../../../../server/db/index.ts";
-import { checkModels } from "../../../../server/discoveries.ts";
+import { checkModels, checkUnreadModels } from "../../../../server/discoveries.ts";
 import {
   addUserModelSecret,
   listUserModelSecrets,
@@ -14,12 +14,15 @@ import {
 /**
  * The signed-in user's model secrets (Settings → Model secrets,
  * model secrets), without their values. A user only ever reads their
- * own. Values are encrypted with the user and variable as context.
+ * own. Values are encrypted with the user and variable as context. The page shows
+ * what an endpoint has, so a look at it gets what wasn't read yet.
  */
 export const GET = withApi(async () => {
   const user = await requireUser();
+  const secrets = await listUserModelSecrets(user.id);
+  if (secrets.some(({ endpoint }) => endpoint && (endpoint.models === null || endpoint.error))) await checkUnreadModels(user.id);
   return Response.json({
-    secrets: await listUserModelSecrets(user.id),
+    secrets,
     strategy: await loadModelSecretStrategy(db(), user.id),
     developmentKey: false,
   } satisfies ModelSecretList);

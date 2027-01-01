@@ -5,9 +5,12 @@
 import type { ModelSecretName } from "./model-secrets.ts";
 
 /** The providers usage is read for, by `ModelProviderDefinition.id`, in sidebar order. */
-export const USAGE_PROVIDERS = ["anthropic", "opencode-go", "openai"] as const;
+export const USAGE_PROVIDERS = ["anthropic", "opencode-go", "openai", "vercel-token-pass"] as const;
 
 export type UsageProviderId = (typeof USAGE_PROVIDERS)[number];
+
+/** The ones an agent SDK can be signed in to on the computer. The others only ever have a model secret. */
+export type ComputerUsageProviderId = Exclude<UsageProviderId, "vercel-token-pass">;
 
 /** Where a provider's credential comes from: the account's model secret, or this computer's own sign-in (`local` mode). */
 export type UsageSource = "secret" | "computer";
@@ -37,7 +40,7 @@ export type ProviderUsageState = "ok" | "no-limits" | "not-configured" | "error"
 /** The usage of one credential of a provider. */
 export type ProviderUsage = {
   provider: UsageProviderId;
-  /** "Claude", "OpenCode Go", "Codex". */
+  /** "Claude", "OpenCode Go", "Codex", "Vercel Token Pass". */
   name: string;
   state: ProviderUsageState;
   /** Whose limits these are; for `not-configured`, where the credential would be. */

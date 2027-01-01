@@ -5,7 +5,7 @@
 // gets, so it finds the same sign-ins in the same order. The credentials stay
 // in this process: it answers over its IPC channel with the finished usage,
 // and an error says nothing about its cause, which could quote a sign-in file.
-import { type ProviderUsage, USAGE_PROVIDERS, type UsageProviderId } from "@apex/protocol/model-usage";
+import type { ComputerUsageProviderId, ProviderUsage } from "@apex/protocol/model-usage";
 
 import { claudePlanUsage, readClaudeUsage, readCodexUsage, readOpenCodeGoUsage } from "./model-usage.ts";
 
@@ -20,7 +20,7 @@ const source = "computer";
 const env = (name: string) => process.env[name]?.trim() || undefined;
 const answer = (usage: ProviderUsage, probed = false): ComputerUsageAnswer => ({ usage, probed });
 
-const readers: Record<UsageProviderId, () => Promise<ComputerUsageAnswer>> = {
+const readers: Record<ComputerUsageProviderId, () => Promise<ComputerUsageAnswer>> = {
   async anthropic() {
     // The order Claude Code takes them in (`packages/agent-claude-sdk/src/credentials.ts`).
     const apiKey = env("ANTHROPIC_AUTH_TOKEN") ?? env("ANTHROPIC_API_KEY");
@@ -55,7 +55,7 @@ const readers: Record<UsageProviderId, () => Promise<ComputerUsageAnswer>> = {
 
 /** Read the usage of `provider` and send it to the process that started this one. */
 export async function runComputerUsage(provider: string | undefined): Promise<void> {
-  const id = USAGE_PROVIDERS.find((known) => known === provider);
+  const id = (Object.keys(readers) as ComputerUsageProviderId[]).find((known) => known === provider);
   if (!id || !process.send) throw new Error("Usage: model-usage <provider>, started with an IPC channel.");
   // The server is gone: nobody is waiting, and Claude Code ends with this process.
   process.once("disconnect", () => process.exit(1));

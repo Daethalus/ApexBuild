@@ -112,9 +112,10 @@ const api = async (route, init = {}) => {
   return text ? JSON.parse(text) : undefined;
 };
 /** Each provider's usage, by its short name. */
+const SHORT = { anthropic: "claude", openai: "codex", "opencode-go": "go", "vercel-token-pass": "vercel" };
 const usage = async (query = "") => {
   const { providers } = await api(`/account/model-usage${query}`);
-  return Object.fromEntries(providers.map((one) => [{ anthropic: "claude", openai: "codex", "opencode-go": "go" }[one.provider], one]));
+  return Object.fromEntries(providers.map((one) => [SHORT[one.provider], one]));
 };
 const windows = (one) => one.windows.map(({ label, percent }) => `${label} ${percent}`);
 const asked = (name) => fake.requests.filter((request) => request.name.endsWith(name));
@@ -298,14 +299,14 @@ test("a slow provider keeps nobody waiting: the others come first, and it follow
   fake.answers[CODEX_USAGE] = undefined;
   const all = usage();
   let ready = {};
-  while (Object.keys(ready).length < 2) {
+  while (Object.keys(ready).length < 3) {
     const started = Date.now();
     ready = await usage("?partial=1");
     assert.ok(Date.now() - started < 3_000, "a partial answer doesn't wait for the read");
   }
-  assert.deepEqual(Object.keys(ready).sort(), ["claude", "go"]);
+  assert.deepEqual(Object.keys(ready).sort(), ["claude", "go", "vercel"]);
   const limits = await userModelUsage(userId, { waitMs: 10 }); // as list_agents asks
-  assert.equal(limits.providers.length, 2);
+  assert.deepEqual(limits.providers.map(({ provider }) => provider), ["anthropic", "opencode-go", "vercel-token-pass"]);
   assert.match((await all).codex.message, /Couldn't reach OpenAI/);
 });
 

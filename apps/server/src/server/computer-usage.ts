@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { nodeEnv } from "@apex/agent/node";
-import type { ProviderUsage, UsageProviderId } from "@apex/protocol/model-usage";
+import type { ComputerUsageProviderId, ProviderUsage } from "@apex/protocol/model-usage";
 import { allowlistedEnv, killTree } from "@apex/provider-local";
 import type { ComputerUsageAnswer } from "@apex/runner/computer-usage";
 
@@ -19,7 +19,7 @@ import { runnerEntry } from "./config.ts";
 /** Longer than each request a reader makes; a cold start alone takes a few seconds. */
 const TIMEOUT_MS = 30_000;
 
-const NAMES: Record<UsageProviderId, string> = { anthropic: "Claude", openai: "Codex", "opencode-go": "OpenCode Go" };
+const NAMES: Record<ComputerUsageProviderId, string> = { anthropic: "Claude", openai: "Codex", "opencode-go": "OpenCode Go" };
 
 /** The processes at work, to end them with the server. */
 const running = new Set<number>();
@@ -35,7 +35,7 @@ const reads = new Set<Promise<unknown>>();
 
 /** The usage behind the computer's own sign-in for `provider`. Never throws. */
 export function readComputerUsage(
-  provider: UsageProviderId,
+  provider: ComputerUsageProviderId,
   { timeoutMs = TIMEOUT_MS }: { timeoutMs?: number } = {}
 ): Promise<ComputerUsageAnswer> {
   const reading = read(provider, timeoutMs).finally(() => reads.delete(reading));
@@ -43,7 +43,7 @@ export function readComputerUsage(
   return reading;
 }
 
-async function read(provider: UsageProviderId, timeoutMs: number): Promise<ComputerUsageAnswer> {
+async function read(provider: ComputerUsageProviderId, timeoutMs: number): Promise<ComputerUsageAnswer> {
   const failed = (message: string): ComputerUsageAnswer => ({
     usage: {
       provider,
@@ -80,7 +80,7 @@ async function read(provider: UsageProviderId, timeoutMs: number): Promise<Compu
 class TimeoutError extends Error {}
 
 /** Start the runner's job and wait for its answer and its end. */
-function ask(entry: string, provider: UsageProviderId, dir: string, timeoutMs: number): Promise<ComputerUsageAnswer> {
+function ask(entry: string, provider: ComputerUsageProviderId, dir: string, timeoutMs: number): Promise<ComputerUsageAnswer> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [entry, "model-usage", provider], {
       cwd: dir,

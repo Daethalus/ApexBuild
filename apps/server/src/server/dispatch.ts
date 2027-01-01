@@ -35,6 +35,7 @@ import { MAX_RUN_ISSUE_OUTPUT_CHARS } from "@apex/protocol/run-issues";
 
 import { ago, db, type Tx } from "./db/index.ts";
 import { ACTIVE_RUN_STATUSES, runIssues, type RunRow, runs, sessions, workerInstances, workers } from "./db/schema.ts";
+import { currentBuild } from "./config.ts";
 import { claimDiscoveries, discoverySandboxExited, isDiscoveryId, reconcileDiscoveries } from "./discoveries.ts";
 import { isDraining, onDrain, serverStoppedReason } from "./lifecycle.ts";
 import { clearQueueNotice, finishRun, isActive, leaseFor, lockRun, requeueRunInTx } from "./runs.ts";
@@ -374,28 +375,43 @@ async function claimantOf(tx: Tx, workerId: string) {
   // Turned off, or not able to run agents the way its settings say. Read for
   // every batch, so a waiting claim follows a change.
   const { value: settings, ...stored } = await loadWorkerSettings(tx, workerId);
-  const [row] = await tx.select({ status: workers.status }).from(workers).where(eq(workers.id, workerId));
+  const [row] = await tx
+    .select({ status: workers.status, version: workers.version })
+    .from(workers)
+    .where(eq(workers.id, workerId));
   const status = row?.status ?? null;
   if (readinessOf({ ...stored, value: settings }, status).state !== "ready") return null;
   // Only a worker that says where it is has images, and only for containers.
   const reportsImages = status !== null && settings.runtime === "container";
   const worker = { ...(await servingWorker(tx, workerId)), id: workerId };
+  const own = currentBuild()?.id;
   return {
     worker,
     settings,
     reportsImages,
+    /** It has an older build than this server, which it follows once it has no runs (`worker-updates.ts`). */
+    behind: workerId !== BUILT_IN_WORKER && !!own && row?.version?.build !== own,
     takesRun: sql`(${servesRun(worker)} and ${hasImageForRun(workerId, reportsImages)})`,
   };
 }
+
+type Claimant = NonNullable<Awaited<ReturnType<typeof claimantOf>>>;
 
 /**
  * The workers that go before this one: with a higher priority, and waiting for
  * work now. What they would take is left to them. Once one is full, off or
  * gone, its claim is closed and this one is woken (`worker-claims.ts`).
+ *
+ * For a model check the build counts before the priority: an older runner may
+ * not know how to read everything this server asks of it, and says nothing.
  */
-async function claimantsBefore(tx: Tx, workerId: string, priority: number) {
-  const others = await Promise.all(waitingBeside(workerId).map((id) => claimantOf(tx, id)));
-  return others.filter((other) => other !== null && other.settings.priority > priority) as NonNullable<(typeof others)[number]>[];
+async function claimantsBefore(tx: Tx, { worker, settings, behind }: Claimant) {
+  const others = (await Promise.all(waitingBeside(worker.id).map((id) => claimantOf(tx, id)))).filter((other) => other !== null);
+  const isFirst = (other: Claimant) => other.settings.priority > settings.priority;
+  return {
+    runs: others.filter(isFirst),
+    checks: others.filter((other) => (other.behind === behind ? isFirst(other) : behind)),
+  };
 }
 
 async function claimBatch(
@@ -409,7 +425,7 @@ async function claimBatch(
     const claimant = await claimantOf(tx, workerId);
     if (!claimant) return [];
     const { worker, settings, reportsImages, takesRun } = claimant;
-    const before = await claimantsBefore(tx, workerId, settings.priority);
+    const before = await claimantsBefore(tx, claimant);
     const candidates = await tx
       .select({
         run: runs,
@@ -430,7 +446,7 @@ async function claimBatch(
           eq(runs.cancelRequested, false),
           lt(runs.dispatchAttempts, MAX_DISPATCH_ATTEMPTS),
           takesRun,
-          ...before.map((other) => not(other.takesRun))
+          ...before.runs.map((other) => not(other.takesRun))
         )
       )
       .orderBy(asc(runs.createdAt))
@@ -466,7 +482,7 @@ async function claimBatch(
       });
     }
     // Model checks take the slots runs left: a reply someone waits for comes first.
-    claimed.push(...(await claimDiscoveries(tx, worker, slots - claimed.length, before.map((other) => other.worker))));
+    claimed.push(...(await claimDiscoveries(tx, worker, slots - claimed.length, before.checks.map((other) => other.worker))));
     return claimed;
   });
 }

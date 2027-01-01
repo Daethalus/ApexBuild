@@ -13,8 +13,11 @@
 //   no plan limits.
 // - OpenCode Go: `GET https://opencode.ai/zen/go/v1/usage` with the API key
 //   returns the plan's 5-hour, weekly and monthly windows without using any.
+// - Vercel Token Pass: `GET /credits` of the AI Gateway has the pass's month and
+//   5-hour window in `token_pass`, which Vercel's docs don't mention.
 import Anthropic from "@anthropic-ai/sdk";
 
+import { MODEL_SERVICES } from "@apex/protocol/model-endpoints";
 import type { ProviderUsage, UsageSource, UsageWindow } from "@apex/protocol/model-usage";
 
 export type UsageOptions = {
@@ -421,6 +424,91 @@ export async function readOpenCodeGoUsage(
   }
   return result({ state: "ok", plan, windows });
 }
+
+// ---------------------------------------------------------------------------
+// Vercel Token Pass
+
+/**
+ * The windows in a `GET /credits` answer, whose amounts are dollars as strings:
+ * `{ token_pass: { granted, remaining, resets_at, window: { limit, used, resets_at } } }`.
+ * Token Pass Plus has no 5-hour window. Null when the team has no pass.
+ */
+export function parseTokenPassUsage(body: unknown): UsageWindow[] | null {
+  const pass = record(record(body)?.token_pass);
+  if (!pass) return null;
+  const windows: UsageWindow[] = [];
+  const add = (id: string, label: string, used: number | null, limit: number | null, resetsAt: unknown) => {
+    if (used === null || limit === null || limit <= 0) return;
+    windows.push({
+      id,
+      label,
+      percent: clampPercent((used / limit) * 100),
+      resetsAt: isoOrNull(resetsAt),
+      limited: used >= limit,
+    });
+  };
+  const window = record(pass.window);
+  add("window", "5-hour", numberOf(window?.used), numberOf(window?.limit), window?.resets_at);
+  const granted = numberOf(pass.granted);
+  const remaining = numberOf(pass.remaining);
+  add("monthly", "Monthly", granted === null || remaining === null ? null : granted - remaining, granted, pass.resets_at);
+  return windows;
+}
+
+/** The usage of the Vercel Token Pass of the key's team. Never throws. */
+export async function readTokenPassUsage(
+  apiKey: string | undefined,
+  options: Omit<UsageOptions, "source"> = {}
+): Promise<ProviderUsage> {
+  const service = MODEL_SERVICES["vercel-token-pass"];
+  const result = (fields: UsageFields): ProviderUsage => ({
+    provider: "vercel-token-pass",
+    name: service.name,
+    plan: null,
+    windows: [],
+    message: null,
+    checkedAt: (options.now ?? (() => new Date()))().toISOString(),
+    source: "secret",
+    ...fields,
+  });
+  if (!apiKey) {
+    return result({
+      state: "not-configured",
+      message: `You have no Vercel AI Gateway key. Add one in ${SETTINGS_HINT} to see your pass's limits.`,
+    });
+  }
+  const plan = "Token Pass";
+  const failed = (message: string) => result({ state: "error", plan, message });
+
+  let response: Response;
+  try {
+    response = await (options.fetch ?? globalThis.fetch)(`${service.baseUrl}/credits`, {
+      headers: { Accept: "application/json", Authorization: `Bearer ${apiKey}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch {
+    return failed("Couldn't reach Vercel to read the usage. Try again later.");
+  }
+  if (response.status === 401 || response.status === 403) {
+    return failed(`Vercel refused the AI Gateway key. Replace it in ${SETTINGS_HINT}.`);
+  }
+  if (!response.ok) return failed(`Vercel didn't return the usage (HTTP ${response.status}).`);
+  const body = record(await response.json().catch(() => null));
+  const windows = parseTokenPassUsage(body);
+  if (windows?.length) return result({ state: "ok", plan, windows });
+  if (body && !windows && "balance" in body) {
+    return result({
+      state: "no-limits",
+      plan: "AI Gateway credits",
+      message: "This key's Vercel team has no Token Pass, so runs are billed to its AI Gateway credits.",
+    });
+  }
+  return failed("Vercel's answer had no usage in it. Its usage API may have changed.");
+}
+
+// ---------------------------------------------------------------------------
+// Codex
 
 // Codex reports the window duration in seconds. A weekly limit can be
 // primary on plans without a shorter window.

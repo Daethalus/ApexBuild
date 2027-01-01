@@ -199,6 +199,7 @@ test("usage is read per secret, and for a run only when there is a choice", asyn
       ["anthropic", "ok", "home"],
       ["opencode-go", "not-configured", undefined],
       ["openai", "no-limits", "API key"],
+      ["vercel-token-pass", "not-configured", undefined],
     ]
   );
   assert.doesNotMatch(JSON.stringify(providers), /sk-/);

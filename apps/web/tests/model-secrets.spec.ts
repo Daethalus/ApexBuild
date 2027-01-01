@@ -62,6 +62,27 @@ test("a provider's icon shows the average of its secrets, and its details each o
   await expect(each.nth(3)).toContainText("API key");
 });
 
+test("a Vercel Token Pass has an icon once there is a secret for it", async ({ page }) => {
+  let pass = usage("vercel-token-pass", "Vercel Token Pass", { state: "not-configured", plan: null });
+  await page.route("**/api/account/model-usage*", (route) =>
+    route.fulfill({ json: { providers: [usage("anthropic", "Claude", { windows: [window("seven_day", "Weekly", 100)] }), ...others, pass] } })
+  );
+  await page.goto("/sessions");
+  const icons = page.getByRole("group", { name: "Model usage" }).getByRole("button");
+  await expect(icons.first()).toContainText("100%");
+  await expect(icons).toHaveCount(3);
+
+  pass = usage("vercel-token-pass", "Vercel Token Pass", {
+    plan: "Token Pass",
+    windows: [window("window", "5-hour", 0), window("monthly", "Monthly", 25)],
+  });
+  await page.reload();
+  await expect(icons).toHaveCount(4);
+  await icons.last().click();
+  await expect(page.getByRole("dialog")).toContainText("Token Pass");
+  await expect(page.getByRole("dialog").getByRole("meter", { name: "Monthly limit" })).toHaveAttribute("aria-valuenow", "25");
+});
+
 test("with one secret the icon shows its tightest limit, as ever", async ({ page }) => {
   await answer(page, [
     usage("anthropic", "Claude", {
