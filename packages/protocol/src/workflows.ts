@@ -111,6 +111,25 @@ export type WorkflowOutputWebhookMethod = (typeof WORKFLOW_OUTPUT_WEBHOOK_METHOD
 /** Every node kind, trigger kinds included; discriminates `WorkflowNode.config`. */
 export type WorkflowNodeKind = WorkflowTriggerKind | "agent" | "output";
 
+/**
+ * What a due schedule does while a run of the workflow (whatever started it)
+ * is still going:
+ *
+ * - `queue`: one run waits and starts as soon as the current one ends. Instants
+ *   that pass meanwhile add no more runs.
+ * - `skip`: no run; the next one starts at the next scheduled instant.
+ * - `allow`: the run starts anyway, in parallel.
+ */
+export const WORKFLOW_SCHEDULE_OVERLAPS = ["queue", "skip", "allow"] as const;
+
+export type WorkflowScheduleOverlap = (typeof WORKFLOW_SCHEDULE_OVERLAPS)[number];
+
+/** What a schedule without `overlap` does, as every schedule did before there was a choice. */
+export const DEFAULT_SCHEDULE_OVERLAP: WorkflowScheduleOverlap = "queue";
+
+export const isWorkflowScheduleOverlap = (value: unknown): value is WorkflowScheduleOverlap =>
+  typeof value === "string" && (WORKFLOW_SCHEDULE_OVERLAPS as readonly string[]).includes(value);
+
 /** `manual`: the run starts when a member presses Run. */
 export type WorkflowManualConfig = { kind: "manual" };
 
@@ -127,6 +146,8 @@ export type WorkflowScheduleConfig = {
   everyMinutes: number;
   /** ISO 8601 instant the interval is anchored to; absent means "from now". */
   startAt?: string;
+  /** What happens when a run is due while another is going; absent means `DEFAULT_SCHEDULE_OVERLAP`. */
+  overlap?: WorkflowScheduleOverlap;
 };
 
 /** `webhook`: an external caller POSTs to a secret link. */
@@ -505,17 +526,20 @@ function parseTriggerConfig(raw: Record<string, unknown>): WorkflowTriggerConfig
       ) {
         return `A schedule needs an interval of whole minutes (${MIN_SCHEDULE_INTERVAL_MINUTES} to ${MAX_SCHEDULE_INTERVAL_MINUTES}).`;
       }
+      const config: WorkflowScheduleConfig = { kind: "schedule", everyMinutes: every };
       if (raw.startAt !== undefined && raw.startAt !== null) {
         if (typeof raw.startAt !== "string" || Number.isNaN(Date.parse(raw.startAt))) {
           return "A schedule's start time must be a date and time.";
         }
-        return {
-          kind: "schedule",
-          everyMinutes: every,
-          startAt: new Date(raw.startAt).toISOString(),
-        };
+        config.startAt = new Date(raw.startAt).toISOString();
       }
-      return { kind: "schedule", everyMinutes: every };
+      if (raw.overlap !== undefined && raw.overlap !== null) {
+        if (!isWorkflowScheduleOverlap(raw.overlap)) {
+          return `A schedule's overlap must be one of: ${WORKFLOW_SCHEDULE_OVERLAPS.join(", ")}.`;
+        }
+        config.overlap = raw.overlap;
+      }
+      return config;
     }
     case "task_event": {
       const on = raw.on;

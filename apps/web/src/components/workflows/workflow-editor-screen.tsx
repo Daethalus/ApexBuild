@@ -67,6 +67,7 @@ import {
   type TaskStatus,
 } from "@apex/protocol/tasks";
 import {
+  DEFAULT_SCHEDULE_OVERLAP,
   describeWorkflowOutput,
   describeWorkflowTrigger,
   formatScheduleInterval,
@@ -86,6 +87,7 @@ import {
   type WorkflowHandover,
   type WorkflowOutputType,
   type WorkflowOutputWebhookMethod,
+  type WorkflowScheduleOverlap,
   type WorkflowSessionEventKind,
   type WorkflowSessionRunOutcome,
   type WorkflowTaskEventKind,
@@ -185,6 +187,24 @@ function intervalUnitOf(minutes: number): IntervalUnit {
   if (minutes >= 60 && minutes % 60 === 0) return "hours";
   return "minutes";
 }
+
+/** Whether a schedule may start a run while another is still going. */
+const PARALLEL_OPTIONS = [
+  { value: "block", label: "Block — one run at a time" },
+  { value: "allow", label: "Allow — runs may overlap" },
+];
+
+/** What a schedule that blocks parallel runs does with the run that was due. */
+const BLOCKED_RUN_OPTIONS: { value: WorkflowScheduleOverlap; label: string }[] = [
+  { value: "queue", label: "Queue it — start when that run finishes" },
+  { value: "skip", label: "Skip it — wait for the next scheduled run" },
+];
+
+const OVERLAP_HINTS: Record<WorkflowScheduleOverlap, string> = {
+  queue: "At most one run waits, however many scheduled times pass meanwhile.",
+  skip: "The skip is noted in the log of the run that was still going.",
+  allow: "Every scheduled run starts on time. Runs that take longer than the interval add up.",
+};
 
 const TASK_EVENT_OPTIONS: { value: WorkflowTaskEventKind; label: string }[] = [
   { value: "created", label: "A task is created" },
@@ -1652,6 +1672,66 @@ function NodePanel({
                     interval after saving.
                   </p>
                 </div>
+                <div className="space-y-1.5">
+                  <label className="block font-medium text-sm" htmlFor="node-schedule-parallel">
+                    Parallel runs
+                  </label>
+                  <Select
+                    items={PARALLEL_OPTIONS}
+                    onValueChange={(value) => {
+                      if (value === "allow") onUpdate({ scheduleOverlap: "allow" });
+                      else if (node.data.scheduleOverlap === "allow") {
+                        onUpdate({ scheduleOverlap: DEFAULT_SCHEDULE_OVERLAP });
+                      }
+                    }}
+                    value={node.data.scheduleOverlap === "allow" ? "allow" : "block"}
+                  >
+                    <SelectTrigger className="w-full" id="node-schedule-parallel">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PARALLEL_OPTIONS.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {node.data.scheduleOverlap === "allow" && (
+                    <p className="text-muted-foreground text-xs">{OVERLAP_HINTS.allow}</p>
+                  )}
+                </div>
+                {node.data.scheduleOverlap !== "allow" && (
+                  <div className="space-y-1.5">
+                    <label className="block font-medium text-sm" htmlFor="node-schedule-blocked">
+                      If a run is still going
+                    </label>
+                    <Select
+                      items={BLOCKED_RUN_OPTIONS}
+                      onValueChange={(value) => {
+                        if (typeof value === "string") {
+                          onUpdate({ scheduleOverlap: value as WorkflowScheduleOverlap });
+                        }
+                      }}
+                      value={node.data.scheduleOverlap}
+                    >
+                      <SelectTrigger className="w-full" id="node-schedule-blocked">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {BLOCKED_RUN_OPTIONS.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-muted-foreground text-xs">
+                      {OVERLAP_HINTS[node.data.scheduleOverlap]} A run someone started with Run
+                      counts too; pressing Run is never blocked.
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 

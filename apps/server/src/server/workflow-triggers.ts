@@ -6,7 +6,8 @@
 //
 // - `schedule`: the run sweeper (`runs.ts`) calls `sweepScheduledWorkflows`
 //   every second; a workflow is due when its `next_run_at` has passed. The
-//   column is a denormalized copy of the trigger node, rewritten on save.
+//   column is a denormalized copy of the trigger node, rewritten on save. The
+//   trigger's `overlap` says what happens while an earlier run is still going.
 // - `webhook`: an external caller POSTs to `/api/hooks/workflows/:id/:secret`.
 //   Only the SHA-256 of the secret is stored; the plaintext is returned once,
 //   when the link is created or rotated.
@@ -27,9 +28,10 @@
 // 409 instead of starting a run. A member can still press Run.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
-import { and, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
 
 import {
+  DEFAULT_SCHEDULE_OVERLAP,
   describeWorkflowTrigger,
   isWorkflowTriggerKind,
   MAX_WEBHOOK_BODY_CHARS,
@@ -64,6 +66,7 @@ import {
   workflows,
 } from "./db/schema.ts";
 import {
+  logLine,
   recordFailedWorkflowRun,
   startTriggeredWorkflow,
   WorkflowError,
@@ -275,8 +278,9 @@ export async function handleWorkflowWebhook(
  * per second by the run sweeper: each workflow is
  * locked with `skipLocked`, so several instances can sweep at the same time.
  *
- * A due workflow whose previous run is still going is left due; it starts as
- * soon as that run ends instead of overlapping itself.
+ * What a due workflow does while a run of it is still going is its trigger's
+ * `overlap`: start as soon as that run ends, skip to the next instant, or start
+ * in parallel.
  */
 export async function sweepScheduledWorkflows(): Promise<void> {
   const due = await db()
@@ -335,21 +339,41 @@ async function fireScheduledWorkflow(tx: Tx, workflowId: string): Promise<void> 
   }
   const config = trigger.config;
 
-  // One run at a time: leave it due and try again on the next tick, so a burst
-  // of missed intervals doesn't pile up runs behind a slow agent.
-  const [active] = await tx
-    .select({ id: workflowRuns.id })
-    .from(workflowRuns)
-    .where(and(eq(workflowRuns.workflowId, workflow.id), eq(workflowRuns.status, "running")))
-    .limit(1);
-  if (active) return;
-
   const dueAt = workflow.nextRunAt;
   const now = new Date();
+  const overlap = config.overlap ?? DEFAULT_SCHEDULE_OVERLAP;
+  const [active] =
+    overlap === "allow"
+      ? []
+      : await tx
+          .select({ id: workflowRuns.id, createdAt: workflowRuns.createdAt })
+          .from(workflowRuns)
+          .where(and(eq(workflowRuns.workflowId, workflow.id), eq(workflowRuns.status, "running")))
+          .orderBy(desc(workflowRuns.createdAt))
+          .limit(1);
+  // Queued: leave it due and try again on the next tick, so a burst of missed
+  // intervals doesn't pile up runs behind a slow agent.
+  if (active && overlap === "queue") return;
+
   await tx
     .update(workflows)
     .set({ nextRunAt: nextScheduledRunAt(config, now, dueAt) })
     .where(eq(workflows.id, workflow.id));
+
+  if (active) {
+    // Said once per run, at the first instant it blocks: a short interval would
+    // fill a long run's log.
+    if (dueAt.getTime() - config.everyMinutes * 60_000 <= active.createdAt.getTime()) {
+      await logLine(
+        tx,
+        active.id,
+        null,
+        "info",
+        "Scheduled run skipped: this run was still going. The schedule starts no run until it ends."
+      );
+    }
+    return;
+  }
 
   const payload: WorkflowTriggerPayload = {
     trigger: "schedule",
