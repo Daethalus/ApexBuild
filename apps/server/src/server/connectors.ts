@@ -1010,7 +1010,7 @@ export async function connectorToolSpecsFor(tx: Tx, workspaceId: string, role: A
 export async function loadConnectorsEnvironment(
   tx: Tx,
   workspaceId: string,
-  opts: { tools: string[]; role: AgentRole; workflow: boolean }
+  opts: { tools: string[]; role: AgentRole }
 ): Promise<string> {
   const rows = await workspaceConnectors(tx, workspaceId);
   const plan = planTools(rows.filter((row) => statusOf(row) === "ready"));
@@ -1035,7 +1035,6 @@ export async function loadConnectorsEnvironment(
         };
       }),
     role: opts.role,
-    workflow: opts.workflow,
     callSeconds: Math.round(connectorMaxBudgetMs() / 1000),
   });
 }

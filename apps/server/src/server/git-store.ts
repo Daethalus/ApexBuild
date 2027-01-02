@@ -34,6 +34,7 @@ import {
   type UpdateRepositoryInput,
 } from "@apex/protocol/git";
 import type { GitAssignment } from "@apex/protocol/runner";
+import { isManagerSessionKind } from "@apex/protocol/sessions";
 // Only the URL helpers: the server has no git binary (see `git-hosts.ts`).
 import { parseRepositoryUrl, webLinks } from "@apex/git/url";
 
@@ -1462,7 +1463,7 @@ export async function loadGitAssignment(
   const branches = new Map(restoreRows.map((r) => [r.id, r.branch]));
 
   let merges: BranchMergeContext | null = null;
-  if (session.kind === "chat" || session.kind === "task") {
+  if (isManagerSessionKind(session.kind)) {
     merges = {
       role: "manager",
       autoMergeDefault: session.autoMerge,

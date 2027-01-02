@@ -278,9 +278,9 @@ test("a run with the knowledge tools gets the section; a workflow node doesn't",
   assert.match(director, /- operator-notes: Operator notes/);
   assert.match(director, /- release-checklist: Release checklist/);
 
-  // A workflow node runs with no platform tools (workflow-runs.ts).
-  const node = await assignment("manager", []);
-  assert.ok(!node.includes("# Knowledge base"), node);
+  // A run that can't search it isn't told about it.
+  const without = await assignment("manager", []);
+  assert.ok(!without.includes("# Knowledge base"), without);
 });
 
 // ---------------------------------------------------------------------------

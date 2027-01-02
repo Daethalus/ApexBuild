@@ -954,6 +954,8 @@ CREATE TABLE `workflow_run_nodes` (
 
 CREATE UNIQUE INDEX `workflow_run_nodes_run_idx` ON `workflow_run_nodes` (`run_id`);
 
+CREATE INDEX `workflow_run_nodes_session_idx` ON `workflow_run_nodes` (`session_id`);
+
 CREATE INDEX `workflow_run_nodes_run_row_idx` ON `workflow_run_nodes` (`workflow_run_id`);
 
 CREATE TABLE `workflow_runs` (

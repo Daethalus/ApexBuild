@@ -265,12 +265,12 @@ const directorReadable = (userId: string): SQL =>
   or(
     eq(sessions.userId, userId),
     inArray(sessions.kind, ["task", "workflow"]),
-    // A task session's subagent transcripts belong to the task too.
+    // The transcripts of their subagents belong to the task or workflow too.
     and(
       eq(sessions.kind, "subagent"),
       sql`exists (
         select 1 from ${sessions} parent
-        where parent.id = ${sessions.parentSessionId} and parent.kind = 'task'
+        where parent.id = ${sessions.parentSessionId} and parent.kind in ('task', 'workflow')
       )`
     )
   )!;

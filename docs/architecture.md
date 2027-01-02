@@ -1251,7 +1251,7 @@ workspace itself still names it, because that is what the page is about.
 | `/` | Overview | account |
 | `/sessions` | New session | account |
 | `/sessions/all` | All sessions, of every workspace and the director | account |
-| `/sessions/:id` | Any session the user may read: a chat, a director session, a task's conversation, a subagent's or workflow's transcript | account |
+| `/sessions/:id` | Any session the user may read: a chat, a director session, a task's or workflow's conversation, a subagent's transcript | account |
 | `/inbox` | The user's one inbox, with the notifications of every workspace. `?workspace=` (a slug) shows one's, `?item=` opens an item | account |
 | `/tasks` | Every task assigned to the user, of every workspace | account |
 | `/tasks/new` | New task, with a workspace select | account |
@@ -1443,11 +1443,19 @@ issues or escalations: they count in the totals of its owner's overview.
   400.
 - What a session of this kind can't do is a 409 that says so: files, the queue,
   pull requests and subagents of a director session; `autonomy` of a chat;
-  pinning, archiving or deleting a task's conversation or a transcript; writing
-  in a transcript.
-- Someone who may only read a session (a task's conversation of another member,
-  a workflow's transcript) gets the 404 for every change, except `runs` on a
-  task's conversation: 403, as before.
+  pinning, archiving or deleting a task's or workflow's conversation or a
+  transcript; writing in a transcript.
+- Someone who may only read a session (a task's or workflow's conversation of
+  another member) gets the 404 for every change, except `runs` on a
+  task's conversation: 403, as before. `readOnly` of a workflow's says so up front.
+- **An agent node of a workflow works in a session like a chat** (`kind: "workflow"`),
+  with the same tools, subagents, wakes, branches and merges. Only what a workflow
+  needs differs: the session is in nobody's list, its person is the workflow's
+  executor, and it goes on with the node's own agent, whatever that one's role. The
+  node ends when the session comes to rest: no run, and no subagent whose result is
+  still to come. The reply of its last run is the node's output. Stopping the
+  session cancels the node, and cancelling the workflow's run stops the session. What
+  the executor writes there later changes nothing in the run.
 - Archiving and restoring are an `archive-updated` event of the session, for
   whoever has it open. They are no change of the conversation: `updatedAt` stays.
 - An inbox item has the title of its session, `sessionTitle`, when the caller's
@@ -1508,4 +1516,4 @@ runtime any more, as after the first text.
 | Pi | `session.steer`. It reads after the running tool calls |
 
 A director has no queue: a message to it while it works is a 409. Transcripts
-of subagents and workflows are read-only.
+of subagents are read-only.

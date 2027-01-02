@@ -140,13 +140,21 @@ test("subagent prompts are self-contained assignments", () => {
   assert.match(prompt, /Details\./);
 });
 
-test("a workflow node is told what it lacks, not that it has no tools", () => {
-  const text = workflowEnvironment({ workflow: 'Nightly "report"', node: "Summarize" });
-  assert.match(text, /workflow "Nightly 'report'" \(node "Summarize"\)/);
-  assert.match(text, /no tasks board, no subagents, no session search and no knowledge base/);
-  // A node can still have the runner's git and file tools, whose sections
-  // follow this one.
-  assert.doesNotMatch(text, /no platform tools/i);
+test("a workflow node is told that it delegates like a chat, and which reply is its output", () => {
+  const opts = { workflow: 'Nightly "report"', node: "Summarize" };
+  const chat = managerEnvironment();
+  const delegation = chat.slice(chat.indexOf("# Tasks and subagents"));
+  const text = workflowEnvironment(opts);
+  assert.match(text, /the node "Summarize" of the ApexBuild workflow "Nightly 'report'"/);
+  assert.match(text, /final reply IS the node's output/);
+  assert.match(text, /nobody answers questions/);
+  assert.ok(text.endsWith(delegation));
+
+  // The executor goes on with the conversation after the run.
+  const ended = workflowEnvironment({ ...opts, ended: true });
+  assert.match(ended, /The node has ended/);
+  assert.doesNotMatch(ended, /IS the node's output/);
+  assert.ok(ended.endsWith(delegation));
 });
 
 test("the isolation text differs between sandboxes and a shared machine", () => {

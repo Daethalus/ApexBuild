@@ -52,7 +52,7 @@ import {
   workspaceMembers,
   workspaces,
 } from "./db/schema.ts";
-import { readableBy } from "./session-access.ts";
+import { canWrite, readableBy } from "./session-access.ts";
 import { signal } from "./signals.ts";
 import { sessionRepositoriesFor } from "./git-store.ts";
 import { deleteStoredFiles, markAttached, sessionStorageKeys, toAttachment } from "./files/store.ts";
@@ -324,7 +324,7 @@ export async function getSession(
             eq(sessions.id, id),
             inWorkspace(workspaceId),
             // Automatic workflow runs (schedule, webhook, task events) have no
-            // member behind them, so their transcript belongs to the
+            // member behind them, so their conversation belongs to the
             // workspace: any member who can see the run can read it. Task
             // sessions belong to their task in the same way.
             readableBy(userId)
@@ -359,6 +359,7 @@ export async function getSession(
         kind: s.kind,
         ...(parent && { parent }),
         ...(task && { task }),
+        ...(s.kind === "workflow" && !canWrite(s, userId) && { readOnly: true as const }),
         runs: runsOf.get(id) ?? [],
         subagents: subagentRows.map((row) =>
           toSubagent(
@@ -613,7 +614,7 @@ export async function updateSession(
  *
  * Deleting a manager also stops the active runs of its subagents first (each
  * in its own transaction); the child sessions then cascade. The transcripts of
- * subagents and workflows are read-only.
+ * subagents and the conversations of workflows stay with what started them.
  */
 export async function deleteSession(
   id: string,
@@ -714,7 +715,7 @@ async function removeSession(id: string, workspaceId: string | null): Promise<"d
       .returning({ id: sessions.id });
     if (!deleted.length) return "not-found" as const;
     // The payload shows the session in its last state — for a delete, that
-    // is the row as it was. Workflow transcripts aren't chats, so the
+    // is the row as it was. Workflow sessions aren't chats, so the
     // dispatcher never fires for this workflow's own runs anyway. A
     // director session with no anchor has no workspace to dispatch in.
     if (target && workspaceId) {

@@ -19,6 +19,7 @@ import {
   type RuntimeInfo,
 } from "@apex/protocol/agents";
 import type { AssignedAgent } from "@apex/protocol/runner";
+import type { SessionKind } from "@apex/protocol/sessions";
 
 import { db, isUniqueViolation, isUuid, type Tx } from "./db/index.ts";
 import { type AgentRow, agents } from "./db/schema.ts";
@@ -265,6 +266,25 @@ export async function agentForRun(
     };
   }
   return { ok: true, agent: assigned };
+}
+
+/**
+ * The agent of a session's next reply: `requestedId` when a person picked a
+ * manager. Otherwise a workflow node goes on with the agent its author gave
+ * it, whatever that one's role, as long as it can run; every other session
+ * with the manager `managerForRun` finds.
+ */
+export async function agentForReply(
+  tx: Tx,
+  requestedId: unknown,
+  session: { kind: SessionKind; agentId: string | null; workspaceId: string; userId: string | null }
+): Promise<ManagerForRun> {
+  const { workspaceId, userId } = session;
+  if (requestedId === undefined && session.kind === "workflow" && session.agentId && userId) {
+    const own = await agentForRun(tx, session.agentId, { workspaceId, userId });
+    if (own.ok) return own;
+  }
+  return managerForRun(tx, requestedId, session.agentId, { workspaceId, userId });
 }
 
 export type WorkerAgentForRun =

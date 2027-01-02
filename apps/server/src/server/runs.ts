@@ -67,7 +67,7 @@ import {
   workerInstances,
   workers,
 } from "./db/schema.ts";
-import { managerForRun } from "./agents-store.ts";
+import { agentForReply } from "./agents-store.ts";
 import { isLocalMode } from "./config.ts";
 import {
   filesEnvironment,
@@ -226,7 +226,7 @@ export async function queueRun(
     parentRunId?: string;
     /** Overrides the role's default environment text (subagents pass theirs). */
     environment?: string;
-    /** Overrides the role's platform tools (a workflow node runs with none). */
+    /** Overrides the role's platform tools (a director passes its own). */
     tools?: PlatformToolSpec[];
     /** Ask the agent to title the session from `prompt` (its first message). */
     generateTitle?: boolean;
@@ -267,8 +267,8 @@ export async function queueRun(
       (opts.role === "manager" ? await managerEnvironmentFor(tx, opts.session) : ""),
     tools: [
       ...(opts.tools ?? toolSpecsFor(opts.role)),
-      // The workspace's connectors are tools for every agent, a workflow
-      // node too. An account-level session with no workspace has none.
+      // The workspace's connectors are tools for every agent. An account-level
+      // session with no workspace has none.
       ...(opts.session.workspaceId ? await connectorToolSpecsFor(tx, opts.session.workspaceId, opts.role) : []),
     ],
     ...(opts.generateTitle && { generateTitle: true }),
@@ -304,10 +304,16 @@ export async function queueRun(
 }
 
 /**
- * A manager's environment text. A task session's names its task, whoever
- * started the run: the assignment, a member's message or a wake.
+ * A manager's environment text. A task session's names its task and a
+ * workflow session's its node, whoever started the run: the assignment, a
+ * member's message or a wake.
  */
 async function managerEnvironmentFor(tx: Tx, session: SessionRow): Promise<string> {
+  if (session.kind === "workflow") {
+    // Dynamic import: workflow-runs.ts imports this module.
+    const { environmentOfWorkflowSession } = await import("./workflow-runs.ts");
+    return (await environmentOfWorkflowSession(tx, session.id)) ?? managerEnvironment();
+  }
   if (session.kind !== "task" || !session.taskId) return managerEnvironment();
   const [task] = await tx
     .select({ number: tasks.number, title: tasks.title })
@@ -391,10 +397,7 @@ export async function startRun(
       const busy = !!session.activeRun || (await hasQueuedMessages(tx, sessionId));
       // The agent's configuration is copied into the assignment: editing the
       // agent later doesn't change a run that has started.
-      const manager = await managerForRun(tx, body.agentId, session.agentId, {
-        workspaceId: sessionWorkspaceId,
-        userId: session.userId,
-      });
+      const manager = await agentForReply(tx, body.agentId, { ...session, workspaceId: sessionWorkspaceId });
       if (!manager.ok) throw new RunError(manager.error, manager.status);
       const history = await loadMessages(tx, sessionId);
 
@@ -574,13 +577,13 @@ export async function startNextQueuedMessage(
     .orderBy(asc(queuedMessages.id))
     .limit(1);
   if (!next) return null;
-  const owner = { workspaceId: sessionWorkspaceId, userId: session.userId };
-  let manager = await managerForRun(tx, next.agentId ?? undefined, session.agentId, owner);
+  const answering = { ...session, workspaceId: sessionWorkspaceId };
+  let manager = await agentForReply(tx, next.agentId ?? undefined, answering);
   // The manager picked when the message was written may be gone or unable to
   // run by the time its turn starts: the session's manager answers instead,
   // exactly as a message written then would pick one.
   if (!manager.ok && next.agentId) {
-    manager = await managerForRun(tx, undefined, session.agentId, owner);
+    manager = await agentForReply(tx, undefined, answering);
   }
   if (!manager.ok) return null;
 
@@ -949,7 +952,7 @@ export async function getAssignment(
       }
     }
     // The knowledge base's titles, fresh for every run, for the runs that can
-    // search it: workflow nodes have no platform tools, so they get none.
+    // search it.
     const knowledge =
       session && run.assignment.tools?.some((tool) => tool.name === "search_knowledge")
         ? await loadKnowledgeEnvironment(tx, session.workspaceId, run.assignment.role)
@@ -961,7 +964,6 @@ export async function getAssignment(
         ? await loadConnectorsEnvironment(tx, session.workspaceId, {
             tools: connectorTools,
             role: run.assignment.role ?? "manager",
-            workflow: run.trigger === "workflow",
           })
         : null;
     // The merge tools' rules, for the runs that have them.
@@ -1801,8 +1803,8 @@ export async function finishRun(
   // Also finishes any of the run's messages still streaming (see the reducer).
   await appendEvents(tx, run.sessionId, [{ type: "run-updated", run: result }], run.id);
   // A chat session's run ending is a session event. The dispatcher skips
-  // subagent and workflow transcripts, so the runs a workflow itself starts
-  // can never retrigger it.
+  // the sessions of subagents and workflows, so the runs a workflow itself
+  // starts can never retrigger it.
   const [sessionRow] = await tx.select().from(sessions).where(eq(sessions.id, run.sessionId));
   if (status === "failed") {
     await recordRunIssue(tx, {
@@ -1852,17 +1854,17 @@ export async function finishRun(
   if (run.trigger === "subagent") {
     await finishSubagentRun(tx, run, status, error);
   }
-  if (run.trigger === "workflow") {
-    // Advances the workflow in this same transaction; dynamic import keeps the
-    // module cycle at bay.
-    const { onAgentRunFinished } = await import("./workflow-runs.ts");
-    await onAgentRunFinished(tx, run, status, error);
-  }
   // A message someone wrote while this run worked starts its own run now: the session never sits idle with a queue. A
   // session that is archived, or whose manager can't run, keeps it, and the
   // sweeper's `reconcileQueuedMessages` starts it once it can.
   if (sessionRow && isManagerSessionKind(sessionRow.kind)) {
     await startNextQueuedMessage(tx, sessionRow);
+  }
+  if (sessionRow?.kind === "workflow") {
+    // Unless more is to come in the session, its node ends and the workflow
+    // advances in this same transaction. Dynamic import keeps the module cycle at bay.
+    const { settleWorkflowSession } = await import("./workflow-runs.ts");
+    await settleWorkflowSession(tx, sessionRow.id);
   }
   await signal(tx, { topic: `run:${run.id}`, type: "closed" });
   return result;

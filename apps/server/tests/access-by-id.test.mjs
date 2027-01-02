@@ -157,6 +157,8 @@ const KINDS = {
       parentId: await insertSession("task", { userId, taskId: await insertTask({ assigneeId: userId }) }),
     }),
   workflow: (userId) => insertSession("workflow", { userId }),
+  workflowSubagent: async (userId) =>
+    insertSession("subagent", { userId, parentId: await insertSession("workflow", { userId }) }),
 };
 
 /** A new session of the kind, with something for the route `key` to work on. */
@@ -171,7 +173,7 @@ async function newSession(kind, { userId = team.owner.id, key = "" } = {}) {
     await sql`update sessions set active_run = ${sql.json(run)} where id = ${id}`;
     await sql`insert into queued_messages (session_id, message_id, text) values (${id}, ${messageId}, 'Later')`;
   }
-  const child = kind === "chat" || kind === "task" ? (await insertSubagent(id)).id : randomUUID();
+  const child = ["chat", "task", "workflow"].includes(kind) ? (await insertSubagent(id)).id : randomUUID();
   return { id, messageId, subId: child, runId, fileId: await insertFile(id) };
 }
 
@@ -190,9 +192,9 @@ const stateOf = async ({ id }) =>
 
 const everyKind = (value) => Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, value]));
 const directors = (value) => ({ director: value, anchorless: value, left: value });
-const transcripts = (value) => ({ subagent: value, taskSubagent: value, workflow: value });
+const transcripts = (value) => ({ subagent: value, taskSubagent: value, workflowSubagent: value });
 /** What every member of the workspace reads; the rest is its owner's alone. */
-const SHARED = ["task", "taskSubagent", "workflow"];
+const SHARED = ["task", "taskSubagent", "workflow", "workflowSubagent"];
 const shared = (value) => Object.fromEntries(SHARED.map((kind) => [kind, value]));
 
 /**
@@ -206,11 +208,11 @@ const SESSION_ROUTES = {
   "GET /api/sessions/:id": { owner: everyKind(200), member: shared(200) },
   "PATCH /api/sessions/:id": {
     body: { pinned: true },
-    owner: { chat: 204, ...directors(204), task: 409, ...transcripts(409) },
+    owner: { chat: 204, ...directors(204), task: 409, workflow: 409, ...transcripts(409) },
     member: shared(404),
   },
   "DELETE /api/sessions/:id": {
-    owner: { chat: 204, ...directors(204), task: 409, ...transcripts(409) },
+    owner: { chat: 204, ...directors(204), task: 409, workflow: 409, ...transcripts(409) },
     member: shared(404),
   },
   "GET /api/sessions/:id/events": { owner: everyKind(200), member: shared(200) },
@@ -218,44 +220,44 @@ const SESSION_ROUTES = {
   "POST /api/sessions/:id/files": {
     query: "?name=a.txt",
     raw: "text",
-    owner: { chat: 201, ...directors(409), task: 201, ...transcripts(409) },
+    owner: { chat: 201, ...directors(409), task: 201, workflow: 201, ...transcripts(409) },
     member: shared(404),
   },
   // There is no repository, which only someone who may open one is told.
   "POST /api/sessions/:id/pull-requests": {
-    owner: { chat: 400, ...directors(409), task: 400, ...transcripts(409) },
+    owner: { chat: 400, ...directors(409), task: 400, workflow: 400, ...transcripts(409) },
     member: shared(404),
   },
   "POST /api/sessions/:id/pull-requests/merge": {
-    owner: { chat: 400, ...directors(409), task: 400, ...transcripts(409) },
+    owner: { chat: 400, ...directors(409), task: 400, workflow: 400, ...transcripts(409) },
     member: shared(404),
   },
   "DELETE /api/sessions/:id/queue/:messageId": {
-    owner: { chat: 204, ...directors(409), task: 204, ...transcripts(404) },
+    owner: { chat: 204, ...directors(409), task: 204, workflow: 204, ...transcripts(404) },
     member: shared(404),
   },
   "POST /api/sessions/:id/queue/:messageId": {
-    owner: { chat: 202, ...directors(409), task: 202, ...transcripts(404) },
+    owner: { chat: 202, ...directors(409), task: 202, workflow: 202, ...transcripts(404) },
     member: shared(404),
   },
   "POST /api/sessions/:id/runs": {
     body: { message: "Hello" },
-    owner: { chat: 202, ...directors(202), task: 202, ...transcripts(409) },
-    member: { task: 403, taskSubagent: 404, workflow: 404 },
+    owner: { chat: 202, ...directors(202), task: 202, workflow: 202, ...transcripts(409) },
+    member: { ...shared(404), task: 403 },
   },
   "POST /api/sessions/:id/stop": {
-    owner: { chat: 202, ...directors(202), task: 202, ...transcripts(404) },
+    owner: { chat: 202, ...directors(202), task: 202, workflow: 202, ...transcripts(404) },
     member: shared(404),
   },
   "POST /api/sessions/:id/subagents/:subId/cancel": {
-    owner: { chat: 202, ...directors(409), task: 202, ...transcripts(404) },
+    owner: { chat: 202, ...directors(409), task: 202, workflow: 202, ...transcripts(404) },
     member: shared(404),
   },
   "POST /api/runs/:runId/cancel": { missing: "Run not found", owner: everyKind(202), member: shared(404) },
   // Only a workspace's sessions have files.
   "GET /api/files/:fileId": {
     missing: "File not found",
-    owner: { chat: 200, task: 200, ...transcripts(200) },
+    owner: { chat: 200, task: 200, workflow: 200, ...transcripts(200) },
     member: shared(200),
   },
 };
@@ -405,6 +407,14 @@ for (const [key, rule] of Object.entries(ACCOUNT_ROUTES)) {
     }
   });
 }
+
+test("a workflow's conversation says who only reads it", async () => {
+  const { id } = await newSession("workflow");
+  const readOnly = async (as) => (await api(`/sessions/${id}`, { as })).session.readOnly;
+  assert.equal(await readOnly(team.owner), undefined);
+  assert.equal(await readOnly(team.colleague), true);
+  assert.equal(await readOnly(team.admin), true);
+});
 
 test("a director session never says which workspace it is anchored to", async () => {
   const { owner, workspace } = team;

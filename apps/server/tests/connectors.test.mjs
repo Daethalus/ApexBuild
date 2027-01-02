@@ -260,10 +260,10 @@ test("queued runs get the tools: managers, subagents and workflow nodes, never a
     instructions: "",
     runtimes: [{ id: "claude", name: "Claude", model: { id: "claude-test", name: "Claude test" } }],
   };
-  const queue = (role, trigger, tools) =>
+  const queue = (role, trigger) =>
     session(ws.id, ada).then((sessionId) => dbModule.db().transaction(async (tx) => {
       const [row] = await tx.select().from(schema.sessions).where(eq(schema.sessions.id, sessionId));
-      const run = await runs.queueRun(tx, { session: row, prompt: "Hi", events: [], agent, role, trigger, ...(tools && { tools }) });
+      const run = await runs.queueRun(tx, { session: row, prompt: "Hi", events: [], agent, role, trigger });
       const [stored] = await tx.select({ assignment: schema.runs.assignment }).from(schema.runs).where(eq(schema.runs.id, run.id));
       return stored.assignment.tools.map((tool) => tool.name);
     }));
@@ -271,8 +271,7 @@ test("queued runs get the tools: managers, subagents and workflow nodes, never a
   const manager = connectorNames(await queue("manager", "user"));
   assert.ok(manager.includes("linear__echo") && manager.includes("call_connector_tool"));
   assert.deepEqual(connectorNames(await queue("worker", "subagent")), manager);
-  // A workflow node has no platform tools of its own, but gets the connectors'.
-  assert.deepEqual(await queue("manager", "workflow", []), manager);
+  assert.deepEqual(connectorNames(await queue("manager", "workflow")), manager);
   assert.deepEqual(connectorNames(await queue("director", "user")), []);
 });
 
