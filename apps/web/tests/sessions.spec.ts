@@ -390,9 +390,36 @@ test("a transcript names its workspace and the agent that wrote it", async ({ pa
     await expect(header).toContainText(kind.title.split(": ").at(-1)!);
     await expect(header.getByTitle("Research lab")).toBeVisible();
     await expect(header.getByText("Researcher", { exact: true })).toBeVisible();
-    // The workspace's manager, who could reply if anyone could write here.
+    // The workspace's manager, who would reply in a chat.
     await expect(header).not.toContainText("Scholar");
   }
+});
+
+test("a workflow's conversation takes its executor's messages, and no one else's", async ({ page }) => {
+  const { session } = fixtures[`/api/sessions/${ids.lab}`] as {
+    session: { agent: { manager: object } };
+  };
+  const agent = { ...session.agent, manager: { ...session.agent.manager, name: "Researcher" } };
+  const show = async (more: object) => {
+    await page.route(`**/api/sessions/${ids.lab}`, (route) =>
+      route.fulfill({ json: { session: { ...session, kind: "workflow", title: "Nightly report", agent, ...more } } })
+    );
+    await page.goto(`/sessions/${ids.lab}`);
+  };
+  const main = page.getByRole("main").filter(visible);
+
+  await show({});
+  // The node's own agent goes on with it: no manager is named.
+  const sent = sentTo(page, `/api/sessions/${ids.lab}/runs`);
+  await main.getByRole("textbox").fill("And last week?");
+  await main.getByRole("textbox").press("Enter");
+  const body = (await sent) as { message: string; agentId?: string };
+  expect(body.message).toBe("And last week?");
+  expect(body.agentId).toBeUndefined();
+
+  await show({ readOnly: true });
+  await expect(main.getByText("only they can write here")).toBeVisible();
+  await expect(main.getByRole("textbox")).toHaveCount(0);
 });
 
 test("the panel adds up what every run used, and breaks it down", async ({ page }) => {

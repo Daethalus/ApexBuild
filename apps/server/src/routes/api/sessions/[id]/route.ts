@@ -51,7 +51,7 @@ export const PATCH = withSession(async ({ id, user, workspaceId }, request) => {
 
 const READ_ONLY = {
   subagent: "Subagent sessions are read-only. Delete the manager session instead.",
-  workflow: "Workflow transcripts are read-only.",
+  workflow: "This conversation belongs to a workflow's run, so it can't be deleted.",
   task: "This conversation belongs to a task. Delete the task instead.",
 };
 

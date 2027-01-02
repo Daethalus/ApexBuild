@@ -55,6 +55,7 @@ import { taskPriorityLabel, taskStatusLabel } from "@apex/protocol/tasks";
 import { db, isUuid, type Tx } from "./db/index.ts";
 import {
   type SessionRow,
+  sessions,
   taskLabels,
   type TaskRow,
   users,
@@ -436,28 +437,29 @@ async function taskPayload(tx: Tx, task: TaskRow): Promise<WorkflowTaskPayload> 
   };
 }
 
-/** Whether an agent run is a node of this workflow (a self-retrigger guard). */
-async function runIsWorkflowNode(
-  tx: Tx,
-  runId: string,
-  workflowId: string
-): Promise<boolean> {
+/**
+ * Whether an agent works for a node of this workflow: in the node's session,
+ * or in that of a subagent the node started (a self-retrigger guard).
+ */
+async function worksForWorkflow(tx: Tx, sessionId: string, workflowId: string): Promise<boolean> {
   const [row] = await tx
     .select({ id: workflowRunNodes.workflowRunId })
-    .from(workflowRunNodes)
-    .innerJoin(workflowRuns, eq(workflowRuns.id, workflowRunNodes.workflowRunId))
-    .where(
-      and(eq(workflowRunNodes.runId, runId), eq(workflowRuns.workflowId, workflowId))
+    .from(sessions)
+    .innerJoin(
+      workflowRunNodes,
+      sql`${workflowRunNodes.sessionId} in (${sessions.id}, ${sessions.parentSessionId})`
     )
+    .innerJoin(workflowRuns, eq(workflowRuns.id, workflowRunNodes.workflowRunId))
+    .where(and(eq(sessions.id, sessionId), eq(workflowRuns.workflowId, workflowId)))
     .limit(1);
   return !!row;
 }
 
 /**
  * Start every task-event workflow that watches for `dispatch.event`, inside
- * the transaction that wrote the change. A workflow is not fired by the very
- * agent run behind its own node, so an agent that moves tasks around can't
- * retrigger the workflow it is part of.
+ * the transaction that wrote the change. A workflow is not fired by the agents
+ * of its own nodes or their subagents, so an agent that moves tasks around
+ * can't retrigger the workflow it is part of.
  */
 export async function dispatchTaskEvents(tx: Tx, dispatch: TaskEventDispatch): Promise<void> {
   const candidates = await tx
@@ -495,7 +497,7 @@ export async function dispatchTaskEvents(tx: Tx, dispatch: TaskEventDispatch): P
     // Don't let an agent's own task edit retrigger the workflow it runs in.
     if (
       dispatch.actor.kind === "agent" &&
-      (await runIsWorkflowNode(tx, dispatch.actor.runId, workflow.id))
+      (await worksForWorkflow(tx, dispatch.actor.sessionId, workflow.id))
     ) {
       continue;
     }
@@ -523,8 +525,8 @@ export type SessionEventDispatch = {
   workspaceId: string;
   /**
    * The chat session as it stands after the change (as it was, for a
-   * delete). A non-chat session is ignored: subagent and workflow
-   * transcripts aren't anyone's chat, and skipping them is what keeps a
+   * delete). A non-chat session is ignored: those of subagents and
+   * workflows aren't anyone's chat, and skipping them is what keeps a
    * workflow's own runs from retriggering it.
    */
   session: SessionRow;

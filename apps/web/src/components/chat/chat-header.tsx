@@ -118,7 +118,7 @@ export function ChatHeader({
       {kind === "workflow" && (
         <span
           className={CHIP}
-          title="A workflow run wrote this conversation; it can't be continued here."
+          title="The conversation of a workflow's agent. Every member of the workspace can follow it, and the member the workflow runs as can write here; it isn't on the sidebar."
         >
           <WorkflowIcon className="size-3.5" />
           Workflow conversation

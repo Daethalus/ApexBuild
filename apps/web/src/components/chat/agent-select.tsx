@@ -69,8 +69,8 @@ export function AgentSelect({
 }: {
   /** The workspace's; `null` while they load. */
   managers: AgentDefinition[] | null;
-  /** The one that replies. */
-  agent: AgentDefinition | undefined;
+  /** The one that replies; without an `id` it isn't one of `managers`. */
+  agent: (Pick<AgentDefinition, "name" | "runtimes"> & { id?: string }) | undefined;
   onSelect: (agentId: string) => void;
   disabled?: boolean;
 }) {

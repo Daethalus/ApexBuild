@@ -2203,8 +2203,9 @@ export const workflowRuns = sqliteTable(
 /**
  * One node's execution inside a workflow run. A row is created for every
  * graph node when the run starts; the trigger node completes immediately.
- * An agent node's `runId` is the row in `runs` a worker claims: finding it
- * back is how a finished agent run advances the workflow.
+ * An agent node works in a session of its own, like a chat: it goes on through
+ * the wakes of its subagents, and the node ends when nothing is left to come.
+ * Finding it by `sessionId` is how that advances the workflow.
  */
 export const workflowRunNodes = sqliteTable(
   "workflow_run_nodes",
@@ -2220,14 +2221,14 @@ export const workflowRunNodes = sqliteTable(
     /** Snapshots, so the run reads well even after the agent is deleted. */
     agentId: uuid("agent_id"),
     agentName: text("agent_name"),
-    /** The agent run (`runs.id`), for an agent node. Not a foreign key: a run
-     * row can be removed with its session while this history should stay. */
+    /** The run that started an agent node's session (`runs.id`). Not a foreign key:
+     * a run row can be removed with its session while this history should stay. */
     runId: text("run_id"),
-    /** The session the agent run writes to; links to `/sessions/:id`. */
+    /** The session an agent node works in; links to `/sessions/:id`. */
     sessionId: uuid("session_id"),
     /** The prompt the agent run got, `{{node.output}}` variables filled in. */
     input: text("input"),
-    /** The agent's reply, once it completed. */
+    /** The agent's last reply, once the node completed. */
     output: text("output"),
     error: text("error"),
     startedAt: timestamptz("started_at"),
@@ -2235,8 +2236,9 @@ export const workflowRunNodes = sqliteTable(
   },
   (t) => [
     primaryKey({ columns: [t.workflowRunId, t.nodeId] }),
-    // The completion hook finds the workflow behind a finished agent run.
     uniqueIndex("workflow_run_nodes_run_idx").on(t.runId),
+    // Finds the node a session works for.
+    index("workflow_run_nodes_session_idx").on(t.sessionId),
     index("workflow_run_nodes_run_row_idx").on(t.workflowRunId),
   ]
 );

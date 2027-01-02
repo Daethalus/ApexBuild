@@ -11,8 +11,8 @@ Sentry, Stripe, a company's own API, any server that speaks MCP over
 Streamable HTTP or the older HTTP+SSE transport. Its tools go to **every agent
 of the workspace**:
 
-- managers, subagents and task sessions, on every runtime (Claude, Codex, Pi);
-- workflow nodes, which otherwise have no platform tools.
+- managers, subagents, task sessions and workflow nodes, on every runtime
+  (Claude, Codex, Pi).
 
 The account's director doesn't get them: it works across workspaces.
 

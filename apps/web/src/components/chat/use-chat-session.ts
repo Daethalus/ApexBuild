@@ -54,7 +54,7 @@ export type LoadState = "loading" | "ready" | "not-found" | "error";
 /** What a session is, next to its conversation. */
 export type SessionMeta = Pick<
   AccountSessionDetail,
-  "kind" | "parent" | "task" | "archivedAt" | "pinnedAt"
+  "kind" | "parent" | "task" | "readOnly" | "archivedAt" | "pinnedAt"
 > & {
   /** `null` for a director session. */
   workspace: WorkspaceRef | null;
@@ -384,8 +384,8 @@ export function useChatSession(
         // sent before it; their first event doesn't need a list refresh.
         subagentIdsRef.current = new Set(detail.subagents.map((subagent) => subagent.id));
         hasRepositories = detail.kind !== "director";
-        const { kind, parent, task, archivedAt, pinnedAt, workspace } = detail;
-        setLoaded({ kind, parent, task, archivedAt, pinnedAt, workspace });
+        const { kind, parent, task, readOnly, archivedAt, pinnedAt, workspace } = detail;
+        setLoaded({ kind, parent, task, readOnly, archivedAt, pinnedAt, workspace });
         setRepositories(detail.repositories ?? []);
         setSession({
           title: detail.title,
@@ -635,7 +635,12 @@ export function useChatSession(
     changeAutonomy,
     // The manager ended its turn while a subagent batch will wake it: the
     // sidebar list says so, and the header and panel badge must not call it done.
-    waitingForSubagents: listed?.waitingForSubagents === true && !activeRun,
+    // A task's or workflow's conversation isn't in that list: its subagents say so.
+    waitingForSubagents:
+      !activeRun &&
+      (listed
+        ? listed.waitingForSubagents === true
+        : !!session?.subagents.some(({ status }) => status === "queued" || status === "running")),
     repositories,
     pullRequests: usePullRequests(chatId, putRepository),
     /** The manager the first message was written for. */

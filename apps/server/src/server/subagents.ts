@@ -37,7 +37,7 @@ import {
   type TaskRow,
   tasks,
 } from "./db/schema.ts";
-import { firstWorkerAgentFor, managerForRun, workerAgentsForRun } from "./agents-store.ts";
+import { agentForReply, firstWorkerAgentFor, workerAgentsForRun } from "./agents-store.ts";
 import {
   mergeConflictPrompt,
   type ReportMerge,
@@ -1122,10 +1122,7 @@ export async function continueSession(
   const manager =
     session.autoWakes >= MAX_AUTO_WAKES
       ? undefined
-      : await managerForRun(tx, undefined, session.agentId, {
-          workspaceId: session.workspaceId,
-          userId: session.userId,
-        });
+      : await agentForReply(tx, undefined, session);
   if (session.autoWakes >= MAX_AUTO_WAKES) {
     note = `Paused after ${MAX_AUTO_WAKES} automatic continuations. Reply to continue.`;
   } else if (!manager?.ok) {
@@ -1161,9 +1158,11 @@ export async function wakeSession(parentSessionId: string): Promise<void> {
     const { ready: rows, stillRunning } = await readyBatches(tx, session.id, true);
     if (!rows.length) return null;
 
-    const run = await continueSession(tx, session, (outcome) =>
-      buildReport(tx, rows, { ...outcome, stillRunning })
-    );
+    let paused: string | undefined;
+    const run = await continueSession(tx, session, (outcome) => {
+      paused = outcome.note;
+      return buildReport(tx, rows, { ...outcome, stillRunning });
+    });
     await tx
       .update(subagents)
       .set({ delivery: "delivered", deliveredInRunId: run?.id ?? null })
@@ -1174,6 +1173,11 @@ export async function wakeSession(parentSessionId: string): Promise<void> {
       // Not while subagents still run: their work isn't in it yet.
       const { queueAutoMergeForSession } = await import("./pull-requests.ts");
       await queueAutoMergeForSession(tx, session.id, session.workspaceId);
+    }
+    if (!run && session.kind === "workflow") {
+      // Nobody is there to reply, so its node can't wait for it.
+      const { settleWorkflowSession } = await import("./workflow-runs.ts");
+      await settleWorkflowSession(tx, session.id, paused);
     }
     return run;
   });
@@ -1306,16 +1310,24 @@ export async function stopSession(
   if (!session || session.workspaceId !== workspaceId) return false;
   // A director session has no queue and no subagents, only its run.
   if (!isManagerSessionKind(session.kind) && session.kind !== "director") return false;
+  await stopSessionWork(sessionId, workspaceId);
+  return true;
+}
 
+/** What "Stop all" does, for a caller that checked who asks: a cancelled workflow stops its nodes' sessions. */
+export async function stopSessionWork(sessionId: string, workspaceId: string | null): Promise<void> {
   // Messages the person queued behind the run go too: "Stop all" stops the
   // session, and the cancellation below would otherwise start the next one. Their files follow once the rows are gone.
-  const droppedFiles = await db().transaction(async (tx) => {
+  const { droppedFiles, firstRun } = await db().transaction(async (tx) => {
     const locked = await lockSession(tx, sessionId);
-    return locked ? clearQueuedMessages(tx, locked) : [];
+    return {
+      droppedFiles: locked ? await clearQueuedMessages(tx, locked) : [],
+      firstRun: locked?.activeRun?.id,
+    };
   });
   if (droppedFiles.length) await deleteStoredFiles(droppedFiles);
 
-  if (session.activeRun) await cancelRun(session.activeRun.id, workspaceId).catch(() => null);
+  if (firstRun) await cancelRun(firstRun, workspaceId).catch(() => null);
   const { active, activeRun } = await db().transaction(async (tx) => {
     const locked = await lockSession(tx, sessionId);
     await tx
@@ -1326,16 +1338,19 @@ export async function stopSession(
       .select({ runId: subagents.runId })
       .from(subagents)
       .where(and(eq(subagents.parentSessionId, sessionId), activeStatuses));
+    if (locked?.kind === "workflow") {
+      const { cancelNodeOfSession } = await import("./workflow-runs.ts");
+      await cancelNodeOfSession(tx, sessionId);
+    }
     return { active, activeRun: locked?.activeRun?.id ?? null };
   });
   // Runs are locked before sessions, so these cancels run outside that lock.
   // A wake run that started in between is stopped too.
   const toCancel = active.map((r) => r.runId);
-  if (activeRun && activeRun !== session.activeRun?.id) toCancel.push(activeRun);
+  if (activeRun && activeRun !== firstRun) toCancel.push(activeRun);
   for (const runId of toCancel) {
     await cancelRun(runId, workspaceId).catch(() => null);
   }
-  return true;
 }
 
 /** Cancel one subagent of a session. Returns its title, or `null` if unknown. */

@@ -1,9 +1,11 @@
 // The workflow engine: it executes a graph node by node from the backend.
 //
-// Agent nodes are ordinary runs: the engine queues them through the same
-// `runs` table workers claim from, and the runner in the sandbox answers. The
-// graph advances inside the transaction that ends each agent run (`finishRun`
-// calls `onAgentRunFinished`), so a worker's own commit moves the workflow on:
+// An agent node works in an ordinary manager session: the engine queues its
+// first run through the same `runs` table workers claim from, and it has a
+// chat's tools, subagents, wakes and branches. The node ends when its session
+// comes to rest: no run, and no subagent whose result is still to come. The
+// graph advances inside the transaction that gets it there (`finishRun` calls
+// `settleWorkflowSession`), so a worker's own commit moves the workflow on:
 // no engine process, and a crash can't leave a finished node stranded.
 // `sweepWorkflowRuns` reconciles anything a lost commit could still leave
 // behind.
@@ -31,7 +33,7 @@ import { randomUUID } from "node:crypto";
 
 import { and, asc, desc, eq, gt } from "drizzle-orm";
 
-import type { RunStatus } from "@apex/protocol/sessions";
+import { isTerminalRunStatus } from "@apex/protocol/sessions";
 import {
   describeWorkflowOutput,
   findWorkflowVariables,
@@ -57,7 +59,7 @@ import {
 
 import { afterCommit, db, isUuid, type Tx } from "./db/index.ts";
 import {
-  type RunRow,
+  messages,
   runs,
   sessions,
   type WorkflowRow,
@@ -72,8 +74,9 @@ import {
 import { agentForRun } from "./agents-store.ts";
 import { workflowEnvironment } from "./agent-environment.ts";
 import { deliverWorkflowNotification } from "./inbox-produce.ts";
-import { loadMessages, newMessageId } from "./sessions-store.ts";
-import { cancelRun, queueRun } from "./runs.ts";
+import { hasPendingSubagents, newMessageId } from "./sessions-store.ts";
+import { queueRun } from "./runs.ts";
+import { stopSessionWork } from "./subagents.ts";
 
 /** Most log lines returned by one run read. */
 const MAX_LOG_PAGE = 500;
@@ -467,10 +470,9 @@ async function startAgentNode(
   }
   const agent = resolved.agent;
 
-  // The node's conversation is its own session, like a subagent's: it shows
-  // up in the run's links and `GET /api/sessions/:id` reads it, but it is not
-  // a chat, so it can't be written to from the chat API. It is the
-  // executor's: its run gets their model secrets. Every member may read it
+  // The node's conversation is a manager session of its own. It is in nobody's
+  // sidebar: the run links to it. It is the executor's: its runs get their
+  // model secrets, and they may write in it. Every member may read it
   // (`readableBy`), whoever pressed Run.
   const [session] = await tx
     .insert(sessions)
@@ -497,9 +499,8 @@ async function startAgentNode(
     agent,
     role: "manager",
     trigger: "workflow",
+    // The node isn't linked to the session yet.
     environment: workflowEnvironment({ workflow: ctx.workflow.name, node: ctx.node.name }),
-    // A workflow node has no platform tools: its work is its reply.
-    tools: [],
   });
 
   const now = new Date();
@@ -869,60 +870,71 @@ async function finishWorkflowRun(
   );
 }
 
-/** The last assistant message's latest version, or `null`. */
-async function readReply(tx: Tx, sessionId: string | null): Promise<string | null> {
-  if (!sessionId) return null;
-  try {
-    const history = await loadMessages(tx, sessionId);
-    const last = history.findLast((message) => message.role === "assistant");
-    if (!last) return null;
-    return last.versions.at(-1) ?? "";
-  } catch {
-    // The session was deleted with its messages; the output is simply gone.
-    return null;
+/** The last reply of a session's run, or `null` when it wrote none. */
+async function readReply(tx: Tx, sessionId: string, runId: string): Promise<string | null> {
+  const [last] = await tx
+    .select({ versions: messages.versions })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.sessionId, sessionId),
+        eq(messages.runId, runId),
+        eq(messages.role, "assistant")
+      )
+    )
+    .orderBy(desc(messages.position))
+    .limit(1);
+  return last ? (last.versions.at(-1) ?? "") : null;
+}
+
+/** How a node ended. */
+type NodeOutcome = {
+  status: "completed" | "failed" | "cancelled";
+  error: string | null;
+  output: string | null;
+};
+
+/**
+ * What came of an agent node's session: its last run's result, with that
+ * run's reply as the output. `null` while there is more to come: a run is
+ * queued or works, or subagents' results will wake the session.
+ */
+async function sessionOutcome(tx: Tx, sessionId: string): Promise<NodeOutcome | null> {
+  const [last] = await tx
+    .select({ id: runs.id, status: runs.status, error: runs.error })
+    .from(runs)
+    .where(eq(runs.sessionId, sessionId))
+    .orderBy(desc(runs.createdAt), desc(runs.id))
+    .limit(1);
+  if (!last) {
+    return { status: "failed", error: "The agent run behind this node disappeared.", output: null };
+  }
+  if (!isTerminalRunStatus(last.status) || (await hasPendingSubagents(tx, sessionId))) return null;
+  switch (last.status) {
+    case "completed":
+      return { status: "completed", error: null, output: await readReply(tx, sessionId, last.id) };
+    case "cancelled":
+      return { status: "cancelled", error: cleanReason(last.error), output: null };
+    default:
+      return { status: "failed", error: cleanReason(last.error) ?? "The agent run failed.", output: null };
   }
 }
 
-/**
- * The completion hook of an agent node's run, called by `finishRun` in its
- * own transaction. Finds the node by run id, records the outcome (with the
- * reply as the node's output), then advances the workflow: the run's result
- * and the nodes it starts commit together.
- */
-export async function onAgentRunFinished(
-  tx: Tx,
-  run: Pick<RunRow, "id" | "sessionId" | "trigger">,
-  status: "completed" | "cancelled" | "failed",
-  error?: string
-): Promise<void> {
-  if (run.trigger !== "workflow") return;
-  const [found] = await tx
-    .select({ workflowRunId: workflowRunNodes.workflowRunId, nodeId: workflowRunNodes.nodeId })
-    .from(workflowRunNodes)
-    .where(eq(workflowRunNodes.runId, run.id));
-  if (!found) return;
-
-  // Lock the node first, then the workflow run row (the order `advance` runs in).
+/** The running node that works in this session. None: it has ended, and what the session does now changes nothing. */
+async function runningNodeOf(tx: Tx, sessionId: string): Promise<WorkflowRunNodeRow | undefined> {
   const [node] = await tx
     .select()
     .from(workflowRunNodes)
-    .where(
-      and(
-        eq(workflowRunNodes.workflowRunId, found.workflowRunId),
-        eq(workflowRunNodes.nodeId, found.nodeId)
-      )
-    );
-  // Already terminal: a cancel got here first, and its state stands.
-  if (!node || node.status !== "running") return;
+    .where(and(eq(workflowRunNodes.sessionId, sessionId), eq(workflowRunNodes.status, "running")));
+  return node;
+}
 
-  const reason =
-    status === "completed"
-      ? null
-      : cleanReason(error) ?? (status === "failed" ? "The agent run failed." : null);
-  const output = status === "completed" ? await readReply(tx, run.sessionId) : null;
+/** Record how a node ended and log it. */
+async function endNode(tx: Tx, node: WorkflowRunNodeRow, outcome: NodeOutcome): Promise<void> {
+  const { status, error } = outcome;
   await tx
     .update(workflowRunNodes)
-    .set({ status, error: reason, output, finishedAt: new Date() })
+    .set({ ...outcome, finishedAt: new Date() })
     .where(
       and(
         eq(workflowRunNodes.workflowRunId, node.workflowRunId),
@@ -934,21 +946,59 @@ export async function onAgentRunFinished(
     node.workflowRunId,
     node.nodeId,
     status === "failed" ? "error" : "info",
-    status === "completed"
-      ? `${node.name} completed`
-      : status === "failed"
-        ? `${node.name} failed: ${reason}`
-        : `${node.name} cancelled`
+    status === "failed" ? `${node.name} failed: ${error}` : `${node.name} ${status}`
+  );
+}
+
+/**
+ * End the node of a workflow session that has come to rest, and advance the
+ * workflow. Called in the transaction that may have got it there: what ended
+ * the session's work and the nodes it starts commit together. Nothing happens
+ * while the session has more to do. `paused` says why the platform couldn't
+ * go on with it: nobody answers there, so the node fails.
+ */
+export async function settleWorkflowSession(tx: Tx, sessionId: string, paused?: string): Promise<void> {
+  const node = await runningNodeOf(tx, sessionId);
+  const outcome = node && (await sessionOutcome(tx, sessionId));
+  if (!outcome) return;
+  await endNode(
+    tx,
+    node,
+    paused ? { status: "failed", error: cleanReason(paused), output: null } : outcome
   );
   await advanceWorkflowRun(tx, node.workflowRunId);
 }
 
+/** Someone stopped everything in a workflow session: its node is cancelled, whatever the last reply was. */
+export async function cancelNodeOfSession(tx: Tx, sessionId: string): Promise<void> {
+  const node = await runningNodeOf(tx, sessionId);
+  if (!node) return;
+  await endNode(tx, node, { status: "cancelled", error: null, output: null });
+  await advanceWorkflowRun(tx, node.workflowRunId);
+}
+
+/** The environment text of a workflow session's next run; `null` when its workflow was deleted. */
+export async function environmentOfWorkflowSession(tx: Tx, sessionId: string): Promise<string | null> {
+  const [found] = await tx
+    .select({
+      workflow: workflows.name,
+      node: workflowRunNodes.name,
+      status: workflowRunNodes.status,
+    })
+    .from(workflowRunNodes)
+    .innerJoin(workflowRuns, eq(workflowRuns.id, workflowRunNodes.workflowRunId))
+    .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
+    .where(eq(workflowRunNodes.sessionId, sessionId));
+  if (!found) return null;
+  const { workflow, node, status } = found;
+  return workflowEnvironment({ workflow, node, ended: isTerminalNodeStatus(status) });
+}
+
 /**
- * Cancel a running workflow. Workflow state is committed first; the agent
- * runs behind its nodes are cancelled afterwards, each in its own
- * transaction, because a cancel locks the run row and run rows are never
- * locked together with workflow rows. A run that
- * finishes first is left as it is: its hook sees the node already cancelled.
+ * Cancel a running workflow. Workflow state is committed first; its nodes'
+ * sessions are stopped afterwards, with their subagents, in transactions of
+ * their own. A run that finishes first is left as it is: the node is already
+ * cancelled then.
  */
 export async function cancelWorkflowRun(
   workflowId: string,
@@ -956,7 +1006,7 @@ export async function cancelWorkflowRun(
   workspaceId: string
 ): Promise<WorkflowRunSummary> {
   if (!isUuid(workflowId)) throw new WorkflowError("Run not found", 404);
-  const childRuns = await db().transaction(async (tx) => {
+  const working = await db().transaction(async (tx) => {
     const [run] = await tx
       .select()
       .from(workflowRuns)
@@ -983,9 +1033,6 @@ export async function cancelWorkflowRun(
           eq(workflowRunNodes.status, "pending")
         )
       );
-    // A running node is being finished by its own hook, which holds the node
-    // row and waits for this workflow run row: skip locked nodes instead of
-    // waiting (the hook then records the real outcome).
     const running = await tx
       .select()
       .from(workflowRunNodes)
@@ -1003,16 +1050,15 @@ export async function cancelWorkflowRun(
             eq(workflowRunNodes.nodeId, node.nodeId)
           )
         );
-      if (node.runId) ids.push(node.runId);
+      if (node.sessionId) ids.push(node.sessionId);
     }
     await logLine(tx, runId, null, "info", "Run cancelled");
     return ids;
   });
 
-  for (const id of childRuns) {
-    await cancelRun(id, workspaceId).catch((err) => {
-      // The run may have finished first; its hook then found the node cancelled.
-      console.error(`[workflows] Cancelling agent run ${id} failed:`, err);
+  for (const id of working) {
+    await stopSessionWork(id, workspaceId).catch((err) => {
+      console.error(`[workflows] Stopping session ${id} failed:`, err);
     });
   }
   return getWorkflowRunSummary(workflowId, runId, workspaceId);
@@ -1148,7 +1194,7 @@ export async function cancelActiveWorkflowRuns(
  * Reconcile running workflow runs, every second.
  * A finish hook commits the node and the advance atomically, so this only
  * catches what a lost commit (a crash between writes, a dropped response)
- * could leave behind: a node still marked running whose agent run has ended,
+ * could leave behind: a node still marked running whose session is at rest,
  * or a run whose nodes are all terminal but which was never closed. Each run
  * is handled in its own transaction, and every step is idempotent.
  */
@@ -1179,97 +1225,22 @@ async function reconcileWorkflowRun(tx: Tx, workflowRunId: string): Promise<void
     .select()
     .from(workflowRunNodes)
     .where(eq(workflowRunNodes.workflowRunId, workflowRunId));
-  for (const row of rows) {
-    if (row.status !== "running") continue;
-    // Same node-then-workflow lock order as the finish hook; skip a node being
-    // finished right now instead of waiting on it while holding this run.
-    const [node] = await tx
-      .select()
-      .from(workflowRunNodes)
-      .where(
-        and(
-          eq(workflowRunNodes.workflowRunId, workflowRunId),
-          eq(workflowRunNodes.nodeId, row.nodeId)
-        )
-      );
-    if (!node || node.status !== "running") continue;
-
+  for (const node of rows) {
+    if (node.status !== "running") continue;
     if (webhookCalls.has(nodeKey(workflowRunId, node.nodeId))) continue;
-    if (!node.runId) {
-      await markSweptNode(
-        tx,
-        node,
-        "failed",
-        node.kind === "output"
-          ? "The server stopped while the call was out; it may have arrived."
-          : "The agent run behind this node is missing.",
-        null
-      );
-      continue;
-    }
-    const [child] = await tx
-      .select({ status: runs.status, error: runs.error })
-      .from(runs)
-      .where(eq(runs.id, node.runId));
-    if (!child) {
-      await markSweptNode(
-        tx,
-        node,
-        "failed",
-        "The agent run behind this node disappeared.",
-        null
-      );
-      continue;
-    }
-    if (
-      child.status !== "completed" &&
-      child.status !== "cancelled" &&
-      child.status !== "failed"
-    ) {
-      continue; // Still queued/running: its own hook will report.
-    }
-    const status = nodeStatusForRun(child.status);
-    await markSweptNode(
-      tx,
-      node,
-      status,
-      status === "failed" ? cleanReason(child.error) ?? "The agent run failed." : null,
-      status === "completed" ? await readReply(tx, node.sessionId) : null
-    );
+    const outcome: NodeOutcome | null = node.sessionId
+      ? await sessionOutcome(tx, node.sessionId)
+      : {
+          status: "failed",
+          error:
+            node.kind === "output"
+              ? "The server stopped while the call was out; it may have arrived."
+              : "The agent run behind this node is missing.",
+          output: null,
+        };
+    // Null: its session has more to do, and ends the node itself.
+    if (outcome) await endNode(tx, node, outcome);
   }
 
   await advanceWorkflowRun(tx, workflowRunId);
 }
-
-/** Apply a run's final status to a node the sweeper holds. */
-async function markSweptNode(
-  tx: Tx,
-  node: WorkflowRunNodeRow,
-  status: "completed" | "failed" | "cancelled",
-  error: string | null,
-  output: string | null
-): Promise<void> {
-  await tx
-    .update(workflowRunNodes)
-    .set({ status, error, output, finishedAt: new Date() })
-    .where(
-      and(
-        eq(workflowRunNodes.workflowRunId, node.workflowRunId),
-        eq(workflowRunNodes.nodeId, node.nodeId)
-      )
-    );
-  await logLine(
-    tx,
-    node.workflowRunId,
-    node.nodeId,
-    status === "failed" ? "error" : "info",
-    status === "completed"
-      ? `${node.name} completed`
-      : status === "failed"
-        ? `${node.name} failed: ${error}`
-        : `${node.name} cancelled`
-  );
-}
-
-const nodeStatusForRun = (status: RunStatus): "completed" | "failed" | "cancelled" =>
-  status === "completed" ? "completed" : status === "cancelled" ? "cancelled" : "failed";

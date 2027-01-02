@@ -501,7 +501,9 @@ export const isTerminalRunStatus = (status: RunStatus) =>
  * - `task`: the conversation of a manager working on a task of the board. It belongs to the task, not to a sidebar: every
  *   member of the workspace follows it and writes in it from the task's page.
  * - `subagent`: a delegated assignment's transcript, read-only.
- * - `workflow`: an agent node's transcript, read-only.
+ * - `workflow`: the conversation of a workflow's agent node, with everything a chat has. It belongs to the
+ *   workflow's run, not to a sidebar: every member of the workspace reads it, and the workflow's executor, whose
+ *   agents and model secrets it uses, writes in it.
  * - `director`: an account-level conversation with the user's director. Its `workspaceId` is only an optional anchor (null
  *   when the user has no workspace yet); the session is listed by owner and
  *   kind, never in a workspace's sidebar.
@@ -513,8 +515,8 @@ export type SessionKind = "chat" | "task" | "subagent" | "workflow" | "director"
  * and are woken. A director session belongs to an account, not a workspace;
  * treating it as a manager session would start a manager-role run in it.
  */
-export const isManagerSessionKind = (kind: SessionKind): kind is "chat" | "task" =>
-  kind === "chat" || kind === "task";
+export const isManagerSessionKind = (kind: SessionKind): kind is "chat" | "task" | "workflow" =>
+  kind === "chat" || kind === "task" || kind === "workflow";
 
 /** Returned by `GET /api/sessions/:id`. */
 export type SessionDetail = SessionSummary & {
@@ -523,6 +525,8 @@ export type SessionDetail = SessionSummary & {
   parent?: { sessionId: string; title: string; subagentId: string };
   /** For a task session: the task it works on. */
   task?: { id: string; number: number; title: string };
+  /** For a workflow's conversation that runs as another member: the caller can't write in it. */
+  readOnly?: true;
   /** Every run of this session, oldest first. Its subagents' are in `subagents`. */
   runs: SessionRun[];
   /** Subagents spawned in this session, oldest first. */

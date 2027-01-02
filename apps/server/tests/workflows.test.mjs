@@ -277,13 +277,23 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
         )
       );
 
-      // A workflow session is read-only from the chat API.
-      const readOnly = await api(`/sessions/${node.sessionId}/runs`, {
+      // Its executor goes on with it like with a chat; the node's output stays.
+      await api(`/sessions/${node.sessionId}/runs`, {
         method: "POST",
-        body: { message: "hello?" },
-        status: 409,
+        body: { message: scriptMessage([{ reply: "after the run" }]) },
+        status: 202,
       });
-      assert.match(readOnly.data.error, /read-only/i);
+      const talked = await waitFor("the reply after the run", async () => {
+        const current = (await api(`/sessions/${node.sessionId}`)).data.session;
+        return current.messages.at(-1).versions[0] === "after the run" && !current.activeRun ? current : null;
+      });
+      assert.equal(talked.agentId, manager.id);
+      const [{ environment }] = await sql`select assignment ->> 'environment' as environment from runs
+        where session_id = ${node.sessionId} and trigger = 'user'`;
+      assert.match(environment, /The node has ended/);
+      const unchanged = await runDetail(workspaceSlug, workflow.id, started.id);
+      assert.deepEqual(unchanged.nodes, detail.nodes);
+      assert.deepEqual(unchanged.logs, detail.logs);
 
       // The list shows the latest run.
       const list = (await api("/workflows", { workspace: workspaceSlug })).data.workflows;
@@ -478,6 +488,199 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
       // A terminal run can be deleted with its workflow, cascades included.
       await api(`/workflows/${workflow.id}`, { workspace: workspaceSlug, method: "DELETE", status: 204 });
     });
+
+    /** A script that starts one subagent, which plays `script`. */
+    const delegate = (script, input = {}) => [
+      {
+        tool: "spawn_subagents",
+        input: { subagents: [{ agent: worker.name, title: "Helper", prompt: scriptMessage(script), ...input }] },
+      },
+      { reply: "Started a subagent." },
+    ];
+
+    /** The run once the node's first turn is over and its subagent works. */
+    const waitingForSubagent = (workflow, started) =>
+      waitFor("the node to wait for its subagent", async () => {
+        const detail = await runDetail(workspaceSlug, workflow.id, started.id);
+        const { sessionId } = detail.nodes.find((node) => node.nodeId === "one");
+        if (!sessionId) return null;
+        const session = (await api(`/sessions/${sessionId}`)).data.session;
+        return session.waitingForSubagents && session.subagents[0].status === "running"
+          ? { detail, session }
+          : null;
+      });
+
+    const ended = (workflow, started) =>
+      waitFor("the run to end", async () => {
+        const detail = await runDetail(workspaceSlug, workflow.id, started.id);
+        return detail.run.status === "running" ? null : detail;
+      });
+
+    await t.test("a node has a chat's tools, and ends once its subagents reported", async () => {
+      const workflow = await createWorkflow(workspaceSlug, {
+        name: `Delegates ${randomUUID()}`,
+        graph: {
+          nodes: [
+            manualNode,
+            // A node may run a worker agent, which then manages subagents too.
+            {
+              id: "one",
+              name: "First",
+              config: {
+                kind: "agent",
+                agentId: worker.id,
+                prompt: scriptMessage(delegate([{ sleep: 2_000 }, { reply: "helped" }])),
+              },
+            },
+            {
+              id: "two",
+              name: "Second",
+              config: { kind: "agent", agentId: manager.id, prompt: "Read {{First.output}}" },
+            },
+          ],
+          edges: [
+            { from: "trigger", to: "one" },
+            { from: "one", to: "two" },
+          ],
+        },
+      });
+      const started = await startRun(workspaceSlug, workflow.id);
+
+      const waiting = await waitingForSubagent(workflow, started);
+      assert.equal(waiting.session.lastRun.status, "completed", "the node's first turn is over");
+      const statusOf = (detail, id) => detail.nodes.find((node) => node.nodeId === id).status;
+      assert.equal(statusOf(waiting.detail, "one"), "running");
+      assert.equal(statusOf(waiting.detail, "two"), "pending");
+
+      const detail = await ended(workflow, started);
+      assert.equal(detail.run.status, "completed");
+      const session = (await api(`/sessions/${waiting.session.id}`)).data.session;
+      assert.deepEqual(session.runs.map((run) => run.trigger), ["workflow", "wake"]);
+      assert.equal(session.subagents[0].status, "completed");
+      assert.ok(session.messages.some((message) => message.kind === "subagent-report"));
+      assert.equal(session.agentId, worker.id, "the node's own agent goes on with it");
+
+      // The output is the reply to the reports, not the one before them.
+      const output = session.messages.at(-1).versions[0];
+      assert.notEqual(output, "Started a subagent.");
+      assert.equal(detail.nodes.find((node) => node.nodeId === "one").output, output);
+      assert.equal(detail.nodes.find((node) => node.nodeId === "two").input, `Read ${output}`);
+      assert.equal(detail.logs.filter((entry) => entry.message === "First completed").length, 1);
+
+      // Every turn of it has what a chat's has.
+      const chat = (await api("/sessions", { method: "POST", body: { workspace: workspaceSlug }, status: 201 })).data
+        .session;
+      await api(`/sessions/${chat.id}/runs`, {
+        method: "POST",
+        body: { message: scriptMessage([{ reply: "hi" }]) },
+        status: 202,
+      });
+      const assignments = (id) => sql`select assignment from runs where session_id = ${id} order by created_at`;
+      const [inChat] = await assignments(chat.id);
+      const turns = await assignments(session.id);
+      assert.equal(turns.length, 2);
+      for (const { assignment } of turns) {
+        assert.deepEqual(assignment.tools, inChat.assignment.tools);
+        assert.equal(assignment.role, "manager");
+        assert.match(assignment.environment, /You run as the node "First" of the ApexBuild workflow "Delegates/);
+      }
+
+      await api(`/workflows/${workflow.id}`, { workspace: workspaceSlug, method: "DELETE", status: 204 });
+    });
+
+    await t.test("cancelling a run, or stopping a node's session, stops its subagents", async () => {
+      const stops = {
+        "the run": (workflow, started) =>
+          api(`/workflows/${workflow.id}/runs/${started.id}/cancel`, { workspace: workspaceSlug, method: "POST" }),
+        "the session": (_workflow, _started, session) =>
+          api(`/sessions/${session.id}/stop`, { method: "POST", status: 202 }),
+      };
+      for (const [what, stop] of Object.entries(stops)) {
+        const workflow = await createWorkflow(workspaceSlug, {
+          name: `Stop ${randomUUID()}`,
+          graph: agentGraph(manager, scriptMessage(delegate([{ sleep: 30_000 }, { reply: "too late" }]))),
+        });
+        const started = await startRun(workspaceSlug, workflow.id);
+        const { session } = await waitingForSubagent(workflow, started);
+        await stop(workflow, started, session);
+
+        const detail = await ended(workflow, started);
+        const node = detail.nodes.find((item) => item.nodeId === "one");
+        assert.equal(node.status, "cancelled", what);
+        assert.equal(node.output, null, "the reply before the reports is no output");
+        await waitFor(`the subagent to stop with ${what}`, async () => {
+          const current = (await api(`/sessions/${session.id}`)).data.session;
+          return current.subagents[0].status === "cancelled";
+        }, 30_000);
+        // A few ticks of the sweeper: nothing wakes it any more.
+        await new Promise((resolve) => setTimeout(resolve, 2_500));
+        const after = (await api(`/sessions/${session.id}`)).data.session;
+        assert.deepEqual(after.runs.map((run) => run.trigger), ["workflow"], what);
+        await api(`/workflows/${workflow.id}`, { workspace: workspaceSlug, method: "DELETE", status: 204 });
+      }
+    });
+
+    await t.test("a node that can't be woken any more fails instead of waiting", async () => {
+      const workflow = await createWorkflow(workspaceSlug, {
+        name: `Paused ${randomUUID()}`,
+        graph: agentGraph(manager, scriptMessage(delegate([{ sleep: 2_000 }, { reply: "helped" }]))),
+      });
+      const started = await startRun(workspaceSlug, workflow.id);
+      const { session } = await waitingForSubagent(workflow, started);
+      await sql`update sessions set auto_wakes = 10 where id = ${session.id}`;
+      const detail = await ended(workflow, started);
+      assert.equal(detail.run.status, "failed");
+      assert.match(detail.run.error, /First: Paused after 10 automatic continuations/);
+      await api(`/workflows/${workflow.id}`, { workspace: workspaceSlug, method: "DELETE", status: 204 });
+    });
+
+    await t.test("a node's agents can't start their own workflow again", async () => {
+      const { task } = (
+        await api("/tasks", {
+          workspace: workspaceSlug,
+          method: "POST",
+          body: { title: `Loop ${randomUUID()}`, status: "todo" },
+          status: 201,
+        })
+      ).data;
+      const move = (status) => ({ tool: "update_task", input: { task: task.id, status } });
+      const workflow = await createWorkflow(workspaceSlug, {
+        name: `Loop ${randomUUID()}`,
+        graph: {
+          nodes: [
+            { id: "trigger", name: "Task trigger", config: { kind: "task_event", on: "status_changed", to: "in_review" } },
+            {
+              id: "one",
+              name: "First",
+              config: {
+                kind: "agent",
+                agentId: manager.id,
+                prompt: scriptMessage([
+                  move("todo"),
+                  move("in_review"),
+                  move("todo"),
+                  ...delegate([move("in_review"), { reply: "moved" }], { task: task.id }),
+                ]),
+              },
+            },
+          ],
+          edges: [{ from: "trigger", to: "one" }],
+        },
+      });
+      await api(`/tasks/${task.id}`, { method: "PATCH", body: { status: "in_review" } });
+      const [started] = await waitFor("the first run", async () => {
+        const { runs } = (await api(`/workflows/${workflow.id}/runs`, { workspace: workspaceSlug })).data;
+        return runs.length ? runs : null;
+      });
+      assert.equal((await ended(workflow, started)).run.status, "completed");
+      const moved = (await api(`/tasks/${task.id}`)).data;
+      const reviews = moved.activity.filter((entry) => entry.kind === "status" && entry.to === "in_review");
+      assert.equal(reviews.length, 3, "a person, the node's agent and its subagent each moved it");
+      const { runs } = (await api(`/workflows/${workflow.id}/runs`, { workspace: workspaceSlug })).data;
+      assert.equal(runs.length, 1);
+      await api(`/workflows/${workflow.id}`, { workspace: workspaceSlug, method: "DELETE", status: 204 });
+    });
+
     await t.test("a failed node skips its successors and fails the run", async () => {
       const workflow = await createWorkflow(workspaceSlug, {
         name: `Failure ${randomUUID()}`,

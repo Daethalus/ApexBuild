@@ -1,10 +1,12 @@
 import type { Page } from "@playwright/test";
 
-import { expect, gate, script, test } from "./app.ts";
+import { expect, gate, say, script, test } from "./app.ts";
 
 /** On the shown canvas: the editor's stays in the document, hidden, when a run's page opens. */
 const canvasNode = (page: Page, name: string) =>
   page.locator(".react-flow__node").filter({ has: page.getByText(name, { exact: true }), visible: true });
+const reply = (page: Page, text: string) =>
+  page.locator(".is-assistant").getByText(text, { exact: true }).filter({ visible: true });
 const properties = (page: Page) => page.getByRole("complementary", { name: "Node properties" });
 
 async function pick(page: Page, label: string, option: string | RegExp) {
@@ -68,6 +70,49 @@ test("build a graph, run it, read the run and the notification", async ({ ada, t
   await page.getByRole("button", { name: "Archive all" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Archive all" }).click();
   await expect(page.getByText("Nothing here — you're all caught up.")).toBeVisible();
+});
+
+test("an agent node delegates like a chat, and its executor goes on with it", async ({ ada, team, server }) => {
+  const read = gate(server);
+  const { page, api } = ada;
+  await api.agent(team.slug, "Lead");
+  await api.agent(team.slug, "Reader", "worker");
+
+  await page.goto(`/${team.slug}/workflows`);
+  await page.getByRole("button", { name: "New workflow" }).first().click();
+  await page.getByRole("dialog").getByLabel("Name").fill("Research");
+  await page.getByRole("dialog").getByRole("button", { name: "Create workflow" }).click();
+  await page.getByRole("button", { name: "Add agent" }).click();
+  await properties(page).getByLabel("Name").fill("Work");
+  await pick(page, "Agent", /^Lead/);
+  const subagent = { agent: "Reader", title: "Read the docs", prompt: script(read.step, { reply: "The docs are fine." }) };
+  await properties(page)
+    .getByLabel("Prompt")
+    .fill(script({ tool: "spawn_subagents", input: { subagents: [subagent] } }, { reply: "Reader is on it." }));
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Unsaved changes")).toHaveCount(0);
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page).toHaveURL(/\/runs\/wfr-[0-9a-f-]+$/);
+  const run = page.url();
+
+  // Its first turn is over; the node waits for the subagent.
+  await canvasNode(page, "Work").click();
+  await page.getByRole("link", { name: "Open the conversation" }).click();
+  await expect(reply(page, "Reader is on it.")).toBeVisible();
+  const panel = page.getByRole("complementary", { name: "Session details" });
+  await expect(panel).toContainText("Waiting for subagents");
+  await page.goto(run);
+  await expect(canvasNode(page, "Work")).toContainText("Running");
+
+  await read.open();
+  await expect(canvasNode(page, "Work")).toContainText("Completed");
+  await canvasNode(page, "Work").click();
+  const last = "Scripted agent: no script found in the prompt.";
+  await expect(page.getByLabel("Node details").getByText(last)).toBeVisible();
+  await page.getByRole("link", { name: "Open the conversation" }).click();
+  await expect(reply(page, last)).toBeVisible();
+  await say(page, script({ reply: "More about it." }));
+  await expect(reply(page, "More about it.")).toBeVisible();
 });
 
 test("a webhook starts runs, one is cancelled, another fails", async ({ ada, team, request }) => {

@@ -95,19 +95,21 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
       : choice
     : (meta?.workspace?.slug ?? null);
 
-  // Chats, task sessions and the director's take messages; transcripts don't.
-  const readOnly = !isDirector && !isManagerSessionKind(kind);
+  // Transcripts take no messages, nor does a workflow's conversation that runs as another member.
+  const readOnly = !isDirector && (!isManagerSessionKind(kind) || !!meta?.readOnly);
   const { options, error: optionsError } = useChatOptions(readOnly ? null : workspace);
   /** The manager the user picked, in the workspace they picked it in. */
   const [picked, setPicked] = useState<{ workspace: string | null; agentId: string } | null>(null);
+  const pickedId = picked && picked.workspace === workspace ? picked.agentId : null;
   // Else the session's last one.
-  const agent = runnableAgent(
+  const manager = runnableAgent(
     options?.managers ?? [],
-    picked && picked.workspace === workspace
-      ? picked.agentId
-      : (chat.handoffAgentId ?? session?.agentId ?? null)
+    pickedId ?? chat.handoffAgentId ?? session?.agentId ?? null
   );
-  const agentId = agent?.id;
+  // A workflow's goes on with its node's agent, which can be a worker agent: the server knows it.
+  const nodeAgentReplies = kind === "workflow" && !pickedId;
+  const agent = (nodeAgentReplies && transcriptAgent(session?.agent)) || manager;
+  const agentId = nodeAgentReplies ? undefined : manager?.id;
   const noManagers = options !== null && !agent;
 
   /** A new director session's autonomy; an existing one has its own. */
@@ -338,7 +340,7 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
           {readOnly ? (
             <div className="rounded-lg border border-dashed px-3 py-2.5 text-center text-muted-foreground text-xs">
               {kind === "workflow"
-                ? "This workflow conversation is read-only."
+                ? "This workflow runs as another member: only they can write here."
                 : "This subagent transcript is read-only."}{" "}
               {meta?.parent && (
                 <Link
@@ -437,11 +439,11 @@ export function ChatScreen({ chatId }: { chatId: string | null }) {
         <AgentPanel
           agent={session?.agent ?? null}
           collapsed={panelCollapsed}
-          onCancelSubagent={chat.cancelSubagent}
+          onCancelSubagent={readOnly ? undefined : chat.cancelSubagent}
           onClose={() => setPanelOpen(false)}
           onCreatePullRequest={readOnly ? undefined : chat.pullRequests.create}
           onMergePullRequest={readOnly ? undefined : chat.pullRequests.merge}
-          onStopAll={chat.stopAll}
+          onStopAll={readOnly ? undefined : chat.stopAll}
           open={panelOpen}
           pullBusy={chat.pullRequests.busy}
           pullNotes={chat.pullRequests.notes}

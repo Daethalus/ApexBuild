@@ -6,11 +6,11 @@ import { and, eq, inArray, ne, or, type SQL, sql } from "drizzle-orm";
 import { type SessionRow, sessions } from "./db/schema.ts";
 
 /**
- * The sessions a member of the workspace may read: their own; workflow node
- * transcripts, which belong to their workflow (they run as its executor,
+ * The sessions a member of the workspace may read: their own; the sessions of
+ * workflow nodes, which belong to their workflow (they run as its executor,
  * their owner's, whoever started the run); task sessions, which
- * belong to their task rather than to whoever started them; and the transcripts of the subagents a task
- * session started.
+ * belong to their task rather than to whoever started them; and the transcripts of the subagents those
+ * two started.
  */
 export function readableBy(userId: string): SQL {
   return or(
@@ -21,7 +21,7 @@ export function readableBy(userId: string): SQL {
       eq(sessions.kind, "subagent"),
       sql`exists (
         select 1 from ${sessions} parent
-        where parent.id = ${sessions.parentSessionId} and parent.kind = 'task'
+        where parent.id = ${sessions.parentSessionId} and parent.kind in ('task', 'workflow')
       )`
     )
   )!;
@@ -53,8 +53,8 @@ export const taskAssigneeOf = sql<string | null>`(
  * The sessions a member may act in (send a message, stop a run, attach a
  * file, open a pull request): their own, and the sessions of the
  * tasks assigned to them. Everyone can read a task session; only its task's
- * assignee writes in it. Callers still check the
- * kind: subagent and workflow transcripts stay read-only.
+ * assignee writes in it, and only a workflow's executor in its nodes'.
+ * Callers still check the kind: subagent transcripts stay read-only.
  */
 export function writableBy(userId: string): SQL {
   return or(

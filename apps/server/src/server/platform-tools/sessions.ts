@@ -49,10 +49,10 @@ export const sessionTools = {
     const limit = input.limit ?? DEFAULT_SEARCH_LIMIT;
     const like = query ? `%${escapeLike(query)}%` : "";
 
-    // Chats and task sessions: the conversations people have with managers.
+    // Chats, task sessions and workflow nodes: every manager's conversation.
     const filters: SQL[] = [
       eq(sessions.workspaceId, ctx.workspaceId),
-      inArray(sessions.kind, ["chat", "task"]),
+      inArray(sessions.kind, ["chat", "task", "workflow"]),
     ];
     if (like) {
       // Correlated with the outer `sessions` row: `messages` is the subquery's
