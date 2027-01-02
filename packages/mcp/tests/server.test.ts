@@ -816,7 +816,7 @@ test("workflow settings: create, set the trigger, pause, rotate the webhook and 
     arguments: {
       name: "Nightly digest",
       description: "Summarize the day",
-      trigger: { kind: "schedule", every_minutes: 1440 },
+      trigger: { kind: "schedule", every_minutes: 1440, overlap: "skip" },
     },
   })) as CallToolResult;
   assert.equal(created.isError, undefined, text(created));
@@ -833,7 +833,7 @@ test("workflow settings: create, set the trigger, pause, rotate the webhook and 
   };
   assert.equal(createdBody.name, "Nightly digest");
   assert.equal(createdBody.description, "Summarize the day");
-  assert.deepEqual(createdBody.graph.nodes[0].config, { kind: "schedule", everyMinutes: 1440 });
+  assert.deepEqual(createdBody.graph.nodes[0].config, { kind: "schedule", everyMinutes: 1440, overlap: "skip" });
   assert.equal(createdBody.graph.nodes[0].name, "Schedule trigger");
 
   const updated = (await client.callTool({

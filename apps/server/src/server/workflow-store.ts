@@ -27,6 +27,7 @@ import {
   type WorkflowHandover,
   type WorkflowRunSummary,
   type WorkflowSummary,
+  type WorkflowTriggerConfig,
   type WorkflowTriggerKind,
   type WorkflowTriggerSummary,
   workflowWebhookPath,
@@ -116,6 +117,13 @@ type TriggerState = {
 };
 
 /**
+ * A trigger config as text, to tell whether it changed. What a schedule does
+ * about a run that is still going is left out: it doesn't move the next run.
+ */
+const triggerKey = (config: WorkflowTriggerConfig) =>
+  JSON.stringify(config.kind === "schedule" ? { ...config, overlap: undefined } : config);
+
+/**
  * The trigger columns for a graph being written. A schedule keeps its pending
  * `nextRunAt` (and a webhook its secret) while the trigger config is unchanged,
  * so editing the name or an agent doesn't delay the next run or break the link.
@@ -132,7 +140,7 @@ function triggerStateFor(
   const unchanged =
     config !== null &&
     previousConfig !== null &&
-    JSON.stringify(config) === JSON.stringify(previousConfig);
+    triggerKey(config) === triggerKey(previousConfig);
   const kind = config?.kind ?? "manual";
   const nextRunAt =
     config?.kind === "schedule"

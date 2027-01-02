@@ -1055,6 +1055,28 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
       ).data.workflow;
       assert.equal(resaved.trigger.nextRunAt, scheduled.trigger.nextRunAt);
 
+      // So does changing what happens when a run is still going.
+      const skipping = (
+        await api(`/workflows/${scheduled.id}`, {
+          workspace: workspaceSlug,
+          method: "PATCH",
+          body: {
+            graph: {
+              nodes: [
+                {
+                  id: "trigger",
+                  name: "Schedule trigger",
+                  config: { kind: "schedule", everyMinutes: 360, overlap: "skip" },
+                },
+              ],
+              edges: [],
+            },
+          },
+        })
+      ).data.workflow;
+      assert.equal(skipping.graph.nodes[0].config.overlap, "skip");
+      assert.equal(skipping.trigger.nextRunAt, scheduled.trigger.nextRunAt);
+
       // Changing the trigger to manual clears the schedule.
       const backToManual = (
         await api(`/workflows/${scheduled.id}`, {
@@ -1693,6 +1715,91 @@ test("workspace workflows", { timeout: 300_000 }, async (t) => {
       assert.ok(Date.parse(next) > Date.parse(payload.schedule.scheduledFor));
 
       await api(`/workflows/${workflow.id}`, { workspace: workspaceSlug, method: "DELETE", status: 204 });
+    });
+
+    /** An hourly workflow with a run that is still going, made due a second ago. */
+    async function dueWhileRunning(overlap, sleep) {
+      const graph = agentGraph(manager, scriptMessage([{ sleep }, { reply: "done" }]));
+      graph.nodes[0] = {
+        id: "trigger",
+        name: "Schedule trigger",
+        config: { kind: "schedule", everyMinutes: 60, ...(overlap ? { overlap } : {}) },
+      };
+      const workflow = await createWorkflow(workspaceSlug, { name: `Overlap ${randomUUID()}`, graph });
+      const blocker = await startRun(workspaceSlug, workflow.id);
+      assert.equal(blocker.status, "running");
+      await makeDue(workflow.id);
+      return { id: workflow.id, blocker };
+    }
+    const makeDue = (id) => sql`update workflows set next_run_at = ${Date.now() - 1_000} where id = ${id}`;
+    const runsOf = async (id) => (await api(`/workflows/${id}/runs`, { workspace: workspaceSlug })).data.runs;
+    const nextRunOf = async (id) =>
+      Date.parse((await api(`/workflows/${id}`, { workspace: workspaceSlug })).data.workflow.trigger.nextRunAt);
+    /** Long enough for the sweeper, which looks every second. */
+    const sweeps = () => new Promise((resolve) => setTimeout(resolve, 2_500));
+    const removeWorkflow = (id) =>
+      api(`/workflows/${id}`, { workspace: workspaceSlug, method: "DELETE", status: 204 });
+
+    await t.test("a schedule queues a run behind one that is still going", async () => {
+      // `undefined`: what a schedule saved before there was a choice does.
+      for (const overlap of ["queue", undefined]) {
+        const { id, blocker } = await dueWhileRunning(overlap, 6_000);
+        await sweeps();
+        assert.deepEqual((await runsOf(id)).map((run) => run.id), [blocker.id]);
+        assert.ok((await nextRunOf(id)) < Date.now(), "the run stays due");
+
+        const [queued, first] = await waitFor("the queued run", async () => {
+          const runs = await runsOf(id);
+          return runs.length > 1 ? runs : null;
+        });
+        assert.equal(queued.trigger, "schedule");
+        assert.equal(first.status, "completed");
+        assert.ok(Date.parse(queued.startedAt) >= Date.parse(first.finishedAt));
+        assert.ok((await nextRunOf(id)) > Date.now());
+        await removeWorkflow(id);
+      }
+    });
+
+    await t.test("a schedule skips a run while one is still going", async () => {
+      const { id, blocker } = await dueWhileRunning("skip", 60_000);
+      const skipped = () => waitFor("the skip", async () => (await nextRunOf(id)) > Date.now());
+      const notes = async () =>
+        (await runDetail(workspaceSlug, id, blocker.id)).logs.filter((entry) => /Scheduled run skipped/.test(entry.message));
+      await skipped();
+      assert.equal((await notes()).length, 1);
+
+      // The run goes on past the next instant: skipped too, and not said again.
+      await sql`update workflow_runs set created_at = ${Date.now() - 3 * 60 * 60_000} where id = ${blocker.id}`;
+      await makeDue(id);
+      await skipped();
+      assert.equal((await notes()).length, 1);
+
+      // Nothing was queued: the end of the run starts none.
+      await api(`/workflows/${id}/runs/${blocker.id}/cancel`, { workspace: workspaceSlug, method: "POST" });
+      await sweeps();
+      assert.deepEqual((await runsOf(id)).map((run) => run.id), [blocker.id]);
+
+      // The next instant does.
+      await makeDue(id);
+      const [next] = await waitFor("the next scheduled run", async () => {
+        const runs = await runsOf(id);
+        return runs.length > 1 ? runs : null;
+      });
+      assert.equal(next.trigger, "schedule");
+      await removeWorkflow(id);
+    });
+
+    await t.test("a schedule starts a run next to one that is still going", async () => {
+      const { id, blocker } = await dueWhileRunning("allow", 60_000);
+      const [parallel] = await waitFor("the parallel run", async () => {
+        const runs = await runsOf(id);
+        return runs.length > 1 ? runs : null;
+      });
+      assert.equal(parallel.trigger, "schedule");
+      assert.equal(parallel.status, "running");
+      assert.equal((await runDetail(workspaceSlug, id, blocker.id)).run.status, "running");
+      assert.ok((await nextRunOf(id)) > Date.now());
+      await removeWorkflow(id);
     });
 
     await t.test("a notification output node writes to every member's inbox", async () => {

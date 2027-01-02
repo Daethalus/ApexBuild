@@ -284,7 +284,10 @@ function WorkflowRow({
             className="text-muted-foreground text-xs"
             title={`Next run ${fullDate(workflow.trigger.nextRunAt)}`}
           >
-            Next {timeUntil(workflow.trigger.nextRunAt)}
+            {/* Due, and blocked by a run that is still going: it starts after that one. */}
+            {lastRun?.status === "running" && Date.parse(workflow.trigger.nextRunAt) <= Date.now()
+              ? "Next queued"
+              : `Next ${timeUntil(workflow.trigger.nextRunAt)}`}
           </span>
         )}
         {lastRun ? (

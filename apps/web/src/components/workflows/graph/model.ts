@@ -6,6 +6,7 @@ import type { Edge, Node, XYPosition } from "@xyflow/react";
 
 import type { TaskPriority, TaskStatus } from "@apex/protocol/tasks";
 import {
+  DEFAULT_SCHEDULE_OVERLAP,
   findWorkflowVariables,
   readWorkflowOutputPath,
   type WorkflowGraph,
@@ -13,6 +14,7 @@ import {
   type WorkflowOutputConfig,
   type WorkflowOutputType,
   type WorkflowOutputWebhookMethod,
+  type WorkflowScheduleOverlap,
   type WorkflowSessionEventKind,
   type WorkflowSessionRunOutcome,
   type WorkflowTaskEventKind,
@@ -96,6 +98,7 @@ export const FLOW_NODE_BASE_DEFAULTS = {
   triggerKind: "manual" as const,
   scheduleEveryMinutes: 60,
   scheduleStartAt: "",
+  scheduleOverlap: DEFAULT_SCHEDULE_OVERLAP,
   taskEvent: DEFAULT_TASK_EVENT,
   sessionEvent: DEFAULT_SESSION_EVENT,
   ...emptyOutputData("notification"),
@@ -114,6 +117,8 @@ export type FlowNodeData = {
   scheduleEveryMinutes: number;
   /** Schedule trigger: a `datetime-local` value the interval is anchored to, "" for now. */
   scheduleStartAt: string;
+  /** Schedule trigger: what happens when a run is due while another is still going. */
+  scheduleOverlap: WorkflowScheduleOverlap;
   /** Task event trigger: which change fires it. */
   taskEvent: TaskEventForm;
   /** Session event trigger: which change fires it. */
@@ -209,6 +214,8 @@ export function toFlow(graph: WorkflowGraph): { nodes: FlowNode[]; edges: FlowEd
         scheduleEveryMinutes: config.kind === "schedule" ? config.everyMinutes : 60,
         scheduleStartAt:
           config.kind === "schedule" && config.startAt ? toDateTimeLocal(config.startAt) : "",
+        scheduleOverlap:
+          (config.kind === "schedule" && config.overlap) || DEFAULT_SCHEDULE_OVERLAP,
         taskEvent:
           config.kind === "task_event"
             ? {
@@ -247,6 +254,7 @@ export function triggerConfigOfData(data: FlowNodeData): WorkflowTriggerConfig {
         ...(started && !Number.isNaN(started.getTime())
           ? { startAt: started.toISOString() }
           : {}),
+        overlap: data.scheduleOverlap,
       };
     }
     case "webhook":

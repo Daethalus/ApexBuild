@@ -219,6 +219,29 @@ test("schedule triggers validate their interval and normalize the anchor", () =>
   assert.match(badStart.error, /start time/);
 });
 
+test("a schedule keeps what it does about a run that is still going", () => {
+  const configOf = (config) => parseWorkflowGraph(triggerGraph({ kind: "schedule", everyMinutes: 60, ...config }));
+  for (const overlap of ["queue", "skip", "allow"]) {
+    const parsed = configOf({ overlap });
+    assert.equal(parsed.ok, true, overlap);
+    assert.deepEqual(parsed.graph.nodes[0].config, { kind: "schedule", everyMinutes: 60, overlap });
+  }
+  // With an anchor too; and null is the same as absent.
+  assert.deepEqual(configOf({ startAt: "2026-12-01T09:00:00Z", overlap: "skip" }).graph.nodes[0].config, {
+    kind: "schedule",
+    everyMinutes: 60,
+    startAt: "2026-12-01T09:00:00.000Z",
+    overlap: "skip",
+  });
+  assert.deepEqual(configOf({ overlap: null }).graph.nodes[0].config, { kind: "schedule", everyMinutes: 60 });
+
+  for (const overlap of ["block", "", true]) {
+    const bad = configOf({ overlap });
+    assert.equal(bad.ok, false, String(overlap));
+    assert.match(bad.error, /overlap must be one of: queue, skip, allow/);
+  }
+});
+
 test("webhook triggers need no fields and still give later nodes an output", () => {
   const graph = triggerGraph({ kind: "webhook" });
   graph.nodes[1].config.prompt = "Handle {{Trigger.output}}.";

@@ -5,6 +5,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { isTaskPriority, isTaskStatus } from "@apex/protocol/tasks";
 import {
+  DEFAULT_SCHEDULE_OVERLAP,
   emptyWorkflowGraph,
   isWorkflowTriggerKind,
   MAX_SCHEDULE_INTERVAL_MINUTES,
@@ -12,6 +13,7 @@ import {
   MAX_WORKFLOW_NAME_CHARS,
   MIN_SCHEDULE_INTERVAL_MINUTES,
   parseWorkflowGraph,
+  WORKFLOW_SCHEDULE_OVERLAPS,
   WORKFLOW_SESSION_EVENTS,
   WORKFLOW_SESSION_RUN_OUTCOMES,
   WORKFLOW_TASK_EVENTS,
@@ -21,6 +23,7 @@ import {
   type WorkflowGraph,
   type WorkflowRunDetail,
   type WorkflowRunSummary,
+  type WorkflowScheduleConfig,
   type WorkflowSessionEventKind,
   type WorkflowSessionRunOutcome,
   type WorkflowSummary,
@@ -172,6 +175,12 @@ const TRIGGER_SCHEMA = z.object({
     .describe(
       "Schedule only: ISO 8601 instant the interval is anchored to (e.g. the next 09:00 with every_minutes 1440). Omit to count from now."
     ),
+  overlap: z
+    .enum(WORKFLOW_SCHEDULE_OVERLAPS)
+    .optional()
+    .describe(
+      `Schedule only: what happens when a run is due while another run of the workflow is still going. queue: one run waits and starts as soon as that one ends. skip: no run until the next scheduled time. allow: it starts anyway, in parallel. Default ${DEFAULT_SCHEDULE_OVERLAP}.`
+    ),
   on: z
     .string()
     .optional()
@@ -214,7 +223,7 @@ const GRAPH_SCHEMA = z
         config: z
           .record(z.string(), z.unknown())
           .describe(
-            'The node config, by kind: trigger {kind:"manual"|"webhook"} | {kind:"schedule", everyMinutes, startAt?} | {kind:"task_event", on, to?|by?|toUserId?|labelId?} | {kind:"session_event", on, to?}; agent {kind:"agent", agentId (an agent of the workflow executor), prompt}; output {kind:"output", type:"notification", title, body} or {kind:"output", type:"webhook", url, method, apiKey, body}. '
+            'The node config, by kind: trigger {kind:"manual"|"webhook"} | {kind:"schedule", everyMinutes, startAt?, overlap?:"queue"|"skip"|"allow"} | {kind:"task_event", on, to?|by?|toUserId?|labelId?} | {kind:"session_event", on, to?}; agent {kind:"agent", agentId (an agent of the workflow executor), prompt}; output {kind:"output", type:"notification", title, body} or {kind:"output", type:"webhook", url, method, apiKey, body}. '
           ),
         position: z
           .object({ x: z.number(), y: z.number() })
@@ -247,18 +256,16 @@ async function triggerConfig(
       if (input.every_minutes === undefined) {
         throw new ApexInputError("A schedule trigger needs `every_minutes`.");
       }
+      const config: WorkflowScheduleConfig = { kind: "schedule", everyMinutes: input.every_minutes };
       if (input.start_at !== undefined) {
         const start = Date.parse(input.start_at);
         if (Number.isNaN(start)) {
           throw new ApexInputError("`start_at` must be an ISO 8601 date and time.");
         }
-        return {
-          kind: "schedule",
-          everyMinutes: input.every_minutes,
-          startAt: new Date(start).toISOString(),
-        };
+        config.startAt = new Date(start).toISOString();
       }
-      return { kind: "schedule", everyMinutes: input.every_minutes };
+      if (input.overlap !== undefined) config.overlap = input.overlap;
+      return config;
     }
     case "task_event": {
       const on = input.on as WorkflowTaskEventKind | undefined;
